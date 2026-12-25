@@ -202,11 +202,11 @@ class scratch_dir:
 # --- GitHub over HTTP ---------------------------------------------------------
 
 def api_base():
-    return os.environ.get("O2N_GITHUB_API") or "https://api.github.com"
+    return (os.environ.get("O2N_GITHUB_API") or "https://api.github.com").rstrip("/")
 
 
 def codeload_base():
-    return os.environ.get("O2N_GITHUB_CODELOAD") or "https://codeload.github.com"
+    return (os.environ.get("O2N_GITHUB_CODELOAD") or "https://codeload.github.com").rstrip("/")
 
 
 def http_failure(err, url):
