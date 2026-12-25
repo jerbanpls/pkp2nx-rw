@@ -193,7 +193,7 @@ class SavesPage : public brls::Box
         if (players.size() == 1)
             return next(players[0], nameOf(players[0], 0));
         std::vector<std::string> names;
-        int first = 0;
+        int first = -1; // none is ticked when it is not known whose it is
         for (const O2nUiPlayer& player : players)
         {
             names.push_back(nameOf(player, names.size()));
