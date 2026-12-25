@@ -434,18 +434,24 @@ static void tic_scan_queue(uint32_t qi, uint64_t base, uint64_t ids, uint64_t ad
             qi + 1, UL(ids), UL(base), used, cover, at_zero, last.id, UL(last.addr));
 }
 
-static void tic_scan_log(uint64_t addr)
+static void each_queue(void (*part)(uint32_t qi))
 {
     for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
-        const NvnQueueHost *q = &g_nvn.queues[qi];
-        const uint64_t base = q->rs.bound.tex_pool[0], ids = q->rs.bound.tex_pool[1];
-        uint32_t same = 0; /* the first queue with this pool */
-        while (g_nvn.queues[same].rs.bound.tex_pool[0] != base) {
-            same++;
-        }
-        if (q->q && base && ids && same == qi) {
-            tic_scan_queue(qi, base, ids < NVN_REG_IDS ? ids : NVN_REG_IDS, addr);
-        }
+        part(qi);
+    }
+}
+
+/* Queue qi's descriptors, unless a queue before it has the same pool. */
+static void tic_scan(uint32_t qi)
+{
+    const NvnQueueHost *const queues = g_nvn.queues;
+    const uint64_t *const pool = queues[qi].rs.bound.tex_pool; /* address, count */
+    uint32_t same = 0;
+    while (queues[same].rs.bound.tex_pool[0] != pool[0]) {
+        same++;
+    }
+    if (queues[qi].q && pool[0] && pool[1] && same == qi) {
+        tic_scan_queue(qi, pool[0], pool[1] < NVN_REG_IDS ? pool[1] : NVN_REG_IDS, g_fault_addr);
     }
 }
 

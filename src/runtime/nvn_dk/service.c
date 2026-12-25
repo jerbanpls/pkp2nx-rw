@@ -201,13 +201,6 @@ static void hang_events(uint32_t qi)
     event_seen_log(qi, true);
 }
 
-static void each_queue(void (*part)(uint32_t qi))
-{
-    for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
-        part(qi);
-    }
-}
-
 /* The GPU hangs: all that is known of where. One part for every queue, then
    the next, so that the queues can be compared. */
 void o2n_nvn_hang_report(void)
@@ -236,7 +229,7 @@ static void fault_report_end(void)
 {
     mk_report();
     if (g_fault_addr_set) {
-        tic_scan_log(g_fault_addr);
+        each_queue(tic_scan);
     }
     fault_reporting(false);
 }
@@ -519,7 +512,7 @@ static bool sync_wait_defer(const NvnCall *c)
 
 /* Whether the waiting request is to be served now: once the work queued
    before it is done, if it is no sync wait that lets later work go first. */
-bool o2n_nvn_request_ready(void)
+static bool request_ready(void)
 {
     const Request r = request_noted();
     if (!r.any || (int32_t)(g_nvn_post.tail - g_req.head) < 0) {
@@ -736,4 +729,11 @@ bool o2n_nvn_serve_early(void)
     default:
         return false; /* in its turn */
     }
+}
+
+/* The service loop has a request in front of it: does one thing that comes
+   before that, if there is any. False: the request is to be served now. */
+bool o2n_nvn_before_request(void)
+{
+    return !request_ready() && (o2n_nvn_serve_early() || o2n_nvn_post_step());
 }

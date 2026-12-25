@@ -198,6 +198,16 @@ static void fp_long_frame_probes_log(const FpFrame *a, const FpFrame *b)
     }
 }
 
+/* The ns of all service calls in d, the totals between two presents. */
+static uint64_t fp_service_ns(const uint64_t *d)
+{
+    uint64_t ns = 0;
+    for (const uint64_t *op = &d[TOT_NC]; op < &d[TOT_NC + NC_OPS]; op++) {
+        ns += *op;
+    }
+    return ns;
+}
+
 /* The lines of a long frame: b, after a, with d the totals between their
    presents. busy is its GPU ticks if they could be read. */
 static void fp_long_frame_log(const FpFrame *a, const FpFrame *b, const uint64_t *d, bool read,
@@ -205,17 +215,13 @@ static void fp_long_frame_log(const FpFrame *a, const FpFrame *b, const uint64_t
 {
     const unsigned long r = UL(b->no);
     const uint64_t *op_ns = &d[TOT_NC];
-    uint64_t service = 0;
     uint32_t top;
-    for (uint32_t op = 0; op < NC_OPS; op++) {
-        service += op_ns[op];
-    }
     fp_top_ops(op_ns, &top, 1);
     O2N_INFO("frame pacing: frame %lu took %lu ms: GPU time %s%lu.%lu %s (from %u timed submits), "
              "the service thread %lu ms, for the most part at %s (%lu ms), and the present %lu ms",
              r, UL(fp_ms(b->tick - a->tick)), read ? "" : "unread ",
              TENTHS(read ? gpu_ms10(busy, 1) : 0), g_fp.tpm ? "ms" : "kticks", timed,
-             UL(service / 1000000u), call_name(top, "none"),
+             UL(fp_service_ns(d) / 1000000u), call_name(top, "none"),
              UL(top < NC_OPS ? op_ns[top] / 1000000u : 0), UL(op_ns[NC_PRESENT] / 1000000u));
     O2N_INFO_LONG("frame pacing: frame %lu: the game's threads waited %lu ms for service calls "
                   "(%lu ms for one) and %lu ms for the GPU or the display; %lu GPU blocks were "
@@ -398,10 +404,11 @@ static void fp_scene_time(const FpFrame *b, const uint64_t *d, uint64_t took, ui
     sgt_frame(b->no, (SceneCost){.gpu = gpu_us, .work = busy_ns / 1000u});
 }
 
-/* Frame b for the present gate, if it ended a group. */
+/* Frame b for the present gate, if it ended a group. One put together from the
+   game's own steps did not: its times say nothing about k. */
 static void fp_gate_group(const FpFrame *b, const uint64_t *d, uint64_t took_ns, uint64_t gpu_us)
 {
-    if (!b->group) {
+    if (!b->group || b->steps) {
         return;
     }
     if (d[TOT_SCPU]) {
@@ -409,11 +416,7 @@ static void fp_gate_group(const FpFrame *b, const uint64_t *d, uint64_t took_ns,
         g_fp.w.scpu_n++;
     }
     /* The replay: the service thread's calls without its waits. */
-    uint64_t service_ns = 0;
-    for (const uint64_t *op = &d[TOT_NC]; op < &d[TOT_NC + NC_OPS]; op++) {
-        service_ns += *op;
-    }
-    const uint64_t service_us = service_ns / 1000u;
+    const uint64_t service_us = fp_service_ns(d) / 1000u;
     const uint64_t wait_us =
         armTicksToNs(d[TOT_ACQUIRE] + d[TOT_RINGWAIT] + d[TOT_QPRESENT]) / 1000u;
     const GateFrame f = {
@@ -526,8 +529,8 @@ static bool fp_make(uint32_t qslot)
 {
     const uint32_t cap = g_o2n_gfx.diagnostics ? FP_MARKS_DIAG : FP_MARKS;
     if (!marks_make(&g_fp.marks, FP_REPORTS * FP_RING * cap,
-                    "NVN: frame pacing: there is no report, as there is no memory block for the GPU "
-                    "timestamps")) {
+                    "NVN: frame pacing: there is no report, as there is no memory block for the "
+                    "GPU timestamps")) {
         return false;
     }
     g_fp.cap = cap; /* for the run: the block has that size */
@@ -577,9 +580,8 @@ static void fp_note_present(FpFrame *f, uint64_t now)
     f->tb = g_target_barrier.on;
     f->cs = g_cs.option.on;
     f->l2 = g_barrier_l2.on;
-    /* A frame put together from the game's own steps has their number, and is
-       no group of the gate's: its times say nothing about k. */
-    f->group = g_present_steps ? 0 : g_present_group;
+    f->group = g_present_group;
+    f->steps = g_present_steps;
 }
 
 /* The next frame begins: its place in the ring is emptied of the frame that
