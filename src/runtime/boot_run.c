@@ -35,14 +35,14 @@
 /* am then ends the process, so this returns only when that did not happen. */
 static Result send_exit(Service *self, const char *via)
 {
-    O2N_INFO("sending ISelfController Exit (%s)", via);
+    O2N_INFO("exit: asking am to end the application, through %s", via);
     o2n_logfile_pump();
     const Result rc = serviceDispatch(self, 0);
-    O2N_INFO("ISelfController Exit -> 0x%x; waiting for am to end the process", rc);
+    O2N_INFO("exit: am answered 0x%x", rc);
     o2n_logfile_pump();
     if (R_SUCCEEDED(rc)) {
         svcSleepThread(5000000000);
-        O2N_ERR("am did not end the process within 5 s of Exit");
+        O2N_ERR("exit: am agreed, but the process still runs 5 s later");
     }
     return rc;
 }
@@ -59,7 +59,7 @@ static Result exit_new_session(void)
         svcSleepThread(TRY_NS);
     }
     if (R_FAILED(rc)) {
-        O2N_ERR("appletOE: no session (0x%x after %d tries)", rc, tries);
+        O2N_ERR("exit: no appletOE session after %d tries: 0x%x", TRIES, rc);
         return rc;
     }
     /* OpenApplicationProxy(u64 0, pid, process); "not ready" is retried, as by
@@ -75,15 +75,15 @@ static Result exit_new_session(void)
         svcSleepThread(TRY_NS);
     }
     if (R_FAILED(rc)) {
-        O2N_ERR("appletOE OpenApplicationProxy: 0x%x (%d tries)", rc, tries);
+        O2N_ERR("exit: am gives no application proxy: 0x%x (try %d)", rc, tries);
         return rc;
     }
     rc = serviceDispatch(&proxy, 1, .out_num_objects = 1, .out_objects = &self);
     if (R_FAILED(rc)) {
-        O2N_ERR("IApplicationProxy GetSelfController: 0x%x", rc);
+        O2N_ERR("exit: am gives no ISelfController: 0x%x", rc);
         return rc;
     }
-    return send_exit(&self, "new appletOE session");
+    return send_exit(&self, "a session of the runtime's own");
 }
 
 /* The game's own ISelfController does it best: it needs no new session, and an
@@ -99,19 +99,21 @@ void NX_NORETURN boot_leave(void)
         o2n_snprintf(via, sizeof(via), "the game's session 0x%x, object %u", am.handle, am.object);
         send_exit(&self, via);
     } else {
-        O2N_INFO("the game holds no ISelfController");
+        O2N_INFO("exit: the game holds no ISelfController");
     }
     const uint32_t n = o2n_ipc_abandon(sessions, O2N_ARRAY_SIZE(sessions));
     for (uint32_t k = 0; k < n; k++) {
         svcCloseHandle(sessions[k]);
     }
-    O2N_INFO("closed %u game sessions; reconnecting to sm to exit through a new am session", n);
+    O2N_INFO("exit: closed the game's %u session(s), to open one of our own", n);
     o2n_logfile_pump();
-    Result rc = o2n_sm_reopen();
+    Result rc = smInitialize();
     if (R_SUCCEEDED(rc)) {
         rc = exit_new_session();
     }
-    O2N_ERR("exit through am failed (0x%x); exiting directly", rc);
+    O2N_ERR("exit: am did not end the process (0x%x), so it ends itself; the system will show "
+            "an error",
+            rc);
     o2n_logfile_close();
     svcExitProcess();
     __builtin_unreachable();
@@ -132,8 +134,8 @@ static void status_romfs(void)
     const uint64_t fills = __atomic_load_n(&g_o2n_romfs.window.fills, __ATOMIC_RELAXED);
     if (reads != reads0) {
         const uint64_t n = reads - reads0, kib = (bytes - bytes0) >> 10;
-        O2N_INFO("romfs: %lu reads, %lu KiB since the last status line (%lu KiB "
-                 "each on average) in %lu ms, the longest %lu ms; %u of %u files "
+        O2N_INFO("romfs: %lu reads since the last status line, %lu KiB (%lu KiB each), %lu ms in "
+                 "all, %lu ms at most for one; %u of %u files "
                  "read so far",
                  LU(n), LU(kib), LU(kib / n), LU(armTicksToNs(ticks - ticks0) / 1000000),
                  LU(armTicksToNs(longest) / 1000000),
@@ -155,8 +157,8 @@ static void status_romfs(void)
 static void status_ipc(void)
 {
     const O2nIpcTotals ipc = o2n_ipc_totals();
-    O2N_INFO("status: %lu svc calls, %lu ipc calls (%lu failed, %u distinct), %lu "
-             "threads created",
+    O2N_INFO("status: %lu system calls, %lu service requests (%lu failed, %u different "
+             "commands), %lu threads created",
              LU(g_o2n_gate_stats.svc_calls), LU(ipc.calls), LU(ipc.failed), ipc.distinct,
              LU(g_o2n_gate_stats.threads_created));
     o2n_ipc_log_status();
@@ -167,7 +169,7 @@ static void status_memory(bool final)
     o2n_commit_log_status(final);
     o2n_gate_phys_status(final);
     if (final) {
-        o2n_stall_final();
+        o2n_romfs_io_report();
     }
     o2n_reclaim_log_status(final);
     o2n_zram_log_status(final);
@@ -211,7 +213,7 @@ static void wait_main_thread(Handle *thread, uint64_t ns)
     }
     s32 which = -1;
     if (R_SUCCEEDED(svcWaitSynchronization(&which, thread, 1, ns))) {
-        O2N_INFO("game main thread exited; other game threads keep running");
+        O2N_INFO("the game's main thread has ended");
         *thread = INVALID_HANDLE;
     }
 }
@@ -255,9 +257,9 @@ static void rounds(Handle game_thread)
         g_boot_rounds = g_boot_rounds + 1;
         g_o2n_step = "memory reclaim";
         o2n_reclaim_tick();
-        g_o2n_step = "frame gap check";
+        g_o2n_step = "long frames";
         o2n_stall_gap_tick();
-        g_o2n_step = "diagnostic file";
+        g_o2n_step = "diagnostic files";
         o2n_diagfile_tick();
         g_o2n_step = "status";
         if (armTicksToNs(armGetSystemTick() - last) >= STATUS_NS) {
@@ -267,7 +269,7 @@ static void rounds(Handle game_thread)
             o2n_stall_tick();
             boot_vib_flag_keep();
         }
-        g_o2n_step = "log write";
+        g_o2n_step = "log";
         o2n_logfile_pump();
         g_o2n_step = "waiting";
     }
@@ -288,7 +290,7 @@ static void report_svcs(void)
 {
     char line[200];
     size_t len = 0;
-    O2N_INFO("svc counts:");
+    O2N_INFO("system calls of the game, number:count, the numbers in hex:");
     for (unsigned n = 0; n < 0x100; n++) {
         const uint64_t count = g_o2n_gate_stats.svc_by_num[n];
         if (count) {
@@ -315,16 +317,17 @@ static void report(void)
     const O2nIpcTotals ipc = o2n_ipc_totals();
     O2N_INFO("ipc: %lu calls, %lu failed, %u distinct commands", LU(ipc.calls), LU(ipc.failed),
              ipc.distinct);
-    O2N_INFO("ipc: game fsp-srv: %lu requests on its one session, %lu sent while another "
-             "was in flight",
+    O2N_INFO("ipc: the file system's session took %lu requests, and %lu of them waited for "
+             "another one first",
              LU(ipc.fs_sent), LU(ipc.fs_queued));
     status_memory(true);
+    o2n_stall_final();
     if (reason == O2N_STOP_EXIT || reason == O2N_STOP_RETURNED) {
         o2n_nvn_lsfg_status(true);
     }
     o2n_logfile_pump();
 
-    if (g_o2n_gate.lazy) {
+    if (g_o2n_commit.enabled) {
         snprintf(lazy, sizeof(lazy), " Lazy memory: %lu MiB mapped.",
                  LU(o2n_commit_bytes(&g_o2n_commit) >> 20));
     }
@@ -336,7 +339,7 @@ static void report(void)
              why, s->what[0] ? " " : "", s->what, site, LU(s->code), LU(s->arg0),
              LU(g_o2n_gate_stats.svc_calls), LU(ipc.calls), lazy, lows);
     o2n_summary_write(summary);
-    O2N_INFO("report written");
+    O2N_INFO_LONG("%s", summary);
 }
 
 void NX_NORETURN boot_supervise(Handle game_thread)
