@@ -68,8 +68,11 @@ static void rgba(void)
                     b=clip((l+bu*cu+4096)>>13);
             for(int swap=0;swap<2;swap++){
                 memset(d,0xee,sizeof d);memset(ref,0xee,sizeof ref);
-                o2n_nv12_to_rgba(p,4,2,d,3,1,matrix,full,swap);
-                o2n_nv12_to_rgba_c(p,4,2,ref,3,1,matrix,full,swap);
+                const O2nNv12 from={p,4,2};
+                const O2nRgba fast={d,3,1,swap},plain={ref,3,1,swap};
+                const O2nYuvColours colours={matrix,full};
+                o2n_nv12_to_rgba(&from,&fast,colours);
+                o2n_nv12_to_rgba_c(&from,&plain,colours);
                 CHECK(!memcmp(d,ref,sizeof d));
                 for(int k=0;k<3;k++)CHECK(d[4*k]==(swap?b:r)&&d[4*k+1]==g&&
                     d[4*k+2]==(swap?r:b)&&d[4*k+3]==255);
@@ -88,8 +91,9 @@ static void layout(void)
         for(int w=2;w<=8;w+=2)for(int h=2;h<=6;h+=2){
             CHECK(o2n_nv12_bytes(w,h).all==(size_t)w*h*3/2);
             memset(d,0xee,sizeof d);memset(ref,0xee,sizeof ref);
-            o2n_i420_to_nv12(y,8,u,4,v,5,pw,ph,d,w,h);
-            o2n_i420_to_nv12_c(y,8,u,4,v,5,pw,ph,ref,w,h);
+            const O2nI420 from={y,u,v,8,4,5,pw,ph};
+            o2n_i420_to_nv12(&from,d,w,h);
+            o2n_i420_to_nv12_c(&from,ref,w,h);
             CHECK(!memcmp(d,ref,sizeof d));
             for(int j=0;j<h;j++)for(int i=0;i<w;i++)
                 CHECK(d[j*w+i]==(i<pw&&j<ph?y[j*8+i]:16));
@@ -103,11 +107,8 @@ static void layout(void)
 }
 int main(void)
 {
-    static uint8_t scratch[O2N_YUV_SELFTEST_BYTES+16];
     headers();layout();rgba();
-    memset(scratch,0xee,sizeof scratch);
-    CHECK(o2n_yuv_selftest(scratch)==0);
-    for(unsigned i=O2N_YUV_SELFTEST_BYTES;i<sizeof scratch;i++)CHECK(scratch[i]==0xee);
+    CHECK(o2n_yuv_selftest()==0);
     if(failures)return 1;
     puts("YUV_PASS");
 }

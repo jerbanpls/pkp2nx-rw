@@ -408,8 +408,7 @@ static void lscr_record(NvnQueueHost *q, const DkImageView *screen, const NvnWin
             lscr_look(q, t, ms);
         }
         g_load.presents++;
-        uint64_t reads, bytes;
-        o2n_romfs_io_stats(&reads, &bytes);
+        const uint64_t bytes = __atomic_load_n(&g_o2n_romfs.bytes, __ATOMIC_RELAXED);
         const uint32_t done = o2n_loading_progress(&g_load.state, bytes, ms);
         __atomic_store_n(&g_o2n_gfx.starting, g_load.state.up, __ATOMIC_RELAXED);
         if (g_load.state.up && g_load.draws) {

@@ -22,10 +22,9 @@
 #include "o2n/gift.h"
 #include "o2n/hook.h"
 #include "o2n/modhook.h"
-#include "o2n/movie.h"
+#include "o2n/player.h"
 #include "o2n/s2only.h"
 #include "o2n/upscale.h"
-#include "o2n/vdec.h"
 #include "o2n/zerofill.h"
 
 #define CODE_GUARD 0x10000

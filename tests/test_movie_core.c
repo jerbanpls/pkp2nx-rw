@@ -66,7 +66,8 @@ static void packets_and_pictures(void)
         CHECK(in.idx >= 0 && in.idx != held);
     }
     in = o2n_mv_get_input(&c, 101);
-    CHECK(in.idx == -1 && in.again == 100 + O2N_MV_STALE_NS);
+    const uint64_t stale = 250000000u; /* ns: a quarter of a second */
+    CHECK(in.idx == -1 && in.again == 100 + stale);
     CHECK(o2n_mv_get_input(&c, in.again).idx == held);
 
     /* The end, without data and without a picture. */

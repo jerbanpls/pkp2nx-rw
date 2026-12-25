@@ -305,16 +305,19 @@ bool o2n_vpx_decode(O2nVpxCodec *c, const uint8_t *packet, size_t size, uint32_t
 }
 
 /* A stream that does not name its colours has those usual for its size. */
-VpxColours o2n_vpx_colours(const vpx_image_t *im, int h) {
-    return (VpxColours){.bt709 = im->cs == VPX_CS_UNKNOWN ? h >= 720 : im->cs == VPX_CS_BT_709,
+O2nYuvColours o2n_vpx_colours(const vpx_image_t *im, int h) {
+    return (O2nYuvColours){.bt709 = im->cs == VPX_CS_UNKNOWN ? h >= 720 : im->cs == VPX_CS_BT_709,
                         .full = im->range == VPX_CR_FULL_RANGE};
 }
 
 void o2n_vpx_to_nv12(const vpx_image_t *im, uint8_t *to, int w, int h) {
     uint8_t *const *const from = im->planes;
     const int *const stride = im->stride;
-    o2n_i420_to_nv12(from[VPX_PLANE_Y], stride[VPX_PLANE_Y], from[VPX_PLANE_U], stride[VPX_PLANE_U],
-                     from[VPX_PLANE_V], stride[VPX_PLANE_V], (int)im->d_w, (int)im->d_h, to, w, h);
+    const O2nI420 planes = {
+        from[VPX_PLANE_Y], from[VPX_PLANE_U], from[VPX_PLANE_V],
+        stride[VPX_PLANE_Y], stride[VPX_PLANE_U], stride[VPX_PLANE_V],
+        (int)im->d_w, (int)im->d_h};
+    o2n_i420_to_nv12(&planes, to, w, h);
 }
 
 /* --- the decoders of movie::Decoder ---------------------------------------- */
@@ -476,18 +479,9 @@ static void worker_main(void *arg) {
     }
 }
 
-/* The first byte where the fast picture conversions differ from the plain ones,
-   counted from 1. 0: none does, or there is no memory to try. */
-static size_t conversion_fault(void) {
-    uint8_t *const bytes = (uint8_t *)malloc(O2N_YUV_SELFTEST_BYTES);
-    const size_t fault = bytes ? o2n_yuv_selftest(bytes) : 0;
-    free(bytes);
-    return fault;
-}
-
 bool o2n_vpx_thread_start(O2nVpxThread *t) {
     /* A wrong fast conversion only costs colours: say so, and play. */
-    const size_t wrong = conversion_fault();
+    const size_t wrong = o2n_yuv_selftest();
     if (wrong)
         O2N_ERR("%s: picture conversion self-test: the fast path differs at byte %lu", t->who,
                 (unsigned long)(wrong - 1u));

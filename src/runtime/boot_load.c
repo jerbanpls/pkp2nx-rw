@@ -19,7 +19,7 @@
 #include "o2n/loader.h"
 #include "o2n/nso.h"
 #include "o2n/romfs_expect.h"
-#include "o2n/vdec.h"
+#include "o2n/player.h"
 
 #define STACK_DEFAULT 0x100000
 

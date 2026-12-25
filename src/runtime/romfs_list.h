@@ -27,7 +27,7 @@ typedef struct {
     /* With packed, an entry is a stretch of the pack's parts put end to end. */
     bool packed;
     uint64_t *base;
-    O2nRomfsPackIndex pack;
+    O2nRomfsPack pack;
 
     /* Paths left out, files or whole folders, and which of them there were. */
     const char *const *hide;

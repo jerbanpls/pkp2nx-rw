@@ -122,12 +122,10 @@ void o2n_start_reads_end(bool whole)
             O2N_INFO("start reads: the start was cut short; the list is not written");
             return;
         }
-        uint64_t reads, bytes;
-        o2n_romfs_io_stats(&reads, &bytes);
         memcpy(g.head.magic, "PKR1", 4);
         g.head.count = g.notes.count;
         g.head.key = g.key;
-        g.head.bytes = bytes;
+        g.head.bytes = __atomic_load_n(&g_o2n_romfs.bytes, __ATOMIC_RELAXED);
         seg[0] = (O2nDiagSeg){&g.head, sizeof(g.head)};
         seg[1] = (O2nDiagSeg){g.notes.piece, g.notes.count * sizeof(O2nReadPiece)};
         memcpy(file.path, g.path, sizeof(file.path));

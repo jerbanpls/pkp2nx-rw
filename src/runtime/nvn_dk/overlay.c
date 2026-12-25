@@ -115,7 +115,8 @@ static void ovl_rates(uint64_t now, uint64_t presents)
     uint32_t keys;
     uint64_t fails; /* neither is shown */
     o2n_ipc_stats(&keys, &at.ipc, &fails);
-    o2n_romfs_io_stats(&at.rom_reads, &at.rom_bytes);
+    at.rom_reads = __atomic_load_n(&g_o2n_romfs.reads, __ATOMIC_RELAXED);
+    at.rom_bytes = __atomic_load_n(&g_o2n_romfs.bytes, __ATOMIC_RELAXED);
     for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
         at.draws += g_nvn.queues[i].draws;
     }

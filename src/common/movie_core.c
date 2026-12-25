@@ -11,6 +11,9 @@
 
 #include <stddef.h>
 
+/* So long an input rests that a reset took from the client (ns). */
+#define STALE_NS 250000000ull
+
 static void move(O2nMvCore *c, O2nMvBuffer *b, O2nMvWhere to)
 {
     b->where = to;
@@ -87,8 +90,8 @@ O2nMvInput o2n_mv_get_input(O2nMvCore *c, uint64_t now)
             continue;
         }
         got.left++;
-        if (b->taken_at && now - b->taken_at < O2N_MV_STALE_NS) {
-            rested = b->taken_at + O2N_MV_STALE_NS;
+        if (b->taken_at && now - b->taken_at < STALE_NS) {
+            rested = b->taken_at + STALE_NS;
         } else if (got.idx < 0 || b->turn < c->in[got.idx].turn) {
             got.idx = i;
         }

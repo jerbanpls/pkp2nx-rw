@@ -100,14 +100,13 @@ static uint32_t count_parts(Walk *w, uint64_t *size) {
     *size = 0;
     while ((name = folder_next(d)) != NULL) {
         struct stat st;
-        const int number = o2n_romfs_part_index(name);
+        const bool part = o2n_romfs_part_seen(&seen, name);
         snprintf(w->path + len, sizeof(w->path) - len, "/%s", name);
-        if (number < 0 || stat(w->path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+        if (!part || stat(w->path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
             O2N_ERR("romfs: %s does not belong in a folder of parts (only the files 0 to %u, none empty)",
                     w->path, O2N_ROMFS_PART_MAX - 1u);
             break;
         }
-        seen |= 1ull << number;
         *size += (uint64_t)st.st_size;
     }
     closedir(d);
@@ -141,11 +140,11 @@ static bool walk_one(Walk *w, size_t name_len) {
     }
     const bool dir = S_ISDIR(st.st_mode);
     const size_t len = strlen(w->rel);
-    const size_t stem = dir ? o2n_romfs_parts_base(w->rel + len - name_len) : 0u;
+    char *const suffix = dir ? o2n_romfs_parts_suffix(w->rel + len - name_len) : NULL;
     /* A folder of parts stands for one file, whose name has no suffix. */
-    const bool in_parts = stem != 0u;
-    char *const end = w->rel + (in_parts ? len - name_len + stem : len);
-    const char suffix = *end;
+    const bool in_parts = suffix != NULL;
+    char *const end = in_parts ? suffix : w->rel + len;
+    const char cut = *end;
     *end = '\0';
     if (list_hides(w->list, w->rel, dir && !in_parts))
         return true;
@@ -158,7 +157,7 @@ static bool walk_one(Walk *w, size_t name_len) {
     if (!in_parts)
         return list_add(w->list, name, (uint64_t)st.st_size, false, ROMFS_ONE_FILE);
     uint64_t size;
-    *end = suffix;
+    *end = cut;
     const uint32_t parts = count_parts(w, &size);
     if (!parts || !name) {
         free(name);
@@ -222,17 +221,15 @@ static uint8_t *file_load(const char *path, size_t *len) {
 }
 
 /* NULL, or why the index is no good. */
-static const char *read_index(O2nRomfsList *list, const uint8_t *data, size_t len, char *why,
-                              size_t why_size) {
-    O2nRomfsPackIndex *const ix = &list->pack;
-    if (o2n_romfs_pack_open(data, len, ix, why, why_size) != 0)
-        return why;
-    list->base = calloc(ix->count + 1u, sizeof(*list->base));
-    if (!list_room(list, ix->count) || !list->base)
+static const char *read_index(O2nRomfsList *list, const uint8_t *data, size_t len) {
+    O2nRomfsPack *const pack = &list->pack;
+    if (!o2n_romfs_pack_begin(pack, data, len))
+        return pack->wrong;
+    list->base = calloc(pack->count + 1u, sizeof(*list->base));
+    if (!list_room(list, pack->count) || !list->base)
         return "out of memory";
     O2nRomfsPackItem it;
-    int more;
-    while ((more = o2n_romfs_pack_next(data, len, ix, &it, why, why_size)) == 1) {
+    while (o2n_romfs_pack_item(pack, &it)) {
         char *const name = strndup(it.path, it.path_len);
         if (!name)
             return "out of memory";
@@ -243,7 +240,7 @@ static const char *read_index(O2nRomfsList *list, const uint8_t *data, size_t le
             list_add(list, name, it.size, it.dir, ROMFS_ONE_FILE);
         }
     }
-    return more ? why : NULL;
+    return pack->wrong;
 }
 
 bool romfs_list_pack(O2nRomfsList *list, const char *index) {
@@ -254,8 +251,7 @@ bool romfs_list_pack(O2nRomfsList *list, const char *index) {
         O2N_ERR("romfs: cannot read %s; not served", index);
         return false;
     }
-    char why[160];
-    const char *const wrong = read_index(list, data, len, why, sizeof(why));
+    const char *const wrong = read_index(list, data, len);
     free(data);
     if (wrong)
         O2N_ERR("romfs: %s: %s; not served", index, wrong);
