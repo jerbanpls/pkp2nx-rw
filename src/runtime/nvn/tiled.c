@@ -349,6 +349,26 @@ static bool tiled_outdated(const TiledTex *old, const uint8_t *mem, uint64_t end
            (old->end < end || !mark_holds(&old->mark, mem + old->off, old->end - old->off));
 }
 
+/* Makes room in the full list: the oldest candidate whose data an init has
+   converted goes, else the oldest of all. The places are gone through in turn.
+   The last one is left out: that is the newest, and it moves to the place that
+   becomes free (tiled_remove), where its turn is a whole round away. Lock
+   held. */
+static void tiled_evict(void)
+{
+    enum { PLACES = TILED_MAX - 1 };
+    static uint32_t turn;
+    uint32_t at = turn;
+    for (uint32_t i = 0; i < PLACES; i++) {
+        if (g_tiled[(turn + i) % PLACES].at_init) {
+            at = (turn + i) % PLACES;
+            break;
+        }
+    }
+    tiled_remove(&g_tiled[at]);
+    turn = (at + 1) % PLACES;
+}
+
 /* A texture was made, with skip bytes of levels left out: whether it is a
    candidate now. init: if so, tiled_init runs for it next (asset_tex). */
 static bool tiled_add(const NvnTex *t, bool init, uint64_t skip)
@@ -372,7 +392,7 @@ static bool tiled_add(const NvnTex *t, bool init, uint64_t skip)
             tiled_remove(old);
         } else if (g_tiled_n == TILED_MAX) {
             g_tiled_stat.full++;
-            tiled_remove(&g_tiled[0]);
+            tiled_evict();
         }
         TiledTex *const e = &g_tiled[g_tiled_n++];
         *e = (TiledTex){.tex = t->slot, .pool = pool, .base = base, .gpu = t->gpu};
