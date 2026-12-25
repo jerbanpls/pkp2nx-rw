@@ -63,7 +63,7 @@ void o2n_zram_pack_read(O2nZramPick *pick);
 uint64_t o2n_zram_evict(O2nZramPick *pick);
 
 /* All at once, for a thread that waits for memory; fresh: not from probation. */
-uint64_t o2n_zram_squeeze(uint64_t addr, bool fresh);
+uint64_t o2n_zram_squeeze(uint64_t addr, bool fresh); /* the bytes saved */
 /* That may use memory set aside for it, which is made free again here. */
 void o2n_zram_reserve_tidy(void);
 
