@@ -44,6 +44,7 @@ import sys
 import tempfile
 import time
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 
 EMUS_NAND = ("eden", "citron", "sudachi", "suyu", "yuzu")
@@ -100,6 +101,15 @@ def subdirs(d):
         return sorted(p for p in d.iterdir() if p.is_dir())
     except OSError:
         return []
+
+
+def whole_zip(path):
+    """Whether a file is a zip with nothing missing or damaged in it."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            return z.testzip() is None
+    except (zipfile.BadZipFile, EOFError, NotImplementedError, RuntimeError, ValueError, zlib.error):
+        return False
 
 
 def newest(d):
@@ -303,6 +313,23 @@ def cmd_to_emulator(args):
     print("Done. The emulator's previous save is kept at %s" % aside)
 
 
+def fetch_backup(card, path, target):
+    """A backup from the card to `target`, which gets its name only once it is
+    whole. False for one that is damaged on the card already."""
+    part = target.with_name(target.name + ".part")
+    try:
+        size = card.size(path)
+        card.steady(lambda: card.get(path, str(part)))
+        if part.stat().st_size != size:
+            die("the copy of %s is not complete; run pull again" % path)
+        if not whole_zip(part):
+            return False
+        part.replace(target)
+        return True
+    finally:
+        part.unlink(missing_ok=True)
+
+
 def cmd_pull(args):
     out = take(args, "--out")
     via = take(args, "--via", os.environ.get("O2N_VIA", "ftp"))
@@ -311,27 +338,39 @@ def cmd_pull(args):
         die("usage: pull --out DIR [--via ftp|usb|DIR] [--jksv /JKSV]")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import o2n_card  # the repo's card access: FTP, USB or a card folder
-    card = o2n_card.open_card(via)
-    dst = Path(out).expanduser()
     try:
-        games = [g for g in card.list(jksv) if "pokopia" in g.lower()]
-        if not games:
-            die("no Pokopia folder under %s; back the save up in JKSV first" % jksv)
-        got = 0
-        for g in games:
-            for f in card.list(jksv + "/" + g):
-                if not f.lower().endswith(".zip"):
-                    continue
-                t = dst / g / f
-                if t.exists():
-                    continue
-                t.parent.mkdir(parents=True, exist_ok=True)
-                card.get(jksv + "/" + g + "/" + f, str(t))
+        card = o2n_card.open_card(via)
+        try:
+            got, damaged = pull_backups(card, jksv, Path(out).expanduser())
+        finally:
+            card.close()
+    except o2n_card.CardError as e:
+        die(str(e))
+    print("%d zip(s) copied to %s" % (got, out))
+    if damaged:
+        die("not copied, since they are damaged on the card: %s. Make a new backup in JKSV."
+            % ", ".join(damaged))
+
+
+def pull_backups(card, jksv, dst):
+    """Copies what is not in dst yet: (how many zips, the damaged ones)."""
+    games = [g for g in card.list(jksv) if "pokopia" in g.lower()]
+    if not games:
+        die("no Pokopia folder under %s; back the save up in JKSV first" % jksv)
+    got, damaged = 0, []
+    for g in games:
+        for f in card.list(jksv + "/" + g):
+            t = dst / g / f
+            # Half a file with this name is what a copy of an older version left.
+            if not f.lower().endswith(".zip") or t.exists() and whole_zip(t):
+                continue
+            t.parent.mkdir(parents=True, exist_ok=True)
+            if fetch_backup(card, "%s/%s/%s" % (jksv, g, f), t):
                 got += 1
                 print("copied " + str(t))
-    finally:
-        card.close()
-    print("%d zip(s) copied to %s" % (got, dst))
+            else:
+                damaged.append(f)
+    return got, damaged
 
 
 def main():
