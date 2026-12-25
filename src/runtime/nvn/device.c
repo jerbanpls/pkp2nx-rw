@@ -60,7 +60,7 @@ static void nvnDeviceGetInteger(const NvnDev *dev, int what, int *out)
     (void)dev;
     int32_t v = 0;
     if (o2n_nvn_device_info((uint32_t)what, &v)) {
-        LOG_SOME(128, O2N_INFO, "NVN: nvnDeviceGetInteger: item 0x%x is %d", what, v);
+        O2N_DEBUG("NVN: nvnDeviceGetInteger: item 0x%x is %d", what, v);
     } else {
         O2N_ERR("NVN: the game asks nvnDeviceGetInteger for item 0x%x, which the runtime does not "
                 "know; it gets 0", what);
@@ -409,7 +409,8 @@ static bool nvnQueueWaitSync(NvnQueue *q, const NvnSync *s)
 static void sync_reset(NvnSyncHost *h)
 {
     h->state = SYNC_UNFENCED;
-    h->ahead = 0;
+    h->ahead = 0; /* a fence in a command buffer does not set it, but waits for that read it */
+    o2n_memset(&h->fence, 0, sizeof(h->fence));
     h->present_at = 0;
     __atomic_store_n(&h->last.sem, NULL, __ATOMIC_RELAXED);
     __atomic_store_n(&h->before.sem, NULL, __ATOMIC_RELAXED);
@@ -626,7 +627,7 @@ static void frame_ahead_answered(uint32_t slot, GpuFence f)
     __atomic_store_n(&g_nvn_fa.seq, seq + 2u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_nvn_fa.pending, slot, __ATOMIC_RELEASE);
     __atomic_add_fetch(&g_nvn_fa.answers, 1, __ATOMIC_RELAXED);
-    timestamps_wait(); /* the last frame's, which it may read now */
+    o2n_gfx_kick();
 }
 
 /* What the game's own thread sees of a sync it waits for. */
