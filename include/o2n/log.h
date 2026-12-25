@@ -7,23 +7,23 @@
 #include <stdint.h>
 
 /* levels, as log_level names them */
-typedef enum {
+enum {
     O2N_LOG_OFF   = -1,
-    O2N_LOG_ERROR = 0,
-    O2N_LOG_INFO  = 1,
-    O2N_LOG_DEBUG = 2,
-    O2N_LOG_TRACE = 3,
-} O2nLogLevel;
+    O2N_LOG_ERROR, /* 0; what went wrong */
+    O2N_LOG_INFO,  /* a normal run's story */
+    O2N_LOG_DEBUG,
+    O2N_LOG_TRACE
+};
 
 /* longest line, and longest split line */
-#define O2N_LOG_LINE_MAX 240
+#define O2N_LOG_LINE_MAX 240  /* with the end mark, as all sizes here */
 #define O2N_LOG_LONG_MAX 1024
 
 /* one macro per level */
 #define O2N_ERR(...)       o2n_log(O2N_LOG_ERROR, __VA_ARGS__)
 #define O2N_INFO(...)      o2n_log(O2N_LOG_INFO, __VA_ARGS__)
-#define O2N_INFO_LONG(...) o2n_log_long(O2N_LOG_INFO, __VA_ARGS__)
 #define O2N_DEBUG(...)     o2n_log(O2N_LOG_DEBUG, __VA_ARGS__)
+#define O2N_INFO_LONG(...) o2n_log_long(O2N_LOG_INFO, __VA_ARGS__) /* split when needed */
 
 /* receives each line of a drain */
 typedef void (*O2nLogSink)(void *ctx, const char *line, size_t len);
