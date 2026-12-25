@@ -390,25 +390,34 @@ CMD(DrawElementsInstanced,
 /* How many bytes from ib on n indexed indirect draws read, going by what the
    CPU sees now in their arguments (at args, stride apart: count, instances,
    first index, ...). The GPU can still change them, but usually only the
-   instance counts (culling). 1: not known, or no pool has them all. */
+   instance counts (culling). Draws past the end of the arguments' pool, and
+   those with indices past the end of theirs, do not count: with a list that a
+   count cuts short, that is what was never written. 1: not known, or it makes
+   no difference, as the indices' pool has one address for all of it. */
 static uint64_t indirect_index_bytes(uint64_t ib, int type, uint64_t args, uint32_t n,
                                      uint64_t stride)
 {
     if (!cpu_grain_hit(args) || gpu_given(args)) {
         return 1; /* a GPU address: the CPU has other things there, or nothing */
     }
-    const uint32_t slot = cpu_place(args, (n - 1) * stride + 12).slot;
-    if (!slot || (pool_at(slot)->flags & NVN_POOL_CPU_NO_ACCESS)) {
+    enum { READ = 12 }; /* of each draw */
+    const CpuPlace list = cpu_place(args, READ), indices = cpu_place(ib, 1);
+    if (!list.slot || !indices.slot || (pool_at(list.slot)->flags & NVN_POOL_CPU_NO_ACCESS)) {
         return 1;
     }
+    const NvnPoolHost *const h = pool_at(indices.slot);
+    if (pool_whole(h) && !(h->flags & NVN_POOL_SHADER_CODE)) {
+        return 1;
+    }
+    const uint64_t fit = (pool_at(list.slot)->size - list.off - READ) / stride + 1;
+    const uint64_t room = (h->size - indices.off) / index_size(type);
     uint64_t end = 0;
-    for (; n; n--, args += stride) {
+    for (uint64_t left = n < fit ? n : fit; left; left--, args += stride) {
         const volatile uint32_t *draw = (const volatile uint32_t *)(uintptr_t)args;
         const uint64_t last = (uint64_t)draw[2] + draw[0];
-        end = last > end ? last : end;
+        end = last > end && last <= room ? last : end;
     }
-    end *= index_size(type);
-    return end && cpu_place(ib, end).slot ? end : 1;
+    return end ? end * index_size(type) : 1;
 }
 
 /* Arguments of one draw or many; the two kinds of draw share a log line. */
@@ -430,18 +439,16 @@ static void nvnCommandBufferDrawElementsIndirect(O2nNvnCmd *c, int prim, int typ
            .indirect = indirect_args(args, 20));
 }
 
-/* The bytes of the index buffer at ib that up to `most` draws read; 1 without
-   indices. Going by their first 256. */
-static uint64_t multi_index_bytes(uint64_t ib, uint32_t type, uint64_t args, uint32_t most,
-                                  uint64_t apart)
+/* The bytes of the index buffer at ib that `draws` draws read; 1 without
+   indices. Going by the first 4096: the reads are slow, as pools are mostly
+   uncached for the CPU. */
+static uint64_t multi_index_bytes(uint64_t ib, uint32_t type, uint64_t args, uint32_t draws,
+                                  uint64_t step)
 {
-    enum { LOOK = 256, DRAW_SIZE = 20 };
-    if (type == ~0u) {
-        return 1;
-    }
-    const uint32_t draws = most ? most : 1;
-    return indirect_index_bytes(ib, (int)type, args, draws < LOOK ? draws : LOOK,
-                                apart ? apart : DRAW_SIZE);
+    enum { LOOK = 4096 };
+    return type == ~0u ? 1
+                       : indirect_index_bytes(ib, (int)type, args, draws < LOOK ? draws : LOOK,
+                                              step);
 }
 
 /* type ~0: draws without indices. */
@@ -450,6 +457,8 @@ static void multi_draw(O2nNvnCmd *c, int prim, uint32_t type, uint64_t ib, uint6
 {
     const uint32_t most = max > 0 ? (uint32_t)max : 0;
     const uint64_t apart = stride > 0 ? (uint64_t)stride : 0;
+    const uint32_t draws = most ? most : 1, size = type == ~0u ? 16 : 20;
+    const uint64_t step = apart ? apart : size;
     /* Field by field: with RECORD all of them would wait on the stack. */
     RecMultiDraw *const r = o2n_nvn_cmd_put(c, OP_MULTI_DRAW_COUNT, sizeof(*r));
     if (r) {
@@ -457,9 +466,10 @@ static void multi_draw(O2nNvnCmd *c, int prim, uint32_t type, uint64_t ib, uint6
         r->type = type;
         r->max = most;
         r->stride = (uint32_t)apart;
-        r->ib = IDX_ADDR(ib, multi_index_bytes(ib, type, args, most, apart),
+        r->ib = IDX_ADDR(ib, multi_index_bytes(ib, type, args, draws, step),
                          "multi-draw's index buffer");
-        r->indirect = BUF_ADDR(args, 16, "multi-draw's arguments");
+        /* All of them, as for indices: a GPU block may end after the first. */
+        r->indirect = IDX_ADDR(args, (draws - 1) * step + size, "multi-draw's arguments");
         r->count = BUF_ADDR(count, 4, "multi-draw's count");
     }
 }
