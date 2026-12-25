@@ -712,7 +712,7 @@ static void play_thread_report(uint32_t slot, uint32_t from, uint32_t to, uint64
 static void play_write_file(uint32_t from, uint32_t to)
 {
     static bool started;
-    if (o2n_log_get_level() < O2N_LOG_INFO) { /* the file goes with the log's lines */
+    if (o2n_log_get_level() == O2N_LOG_OFF) {
         return;
     }
     char path[O2N_PATH_MAX];

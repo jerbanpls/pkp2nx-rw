@@ -522,7 +522,7 @@ static void peek_write(uint32_t i)
     static bool started;
     const O2nPeek *p = &g_peek[i].at;
     const uint32_t read = g_peek[i].big_read;
-    if (o2n_log_get_level() < O2N_LOG_INFO) { /* nor is the line that says what is in it */
+    if (o2n_log_get_level() == O2N_LOG_OFF) {
         return;
     }
     char path[O2N_PATH_MAX];
@@ -654,7 +654,7 @@ static void report(void)
     g_ndump = 0;
     peeks_reset();
     const uint32_t first = snap_all();
-    o2n_reclaim_tick();
+    o2n_romfs_io_report();
     O2N_INFO("stall: %u game thread(s); each was paused only to copy its registers",
              g_nsnap - first);
     for (uint32_t i = 0; i < g_nsnap; i++) {

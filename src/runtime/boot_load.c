@@ -96,9 +96,10 @@ static bool check_romfs(void)
 
 static void log_npdm(const O2nNpdm *np)
 {
-    O2N_INFO("main.npdm: %s, title %016lx, for %s; main thread: priority %u, core %u, stack "
+    O2N_INFO("main.npdm: %s, title %016lx, for %s, %s-bit, address space type %u; main thread: priority %u, core %u, stack "
              "0x%x; priorities %u to %u, cores %u to %u; system resource 0x%x",
              np->name, LU(np->program_id), np->switch2 ? "Switch 2" : "Switch 1",
+             np->is_64bit ? "64" : "32", np->address_space,
              np->main_priority, np->main_core, np->main_stack_size,
              np->highest_priority, np->lowest_priority, np->min_core,
              np->max_core, np->system_resource);

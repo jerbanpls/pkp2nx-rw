@@ -327,7 +327,7 @@ static void apply_commands(void)
                 "for the screen would last, so the next frame starts nearer to when it is shown "
                 "(present_pacing on)");
     }
-    if (gi->nvn_command_min) {
+    if (gi->nvn_command_min && gi->nvn_command_min != O2N_NVN_CMD_MIN_DEFAULT) {
         g_o2n_nvn_device.command_min = gi->nvn_command_min;
         g_o2n_nvn_rec.cmd_min = gi->nvn_command_min;
         PROFILE("the device's least command memory is %u bytes, and the runtime asks the "
@@ -696,8 +696,9 @@ void boot_apply_display(void)
         O2N_INFO("upscaling: the runtime enlarges the 3D scene with %s, before the game draws "
                  "its menus over it",
                  o2n_up_label(gfx->scene_upscale));
-    } else if (gi->scene_upscale) {
-        O2N_INFO("upscaling: the runtime does not enlarge the 3D scene");
+    } else if (gi->scene_upscale && !gi->upscale_group[0]) {
+        O2N_ERR("profile: scene_upscale has no effect: no upscale group is named, so there is no "
+                "upscaler to pick");
     }
     o2n_gfx_set_caller_priority(gi->caller_prio_own);
     if (gi->caller_prio_own) {

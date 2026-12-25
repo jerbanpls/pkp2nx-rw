@@ -14,8 +14,9 @@
    that leaves its code alone then leaves its bytes alone, and the desktop app
    asks for no title rebuild. app/Makefile records each ID with its commit.
    switch.ld puts the note last in rodata, before the page-aligned
-   __relro_start (scripts/check-build-id.py looks the same way). */
-extern const uint8_t __relro_start[];
+   __relro_start (scripts/check-build-id.py looks the same way). Hidden, or the
+   compiler takes its address from a table that may not be filled in yet. */
+extern const uint8_t __relro_start[] __attribute__((visibility("hidden")));
 
 static void build_id(char hex[17])
 {

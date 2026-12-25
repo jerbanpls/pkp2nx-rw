@@ -107,7 +107,7 @@ void NX_NORETURN boot_leave(void)
     }
     O2N_INFO("exit: closed the game's %u session(s), to open one of our own", n);
     o2n_logfile_pump();
-    Result rc = smInitialize();
+    Result rc = o2n_sm_reopen(); /* waits for the slot, which can come free late */
     if (R_SUCCEEDED(rc)) {
         rc = exit_new_session();
     }
@@ -169,7 +169,7 @@ static void status_memory(bool final)
     o2n_commit_log_status(final);
     o2n_gate_phys_status(final);
     if (final) {
-        o2n_romfs_io_report();
+        o2n_stall_final();
     }
     o2n_reclaim_log_status(final);
     o2n_zram_log_status(final);
@@ -321,13 +321,12 @@ static void report(void)
              "another one first",
              LU(ipc.fs_sent), LU(ipc.fs_queued));
     status_memory(true);
-    o2n_stall_final();
     if (reason == O2N_STOP_EXIT || reason == O2N_STOP_RETURNED) {
         o2n_nvn_lsfg_status(true);
     }
     o2n_logfile_pump();
 
-    if (g_o2n_commit.enabled) {
+    if (g_o2n_gate.lazy) {
         snprintf(lazy, sizeof(lazy), " Lazy memory: %lu MiB mapped.",
                  LU(o2n_commit_bytes(&g_o2n_commit) >> 20));
     }

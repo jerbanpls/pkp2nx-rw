@@ -277,8 +277,9 @@ static void report_stuck(Watch *w, uint32_t gpu)
     }
     hb_line("stuck: supervisor %s; graphics service thread %s", supervisor, service);
     o2n_nvn_channel_brief(channels, sizeof(channels));
-    O2N_ERR("watchdog: channel errors of the GPU queues (none: the channel is good): "
-            "%s",
+    /* Here, as this file is still written when the log no longer is. */
+    hb_line("stuck: GPU channel errors: %s(1 page fault, 2 method error, 4 timeout; as a "
+            "notification 8 idle timeout, 31 MMU fault, 32 PBDMA error)",
             channels);
     o2n_nvn_hang_report();
     o2n_logfile_pump();

@@ -667,14 +667,15 @@ static bool make_cave(uint32_t **words)
 
 static void log_scene(const O2nScene *sc, uint32_t words)
 {
-    const O2nGameInfo *gi = g_boot.gi;
+    const char *who = "enlarged by the runtime, which stretches it";
+    if (g_boot.gi->upscale_always) {
+        who = "upscaled by the game, and the runtime stretches the rest";
+    } else if (sc->upscaled) {
+        who = "upscaled by the game";
+    }
     O2N_INFO("scene size: %ux%u in a picture of %ux%u, %s; %u word(s) of the game's code follow "
              "from it",
-             sc->scene.w, sc->scene.h, sc->picture.w, sc->picture.h,
-             sc->upscaled && gi->scene_upscale ? "upscaled by the runtime"
-             : sc->upscaled                    ? "upscaled by the game"
-                                               : "not upscaled",
-             words);
+             sc->scene.w, sc->scene.h, sc->picture.w, sc->picture.h, who, words);
     if (sc->dynamic) {
         O2N_INFO("dynamic resolution: on, for %u fps: the scene can go down to %ux%u so that the "
                  "GPU needs at most %u%% of a frame",
