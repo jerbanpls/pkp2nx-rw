@@ -69,7 +69,7 @@ o2n_read_version()
 
 # --- code shared with the runtime -------------------------------------------------
 set(O2N_COMMON config lsfg_status settings_model pgate upscale util sdroot log patch peek bisect
-    dump romfs npdm remove)
+    dump romfs npdm remove codec)
 list(TRANSFORM O2N_COMMON REPLACE "^(.+)$" "${O2N_ROOT}/src/common/\\1.c")
 add_library(o2n_common STATIC ${O2N_COMMON})
 target_compile_options(o2n_common PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
@@ -109,7 +109,7 @@ set(O2N_SAVE_EDITOR save_reader container jksv_zip save_fields stage tables_buil
 list(TRANSFORM O2N_SAVE_EDITOR REPLACE "^(.+)$" "${O2N_ROOT}/src/save_editor/\\1.cpp")
 add_executable(o2n-settings
     main.cpp kit.cpp drawings.cpp tiles.cpp
-    games.cpp home.cpp game_tab.cpp console_tab.cpp remove_page.cpp save_tab.cpp # the pages
+    games.cpp home.cpp install.cpp install_page.cpp game_tab.cpp console_tab.cpp remove_page.cpp save_tab.cpp # the pages
     ${O2N_SAVE_EDITOR}
     script.cpp)
 add_dependencies(o2n-settings o2n_settings_resources)
@@ -120,7 +120,7 @@ target_link_libraries(o2n-settings PRIVATE borealis o2n_common z)
 
 # --- on the PC: nothing more to do than its name on Windows -------------------------
 if(PLATFORM_DESKTOP)
-    target_sources(o2n-settings PRIVATE platform_desktop.c)
+    target_sources(o2n-settings PRIVATE platform_desktop.c titles_desktop.c)
     target_compile_definitions(o2n-settings PRIVATE O2N_UI_DESKTOP=1)
     if(WIN32)
         set_property(TARGET o2n-settings PROPERTY OUTPUT_NAME PKP2NX)
@@ -131,7 +131,7 @@ if(PLATFORM_DESKTOP)
 endif()
 
 # --- on the console: updates, the Rescue app, the .nro files --------------------------
-target_sources(o2n-settings PRIVATE platform_switch.c
+target_sources(o2n-settings PRIVATE platform_switch.c titles_switch.c
     "${BOREALIS_LIBRARY}/lib/platforms/switch/switch_wrapper.c"
     rescue.cpp update.cpp update_http.cpp update_ui.cpp version_check.cpp)
 
@@ -154,7 +154,7 @@ endif()
 
 set(MONO "${O2N_ROOT}/third_party/monocypher/src")
 set(O2N_VERIFY "${MONO}/monocypher.c" "${MONO}/optional/monocypher-ed25519.c")
-target_sources(o2n-settings PRIVATE "${O2N_ROOT}/src/common/codec.c" ${O2N_VERIFY})
+target_sources(o2n-settings PRIVATE ${O2N_VERIFY})
 target_include_directories(o2n-settings PRIVATE "${SWUPD_DIR}" "${MONO}")
 target_compile_definitions(o2n-settings PRIVATE PKP_SWITCH_UPDATE=1)
 target_link_options(o2n-settings PRIVATE -Wl,--wrap=romfsUnmount)

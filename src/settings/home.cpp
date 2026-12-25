@@ -117,15 +117,30 @@ brls::View* o2n::ui::makeHome(const Game& game, const Opener& open, Place from)
     const auto to = [open](Place place) { return [open, place] { open(place); }; };
     const RunSettings run(game);
 
-    auto* big = new Tile(color.main, to(run.offered() ? Place::Picture : Place::AllPicture));
-    big->addView(new ConsolePicture(350.0f, Scene::Hills));
-    big->addView(gapFiller());
-    big->addView(headline("Picture", 42.0f, color.main.ink));
-    big->addView(spaced(8.0f, wrapped(std::string(nameOf(run.way())) + ": " +
+    // A title that waits to be installed takes the place, and leaves the picture a line below it.
+    Tile* const next = installTile(game, open);
+    const Surface& on = next ? color.quiet : color.main;
+    auto* picture = new Tile(on, to(run.offered() ? Place::Picture : Place::AllPicture));
+    if (!next)
+    {
+        picture->addView(new ConsolePicture(350.0f, Scene::Hills));
+        picture->addView(gapFiller());
+    }
+    picture->addView(headline("Picture", next ? 26.0f : 42.0f, on.ink));
+    picture->addView(spaced(next ? 4.0f : 8.0f, wrapped(std::string(nameOf(run.way())) + ": " +
                                           (run.way() == Way::Steady  ? "softer in busy places"
                                            : run.way() == Way::Sharp ? "highest resolution"
                                                                      : "your own settings"),
-                                      21.0f, color.main.soft)));
+                                      next ? 18.0f : 21.0f, on.soft)));
+    brls::Box* big = picture;
+    if (next)
+    {
+        next->setWidth(brls::View::AUTO);
+        picture->setWidth(brls::View::AUTO);
+        picture->setGrow(0.0f);
+        big = column({next, spaced(BETWEEN, picture)});
+        big->setWidth(0.0f);
+    }
     big->setGrow(1.5f);
 
     const bool saves   = game.folder == "pokopia";

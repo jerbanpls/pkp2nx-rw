@@ -2,8 +2,9 @@
 
 The app on the console's HOME menu side of PKP2NX, built as
 `build/PKP2NX.nro`. For each game folder in `sdmc:/switch/pkp2nx/games/` it
-edits `settings.ini`; beyond that it shows how the last run went, closes a game
-that was left running, and clears the HOME menu's icon cache. Starting games is
+edits `settings.ini`; beyond that it installs the title that the PC app copied,
+shows how the last run went, closes a game that was left running, and clears the
+HOME menu's icon cache. Starting games is
 not its job, and the runtime is not linked into it. For users:
 [`docs/usage.md`](../../docs/usage.md#settings-app).
 
@@ -32,7 +33,14 @@ AddressSanitizer).
 - `console_tab.cpp`: the System and About tabs and the tab frame.
 - `update*.cpp`, `rescue*.cpp`: updates on the console, and the Rescue app.
   `version_check.cpp` notices when the app and the runtime are two versions.
-- `platform.h`: everything the app asks of the console.
+- `install.*`: installs the title in `install/` that has the PC app's receipt, and
+  nothing else. The order of the steps, and what a cut in each leaves, is at the
+  top of `install.cpp`. `install_page.cpp`: its tile, card and screen.
+- `titles.h`: the console's side of that, one call a step. `titles_switch.c` asks
+  ncm and ns; `titles_desktop.c` is a made-up console in a folder that can fail at
+  any step (`O2N_UI_TITLES`, `O2N_UI_FAULT`), for `tests/test_install_title.py` and
+  screenshots.
+- `platform.h`: everything else the app asks of the console.
   `platform_switch.c` answers with pm:dmnt, pm:shell and ns;
   `platform_desktop.c` answers from environment variables, for screenshots.
 - `script.cpp`: PC only, plays button presses and takes screenshots.
