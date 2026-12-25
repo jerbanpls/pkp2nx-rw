@@ -257,6 +257,9 @@ class Folder(Case):
         self.assertEqual((code, self.on_card(TITLE)), (1, b"the old title"))
         self.assertIn("the SD card is full", said)
         self.assertIsNone(self.on_card(TITLE + ".part"))
+        with patch.object(shutil, "disk_usage", return_value=used._replace(total=0, free=0)):
+            self.assertEqual(self.sdftp("--via", self.sd, "push-nsp", self.profile)[0], 0)
+        self.assertEqual(self.on_card(TITLE), self.new)
 
     @unittest.skipIf(os.name == "nt", "links need rights on Windows")
     def test_a_link_out_of_the_card(self):

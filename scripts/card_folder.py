@@ -116,7 +116,9 @@ class FolderWay(Card):
 
     def send(self, local, base, size, part, progress):
         # Said before a long copy, not at its end. A half file there makes way for this one.
-        if shutil.disk_usage(self.root).free + (self.size(part) or 0) < size:
+        # total 0: a device that does not say its size.
+        drive = shutil.disk_usage(self.root)
+        if drive.total and drive.free + (self.size(part) or 0) < size:
             raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
         cut_out(local, base, size, self.own(part), progress)
 
