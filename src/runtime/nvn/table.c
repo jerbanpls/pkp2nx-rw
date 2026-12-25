@@ -425,7 +425,7 @@ void *o2n_nvn_lookup(const char *name)
 
 unsigned o2n_nvn_implemented(void)
 {
-    return (unsigned)(ENTRIES + o2n_nvn_state_count);
+    return (unsigned)(ENTRIES + o2n_nvn_state_calls.count);
 }
 
 /* --- for movie.c ------------------------------------------------------------------------------------- */

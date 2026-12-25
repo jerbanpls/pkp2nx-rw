@@ -9,7 +9,11 @@ typedef struct {
     void *fn;
 } O2nNvnEntry;
 
-extern const O2nNvnEntry o2n_nvn_state_entries[];
-extern const size_t o2n_nvn_state_count;
+/* the calls on state objects, sorted by name */
+typedef struct {
+    const O2nNvnEntry *entry;
+    size_t count;
+} O2nNvnCalls;
+extern const O2nNvnCalls o2n_nvn_state_calls;
 
 void *o2n_nvn_state_lookup(const char *name);

@@ -2,6 +2,9 @@
 // Copyright (C) 2026 PKP2NX contributors
 #include <o2n/dither.h>
 
+/* what every entry of a dither pattern is set to */
+#define THRESHOLD 0.499f
+
 /* A genuine table is a permutation of an equally spaced ramp. Recover
  * each rank and reject repeats as well as a plain ascending lookup. */
 static int permutation(const uint8_t *bytes, unsigned count, float bias, unsigned divisor)
@@ -41,7 +44,7 @@ static unsigned table_at(const uint8_t *bytes, uint32_t left)
 
 uint32_t o2n_dither_flatten(uint8_t *constants, uint32_t n, uint32_t *first)
 {
-    const float flat = O2N_DITHER_THRESHOLD;
+    const float flat = THRESHOLD;
     uint32_t tables = 0;
     for (uint32_t at=0; n-at >= 64;) {
         const unsigned floats = table_at(constants+at,n-at);

@@ -25,7 +25,7 @@ int main(int argc, char **argv)
             }
             uint32_t first=123;
             CHECK(o2n_dither_flatten((uint8_t *)data,sizeof data,&first)==1 && first==16);
-            for (unsigned i=0;i<n;++i) CHECK(data[i+4]==O2N_DITHER_THRESHOLD);
+            for (unsigned i=0;i<n;++i) CHECK(data[i+4]==0.499f);
             CHECK(data[3]==-1 && data[n+4]==-1);
         }
     }
