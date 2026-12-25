@@ -406,20 +406,19 @@ static NvnShader *load_shader(uint64_t key)
  * few KiB at most, all of them about 1% of the code. */
 #define C1_BLOCKS 32u
 #define C1_BLOCK (1u << 20)
-static struct {
-    DkMemBlock block[C1_BLOCKS];
-    uint32_t n, used; /* blocks, and bytes used in the last */
-} g_c1;
-
-/* Where the copy of a key's segment is: an open table of C1_MAP entries. */
-#define C1_MAP (1u << 15)
+/* Where the copy of a key's segment is: an open table of C1_PLACES entries. */
+#define C1_PLACES (1u << 15)
 typedef struct {
     uint64_t key;
     uint64_t gpu;  /* the copy */
     uint32_t size; /* the segment's */
     uint32_t used; /* 1: there is a key here */
 } C1Ent;
-static C1Ent *g_c1_map;
+static struct {
+    DkMemBlock block[C1_BLOCKS];
+    uint32_t n, used; /* blocks, and bytes used in the last */
+    C1Ent *table;     /* made with the first copy */
+} g_c1;
 
 static uint32_t g_dither; /* gpu_ordered_dither */
 
@@ -429,14 +428,14 @@ BOOT_OPTION(o2n_nvn_set_dither, uint32_t, g_dither)
    full, or there is no memory for it. */
 static C1Ent *c1_entry(uint64_t key)
 {
-    if (!g_c1_map && !(g_c1_map = calloc(C1_MAP, sizeof(*g_c1_map)))) {
-        return NULL;
+    if (!g_c1.table) {
+        g_c1.table = calloc(C1_PLACES, sizeof(C1Ent));
     }
-    uint32_t i = key_home(key, C1_MAP);
-    for (uint32_t n = 0; n < C1_MAP; n++, i = (i + 1) % C1_MAP) {
-        C1Ent *e = &g_c1_map[i];
-        if (!e->used || e->key == key) {
-            return e;
+    const uint32_t home = key_home(key, C1_PLACES);
+    for (uint32_t n = 0; g_c1.table && n < C1_PLACES; n++) {
+        C1Ent *const at = &g_c1.table[(home + n) % C1_PLACES];
+        if (!at->used || at->key == key) {
+            return at;
         }
     }
     return NULL;
@@ -475,8 +474,8 @@ static void c1_drop(void)
         dkMemBlockDestroy(g_c1.block[--g_c1.n]);
     }
     g_c1.used = 0;
-    free(g_c1_map);
-    g_c1_map = NULL;
+    free(g_c1.table);
+    g_c1.table = NULL;
 }
 
 static bool all_zero(const uint8_t *p, uint32_t n)

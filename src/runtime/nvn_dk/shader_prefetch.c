@@ -20,7 +20,7 @@ static uint32_t g_pf_ents = 512u; /* PF_ENTS_MAX with shader_prefetch_mib */
 static uint32_t g_pf_bytes = MIB(8);
 /* With shader_prefetch_mib, a read has to leave this much of the runtime's
    heap (O2N_LAUNCHER_HEAP) free. */
-#define PF_HEAP_SPARE (12ull << 20)
+#define PF_HEAP_SPARE MIB(12)
 
 /* A pack entry from the request on: in g_pf.todo, then the one the thread
    reads, then in g_pf.ready with its bytes. If the read fails it goes. */

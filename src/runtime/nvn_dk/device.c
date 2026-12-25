@@ -298,7 +298,8 @@ static inline void c2_changed(NvnReplayState *rs, uint32_t ns, uint32_t table, u
 }
 
 /* c2_stage, push_stage and c0_stage: a bank for a deko3d stage (ns: the same
-   as NVN's), brought up to date first. {0, 0}: there is no memory for it. */
+   as NVN's), brought up to date first. */
+static const DkBufExtents k_no_bank = {0, 0}; /* there is no memory for it */
 
 static inline DkBufExtents c2_compute(DkCmdBuf cb, const NvnReplayState *rs, uint32_t ns)
 {
@@ -316,12 +317,11 @@ static inline DkBufExtents c2_compute(DkCmdBuf cb, const NvnReplayState *rs, uin
 
 static DkBufExtents c2_stage(DkCmdBuf cb, NvnReplayState *rs, uint32_t st, uint32_t ns)
 {
-    const DkBufExtents none = {0, 0};
     if (st == DkStage_Compute) {
-        return g_ring.mem ? c2_compute(cb, rs, ns) : none;
+        return g_ring.mem ? c2_compute(cb, rs, ns) : k_no_bank;
     }
     if (!rs->own.gpu || st >= DkStage_MaxGraphics || ns >= NVN_STAGES) {
-        return none;
+        return k_no_bank;
     }
     const DkGpuAddr bank = rs->own.gpu + C2_GFX_BASE + st * C2_SIZE;
     const uint32_t lo = rs->bound.c2_lo[ns], hi = rs->bound.c2_hi[ns], n = hi > lo ? hi - lo : 0;
@@ -355,7 +355,7 @@ static DkBufExtents push_stage(DkCmdBuf cb, const NvnReplayState *rs, uint32_t s
         return push_compute(cb, rs);
     }
     if (st == DkStage_Compute || !rs->own.gpu) {
-        return (DkBufExtents){0, 0};
+        return k_no_bank;
     }
     return (DkBufExtents){rs->own.gpu + PUSH_GFX_BASE, O2N_PUSH_GROUP};
 }
@@ -392,12 +392,11 @@ static inline DkBufExtents c0_compute(DkCmdBuf cb, NvnReplayState *rs, uint32_t 
 
 static DkBufExtents c0_stage(DkCmdBuf cb, NvnReplayState *rs, uint32_t st, uint32_t ns)
 {
-    const DkBufExtents none = {0, 0};
     if (st == DkStage_Compute) {
-        return g_ring.mem ? c0_compute(cb, rs, ns) : none;
+        return g_ring.mem ? c0_compute(cb, rs, ns) : k_no_bank;
     }
     if (!rs->own.gpu || st >= DkStage_MaxGraphics) {
-        return none;
+        return k_no_bank;
     }
     const DkGpuAddr bank = rs->own.gpu + st * C0_GFX_SIZE;
     const uint32_t table = c0_table(st);
@@ -422,13 +421,18 @@ static inline void c0_base_instance(DkCmdBuf cb, NvnReplayState *rs, uint32_t fi
     }
 }
 
+static bool c0_read_by(const NvnShader *cs)
+{
+    return cs && reads_bank(cs, 0);
+}
+
 /* Before a dispatch of cs: the workgroup counts its bank 0 has to have, if it
    reads that. groups NULL: indirect, which always takes a new slot, as the
    GPU writes the counts into it (c0_copy_groups). True: the compute bindings
    must be made again, for a slot with these counts. */
 static bool c0_want_groups(const NvnShader *cs, const uint32_t *groups)
 {
-    if (!cs || !reads_bank(cs, 0)) {
+    if (!c0_read_by(cs)) {
         return false;
     }
     uint32_t *const want = g_cs_banks.groups_want;
@@ -455,7 +459,7 @@ static bool c0_want_groups(const NvnShader *cs, const uint32_t *groups)
 static void c0_copy_groups(DkCmdBuf cb, const NvnShader *cs, DkGpuAddr from)
 {
     const DkGpuAddr slot = g_cs_banks.slot[CS_BANK0];
-    if (cs && reads_bank(cs, 0) && slot && g_cs_banks.groups[0] == UINT32_MAX) {
+    if (c0_read_by(cs) && slot && g_cs_banks.groups[0] == UINT32_MAX) {
         g_c0_groups_copied++;
         dkCmdBufCopyBuffer(cb, from, slot + C0_CS_GROUPS, sizeof(g_cs_banks.groups));
         dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader);
