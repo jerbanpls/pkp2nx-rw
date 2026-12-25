@@ -6,6 +6,7 @@
 //
 //   wait MS             before the next step
 //   press BUTTON [N]    N times, 1 if not said
+//   key NAME [N]        the same for a key of the keyboard, by SDL's name for it (desktop app)
 //   shot NAME           a picture, NAME.ppm in O2N_UI_SHOTS (else in the current folder)
 //   focus               writes to the log what is selected
 //   quit
@@ -18,6 +19,7 @@ void o2n::ui::script::start() {}
 
 #else
 
+#include <SDL.h>
 #include <algorithm>
 #include <borealis.hpp>
 #include <chrono>
@@ -122,6 +124,23 @@ void press(const std::string& what)
     pressOnce();
 }
 
+void key(const std::string& what)
+{
+    const size_t space = what.find(' ');
+    const std::string name = what.substr(0, space);
+    const int times = space == std::string::npos ? 1 : std::max(1, std::atoi(what.c_str() + space + 1));
+    for (int i = 0; i < times; i++)
+        for (const Uint32 way : {SDL_KEYDOWN, SDL_KEYUP})
+        {
+            SDL_Event event{};
+            event.type                = way;
+            event.key.keysym.scancode = SDL_GetScancodeFromName(name.c_str());
+            event.key.keysym.sym      = SDL_GetKeyFromName(name.c_str());
+            SDL_PushEvent(&event);
+        }
+    g_next = Clock::now() + AFTER_PRESS;
+}
+
 void wait(const std::string& ms)
 {
     const double length = std::max(0.0, std::atof(ms.c_str()));
@@ -173,6 +192,7 @@ void sayFocus()
 const std::pair<const char*, void (*)(const std::string& rest)> COMMANDS[] = {
     {"wait", wait},
     {"press", press},
+    {"key", key},
     {"shot", takeShot},
     {"focus", [](const std::string&) { sayFocus(); }},
     {"quit", [](const std::string&) { brls::Application::quit(); }},

@@ -205,7 +205,9 @@ void o2n::ui::applyStyle(Look look)
     st.addMetric("brls/tab_frame/content_padding_top_bottom", 0.0f);
     st.addMetric("brls/header/font_size", 19.0f);
 
-    const bool dark = look == Look::System ? systemIsDark() : look == Look::Dark;
+    // Asked before the first choice is put in place: some systems tell only that one afterwards.
+    static const bool systemDark = systemIsDark();
+    const bool dark              = look == Look::System ? systemDark : look == Look::Dark;
     color           = dark ? DARK : LIGHT;
     // Both of borealis' themes get it, as other parts of borealis ask for the one in use.
     for (brls::Theme theme : {brls::Theme::getDarkTheme(), brls::Theme::getLightTheme()})

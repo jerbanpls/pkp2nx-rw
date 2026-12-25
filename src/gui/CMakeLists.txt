@@ -89,11 +89,13 @@ add_custom_target(o2n_gui_fetch DEPENDS ${O2N_FETCH})
 add_executable(pkp2nx-gui
     main.cpp app.cpp
     # the pages
-    games_tab.cpp setup_tab.cpp console_tab.cpp log_tab.cpp settings_tab.cpp
+    home_tab.cpp games_tab.cpp setup_tab.cpp console_tab.cpp saves_tab.cpp help_tab.cpp log_tab.cpp
+    settings_tab.cpp
     # what they are made of
-    desk.cpp widgets.cpp pick.cpp icon.cpp
+    desk.cpp cards.cpp widgets.cpp pick.cpp icon.cpp
     # the engine and what the app does itself
-    engine.cpp proc.cpp tasks.cpp game_state.cpp json.cpp paths.cpp appupdate.cpp selfupdate.cpp
+    engine.cpp proc.cpp tasks.cpp game_state.cpp prepare.cpp
+    connection.cpp saves.cpp json.cpp paths.cpp appupdate.cpp selfupdate.cpp
     "${O2N_SETTINGS_SRC}/kit.cpp" "${O2N_SETTINGS_SRC}/drawings.cpp"
     "${O2N_SETTINGS_SRC}/script.cpp")
 add_dependencies(pkp2nx-gui o2n_gui_resources o2n_gui_fetch)

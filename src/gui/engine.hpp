@@ -62,6 +62,9 @@ struct Settings
     std::string threads, memory;    // numbers; the memory in GiB
     std::string bestOfTwo, fixPack; // "on"
 
+    // "on": new save backups are copied here before each copy to the console.
+    std::string savesFirst;
+
     // "off" leaves the experimental games out of the list.
     std::string experimental;
 

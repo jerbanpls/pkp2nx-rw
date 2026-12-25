@@ -490,6 +490,7 @@ constexpr struct
     {"fix_pack", &Settings::fixPack},
     {"experimental", &Settings::experimental},
     {"test_builds", &Settings::testBuilds},
+    {"saves_first", &Settings::savesFirst},
     {"auto_update", &Settings::autoUpdate},
     {"view", &Settings::view},
 };

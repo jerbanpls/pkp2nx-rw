@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 
+#include "connection.hpp"
 #include "desk.hpp"
 #include "engine.hpp"
 #include "pick.hpp"
@@ -80,7 +81,8 @@ class SetupTab : public brls::Box
     SetupTab() : brls::Box(brls::Axis::COLUMN)
     {
         const desk::Page page(this);
-        const desk::PageHead head(page.header, "Setup");
+        desk::PageHead head(page.header, "Setup");
+        head.addBack(goBack, "Back");
         head.actions->addView(new desk::Segmented({"Normal", "Dev"}, devView() ? 1 : 0, [this](int i) {
             settings().view = i == 1 ? "dev" : "";
             saveSettings();
@@ -234,7 +236,7 @@ class SetupTab : public brls::Box
         updateTaskNote(t, loadingSt, loadingProb,
                        "On the card: " + t.result["loading_screen"].str() + ".");
         if (!ready && !t.running)
-            loadingSt->setText("Connect your Switch on the Console page first.",
+            loadingSt->setText("Connect your Switch on the Connection page first.",
                                desk::color::text2());
     }
 

@@ -1083,33 +1083,6 @@ bool copyOnModules(const GameState& g)
     return from.empty() ? g.modulesMissing() : from == "modules";
 }
 
-// The result of a copy, with what is to do on the console.
-std::string copiedText(const GameState& g, const std::string& key)
-{
-    const json::Value& result = task(key).result;
-    if (result.has("pushed") && result["pushed"].size() == 0) {
-        return "Nothing to copy.";
-    }
-    // The last copy of "everything" is the data; the title was in the one
-    // before it.
-    const CopyKeys keys(g.folder);
-    const json::Value* before = key == keys.data ? &task(keys.game).result : nullptr;
-    const auto said = [&](const char* what) {
-        return result[what].truthy() || (before && (*before)[what].truthy());
-    };
-    std::string text = "Copied.";
-    if (said("reinstall")) {
-        text += " Install " + g.nsp() + (said("first_title") ? "" : " again") +
-                " on the console (from /switch/pkp2nx/install; /switch/ounce2nx/install on older "
-                "setups).";
-    }
-    if (said("icon_changed")) {
-        text += " Icon changed: empty the icon cache (settings app, System), then restart the "
-                "console.";
-    }
-    return text;
-}
-
 // The game's modules. The console writes them when the game first runs, so
 // until then this step has three lines: copy, start there, fetch.
 class ModulesStep : public EngineStep
@@ -1671,7 +1644,11 @@ class CopyStep : public GameStep
     std::string shownTask(const GameState&) const override
     {
         const CopyKeys keys(folder);
-        return latest({ keys.changed, keys.game, keys.data, "remove:" + folder });
+        Strings shown = { keys.changed, keys.game, keys.data, "remove:" + folder };
+        if (copyHeld(folder)) {
+            shown.push_back("saves");
+        }
+        return latest(shown);
     }
 
     bool showsTask(const GameState& g, const std::string& key) const override
@@ -2438,11 +2415,20 @@ class GamesTab : public brls::Box
         Box::willDisappear(resetState);
     }
 
-    void showList()
+    void show(const std::string& next)
     {
-        if (game) {
+        if (next != folder) {
+            open(next);
+        }
+    }
+
+    bool back()
+    {
+        const bool toList = game && task("games").result["games"].size() > 1;
+        if (toList) {
             open("");
         }
+        return toList;
     }
 
     void listChanged()
@@ -2474,9 +2460,9 @@ class GamesTab : public brls::Box
         }
 
         const bool isGame = !folder.empty();
-        PageHead head(header, isGame ? listedName() : "Dump");
+        PageHead head(header, isGame ? listedName() : "Your dumps");
+        head.addBack(goBack, "Back");
         if (isGame) {
-            head.addBack([this] { open(""); }, "Dump");
             head.addMeta();
         }
         auto refresh = button("Refresh", Kind::Secondary, [this] { readAll(); });
@@ -2574,13 +2560,6 @@ class GamesTab : public brls::Box
     std::unique_ptr<GamePage> game;
 };
 
-// Calls one of the page's updates, while the page is shown.
-void tellPage(void (GamesTab::*update)())
-{
-    if (g_live)
-        (g_live->*update)();
-}
-
 } // namespace
 
 brls::View* gui::makeGamesTab()
@@ -2595,6 +2574,19 @@ brls::View* gui::makeGamesTab()
     return new GamesTab();
 }
 
-void gui::gamesShowList() { tellPage(&GamesTab::showList); }
+void gui::showGame(const std::string& folder)
+{
+    g_shown = folder;
+    if (g_live) {
+        g_live->show(folder);
+    }
+}
 
-void gui::gamesChanged() { tellPage(&GamesTab::listChanged); }
+bool gui::gamesBack() { return g_live && g_live->back(); }
+
+void gui::gamesChanged()
+{
+    if (g_live) {
+        g_live->listChanged();
+    }
+}

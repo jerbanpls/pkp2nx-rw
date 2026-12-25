@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 
+#include "connection.hpp"
 #include "desk.hpp"
 #include "engine.hpp"
 #include "kit.hpp"
@@ -136,7 +137,8 @@ int main(int argc, char* argv[])
     if (!ui::openWindow(brls::LOCALE_EN_US))
         return EXIT_FAILURE;
     ui::applyStyle(ui::lookFrom(settings().look));
-    desk::install(questionBeforeClosing, gamesShowList);
+    desk::install(questionBeforeClosing, goBack);
+    watchConnection();
 
     brls::Application::pushActivity(mainActivity());
     ui::script::start();

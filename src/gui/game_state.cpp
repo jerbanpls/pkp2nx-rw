@@ -2,6 +2,7 @@
 // Copyright (C) 2026 PKP2NX contributors
 
 #include "game_state.hpp"
+#include "saves.hpp"
 
 #include "icon.hpp"
 
@@ -122,17 +123,11 @@ namespace
 // Which step's button started a game's last copy, by folder. Also kept while the
 // page is not shown.
 std::map<std::string, std::string> g_copyFrom;
-} // namespace
+// The games whose copy waits for the save backups.
+std::set<std::string> g_held;
 
-std::string gui::copyStartedOn(const std::string& folder)
+void copyNow(const std::string& folder, bool all)
 {
-    return g_copyFrom[folder];
-}
-
-// Copies what changed, or all of it. `step` is the one it is started on, which shows it.
-void gui::startCopy(const std::string& folder, const char* step, bool all)
-{
-    g_copyFrom[folder] = step;
     const CopyKeys keys(folder);
     if (!all) {
         startTask(keys.changed, { "push", folder, "changed" }, readAgain(folder));
@@ -147,6 +142,38 @@ void gui::startCopy(const std::string& folder, const char* step, bool all)
         }
     };
     startTask(keys.game, { "push", folder, "game" }, gameCopied);
+}
+} // namespace
+
+bool gui::copyHeld(const std::string& folder)
+{
+    return backsUpFirst() && g_held.count(folder) > 0;
+}
+
+std::string gui::copyStartedOn(const std::string& folder)
+{
+    return g_copyFrom[folder];
+}
+
+// Copies what changed, or all of it. `step` is the one it is started on, which shows it.
+void gui::startCopy(const std::string& folder, const char* step, bool all)
+{
+    g_copyFrom[folder] = step;
+    if (!backsUpFirst()) {
+        g_held.erase(folder);
+        copyNow(folder, all);
+        return;
+    }
+    g_held.insert(folder);
+    fetchSaves([folder, all](const Task& t) {
+        // After a failure it stays held, and a stop here stops the copy too.
+        if (t.ok || t.trouble.code == "stopped") {
+            g_held.erase(folder);
+        }
+        if (t.ok) {
+            copyNow(folder, all);
+        }
+    });
 }
 
 void gui::fetchModules(const std::string& folder)
@@ -366,6 +393,33 @@ std::string gui::versionLabel(const json::Value& game, long long number)
         return number ? "Update " + digits : "Base game";
     }
     return "Version " + name + " (" + (number ? "update " + digits : "base game") + ")";
+}
+
+// The result of a copy, with what is to do on the console.
+std::string gui::copiedText(const GameState& g, const std::string& key)
+{
+    const json::Value& result = task(key).result;
+    if (result.has("pushed") && result["pushed"].size() == 0) {
+        return "Nothing to copy.";
+    }
+    // The last copy of "everything" is the data; the title was in the one
+    // before it.
+    const CopyKeys keys(g.folder);
+    const json::Value* before = key == keys.data ? &task(keys.game).result : nullptr;
+    const auto said = [&](const char* what) {
+        return result[what].truthy() || (before && (*before)[what].truthy());
+    };
+    std::string text = "Copied.";
+    if (said("reinstall")) {
+        text += " Install " + g.nsp() + (said("first_title") ? "" : " again") +
+                " on the console (from /switch/pkp2nx/install; /switch/ounce2nx/install on older "
+                "setups).";
+    }
+    if (said("icon_changed")) {
+        text += " Icon changed: empty the icon cache (settings app, System), then restart the "
+                "console.";
+    }
+    return text;
 }
 
 // Why the game's movies cannot be checked or re-encoded now, "" if they can.

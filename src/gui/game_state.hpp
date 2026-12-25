@@ -58,6 +58,8 @@ std::function<void(const Task&)> readAgain(const std::string& folder);
 // Copies what changed, or all of it. `step` is the one it is started on, which shows it.
 void startCopy(const std::string& folder, const char* step, bool all);
 std::string copyStartedOn(const std::string& folder); // that step
+// The save backups are copied here before a copy, and that has not gone well yet: no copy so far.
+bool copyHeld(const std::string& folder);
 void fetchModules(const std::string& folder);
 void buildTitle(const std::string& folder);
 void encodeMovies(const std::string& folder);
@@ -155,7 +157,7 @@ struct GameState
         return status == "complete" || status == "not_needed";
     }
 
-    // The Console page has something to set up first.
+    // The Connection page has something to set up first.
     bool needsConsole() const { return all["copy"]["needs"].size() > 0; }
 
     // The version of the profile; "" if it is not known, or not yet, as the
@@ -168,6 +170,9 @@ struct GameState
                    : versionLabel(game, (long long)game["version"].num());
     }
 };
+
+// The result of a copy, with what is to do on the console.
+std::string copiedText(const GameState& g, const std::string& key);
 
 // Why the game's movies cannot be checked or re-encoded now, "" if they can.
 std::string moviesWait(const GameState& g);

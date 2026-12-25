@@ -55,7 +55,8 @@ class LogTab : public brls::Box
     LogTab() : brls::Box(brls::Axis::COLUMN)
     {
         const desk::Page page(this, true);
-        const desk::PageHead head(page.header, "Activity");
+        desk::PageHead head(page.header, "Activity");
+        head.addBack(goBack, "Back");
         head.title->setShrink(0.0f);
         head.actions->setShrink(1.0f);
         head.actions->setMinWidth(0.0f);

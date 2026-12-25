@@ -10,33 +10,39 @@
 namespace o2n::gui
 {
 
-// ---- The window and its pages, in the sidebar's order ----
+// ---- The window and its pages, ----
 
 enum class Screen
 {
-    Games,
-    Setup,
-    Console,
-    Activity,
+    Home,     // what to do next
+    Games,    // every step of a dump
+    Setup,    // this computer's tools
+    Console,  // the connection
+    Saves,
+    Help,     // "Something wrong?"
+    Activity, // what the app ran
     Settings,
 };
 
 brls::Activity* mainActivity();
 void goTo(Screen screen);
+void goBack();   // to the page before this one, the first page in the end
+void showLook(); // the colors chosen in the settings, at once
 
+brls::View* makeHomeTab();
 brls::View* makeGamesTab();
 brls::View* makeSetupTab();
 brls::View* makeConsoleTab();
+brls::View* makeSavesTab();
+brls::View* makeHelpTab();
 brls::View* makeLogTab();
 brls::View* makeSettingsTab();
-
-// Why the console cannot be reached with what the Console page has; empty when it can be tried.
-std::string consoleReason();
 
 // ---- The Games page, told from outside ----
 
 void gamesChanged(); // which ones are listed
-void gamesShowList();
+void showGame(const std::string& folder); // the one it opens with
+bool gamesBack(); // from a game to the list, when that has more than one; false: it stayed
 
 // ---- Choosing the checkout ----
 

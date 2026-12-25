@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 
+#include "connection.hpp"
 #include "desk.hpp"
 #include "engine.hpp"
 #include "pick.hpp"
@@ -133,14 +134,23 @@ class SettingsTab : public brls::Box
     SettingsTab() : brls::Box(brls::Axis::COLUMN)
     {
         const desk::Page page(this);
-        const desk::PageHead head(page.header, "Settings");
+        desk::PageHead head(page.header, "Settings");
+        head.addBack(goBack, "Back");
         section(page, "This app")->addView(lookRow());
-        addCommunity(section(page, "Community"));
+        addPages(section(page, "Setup and steps"));
         addShaderPacks(section(page, "Shader packs"));
         section(page, "Games")->addView(choiceRow(EXPERIMENTAL, true, gamesChanged));
         // Only what brings a version of its own can update itself.
         if (!payload().repo.empty())
             addUpdates(section(page, "Updates"));
+        addLsfg(section(page, "Set up experimental LSFG"));
+        listener = tasksChanged().listen([this](const std::string& key) {
+            if (updateStatus && (key.empty() || key == "updates"))
+                refreshUpdates();
+            if (key.empty() || key == "doctor" || key == "lsfg-preview" || isCardTask(key))
+                refreshLsfg();
+        });
+        refreshLsfg();
     }
 
   private:
@@ -153,20 +163,19 @@ class SettingsTab : public brls::Box
                                          now == WORDS.end() ? 0 : int(now - WORDS.begin()), [](int i) {
                                              settings().look = WORDS[i];
                                              saveSettings();
+                                             showLook();
                                          }));
         return row;
     }
 
-    static void addCommunity(brls::Box* panel)
+    // What only some need: it is not on the first page.
+    static void addPages(brls::Box* panel)
     {
-        panel->addView(
-            desk::body("Join the NX2NX1 Discord, a study and research community for porting NX2 "
-                       "games to NX1, mostly through Ounce2NX forks like PKP2NX. Ask for help, "
-                       "share test results, and show off your fork. Bring your own copy of the "
-                       "game: no game files, keys, or piracy."));
-        desk::add(panel, desk::button("Join the Discord", desk::Kind::Primary,
-                                      []() { openFolder("https://discord.pkp2nx.com"); }),
-                  desk::gap::m);
+        panel->addView(desk::body("The tools this PC needs, and every step of a dump on its own."));
+        auto* row = desk::hbox();
+        row->addView(desk::button("Open Setup", desk::Kind::Secondary, [] { goTo(Screen::Setup); }));
+        desk::add(row, desk::button("See every step", desk::Kind::Secondary, [] { goTo(Screen::Games); }), desk::gap::s);
+        desk::add(panel, row, desk::gap::m);
     }
 
     static void addShaderPacks(brls::Box* panel)
@@ -221,11 +230,96 @@ class SettingsTab : public brls::Box
         updateStatus->setMarginTop(desk::gap::s);
         updPanel->addView(updateStatus);
 
-        listener = tasksChanged().listen([this](const std::string& key) {
-            if (key.empty() || key == "updates")
-                refreshUpdates();
-        });
         refreshUpdates();
+    }
+
+    void addLsfg(brls::Box* p)
+    {
+        p->addView(desk::body("720p performance, 2x, FP32, HDR off. Preview only. Nothing is "
+                              "uploaded, installed or enabled. Generation requires Linux and your "
+                              "licensed DLL."));
+
+        auto* dllBtn = desk::button("Choose Lossless.dll", desk::Kind::Secondary, []() {
+            const auto check = [](const std::string& path) {
+                if (!path.empty())
+                    startTask("lsfg-preview", {"lsfg-preview", "dll", path});
+            };
+            pick(Pick::File, "Select your licensed Lossless.dll", "", check,
+                 {"Lossless Scaling", "*.dll"});
+        });
+        dllBtn->setMarginTop(desk::gap::s);
+        p->addView(dllBtn);
+
+        auto* impBtn = desk::button("Import prepared cache", desk::Kind::Secondary, []() {
+            pick(Pick::Folder, "Choose the folder containing manifest.bin", "",
+                 [](const std::string& path) {
+                     if (!path.empty())
+                         startTask("lsfg-preview", {"lsfg-preview", "cache", path});
+                 });
+        });
+        impBtn->setMarginTop(desk::gap::s);
+        p->addView(impBtn);
+
+        if (!pickersAvailable())
+            p->addView(desk::body("Install zenity or kdialog to select files and folders."));
+
+        lsfgShowBtn = desk::button("Show validated cache", desk::Kind::Secondary, []() {
+            std::string dir = task("lsfg-preview").result["dir"].str();
+            if (!dir.empty())
+                openFolder(dir);
+        });
+        lsfgShowBtn->setMarginTop(desk::gap::s);
+        p->addView(lsfgShowBtn);
+
+        lsfgInstallBtn = desk::button("Install validated cache", desk::Kind::Secondary, []() {
+            const Task& prev = task("lsfg-preview");
+            if (!prev.ok || prev.running || cardBusy())
+                return;
+            std::string dir  = prev.result["dir"].str();
+            std::string mode = connectionWay();
+            std::string target;
+            if (mode == "ftp")
+            {
+                std::string host = settings().host.empty() ? "the address in .env" : settings().host;
+                target           = "the console at " + host + " (FTP)";
+            }
+            else if (mode == "usb")
+            {
+                target = "the console over USB";
+            }
+            else
+            {
+                target = "the SD card folder " + settings().via;
+            }
+            desk::confirm(
+                "Install the LSFG cache?",
+                "Copy the validated cache to " + target +
+                    " (lsfg/cache/ in /switch/pkp2nx, or /switch/ounce2nx on older setups)? The "
+                    "current cache there is kept until the new one is checked. Close the game "
+                    "first.",
+                "Install", [dir]() { startTask("lsfg-install", {"lsfg-install", dir}); }, desk::Care::Think);
+        });
+        lsfgInstallBtn->setMarginTop(desk::gap::s);
+        p->addView(lsfgInstallBtn);
+
+        lsfgSt = new desk::StatusLine();
+        p->addView(lsfgSt);
+        lsfgProb = new Problem();
+        p->addView(lsfgProb);
+
+    }
+
+    void refreshLsfg()
+    {
+        const bool ready = consoleReason().empty(), busy = cardBusy();
+        const Task& prevT = task("lsfg-preview");
+        const Task& instT = task("lsfg-install");
+        lsfgShowBtn->setEnabled(prevT.ran && prevT.ok && !prevT.running);
+        lsfgInstallBtn->setEnabled(prevT.ran && prevT.ok && !prevT.running && !instT.running && !busy && ready);
+        if (instT.running || !instT.trouble.text.empty() || (instT.ran && instT.ok))
+            updateTaskNote(instT, lsfgSt, lsfgProb, "Installed to lsfg/cache/ in the PKP2NX folder.");
+        else
+            updateTaskNote(prevT, lsfgSt, lsfgProb, prevT.result["preview"].str());
     }
 
     // Off is taken at once, on only after a question.
@@ -263,6 +357,10 @@ class SettingsTab : public brls::Box
     desk::Button* openPageBtn     = nullptr;
     desk::Button* updateNowBtn    = nullptr;
     desk::StatusLine* updateStatus = nullptr;
+    desk::Button* lsfgShowBtn     = nullptr;
+    desk::Button* lsfgInstallBtn  = nullptr;
+    desk::StatusLine* lsfgSt      = nullptr;
+    Problem* lsfgProb             = nullptr;
 
     void refreshUpdates()
     {
