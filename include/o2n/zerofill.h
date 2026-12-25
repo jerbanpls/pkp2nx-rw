@@ -10,24 +10,22 @@
 #define O2N_ZERO_FILL_MIN 0x20000u
 
 typedef struct {
-    uint64_t body;                   /* the real memset, past its first instruction */
-    uint32_t on;                     /* hooked */
-    uint32_t pad;
+    uint64_t body;                   /* the real memset, past its first instruction; 0: not hooked */
+    uint64_t large;                  /* where a zero fill of O2N_ZERO_FILL_MIN or more goes: body, or o2n_zero_fill */
     uint64_t skipped;                /* bytes not written */
 } O2nZeroFill;
 
 _Static_assert(offsetof(O2nZeroFill, body) == 0x00, "hook_asm.s");
-_Static_assert(offsetof(O2nZeroFill, on) == 0x08, "hook_asm.s");
+_Static_assert(offsetof(O2nZeroFill, large) == 0x08, "hook_asm.s");
 
 extern O2nZeroFill g_o2n_zero_fill;
 
-/* The hook replaces the first instruction, which must be a cbz of x2 (the size);
-   where it goes to does not matter. */
-static inline bool o2n_zero_fill_entry_ok(uint32_t insn)
-{
-    const uint32_t opcode = insn >> 24, reg = insn & 0x1Fu;
-    return opcode == 0xB4u && reg == 2u;
-}
+/* Whether the hook may replace this first instruction of the real memset. */
+bool o2n_zero_fill_can_hook(uint32_t first);
+/* It did; body is the second instruction's address. */
+void o2n_zero_fill_hooked(uint64_t body);
+/* From now on large zero fills leave alone what has no memory. */
+void o2n_zero_fill_start(void);
 
 void o2n_memset_entry(void);         /* hook entry */
 void *o2n_memset_orig(void *dst, int c, size_t n); /* the game's own */

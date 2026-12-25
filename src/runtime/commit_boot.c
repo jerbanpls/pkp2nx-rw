@@ -253,7 +253,7 @@ static void start_reclaim(void)
 /* The game's memset (hooked) need not map a chunk only to clear it. */
 static void start_zero_fill(void)
 {
-    __atomic_store_n(&g_o2n_zero_fill.on, 1, __ATOMIC_RELEASE);
+    o2n_zero_fill_start();
     O2N_INFO("lazy memory: zero fills of %u KiB or more leave never-mapped chunks alone "
              "(memset hooked; a fresh chunk reads zero)",
              O2N_ZERO_FILL_MIN >> 10);

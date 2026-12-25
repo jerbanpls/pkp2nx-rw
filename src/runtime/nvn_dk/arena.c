@@ -141,11 +141,7 @@ bool o2n_gpu_arena_owns(const void *p)
 /* Frees p if it is the arena's. */
 static bool arena_free(void *p)
 {
-    const bool ours = o2n_gpu_arena_owns(p);
-    if (ours) {
-        o2n_slab_free(&g_arena.slab, p);
-    }
-    return ours;
+    return arena_up() && o2n_slab_free(&g_arena.slab, p);
 }
 
 void o2n_gpu_arena_free(void *p)

@@ -136,9 +136,9 @@
     ret
     done    o2n_probe_entry
 
-// The SDK's memset. Large zero fills go to o2n_zero_fill while that is on. The veneer took the
-// place of the original's first instruction (cbz x2), so it is repeated here and the original
-// goes on from its second, whose address is the first word of g_o2n_zero_fill.
+// The SDK's memset. The veneer took the place of the original's first instruction (cbz x2), so it
+// is repeated here; the original goes on from its second, whose address is the first word of
+// g_o2n_zero_fill. The second word says where zero fills of O2N_ZERO_FILL_MIN or more go.
     entry   o2n_memset_entry
     cbz     x2, .Lnothing
     adrp    x16, g_o2n_zero_fill
@@ -146,12 +146,8 @@
     lsr     x17, x2, #17        // 0 below O2N_ZERO_FILL_MIN, 128 KiB
     tst     w1, #0xFF
     ccmp    x17, #0, #4, eq     // eq: not zeros, or not enough of them
-    ldr     x17, [x16]
-    b.eq    .Lsdk_memset
-    ldr     w16, [x16, #8]      // on?
-    cbz     w16, .Lsdk_memset
-    b       o2n_zero_fill
-.Lsdk_memset:
+    ldp     x17, x16, [x16]
+    csel    x17, x17, x16, eq
     br      x17
 .Lnothing:
     ret

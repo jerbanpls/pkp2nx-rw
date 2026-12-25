@@ -407,7 +407,7 @@ static bool install_memset(void)
         return true;
     }
     const uint32_t first = o2n_rd32(boot_image(ml) + off);
-    if (!o2n_zero_fill_entry_ok(first)) {
+    if (!o2n_zero_fill_can_hook(first)) {
         O2N_INFO("%-8s memset begins with 0x%08x, not cbz x2: zero fills are not "
                  "hooked",
                  ml->name, first);
@@ -418,7 +418,7 @@ static bool install_memset(void)
                              (uint64_t)(uintptr_t)o2n_memset_entry, why, sizeof(why))) {
         return code_fail("%s memset: %s", ml->name, why);
     }
-    g_o2n_zero_fill.body = module_addr(ml) + off + 4;
+    o2n_zero_fill_hooked(module_addr(ml) + off + 4);
     O2N_INFO("%-8s memset hooked for zero fills of lazy memory", ml->name);
     return true;
 }

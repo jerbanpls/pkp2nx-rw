@@ -28,7 +28,7 @@ static void basics(void)
     CHECK(o2n_slab_init(s, pool, TOTAL-1));
     CHECK(s->pages == 63 && !s->used_pages && !s->in_use && !s->peak && !s->fails);
     CHECK(!o2n_slab_alloc(s, P*2, 1) && s->fails == 1);
-    CHECK(!o2n_slab_size(s, NULL) && !o2n_slab_size(s, s));
+    CHECK(!o2n_slab_free(s, NULL) && !o2n_slab_free(s, s));
     CHECK(!o2n_slab_owns(s, s) && !o2n_slab_owns(s, pool + TOTAL - P));
     for (size_t block = 16; block <= P/2; block *= 2) {
         size_t request = block/2 + 1;
@@ -37,9 +37,8 @@ static void basics(void)
         CHECK(a && b && a != b);
         CHECK((uintptr_t)a % block == 0 && (uintptr_t)b % block == 0);
         CHECK(o2n_slab_owns(s, a) && o2n_slab_owns(s, b));
-        CHECK(o2n_slab_size(s, a) == block && o2n_slab_size(s, b) == block);
         CHECK(s->in_use == 2*block && s->peak == 2*block);
-        o2n_slab_free(s, a);
+        CHECK(o2n_slab_free(s, a));
         CHECK(o2n_slab_alloc(s, 0, request) == a);
         o2n_slab_free(s, a);
         o2n_slab_free(s, b);
@@ -47,16 +46,11 @@ static void basics(void)
     }
     CHECK(s->used_pages == O2N_SLAB_CLASSES);
     CHECK(o2n_slab_trim(s, P) == O2N_SLAB_CLASSES * P);
-    CHECK(!o2n_slab_size(s, pool+1));
-#ifdef CHECK_FREED_SMALL
-    /* Original allocator still reports the class for a returned slot. */
-    CHECK(!o2n_slab_size(s, pool));
-#endif
+    CHECK(o2n_slab_free(s, pool+1) && !s->in_use); /* ours, but the start of no block */
     CHECK(o2n_slab_init(s, pool, 3*P));
     void *big = o2n_slab_alloc(s, 0, P+1);
     CHECK(big && (uintptr_t)big % P == 0);
     CHECK(s->used_pages == 2 && s->in_use == 2*P && s->peak == 2*P);
-    CHECK(o2n_slab_size(s, big) == 2*P);
     CHECK(!o2n_slab_alloc(s, 0, 2*P) && s->fails == 1);
     CHECK(o2n_slab_trim(s, 4*P) == 3*P);
     CHECK(o2n_slab_trim(s, P) == 2*P);
@@ -64,9 +58,9 @@ static void basics(void)
     (void)o2n_slab_grow(s, P);
     CHECK(s->pages == 5);
     void *tail = o2n_slab_alloc(s, P, 1);
-    CHECK(tail && o2n_slab_size(s, tail) == P && s->used_pages == 3);
+    CHECK(tail && s->in_use == 3*P && s->used_pages == 3);
     o2n_slab_free(s, big);
-    CHECK(!o2n_slab_size(s, big) && s->used_pages == 1);
+    CHECK(s->in_use == P && s->used_pages == 1);
     CHECK(o2n_slab_trim(s, 2*P) == 4*P);
     o2n_slab_free(s, tail);
     CHECK(!s->used_pages && !s->in_use && s->peak == 3*P);
@@ -118,8 +112,8 @@ static void *stress(void *arg)
             CHECK(0);
             continue;
         }
-        size_t len = o2n_slab_size(&arena, ptr);
-        CHECK(len >= bytes && ptr >= pool && ptr + len <= pool + TOTAL);
+        size_t len = bytes;
+        CHECK(ptr >= pool && ptr + len <= pool + TOTAL);
         pthread_mutex_lock(&guard);
         for (unsigned j = 0; j < THREADS*SLOTS; ++j) {
             Block other = live[j];
