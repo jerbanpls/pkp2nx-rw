@@ -86,6 +86,22 @@ def try_update(room, archive, root):
             (app / "data/mine.txt").read_text() != "a player's file":
         raise Wrong("an update loses the data of portable mode")
 
+    # The PC went off in the middle of an update: the data is only in the folder of the old version.
+    previous = root / ".pkp2nx-previous/bin"
+    for name in "data", "portable.txt":
+        (app / name).rename(previous / name)
+    update(archive, 0)
+    if not (app / "portable.txt").exists() or \
+            (app / "data/mine.txt").read_text() != "a player's file":
+        raise Wrong("the update after one that was cut off loses the data of portable mode")
+    # The same, and the app has made new data since: both stay.
+    (previous / "data").mkdir()
+    (previous / "data/older.txt").touch()
+    update(archive, 0)
+    need(app, "data/mine.txt")
+    if len(list(root.glob(".pkp2nx-previous-kept-*/bin/data/older.txt"))) != 1:
+        raise Wrong("an update removes the only copy of older portable data")
+
     before, useless = files(), room.folder / "useless.zip"
     with zipfile.ZipFile(useless, "w") as made:
         made.writestr("readme.txt", "This is no PKP2NX.")

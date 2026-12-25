@@ -36,6 +36,22 @@ try {
         $p = Join-Path $new ('bin\' + $keep)
         if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force }
     }
+    # An update that was cut off (the PC went off) can have left the portable data in $old. It comes
+    # back; when the app has made new data since, $old stays under another name.
+    $oldData = Join-Path $old 'bin\data'
+    if ((Test-Path -LiteralPath $oldData) -and (Test-Path -LiteralPath (Join-Path $Root 'bin\data'))) {
+        $kept = $old + '-kept-' + (Get-Date -Format yyyyMMdd-HHmmss)
+        Move-Item -LiteralPath $old -Destination $kept
+        Say "older portable data kept in $kept"
+    }
+    foreach ($keep in 'data', 'portable.txt') {
+        $from = Join-Path $old ('bin\' + $keep)
+        $at = Join-Path $Root ('bin\' + $keep)
+        if ((Test-Path -LiteralPath $from) -and -not (Test-Path -LiteralPath $at)) {
+            Move-Item -LiteralPath $from -Destination $at
+            Say "$keep brought back from an update that was cut off"
+        }
+    }
     if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
     New-Item -ItemType Directory -Path $old | Out-Null
     foreach ($item in Get-ChildItem -LiteralPath $new -Force) {
