@@ -1,4 +1,4 @@
-# Game profiles
+# The profile of a game
 
 What PKP2NX knows about a game is written in the game's profile: which update
 of the game it fits, how the title looks on the home screen, how the runtime
@@ -100,7 +100,7 @@ there is a comment at each. These need more words than fit there:
 ## Changing code
 
 ```
-patch = <module>+0x<offset> 0x<old word> 0x<new word> [note]
+patch = <module>+0x<offset> 0x<old word> 0x<new word> <remark, if you like>
 ```
 
 replaces 4 bytes in a module's code or constants. `<module>` is one of `main`,
@@ -112,8 +112,8 @@ There is an empty module, `cave`, for code that needs more room. Jump to it
 and write it there:
 
 ```
-patch = main+0x<offset> 0x<old word> b:cave+0x<offset> [note]
-patch = cave+0x<offset> 0x0 0x<new word> [note]
+patch = main+0x<offset> 0x<old word> b:cave+0x0 <remark>
+code = cave+0x0 0x<word> 0x<word> b:main+0x<offset to go on at>
 ```
 
 More than a few lines are better written as assembly, in `asm/<name>.s`:
@@ -131,8 +131,8 @@ An option gives the game a row of its own in the settings app. Patches with
 `@` and its name are applied while it is on:
 
 ```
-option = <name> <on|off> <Label>
-patch = @<name> main+0x<offset> 0x<old word> 0x<new word> [note]
+option = thin_fog off Thinner fog
+patch = @thin_fog main+0x<offset> 0x<old word> 0x<new word>
 ```
 
 `on` or `off` is what it is before the player chooses. For more than two
@@ -140,9 +140,9 @@ choices give several options the same first part, up to a `:`, in name and
 label. They become one row, and at most one of them may be on:
 
 ```
-option = shadow:full off Shadow map: 2048 (the game's)
-option = shadow:half off Shadow map: 1024
-option = shadow:off on Shadow map: Off
+option = fog:game on Fog: Game's choice
+option = fog:thin off Fog: Thin
+option = fog:none off Fog: None
 ```
 
 Anti-aliasing is a special case. Many games leave it to DLSS. What the runtime
@@ -151,8 +151,8 @@ it can run FXAA over the picture before enlarging it. `scene_fxaa` says with
 which choice:
 
 ```
-option = aa:off off Anti-aliasing: Off
-option = aa:fxaa on Anti-aliasing: Forced FXAA
+option = aa:none off Anti-aliasing: None
+option = aa:fxaa on Anti-aliasing: FXAA
 scene_fxaa = @aa:fxaa on
 ```
 

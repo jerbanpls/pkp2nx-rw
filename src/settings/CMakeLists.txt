@@ -10,7 +10,7 @@ get_filename_component(O2N_ROOT ../.. ABSOLUTE)
 
 # --- borealis, first half: what it wants to know before project() -------------
 if(NOT PLATFORM_DESKTOP)
-    set(PLATFORM_SWITCH ON CACHE BOOL "build for switch" FORCE)
+    set(PLATFORM_SWITCH ON CACHE BOOL "the app for the console, not the desktop" FORCE)
 endif()
 option(O2N_BUNDLED_SDL2 "desktop: build SDL2 from borealis's copy (fetch-borealis.sh --with-sdl2)" OFF)
 if(PLATFORM_SWITCH)
@@ -27,10 +27,10 @@ foreach(lib FMT TINYXML2 TWEENY)
     set(USE_SYSTEM_${lib} OFF CACHE BOOL "")
 endforeach()
 
-set(BOREALIS_DIR "${O2N_ROOT}/external/borealis" CACHE PATH "borealis checkout")
+set(BOREALIS_DIR "${O2N_ROOT}/external/borealis" CACHE PATH "where fetch-borealis.sh put borealis")
 set(BOREALIS_LIBRARY "${BOREALIS_DIR}/library")
 if(NOT EXISTS "${BOREALIS_LIBRARY}/CMakeLists.txt")
-    message(FATAL_ERROR "No borealis at ${BOREALIS_DIR}: run ./scripts/bootstrap.sh")
+    message(FATAL_ERROR "borealis is missing in ${BOREALIS_DIR}. ./scripts/fetch-borealis.sh gets it")
 endif()
 include(CMakeDependentOption) # commonOption.cmake uses it
 foreach(part commonOption toolchain)

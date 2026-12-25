@@ -201,7 +201,7 @@ static int child(Fault what, long number, const std::function<bool()>& work)
     }
     int status = 0;
     waitpid(pid, &status, 0);
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1; // -1: a signal ended it
 }
 
 static std::string freshCard(const Files& backup, const Files& current)

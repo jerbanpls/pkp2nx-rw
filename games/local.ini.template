@@ -14,16 +14,16 @@
 # The ExeFS folder of your own dump. It must be the update the profile is made
 # for (its 'version'), and the romfs folder beside it holds the game's data.
 # Used by push-game, push-romfs and stage-romfs.
-# exefs = /path/to/dump/updates/<version>/exefs
+# exefs = /games/my-dump/updates/720896/exefs
 
 # Picture for the home screen, taken by make game: a baseline JPEG, 256x256,
 # 128 KiB at most. A title without one has no icon.
-# icon = /path/to/icon.jpg
+# icon = /games/my-dump/icon.jpg
 
 # The shader pack you built from your dump (docs/usage.md, "Shader pack").
 # Keep its other parts, shaders.sbuf and shaders.fix.pack in the same folder;
 # push-game, push-sbuf and push-fix send them.
-# shader_pack = /path/to/shaders.pack
+# shader_pack = /games/packs/pokopia/shaders.pack
 
 # Clocks asked for in handheld mode; goes into game.ini. Docked, the system's
 # clocks are always kept.
@@ -38,7 +38,7 @@
 # Needed only when the game has movies above 1280x720 or 30 fps: the copies
 # re-encoded by tools/host/o2n_movies.py (docs/usage.md, "Movies"), which the
 # desktop app also makes. push-game and push-movies send this file.
-# movie_pack = /path/to/movies.pack
+# movie_pack = /games/packs/pokopia/movies.pack
 
 # Older desktop apps wrote movie_size and movie_fps here. Nothing reads them
 # now: movies are always re-encoded to 1280x720 and 30 fps at most.

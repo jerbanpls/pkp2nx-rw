@@ -52,7 +52,7 @@ In `.env`:
 | `O2N_VIA` | how to get to the SD card: `ftp`, `usb`, or the folder where it is mounted. `ftp` if not set |
 | `O2N_FTP_HOST`, `O2N_FTP_PORT`, `O2N_FTP_USER`, `O2N_FTP_PASS` | the console's FTP app |
 
-## Build targets
+## What you can build
 
 | Command | Makes |
 |---|---|
@@ -92,7 +92,7 @@ make app
 ./scripts/build-hacbrewpack.sh
 ./scripts/build-lsfg-verify.sh
 O2N_XLATE_SELF_CONTAINED=1 ./scripts/build-shader-tools.sh
-python3 scripts/build-toolkit.py --out dist
+python3 -I scripts/build-toolkit.py --out dist
 ./scripts/build-appimage.sh --toolkit dist --out out
 ./scripts/test-appimage.sh out/PKP2NX-x86_64.AppImage
 ```
@@ -110,7 +110,7 @@ packages are in `.github/workflows/release.yml`.
 - The AppImage remembers its repository on GitHub, by `origin`. If yours is
   elsewhere, name one: `O2N_APPIMAGE_REPO=<owner>/<repo>`.
 
-## Troubleshooting
+## If something is missing
 
 | What you see | What helps |
 |---|---|
