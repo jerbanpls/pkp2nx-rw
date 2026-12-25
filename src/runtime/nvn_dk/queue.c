@@ -45,7 +45,7 @@ static bool gpu_mem_make(GpuMem *m, uint32_t size, uint32_t flags)
    the replay waits until the GPU is past its oldest slice, which the frame
    pacing summary shows as "other submits waited"; it also shows the command
    memory a frame takes. */
-#define RING_SLICE (256u << 10)
+#define RING_SLICE KIB(256)
 enum { RING_MAIN = MIB(16) / RING_SLICE, RING_OTHER = MIB(4) / RING_SLICE };
 
 typedef struct {
@@ -286,5 +286,5 @@ static void ring_begin(NvnQueueHost *q)
     r->first = r->slice;
     r->ntouched = 0;
     dkCmdBufClear(q->cb);
-    ring_take(q, r); /* memory for the first commands */
+    ring_take(q, r);
 }
