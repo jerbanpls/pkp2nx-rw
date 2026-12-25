@@ -494,7 +494,7 @@ std::string icon::fileFor(const std::string& path, const Shelf& shelf, const std
     std::optional<Bytes> picked = readFile(fromUtf8(path));
     if (!picked)
     {
-        why = "cannot read " + path;
+        why = path + ": no such file, or it cannot be read";
         return {};
     }
     if (problem(*picked).empty() && orientation(*picked) == 1)

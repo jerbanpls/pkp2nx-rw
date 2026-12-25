@@ -99,9 +99,9 @@ class Reader
     bool value(Value& v)
     {
         if (open.size() == DEEPEST)
-            return fail("nested too deeply");
+            return fail("too many lists and objects inside each other");
         if (rest.empty())
-            return fail("unexpected end");
+            return fail("the text ends where a value belongs");
         switch (rest.front())
         {
         case 'n': return word(v, "null", std::monostate{});
@@ -191,9 +191,9 @@ class Reader
             if (take('"'))
                 return true;
             if (!rest.empty() && rest.front() != '\\')
-                return fail("control character in a string");
+                return fail("a control character that is not escaped");
             if (rest.size() < 2)
-                return fail("unterminated string");
+                return fail("a string without its closing quote");
             const char letter = rest[1];
             rest.remove_prefix(2);
             if (!(letter == 'u' ? unicode(out) : escape(out, letter)))
@@ -214,10 +214,10 @@ class Reader
     bool unit(unsigned& code)
     {
         if (rest.size() < 4)
-            return fail("short \\u escape");
+            return fail("\\u with fewer than four digits");
         const char* const end = rest.data() + 4;
         if (std::from_chars(rest.data(), end, code, 16).ptr != end)
-            return fail("bad \\u escape");
+            return fail("\\u with something else than hex digits");
         rest.remove_prefix(4);
         return true;
     }
@@ -230,16 +230,16 @@ class Reader
             return false;
         const unsigned kind = code >> 10;
         if (kind == 0x37)
-            return fail("lone surrogate");
+            return fail("a low surrogate without a high one");
         if (kind == 0x36)
         {
             if (rest.size() < 6 || rest.substr(0, 2) != "\\u")
-                return fail("lone surrogate");
+                return fail("a high surrogate without a low one");
             rest.remove_prefix(2);
             if (!unit(low))
                 return false;
             if (low >> 10 != 0x37)
-                return fail("bad surrogate pair");
+                return fail("a high surrogate before something else");
             code = 0x10000 + ((code & 0x3FF) << 10) + (low & 0x3FF);
         }
         appendUtf8(out, code);
