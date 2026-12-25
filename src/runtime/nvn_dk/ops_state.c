@@ -4,35 +4,30 @@
 
 /* What the record walk does for diagnostics and the capture arming (g_rx),
    before the record itself; the vertex buffer bindings of an armed draw dump
-   go through dd_vb alone (rec_begin). */
+   go through dd_follow_vb alone (rec_begin). */
 static __attribute__((noinline)) void rec_extras(NvnQueueHost *q, uint32_t want, uint32_t op,
                                                  const void *pl, uint32_t size)
 {
-    const bool first_image = want & RX_FIRST;
-    if (first_image) {
-        rx_set(RX_FIRST, false);
-    }
-    if (first_image && !g_cap_image_done) {
-        cap_image_start();
+    const CapRec rec = {pl, op, size};
+    if (want & RX_FIRST) {
+        o2n_nvn_rx_put(RX_FIRST, 0);
+        first_image_seen();
     }
     if (want & RX_DD) {
-        dd_record(q, op, pl, size);
+        dd_record(q, &rec);
     } else if (want & RX_DD_VB) {
-        dd_vb(q, op, pl);
+        dd_follow_vb(q, op, pl);
     }
     if (want & RX_DIAG) {
         /* In this order: the watch can change whether a capture runs. */
-        const bool watch = g_hl < 3;
-        if (watch) {
-            hl_watch(q, op, pl);
+        if (g_hl.state != HL_OVER) {
+            hl_watch(q, &rec);
         }
-        const bool capture = g_cap_on;
-        if (capture) {
-            cap_record(q, op, pl, size);
+        if (g_cap.kind != CAP_NONE) {
+            cap_record(q, &rec);
         }
-        const bool passes = g_pass_on;
-        if (passes) {
-            pass_note(q, op, pl);
+        if (g_pass_sum.on) {
+            pass_record(q, &rec);
         }
     }
 }
@@ -323,7 +318,7 @@ static inline __attribute__((always_inline)) bool rec_gate(NvnQueueHost *q, uint
     }
     const bool drop = unshown_drops(rs, op, pl);
     if (rx & RX_DD) {
-        dd_gate(q, op, drop);
+        dd_gated(q, op, drop);
     }
     if (drop) {
         g_pg.dropped_records++;
@@ -379,7 +374,7 @@ static inline __attribute__((always_inline)) bool rec_begin(NvnQueueHost *q, uin
     const uint32_t rx = __atomic_load_n(&g_rx.bits, __ATOMIC_RELAXED);
     q->records++;
     if (rx & RX_FR) {
-        fr_put(q, op, pl, size);
+        fr_note(q, op, pl, size);
     }
     if (rs->unshown) {
         const uint32_t way = un_short(q, ring, rx, op, pl);
@@ -392,7 +387,7 @@ static inline __attribute__((always_inline)) bool rec_begin(NvnQueueHost *q, uin
     if (rx & RX_SLOW) {
         rec_extras(q, rx, op, pl, size);
     } else if ((rx & RX_DD_VB) && (op == OP_VBUF || op == OP_VSTREAM)) {
-        dd_vb(q, op, pl);
+        dd_follow_vb(q, op, pl);
     }
     rec_now(op, q->records);
     if (__builtin_expect((q->records & 31) == 0 || ring_half(ring), 0)) {
@@ -457,7 +452,7 @@ static inline void op_targets(NvnQueueHost *q, const RecRenderTargets *r)
         g_tb_added++;
     }
     rs->rt.written = 0;
-    rt_bind(q->cb, rs, r, v.list, n, has_depth ? &v.depth : NULL);
+    rt_bind(q, r, &v);
     if (has_depth) {
         wlog_tex(q, W_DEPTH, &r->depth, NULL);
         depth_seen_note(q, r->depth.tex);
@@ -467,7 +462,7 @@ static inline void op_targets(NvnQueueHost *q, const RecRenderTargets *r)
         color_seen_note(q, t);
         wlog_tex(q, W_COLOR, t, NULL);
         static bool slice_told;
-        const uint32_t slice = view_slice(t);
+        const uint32_t slice = view_slices(t).first;
         if (slice && !slice_told) {
             slice_told = true; /* a note: o2nCmdBufSetColorTargetLayer binds the slice */
             O2N_INFO("NVN: the game draws into 3D texture %u, beginning with slice %u (the base "

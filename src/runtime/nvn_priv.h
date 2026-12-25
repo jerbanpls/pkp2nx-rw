@@ -1109,7 +1109,15 @@ static inline DkImageFormat nvn_window_raw_format(uint32_t nvn_format) {
 /* --- functions ------------------------------------------------------------------------ */
 
 uint32_t o2n_nvn_ts_mode(void);
-void     o2n_nvn_rx_first_image(void);
+/* What the replay is to do for a record besides its commands, in one word that
+   any thread may change: rx_put sets the flags of mask that are in bits and
+   clears its others (nvn_dk/capture.c). */
+#define RX_DIAG 1u  /* diagnostics: the destination-alpha watch, captures, the pass summary */
+#define RX_FIRST 2u /* the game has registered its first image: the diagnostics start there */
+#define RX_DD 4u    /* the draw dump wants all records (dd_record, dd_gated), */
+#define RX_DD_VB 8u /* or, armed, only the vertex buffer bindings */
+#define RX_FR 16u   /* the flight recorder keeps records: the log takes info lines */
+void     o2n_nvn_rx_put(uint32_t mask, uint32_t bits);
 uint32_t o2n_nvn_feed_pick(uint64_t *ticks);
 
 /* The present gate, several steps a frame, the frame trace (nvn.c). */
@@ -1127,6 +1135,10 @@ uint32_t   o2n_nvn_dk_errors(void);
 DkMemBlock o2n_nvn_memblock(const DkMemBlockMaker *maker);
 uint32_t   o2n_nvn_service(void *call);
 uint64_t   o2n_nvn_submits_all(void);
+/* Registers deko3d does not write (third_party/deko3d/o2n_dk_extra.cpp): the
+   layers of a colour target, behind its bind, and a render condition. */
+void       o2nCmdBufSetColorTargetLayer(DkCmdBuf cb, uint32_t id, uint32_t first, uint32_t count);
+void       o2nCmdBufSetRenderCondition(DkCmdBuf cb, DkGpuAddr addr, uint32_t mode);
 bool       o2n_dk_fence_semaphore(const DkFence *fence, volatile uint32_t **sem, uint32_t *value);
 
 /* Which pool a GPU address is in, what was there, and lines about it. */

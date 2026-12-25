@@ -208,13 +208,11 @@ static bool g_probe_armed, g_probe_grid_armed, g_probe_failed;
 static uint32_t g_probe_tslot, g_probe_format;
 static uint64_t g_probe_present;
 
-static bool pass_frame(uint64_t after_present);
-
 /* The first presents, one a second in, then one about every 10 s; and those
    of the frames with pass summaries. */
 static bool probe_due(uint64_t n)
 {
-    return n <= 3 || n == 60 || n % 600 == 0 || pass_frame(n - 1);
+    return n <= 3 || n == 60 || n % 600 == 0 || diag_plan(n - 1).summary;
 }
 
 /* The first three bytes of a texel, added up: R, G and B of RGBA8. */
@@ -375,7 +373,7 @@ static void probe_record(NvnQueueHost *q, const DkImageView *screen, uint32_t w,
  * with them, from which the CPU makes a 24-bit BMP. When: present 600 gives
  * file 1; 301, 1201 and 2401 presents after the first image registration give
  * 2, 3 and 4 (the frame capture and the readback use the same frames); files
- * from 5 on come with the periodic diagnostic frames (diag_index). The log
+ * from 5 on come with the periodic diagnostic frames (diag_plan). The log
  * says which cuts were made, and what crop the window has. */
 #define SHOT_PANES 3u
 #define SHOT_PANE 360u
@@ -423,10 +421,9 @@ static int shot_due(uint64_t n)
     if (g_o2n_gfx.diagnostics && n == 600) {
         return 0;
     }
-    if (!g_o2n_gfx.diagnostics || !g_pass_first || n < g_pass_first) {
+    switch (diag_since(n)) {
+    case -1:
         return -1;
-    }
-    switch (n - g_pass_first) {
     case 301:
         return 1;
     case 1201:
@@ -434,7 +431,7 @@ static int shot_due(uint64_t n)
     case 2401:
         return 3;
     default: {
-        const uint32_t k = diag_index(n - 1);
+        const uint32_t k = diag_plan(n - 1).periodic;
         return k ? 3 + (int)k : -1;
     }
     }

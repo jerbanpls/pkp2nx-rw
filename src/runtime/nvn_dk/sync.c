@@ -633,22 +633,8 @@ static void device_diag_drop(void)
     block_free(&g_probe);
     block_free(&g_probe_grid);
     g_probe_armed = g_probe_grid_armed = g_probe_failed = false;
-    block_free(&g_rb);
-    if (g_rbc && !o2n_diagfile_busy(&g_rb_df)) {
-        void *const heap = dkMemBlockGetCpuAddr(g_rbc); /* the runtime heap's, see rb_arm */
-        dkMemBlockDestroy(g_rbc);
-        free(heap);
-    }
-    g_rbc = NULL;
-    g_rb_failed = g_rbc_failed = false;
-    g_rb_state = 0;
-    memset(g_rb_fenced, 0, sizeof(g_rb_fenced));
-    if (!o2n_diagfile_busy(&g_hls.file)) {
-        hls_free();
-    }
-    g_hls.heap = NULL;
-    g_hls.block = NULL;
-    g_hls.state = g_hls.state == HLS_WATCHING ? HLS_WATCHING : HLS_OVER;
+    rb_drop();
+    hls_drop();
 }
 
 /* The start is over, wherever the loading screen was. */

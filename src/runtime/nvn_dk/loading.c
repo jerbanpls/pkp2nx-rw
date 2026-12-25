@@ -447,7 +447,7 @@ static void present_grey(NvnQueueHost *q, const DkImageView *screen)
 {
     static const float k_grey[4] = {0.1f, 0.1f, 0.1f, 1.0f};
     ONCE("NVN: dark grey is presented, as the game's window texture is without an image");
-    rt_bind(q->cb, &q->rs, NULL, &screen, 1, NULL);
+    rt_bind_own(q, screen);
     dkCmdBufClearColor(q->cb, 0, DkColorMask_RGBA, k_grey);
 }
 

@@ -30,7 +30,7 @@ static void multi_draw_count(NvnQueueHost *q, const RecMultiDraw *r)
     dkQueueWaitIdle(q->q);
     ring_begin(q);
     uint32_t count;
-    const void *const at = cap_cpu(r->count, sizeof(count));
+    const void *const at = cpu_view(r->count, sizeof(count));
     if (!at) {
         ONCE("NVN: MultiDraw*IndirectCount draws nothing: the CPU cannot see the buffer with the "
              "count");
@@ -125,12 +125,12 @@ static void cond_end(NvnQueueHost *q)
 static void state_cond(NvnQueueHost *q, const RecWords *r)
 {
     NvnReplayState *const rs = &q->rs;
-    g_rc_sets++;
-    if (g_render_cond && r->n < 4) {
+    g_rc.sets++;
+    if (rc_counts() && r->n < 4) {
         return;
     }
     rs->render_off = 0;
-    if (!g_render_cond) {
+    if (!rc_counts()) {
         cond_end(q);
         return;
     }
