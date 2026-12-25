@@ -65,6 +65,7 @@ typedef struct {
     int trace;                       /* O2nTraceMode: lines about the game's request */
 } O2nIpcSender;
 
+/* One request on its way through this layer. */
 typedef struct {
     uint32_t handle;                 /* the session */
     char name[sizeof(O2nIpcName)];
@@ -96,6 +97,7 @@ typedef struct {
     void *scratch;                   /* memory to free after */
 } O2nIpcCall;
 
+/* Game data that the runtime serves as a storage of the file system. */
 typedef struct {
     uint64_t size;                   /* bytes */
     /* reader */
