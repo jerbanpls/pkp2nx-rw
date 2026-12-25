@@ -69,17 +69,18 @@ enum {
    1 MiB", and the runtime needs room for its own allocations. */
 #define HEAP_HEADROOM (8ull << 20)
 
+/* What the rest of the runtime reads of the gate. A new run starts
+   with the first three cleared (reset, below); the others only grow or are set once. */
 O2nGateConfig g_o2n_gate;
 O2nStopInfo g_o2n_stop;
 O2nGateStats g_o2n_gate_stats;
 O2nGateSleeps g_o2n_gate_sleeps;
 O2nGatePhys g_o2n_gate_phys;
-uint32_t g_o2n_lock_spin_mode;
-bool g_o2n_lock_spin_on;
 uint64_t g_o2n_frame_tls, g_o2n_feed_tls;
 O2nFrameWaits g_o2n_frame_waits, g_o2n_feed_waits;
+O2nLockSpin g_o2n_lock_spin;
 uint64_t g_o2n_hid_shmem;
-uint64_t g_o2n_self_start, g_o2n_self_end; /* the runtime's own NSO */
+O2nGateModule g_o2n_self = {.name = "o2n"};
 
 static uint32_t count_one(uint32_t *n)
 {
@@ -132,14 +133,16 @@ const char *o2n_gate_svc_name(uint32_t n)
     return n < O2N_ARRAY_SIZE(k_svc_names) ? k_svc_names[n] : "?";
 }
 
+/* An entry of ro.c's that is being changed has end 0, which no address is below. */
 static bool describe_in(const O2nGateModule *m, uint32_t n, uint64_t addr, char *out,
                         unsigned size)
 {
     for (; n; n--, m++) {
-        if (addr >= m->start && addr < m->end) {
-            o2n_snprintf(out, size, "%s+0x%lx", m->name, LU(addr - m->start));
-            return true;
+        if (addr >= m->end || addr < m->start) {
+            continue;
         }
+        o2n_snprintf(out, size, "%s+0x%lx", m->name, LU(addr - m->start));
+        return true;
     }
     return false;
 }
@@ -147,45 +150,64 @@ static bool describe_in(const O2nGateModule *m, uint32_t n, uint64_t addr, char 
 void o2n_gate_describe(uint64_t addr, char *out, unsigned outsz)
 {
     const O2nGateConfig *g = &g_o2n_gate;
-    const O2nGateModule fixed[2] = {{"o2n", g_o2n_self_start, g_o2n_self_end},
-                                    {"cave", g->cave_start, g->cave_end}};
-    if (!describe_in(&fixed[0], 1, addr, out, outsz) &&
+    const O2nGateModule cave = {"cave", g->cave_start, g->cave_end};
+    if (!describe_in(&g_o2n_self, 1, addr, out, outsz) &&
         !describe_in(g->modules, g->module_count, addr, out, outsz) &&
-        !describe_in(&fixed[1], 1, addr, out, outsz) &&
+        !describe_in(&cave, 1, addr, out, outsz) &&
         !describe_in(g->hidden, g->hidden_count, addr, out, outsz)) {
         o2n_snprintf(out, outsz, "0x%lx", LU(addr));
     }
 }
 
+/* The name of an address, for a log line. */
+typedef struct {
+    char text[48];
+} Place;
+
+static Place place_of(uint64_t addr)
+{
+    Place p;
+    o2n_gate_describe(addr, p.text, sizeof(p.text));
+    return p;
+}
+
 /* ---- Memory the game's addresses name ---- */
 
-/* Whether every page of the range is mapped, with at least these permissions. */
-static bool mapped_with(uint64_t addr, uint64_t size, u32 perm)
+/* The kernel's block with that address, and where it ends. 0: the kernel does not say, or
+   what it says does not lead past the address. */
+static uint64_t block_at(uint64_t addr, MemoryInfo *block)
+{
+    u32 page;
+    if (R_FAILED(svcQueryMemory(block, &page, addr))) {
+        return 0;
+    }
+    const uint64_t end = block->addr + block->size;
+    return end > addr ? end : 0;
+}
+
+/* Whether all of the range is mapped with at least these permissions. An empty range is
+   not, nor is one past the end of the address space. */
+static bool range_allows(uint64_t addr, uint64_t size, u32 needed)
 {
     const uint64_t end = addr + size;
-    if (end <= addr) {
-        return false; /* empty, or past the end of the address space */
+    bool all = end > addr;
+    while (all && addr < end) {
+        MemoryInfo block;
+        const uint64_t next = block_at(addr, &block);
+        all = next && block.type != MemType_Unmapped && !(needed & ~block.perm);
+        addr = next;
     }
-    do {
-        MemoryInfo mi;
-        u32 page;
-        if (R_FAILED(svcQueryMemory(&mi, &page, addr)) || mi.type == MemType_Unmapped ||
-            (mi.perm & perm) != perm || mi.addr + mi.size <= addr) {
-            return false;
-        }
-        addr = mi.addr + mi.size;
-    } while (addr < end);
-    return true;
+    return all;
 }
 
 bool o2n_gate_readable(uint64_t addr, uint64_t size)
 {
-    return mapped_with(addr, size, Perm_R);
+    return range_allows(addr, size, Perm_R);
 }
 
 bool o2n_gate_writable(uint64_t addr, uint64_t size)
 {
-    return mapped_with(addr, size, Perm_Rw);
+    return range_allows(addr, size, Perm_Rw);
 }
 
 /* One step out of a frame chain: the return address, and *fp the next frame
@@ -207,9 +229,7 @@ void o2n_gate_log_backtrace(int level, uint64_t fp)
 {
     uint64_t ret;
     for (int depth = 0; depth < 12 && frame_step(&fp, &ret); depth++) {
-        char where[48];
-        o2n_gate_describe(ret, where, sizeof(where));
-        o2n_log(level, "  #%-2d %s", depth, where);
+        o2n_log(level, "  #%-2d %s", depth, place_of(ret).text);
     }
 }
 
@@ -217,34 +237,41 @@ void o2n_gate_log_backtrace(int level, uint64_t fp)
 
 static int g_stop_claimed;
 
-/* The first reason stays. */
-static void stop(int reason, uint64_t code, uint64_t arg0, uint64_t arg1, uint64_t site,
-                 const char *what)
+/* The first reason stays: true for the one that may write it down. */
+static bool stop_claim(void)
 {
-    if (__atomic_exchange_n(&g_stop_claimed, 1, __ATOMIC_ACQ_REL)) {
-        return;
-    }
+    return !__atomic_exchange_n(&g_stop_claimed, 1, __ATOMIC_ACQ_REL);
+}
+
+/* For the one with the claim, the text being there. Readers wait for the reason, so it
+   is stored last. */
+static void stop_note(int reason, uint64_t code, uint64_t arg0, uint64_t arg1, uint64_t site)
+{
+    O2nStopInfo *const s = &g_o2n_stop;
     u64 self = 0;
     svcGetThreadId(&self, CUR_THREAD_HANDLE);
-    O2nStopInfo *const s = &g_o2n_stop;
-    o2n_strlcpy(s->what, what, sizeof(s->what));
+    s->thread_id = self;
     s->code = code;
     s->arg0 = arg0;
     s->arg1 = arg1;
     s->site = site;
-    s->thread_id = self;
-    __atomic_store_n(&g_o2n_stop.reason, reason, __ATOMIC_RELEASE);
+    __atomic_store_n(&s->reason, reason, __ATOMIC_RELEASE);
 }
 
 void o2n_gate_stop(int reason, uint64_t code, uint64_t arg0, uint64_t arg1, uint64_t site)
 {
-    stop(reason, code, arg0, arg1, site, "");
+    if (stop_claim()) {
+        stop_note(reason, code, arg0, arg1, site);
+    }
 }
 
 void o2n_gate_stop_what(int reason, uint64_t code, uint64_t arg0, uint64_t site,
                         const char *what)
 {
-    stop(reason, code, arg0, 0, site, what ? what : "");
+    if (stop_claim()) {
+        o2n_strlcpy(g_o2n_stop.what, what ? what : "", sizeof(g_o2n_stop.what));
+        stop_note(reason, code, arg0, 0, site);
+    }
 }
 
 void o2n_gate_park(void)
@@ -255,14 +282,19 @@ void o2n_gate_park(void)
     }
 }
 
-/* gate_asm.s calls it when the module's entry function returns, which the
-   game's never does by itself. */
-void o2n_gate_on_return(void);
-void o2n_gate_on_return(void)
+static _Noreturn void stop_and_park(int reason, uint64_t code, uint64_t arg0, uint64_t arg1,
+                                    uint64_t site)
+{
+    o2n_gate_stop(reason, code, arg0, arg1, site);
+    o2n_gate_park();
+}
+
+/* Where the module's entry function returns to (gate_asm.s), which a game's never does by
+   itself. */
+_Noreturn void o2n_gate_on_return(void)
 {
     O2N_ERR("the game's entry function returned");
-    o2n_gate_stop(O2N_STOP_RETURNED, 0, 0, 0, 0);
-    o2n_gate_park();
+    stop_and_park(O2N_STOP_RETURNED, 0, 0, 0, 0);
 }
 
 /* ---- The game's threads (gate_threads.h) ---- */
@@ -386,14 +418,15 @@ static uint64_t fold_mask(uint64_t mask, int32_t prio)
 
 /* GetCurrentProcessorNumber gives a thread pinned to one of cores 3 and up the
    core it asked for: the game keeps data per core by that number, without a
-   lock between threads it put on different ones. */
-#define VCORES 256u
+   lock between threads it put on different ones. A thread stays in the list. */
 static struct {
-    uint64_t tid;
-    int32_t core; /* -1: not pinned there any more */
-} g_vcore[VCORES];
-static uint32_t g_nvcore;
-static O2nSpin g_vcore_lock;
+    struct {
+        uint64_t tid;
+        int32_t core; /* -1: not pinned there any more */
+    } at[256];
+    uint32_t n;
+    O2nSpin writer;
+} g_pinned;
 /* The ids of recent callers, to save a GetThreadId a call. A TLS address picks
    the entry, and stands in its upper half: (address >> 9) << 32 | id. */
 static uint64_t g_vcore_tid[64];
@@ -430,44 +463,53 @@ static void tid_drop(uint64_t tls_key)
     }
 }
 
-static uint32_t vcore_place(uint64_t tid, uint32_t n)
+/* Its place among the first n, or n. */
+static uint32_t pinned_place(uint64_t tid, uint32_t n)
 {
     uint32_t i = 0;
-    while (i < n && g_vcore[i].tid != tid) {
+    while (i < n && g_pinned.at[i].tid != tid) {
         i++;
     }
     return i;
 }
 
-static void vcore_set(uint32_t handle, uint64_t mask)
+/* Pinned: to one core alone, and one that is not real. */
+static int32_t pinned_core(uint64_t mask)
 {
+    const bool one = !(mask & (mask - 1));
+    return one && mask > APP_CORES ? __builtin_ctzll(mask) : -1;
+}
+
+/* What the game asked for, once the kernel has agreed. With the list full a new thread
+   counts as not pinned. */
+static void pinned_note(uint32_t thread, uint64_t mask)
+{
+    const int32_t core = pinned_core(mask);
     u64 tid = 0;
-    if (R_FAILED(svcGetThreadId(&tid, handle))) {
+    if (R_FAILED(svcGetThreadId(&tid, thread))) {
         return;
     }
-    const bool one = mask && !(mask & (mask - 1));
-    const int32_t core = one && mask > APP_CORES ? __builtin_ctzll(mask) : -1;
-    o2n_spin_lock(&g_vcore_lock);
-    const uint32_t n = g_nvcore, i = vcore_place(tid, n);
+    o2n_spin_lock(&g_pinned.writer);
+    const uint32_t n = g_pinned.n, i = pinned_place(tid, n);
     if (i < n) {
-        __atomic_store_n(&g_vcore[i].core, core, __ATOMIC_RELAXED);
-    } else if (core >= 0 && n < VCORES) {
-        g_vcore[n].core = core;
-        g_vcore[n].tid = tid;
-        __atomic_store_n(&g_nvcore, n + 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_pinned.at[i].core, core, __ATOMIC_RELAXED);
+    } else if (core >= 0 && n < O2N_ARRAY_SIZE(g_pinned.at)) {
+        g_pinned.at[n].core = core;
+        g_pinned.at[n].tid = tid;
+        __atomic_store_n(&g_pinned.n, n + 1, __ATOMIC_RELEASE); /* for readers without the lock */
     }
-    o2n_spin_unlock(&g_vcore_lock);
+    o2n_spin_unlock(&g_pinned.writer);
 }
 
 int32_t o2n_gate_vcore_of(uint64_t tid)
 {
-    const uint32_t n = __atomic_load_n(&g_nvcore, __ATOMIC_ACQUIRE), i = vcore_place(tid, n);
-    return i < n ? __atomic_load_n(&g_vcore[i].core, __ATOMIC_RELAXED) : -1;
+    const uint32_t n = __atomic_load_n(&g_pinned.n, __ATOMIC_ACQUIRE), i = pinned_place(tid, n);
+    return i < n ? __atomic_load_n(&g_pinned.at[i].core, __ATOMIC_RELAXED) : -1;
 }
 
 static int32_t vcore_here(void)
 {
-    if (!__atomic_load_n(&g_nvcore, __ATOMIC_ACQUIRE)) {
+    if (!__atomic_load_n(&g_pinned.n, __ATOMIC_ACQUIRE)) {
         return -1; /* no thread is pinned up there */
     }
     const uint64_t tls_key = tls_base() >> 9;
@@ -483,17 +525,23 @@ static int32_t vcore_here(void)
 
 /* ---- What the kernel says ---- */
 
-/* GetInfo as the game would ask it: r[1] the id, r[2] the handle, r[3] the
-   sub-id; the answer in the same registers as the kernel gives it. */
+/* A call of our own, with x1 and x2 and zero in the other registers. Its result; what
+   came back in x1 goes to *value. */
+static uint32_t ask_kernel(uint32_t svc, uint64_t x1, uint64_t x2, uint64_t *value)
+{
+    uint64_t r[8];
+    o2n_memset(r, 0, sizeof(r)); /* no initializer: that may call newlib's memset */
+    r[1] = x1;
+    r[2] = x2;
+    o2n_svc_invoke(r, svc);
+    *value = r[1];
+    return (uint32_t)r[0];
+}
+
+/* GetInfo as the game would ask it. */
 static uint32_t kernel_info(uint32_t id, uint64_t handle, uint64_t *value)
 {
-    uint64_t q[8];
-    o2n_memset(q, 0, sizeof(q)); /* no initializer: that may call newlib's memset */
-    q[1] = id;
-    q[2] = handle;
-    o2n_svc_invoke(q, 0x29);
-    *value = q[1];
-    return (uint32_t)q[0];
+    return ask_kernel(0x29, id, handle, value);
 }
 
 static uint64_t less(uint64_t a, uint64_t b)
@@ -783,11 +831,13 @@ static void map_for_svc(uint64_t addr, uint64_t size, uint32_t svc)
 #define POINTED_SPAN 0x40000u
 #define POINTERS_IN 0x100u
 
-/* In the memory the game maps itself, while reclaims give that back. */
+/* In the memory the game maps itself, while reclaims give that back. Its range is set
+   before the mark. */
 static bool in_own_memory(uint64_t v)
 {
-    return __atomic_load_n(&g_o2n_gb.own, __ATOMIC_ACQUIRE) &&
-           v - g_o2n_gb.base < g_o2n_gb.size;
+    const O2nGiveback *gb = &g_o2n_gb;
+    const bool on = __atomic_load_n(&gb->own, __ATOMIC_ACQUIRE) != 0;
+    return on && v - gb->base < gb->size;
 }
 
 /* The words of a range that is looked through for addresses. */
@@ -835,13 +885,16 @@ static void map_ipc_buffer(void *svc, uint64_t addr, uint64_t size)
     map_pointed(addr, size, *(const uint32_t *)svc);
 }
 
-/* The buffers a request names and the message itself if the game gave one.
-   session 0: unknown; else a file read into a buffer larger than the file is
-   cut to what the file can fill, so that the rest is not mapped. */
-static void map_for_ipc(uint32_t svc, uint32_t session, void *msg, size_t cap, bool user_buffer)
+/* With lazy memory: a request's message, if the game gave a buffer of its own for it, and
+   the buffers it names. session 0: unknown; else a file read into a buffer larger than
+   the file is cut to what the file can fill, so that the rest is not mapped. */
+static void map_for_ipc(uint32_t svc, uint32_t session, void *msg, size_t cap)
 {
     const uint64_t at = (uint64_t)(uintptr_t)msg;
-    if (user_buffer) {
+    if (!g_o2n_gate.lazy) {
+        return;
+    }
+    if (svc != 0x21) { /* SendSyncRequest's is in the thread's own block */
         map_for_svc(at, cap, svc);
     }
     if (session) {
@@ -888,45 +941,52 @@ static void check_unmapped(uint32_t n, const uint64_t *in, uint32_t rc)
    kernel may still read or write it for a thread that waits in there, and the
    gate has mapped it for one that has not got there yet. */
 
+/* A thread's call. The slot is its own while it has the owner, and a walk reads it only
+   while it is whole. */
 typedef struct {
-    uint64_t owner; /* the thread's TLS address, 0: free */
-    uint32_t ready; /* the rest is written */
+    uint64_t owner; /* the thread's TLS address; 0: free */
+    uint64_t in[8]; /* the registers as the game gave them */
     uint32_t svc;
-    uint64_t r[8];
+    uint32_t whole;
 } Flight;
 
 static Flight g_flight[O2N_GATE_MAX_THREADS];
 static uint32_t g_flights_unknown; /* threads that found no slot */
 static uint32_t g_refused_why;
-static O2nGateNamer g_namer; /* what the walk reports right now */
 
-static Flight *flight_begin(uint32_t svc, const uint64_t *r)
+/* Taken ones are passed over without an exchange, which would pull their line over. */
+static bool flight_take(Flight *e, uint64_t tls)
 {
-    const uint64_t tls = tls_base();
+    uint64_t owner = __atomic_load_n(&e->owner, __ATOMIC_RELAXED);
+    return !owner && __atomic_compare_exchange_n(&e->owner, &owner, tls, false, __ATOMIC_ACQ_REL,
+                                                 __ATOMIC_RELAXED);
+}
+
+static Flight *flight_begin(uint32_t svc, const uint64_t *in)
+{
+    const uint64_t tls = tls_base(), first = tls >> 9;
     for (uint32_t i = 0; i < O2N_GATE_MAX_THREADS; i++) {
-        Flight *e = &g_flight[((tls >> 9) + i) % O2N_GATE_MAX_THREADS];
-        uint64_t none = __atomic_load_n(&e->owner, __ATOMIC_RELAXED);
-        if (none || !__atomic_compare_exchange_n(&e->owner, &none, tls, false, __ATOMIC_ACQ_REL,
-                                                 __ATOMIC_RELAXED)) {
-            continue; /* another thread's */
+        Flight *e = &g_flight[(first + i) % O2N_GATE_MAX_THREADS];
+        if (flight_take(e, tls)) {
+            e->svc = svc;
+            o2n_memcpy(e->in, in, sizeof(e->in));
+            __atomic_store_n(&e->whole, 1, __ATOMIC_RELEASE);
+            return e;
         }
-        o2n_memcpy(e->r, r, sizeof(e->r));
-        e->svc = svc;
-        __atomic_store_n(&e->ready, 1, __ATOMIC_RELEASE);
-        return e;
     }
     __atomic_fetch_add(&g_flights_unknown, 1, __ATOMIC_ACQ_REL);
     return NULL;
 }
 
+/* The mark goes before the owner: the next one's slot must not show this call. */
 static void flight_end(Flight *e)
 {
-    if (e) {
-        __atomic_store_n(&e->ready, 0, __ATOMIC_RELEASE);
-        __atomic_store_n(&e->owner, 0, __ATOMIC_RELEASE);
-    } else {
+    if (!e) {
         __atomic_fetch_sub(&g_flights_unknown, 1, __ATOMIC_ACQ_REL);
+        return;
     }
+    __atomic_store_n(&e->whole, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&e->owner, 0, __ATOMIC_RELEASE);
 }
 
 void o2n_gate_inflight_slots(uint32_t *taken, uint32_t *without)
@@ -937,11 +997,6 @@ void o2n_gate_inflight_slots(uint32_t *taken, uint32_t *without)
     }
     *taken = n;
     *without = __atomic_load_n(&g_flights_unknown, __ATOMIC_RELAXED);
-}
-
-void o2n_gate_inflight_namer(O2nGateNamer *out)
-{
-    *out = g_namer;
 }
 
 uint32_t o2n_gate_inflight_why(void)
@@ -970,15 +1025,18 @@ void o2n_gate_hold(uint64_t a, uint64_t a_size, uint64_t b, uint64_t b_size)
     }
 }
 
+/* Who hears of the ranges, and whose they are. */
 typedef struct {
     O2nGateRangeFn fn;
     void *ctx;
+    uint32_t svc;
+    uint64_t owner;
 } Walk;
 
 static void walk_name(const Walk *w, uint32_t kind, uint64_t addr, uint64_t size)
 {
-    g_namer.kind = kind;
-    w->fn(w->ctx, addr, size);
+    const O2nGateNamer who = {.svc = w->svc, .kind = kind, .owner = w->owner};
+    w->fn(w->ctx, &who, addr, size);
 }
 
 static void walk_pointers(const Walk *w, uint64_t addr, uint64_t size)
@@ -1029,10 +1087,10 @@ static bool walk_message(Walk *w, uint64_t msg, uint64_t cap)
     return read;
 }
 
-static bool walk_flight(Walk *w, const Flight *e, uint64_t owner)
+static bool walk_flight(Walk *w, const Flight *e)
 {
-    const uint64_t *r = e->r;
-    g_namer = (O2nGateNamer){e->svc, O2N_GATE_NAMED_ARG, owner};
+    const uint64_t *r = e->in;
+    w->svc = e->svc;
     for (int i = 0; e->svc < TRACKED_SVCS && i < 2; i++) {
         const MemArg *a = &k_mem_args[e->svc][i];
         if (a->unit) {
@@ -1041,7 +1099,7 @@ static bool walk_flight(Walk *w, const Flight *e, uint64_t owner)
     }
     const int m = message_reg(e->svc);
     if (m < 0) {
-        return m == NO_MSG || walk_message(w, owner, 0x100);
+        return m == NO_MSG || walk_message(w, w->owner, 0x100);
     }
     walk_name(w, O2N_GATE_NAMED_MSG, r[m], r[m + 1]);
     return walk_message(w, r[m], r[m + 1]);
@@ -1058,20 +1116,19 @@ bool o2n_gate_inflight(O2nGateRangeFn fn, void *ctx)
         __atomic_store_n(&g_refused_why, why, __ATOMIC_RELEASE);
         return false;
     }
-    Walk w = {fn, ctx};
-    g_namer = (O2nGateNamer){0, O2N_GATE_NAMED_HOLD, 0};
+    Walk w = {.fn = fn, .ctx = ctx}; /* what is held is no SVC's and no thread's */
     for (int i = 0; i < 2; i++) {
         const uint64_t size = __atomic_load_n(&g_hold[i].size, __ATOMIC_ACQUIRE);
         if (size) {
-            fn(ctx, get64(&g_hold[i].addr), size);
+            walk_name(&w, O2N_GATE_NAMED_HOLD, get64(&g_hold[i].addr), size);
         }
     }
     bool all = true;
     for (const Flight *e = g_flight; e < g_flight + O2N_GATE_MAX_THREADS; e++) {
-        const uint64_t owner = __atomic_load_n(&e->owner, __ATOMIC_ACQUIRE);
-        /* One paused before it was ready has mapped nothing yet. */
-        if (owner && __atomic_load_n(&e->ready, __ATOMIC_ACQUIRE)) {
-            all &= walk_flight(&w, e, owner);
+        w.owner = __atomic_load_n(&e->owner, __ATOMIC_ACQUIRE);
+        /* One paused before it was whole has mapped nothing yet. */
+        if (w.owner && __atomic_load_n(&e->whole, __ATOMIC_ACQUIRE)) {
+            all &= walk_flight(&w, e);
         }
     }
     if (!all) {
@@ -1124,16 +1181,9 @@ static uint64_t caller_of(const O2nGateFrame *f)
     return ((const uint64_t *)(const void *)(f + 1))[1];
 }
 
-static void describe_site(const Call *c, char where[48])
+static Place site_place(const Call *c)
 {
-    o2n_gate_describe(site_of(c->f), where, 48);
-}
-
-static _Noreturn void stop_and_park(const Call *c, int reason, uint64_t code, uint64_t arg0,
-                                    uint64_t arg1)
-{
-    o2n_gate_stop(reason, code, arg0, arg1, site_of(c->f));
-    o2n_gate_park();
+    return place_of(site_of(c->f));
 }
 
 /* Text of the game, cut at the first byte that is not readable. */
@@ -1159,10 +1209,8 @@ static void trace(const Call *c)
         (count_one(&g_traced[c->n & 0xFF]) >= 4 && g_o2n_gate.svc_trace == O2N_TRACE_FIRST)) {
         return;
     }
-    char where[48];
-    describe_site(c, where);
     o2n_log(O2N_LOG_INFO, "svc %02x %s @%s (%lx %lx %lx %lx) -> %x %lx%s%s", c->n,
-            o2n_gate_svc_name(c->n), where, LU(c->in[0]), LU(c->in[1]), LU(c->in[2]), LU(c->in[3]),
+            o2n_gate_svc_name(c->n), site_place(c).text, LU(c->in[0]), LU(c->in[1]), LU(c->in[2]), LU(c->in[3]),
             (uint32_t)c->r[0], LU(c->r[1]), c->note[0] ? " " : "", c->note);
 }
 
@@ -1191,13 +1239,13 @@ static void set_lazy_heap(Call *c, uint64_t want)
     answer(c, 0, g_o2n_gate.lazy_base);
 }
 
+/* Plain heap memory in one piece. */
 static bool heap_block_covers(uint64_t addr, uint64_t size)
 {
-    MemoryInfo mi;
-    u32 page;
-    return R_SUCCEEDED(svcQueryMemory(&mi, &page, addr)) && mi.type == MemType_Heap &&
-           (mi.perm & Perm_Rw) == Perm_Rw && mi.attr == 0 && mi.addr <= addr &&
-           mi.addr + mi.size >= addr + size;
+    MemoryInfo block;
+    const uint64_t end = block_at(addr, &block);
+    return end && block.addr <= addr && end >= addr + size && block.type == MemType_Heap &&
+           !(Perm_Rw & ~block.perm) && !block.attr;
 }
 
 /* Without lazy memory the game's heap is the kernel's behind the runtime's
@@ -1212,17 +1260,11 @@ static void set_kernel_heap(Call *c, uint64_t want)
     uint64_t size = end - base, start = 0;
     uint32_t rc = 0;
     int calls = 0;
-    bool more = true;
-    while (more) {
-        uint64_t q[8];
-        o2n_memset(q, 0, sizeof(q));
-        q[1] = size;
-        o2n_svc_invoke(q, 0x01);
-        rc = (uint32_t)q[0];
-        start = q[1];
+    for (bool again = true; again;) {
+        rc = ask_kernel(0x01, size, 0, &start);
         calls++;
-        more = calls < 3 && !rc && start <= base && start + size != end;
-        if (more) {
+        again = calls < 3 && !rc && start <= base && start + size != end;
+        if (again) {
             size = end - start;
         }
     }
@@ -1424,14 +1466,12 @@ static uint64_t mapped_bytes(uint64_t addr, uint64_t size)
     const uint64_t end = addr + size;
     uint64_t sum = 0;
     for (int blocks = 0; addr < end; blocks++) {
-        MemoryInfo mi;
-        u32 page;
-        if (blocks == 256 || R_FAILED(svcQueryMemory(&mi, &page, addr)) ||
-            mi.addr + mi.size <= addr) {
+        MemoryInfo block;
+        const uint64_t next = blocks < 256 ? block_at(addr, &block) : 0;
+        if (!next) {
             return PHYS_UNKNOWN;
         }
-        const uint64_t next = mi.addr + mi.size;
-        if ((mi.type & 0xFF) != MemType_Unmapped) {
+        if ((block.type & 0xFF) != MemType_Unmapped) {
             sum += (next < end ? next : end) - addr;
         }
         addr = next;
@@ -1478,11 +1518,9 @@ static void phys_wait(Call *c)
     if (count_one(&told) >= PHYS_FAIL_LINES) {
         return;
     }
-    char where[48];
-    describe_site(c, where);
     O2N_INFO("game memory: a MapPhysicalMemory(0x%lx, %lu KiB) that was short of memory, "
              "called at %s, %s after %u waits for a reclaim pass, each up to %u ms",
-             LU(c->in[0]), LU(c->in[1] >> 10), where, ok ? "succeeded" : "still failed", tries,
+             LU(c->in[0]), LU(c->in[1] >> 10), site_place(c).text, ok ? "succeeded" : "still failed", tries,
              (unsigned)(O2N_COMMIT_OOM_WAIT_NS / 1000000u));
 }
 
@@ -1499,12 +1537,11 @@ static void phys_failed(const Call *c)
     if (count_one(&told) >= PHYS_FAIL_LINES && count % 64) {
         return;
     }
-    char where[48];
-    describe_site(c, where);
+    const Place at = site_place(c);
     O2N_ERR("game memory: MapPhysicalMemory(0x%lx, %lu KiB) at %s failed with 0x%x (failure "
             "%lu%s). Mapped by the game itself: %lu MiB, of which the runtime has given back "
             "%lu MiB; lazy memory: %lu MiB; free in the process: %lu MiB",
-            LU(c->in[0]), LU(c->in[1] >> 10), where, rc, LU(count),
+            LU(c->in[0]), LU(c->in[1] >> 10), at.text, rc, LU(count),
             again ? ", the map before failed too" : "", LU(get64(&p->mapped) >> 20),
             LU(given_back_mib()), LU(o2n_commit_bytes(&g_o2n_commit) >> 20), LU(free_mib()));
 }
@@ -1522,12 +1559,10 @@ static void phys_mapped(const Call *c, uint64_t bytes)
     if (!recovered && (bytes < PHYS_BIG || count_one(&g_phys_big_told) >= PHYS_BIG_LINES)) {
         return;
     }
-    char where[48];
-    describe_site(c, where);
     O2N_INFO("game memory: %sanother %lu MiB at 0x%lx, mapped by %s; that makes %lu MiB mapped by "
              "the game itself (the runtime has given back %lu MiB of it)",
-             recovered ? "after the failed map(s), " : "", LU(bytes >> 20), LU(c->in[0]), where,
-             LU(now >> 20), LU(given_back_mib()));
+             recovered ? "after the failed map(s), " : "", LU(bytes >> 20), LU(c->in[0]),
+             site_place(c).text, LU(now >> 20), LU(given_back_mib()));
 }
 
 static void phys_unmapped(const Call *c, uint64_t bytes)
@@ -1539,10 +1574,8 @@ static void phys_unmapped(const Call *c, uint64_t bytes)
     }
     add64(&p->unmaps, 1);
     if (bytes >= PHYS_BIG && count_one(&g_phys_big_told) < PHYS_BIG_LINES) {
-        char where[48];
-        describe_site(c, where);
         O2N_INFO("game memory: %lu MiB unmapped at 0x%lx by %s", LU(bytes >> 20), LU(c->in[0]),
-                 where);
+                 site_place(c).text);
     }
 }
 
@@ -1595,37 +1628,37 @@ void o2n_gate_phys_status(bool final)
 
 /* ---- Threads ---- */
 
+/* -2 stands for the default core of the process, which is where the main thread
+   stays. Threads of equal priority do not take turns on a core, so one worker with
+   a lot to do could keep the main thread waiting for seconds. If it may use all
+   cores, it goes to a free one. */
+static const char *free_of_default_core(uint32_t thread)
+{
+    const bool done = R_SUCCEEDED(svcSetThreadCoreMask(thread, -3, APP_CORES));
+    return done ? " (any core)" : " (any core refused)";
+}
+
 static void svc_create_thread(Call *c)
 {
-    uint64_t *r = c->r;
-    const int32_t core = (int32_t)r[5], prio = (int32_t)c->in[4], sent = fold_core(core, prio);
-    const char *how = sent != core ? " (folded)" : "";
-    u64 tid = 0;
-    r[5] = (uint32_t)sent;
+    const uint64_t entry = c->in[1];
+    const int32_t core = (int32_t)c->in[5], prio = (int32_t)c->in[4], sent = fold_core(core, prio);
+    const char *note = sent == core ? "" : " (folded)";
+    c->r[5] = (uint32_t)sent;
     pass_on(c);
+    const uint32_t rc = (uint32_t)c->r[0], thread = (uint32_t)c->r[1];
+    u64 id = 0;
     add64(&g_o2n_gate_stats.threads_created, 1);
-    if (r[0] == 0) {
-        const uint32_t handle = (uint32_t)r[1];
-        svcGetThreadId(&tid, handle);
-        o2n_gate_note_thread(handle);
+    if (!c->r[0]) {
+        svcGetThreadId(&id, thread);
+        o2n_gate_note_thread(thread);
         if (core >= 3) {
-            vcore_set(handle, bit((uint32_t)core));
-        }
-        /* -2 stands for the default core of the process, which is where the
-           main thread stays. Threads of equal priority do not take turns on a
-           core, so one worker with a lot to do could keep the main thread
-           waiting for seconds. If it may use all cores, it goes to a free
-           one. */
-        if (core == -2) {
-            how = R_SUCCEEDED(svcSetThreadCoreMask(handle, -3, APP_CORES))
-                      ? " (any core)"
-                      : " (any core refused)";
+            pinned_note(thread, bit((uint32_t)core));
+        } else if (core == -2) {
+            note = free_of_default_core(thread);
         }
     }
-    char entry[48];
-    o2n_gate_describe(c->in[1], entry, sizeof(entry));
-    O2N_INFO("game thread: entry %s prio %d core %d%s -> 0x%x handle 0x%x id %lu", entry, prio,
-             core, how, (uint32_t)r[0], (uint32_t)r[1], LU(tid));
+    O2N_INFO("game thread: entry %s prio %d core %d%s -> 0x%x handle 0x%x id %lu",
+             place_of(entry).text, prio, core, note, rc, thread, LU(id));
 }
 
 static void svc_exit_thread(Call *c)
@@ -1695,12 +1728,11 @@ static void svc_set_core_mask(Call *c)
     }
     pass_on(c);
     if (succeeded(c)) {
-        vcore_set(handle, mask);
+        pinned_note(handle, mask);
     }
     u64 tid = 0;
     svcGetThreadId(&tid, handle);
-    O2N_INFO("game thread %lu: core mask 0x%lx, ideal core %d -> mask 0x%lx, ideal %d: "
-             "0x%x",
+    O2N_INFO("game thread %lu: core mask 0x%lx, ideal core %d -> mask 0x%lx, ideal %d: 0x%x",
              LU(tid), LU(mask), core, LU(sent), sent_core, (uint32_t)c->r[0]);
 }
 
@@ -1726,7 +1758,7 @@ static void svc_arbitrate_lock(Call *c)
 {
     static uint64_t limit;
     const uint64_t addr = c->r[1];
-    if (!__atomic_load_n(&g_o2n_lock_spin_on, __ATOMIC_RELAXED) || (addr & 3)) {
+    if (!__atomic_load_n(&g_o2n_lock_spin.on, __ATOMIC_RELAXED) || (addr & 3)) {
         pass_on(c);
         return;
     }
@@ -1753,9 +1785,8 @@ static void svc_arbitrate_lock(Call *c)
 static void svc_get_tick(Call *c)
 {
     pass_on(c);
-    if (g_o2n_gate.scale_ticks) {
-        c->r[0] = scale_tick(c->r[0]);
-    }
+    const uint64_t t = c->r[0];
+    c->r[0] = g_o2n_gate.scale_ticks ? scale_tick(t) : t;
 }
 
 /* ---- Sessions ---- */
@@ -1779,10 +1810,10 @@ static void svc_close_handle(Call *c)
    The game's connect waits up to a second for that. */
 static void svc_connect_port(Call *c)
 {
-    enum { WAIT_MS = 5, TRIES = 200 };
-    char name[16];
-    copy_text(name, sizeof(name), c->in[1], 12);
-    const bool sm = !o2n_strcmp(name, "sm:");
+    enum { WAIT_MS = 5, TRIES = 200, KERNEL_READS = 12 };
+    char port[KERNEL_READS + 4];
+    copy_text(port, sizeof(port), c->in[1], KERNEL_READS);
+    const bool sm = !o2n_strcmp(port, "sm:");
     int waits = 0;
     pass_on(c);
     while (sm && (uint32_t)c->r[0] == RC_OUT_OF_SESSIONS && ++waits < TRIES) {
@@ -1792,13 +1823,12 @@ static void svc_connect_port(Call *c)
     }
     if (waits) {
         O2N_INFO("game ConnectToNamedPort(\"%s\"): got a session after %d ms, as none was free",
-                 name,
-                 waits * WAIT_MS);
+                 port, waits * WAIT_MS);
     }
     if (succeeded(c)) {
-        o2n_ipc_name_handle((uint32_t)c->r[1], name);
+        o2n_ipc_name_handle((uint32_t)c->r[1], port);
     }
-    O2N_INFO("game ConnectToNamedPort(\"%s\") -> 0x%x", name, (uint32_t)c->r[0]);
+    O2N_INFO("game ConnectToNamedPort(\"%s\") -> 0x%x", port, (uint32_t)c->r[0]);
 }
 
 /* The longest request since o2n_ipc_frame_longest was last asked. Its parts
@@ -1858,16 +1888,16 @@ static void check_retries(const Call *c, const O2nIpcCall *ipc)
     if (most == 0 || ipc->streak < most) {
         return;
     }
-    char where[48], object[16];
+    const uint64_t site = site_of(c->f);
+    char object[16];
     object[0] = 0;
-    describe_site(c, where);
     if (ipc->req.domain) {
         o2n_snprintf(object, sizeof(object), ".%u", ipc->req.object_id);
     }
     O2N_ERR("game stopped: ipc %s%s cmd %u was tried %u times and never worked (last 0x%x), at %s",
-            ipc->name, object, ipc->req.cmd, ipc->streak, ipc->result, where);
+            ipc->name, object, ipc->req.cmd, ipc->streak, ipc->result, place_of(site).text);
     o2n_gate_log_backtrace(O2N_LOG_ERROR, c->fp);
-    stop_and_park(c, O2N_STOP_RETRY, ipc->result, ipc->req.cmd, ipc->handle);
+    stop_and_park(O2N_STOP_RETRY, ipc->result, ipc->req.cmd, ipc->handle, site);
 }
 
 /* A request, traced; changed if this console numbers the command otherwise,
@@ -1875,13 +1905,12 @@ static void check_retries(const Call *c, const O2nIpcCall *ipc)
 static void send_request(Call *c, uint32_t session, void *msg, size_t cap)
 {
     uint32_t svc = c->n;
-    if (g_o2n_gate.lazy) {
-        map_for_ipc(svc, session, msg, cap, svc == 0x22);
-    }
+    map_for_ipc(svc, session, msg, cap);
     O2nIpcCall ipc;
     o2n_ipc_begin(&ipc, session, msg, cap);
     ipc.send = send_own;
     ipc.send_ctx = &svc;
+    ipc.trace = g_o2n_gate.ipc_trace;
     o2n_ipc_translate(&ipc, msg, cap);
     uint32_t closes[O2N_IPC_MAX_HANDLES], nclose = 0;
     if (o2n_ipc_local(&ipc, msg, cap, closes, &nclose)) {
@@ -1894,7 +1923,7 @@ static void send_request(Call *c, uint32_t session, void *msg, size_t cap)
     } else {
         send_to_service(c, &ipc, session);
     }
-    o2n_ipc_end(&ipc, (uint32_t)c->r[0], msg, cap, g_o2n_gate.ipc_trace);
+    o2n_ipc_end(&ipc, (uint32_t)c->r[0], msg, cap);
     check_retries(c, &ipc);
 }
 
@@ -1911,53 +1940,55 @@ static void svc_send_request_buffer(Call *c)
 /* The answer arrives later, so it is not traced. */
 static void svc_send_request_async(Call *c)
 {
-    char name[O2N_IPC_NAME_MAX];
-    o2n_ipc_handle_name((uint32_t)c->r[3], name, sizeof(name));
-    if (g_o2n_gate.lazy) {
-        map_for_ipc(c->n, 0, (void *)(uintptr_t)c->r[1], (size_t)c->r[2], true);
-    }
+    char session[O2N_IPC_NAME_MAX];
+    o2n_ipc_handle_name((uint32_t)c->in[3], session, sizeof(session));
+    map_for_ipc(c->n, 0, (void *)(uintptr_t)c->in[1], (size_t)c->in[2]);
     pass_on(c);
-    O2N_INFO("ipc %s: async request -> 0x%x (what comes back is not logged)",
-             name, (uint32_t)c->r[0]);
+    O2N_INFO("ipc %s: async request -> 0x%x (what comes back is not logged)", session,
+             (uint32_t)c->r[0]);
 }
 
 /* ---- What the game says ---- */
 
 static void svc_exit_process(Call *c)
 {
-    char where[48];
-    o2n_gate_describe(caller_of(c->f), where, sizeof(where));
-    O2N_INFO("game called svcExitProcess (caller %s); backtrace:", where);
+    O2N_INFO("game called svcExitProcess (caller %s); backtrace:", place_of(caller_of(c->f)).text);
     o2n_gate_log_backtrace(O2N_LOG_INFO, c->fp);
-    stop_and_park(c, O2N_STOP_EXIT, 0, 0, 0);
+    stop_and_park(O2N_STOP_EXIT, 0, 0, 0, site_of(c->f));
+}
+
+/* Most often a result: the first word of what the game points at. */
+static uint64_t break_word(uint64_t addr, uint64_t size)
+{
+    const void *at = (const void *)(uintptr_t)addr;
+    if (!addr || size < 4 || size > 0x1000 || !o2n_gate_readable(addr, size)) {
+        return 0;
+    }
+    return size < 8 ? o2n_rd32(at) : o2n_rd64(at);
 }
 
 static void svc_break(Call *c)
 {
-    const uint32_t reason = (uint32_t)c->r[0];
-    const uint64_t addr = c->r[1], size = c->r[2];
-    char where[48], caller[48];
-    describe_site(c, where);
-    if (reason & 0x80000000u) {
+    enum { DRIVER_REPORT_MS = 5000 };
+    const uint32_t reason = (uint32_t)c->in[0];
+    const uint64_t addr = c->in[1], size = c->in[2], site = site_of(c->f);
+    if (reason >> 31) { /* it only tells, and wants to go on */
         O2N_INFO("game svcBreak notification 0x%x (buf 0x%lx size 0x%lx) at %s", reason, LU(addr),
-                 LU(size), where);
+                 LU(size), place_of(site).text);
         c->r[0] = 0;
         return;
     }
-    uint64_t word = 0;
-    if (addr && size >= 4 && size <= 0x1000 && o2n_gate_readable(addr, size)) {
-        const void *p = (const void *)(uintptr_t)addr;
-        word = size >= 8 ? o2n_rd64(p) : o2n_rd32(p);
-    }
-    o2n_gate_describe(caller_of(c->f), caller, sizeof(caller));
-    O2N_ERR("game called svcBreak(reason 0x%x, buf 0x%lx, size 0x%lx, first word 0x%lx) "
-            "at %s, caller %s",
-            reason, LU(addr), LU(size), LU(word), where, caller);
+    const uint64_t word = break_word(addr, size);
+    O2N_ERR("game called svcBreak(reason 0x%x, buf 0x%lx, size 0x%lx, first word 0x%lx) at %s, "
+            "caller %s",
+            reason, LU(addr), LU(size), LU(word), place_of(site).text,
+            place_of(caller_of(c->f)).text);
     /* The wrapper around the svc keeps no frame, so x29 is its caller's and
        the chain starts at that one's caller. */
     o2n_gate_log_backtrace(O2N_LOG_ERROR, c->fp);
-    o2n_nvn_fault_report_wait(5000);
-    stop_and_park(c, O2N_STOP_BREAK, reason, word, size);
+    /* Often the cause is a GPU fault, which the graphics service's thread reports. */
+    o2n_nvn_fault_report_wait(DRIVER_REPORT_MS);
+    stop_and_park(O2N_STOP_BREAK, reason, word, size, site);
 }
 
 static void svc_debug_string(Call *c)
@@ -2011,10 +2042,8 @@ static uint32_t g_unknown_told[0x80];
 static void not_implemented(Call *c)
 {
     if (!count_one(&g_unknown_told[c->n - TRACKED_SVCS])) {
-        char where[48];
-        describe_site(c, where);
         O2N_ERR("svc 0x%x at %s does not exist on a Switch 1; the game gets 0x%x (NotImplemented)",
-                c->n, where, RC_NOT_IMPLEMENTED);
+                c->n, site_place(c).text, RC_NOT_IMPLEMENTED);
     }
     c->r[0] = RC_NOT_IMPLEMENTED;
     c->note = "(not implemented)";
@@ -2027,12 +2056,11 @@ static bool permitted(uint32_t n)
 
 static void refuse(const Call *c)
 {
-    char where[48];
-    describe_site(c, where);
+    const uint64_t site = site_of(c->f);
     O2N_ERR("svc 0x%x at %s: the game's NPDM does not allow it, and on a console the kernel would "
             "stop the game for it",
-            c->n, where);
-    stop_and_park(c, O2N_STOP_BAD_SVC, c->n, 0, 0);
+            c->n, place_of(site).text);
+    stop_and_park(O2N_STOP_BAD_SVC, c->n, 0, 0, site);
 }
 
 static void dispatch(Call *c)
