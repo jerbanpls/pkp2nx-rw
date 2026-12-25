@@ -37,7 +37,8 @@ void note(const std::string& key)
         return;
     const std::string& code = t.trouble.code;
     const bool broke        = code == "no_card" || code == "card_error" || code == "lost";
-    if (t.ok || broke)
+    const bool testFailed   = key == "card" && code != "stopped"; // whatever it was: the page says it
+    if (t.ok || broke || testFailed)
         g_last = {chosenNow(), t.ok};
 }
 

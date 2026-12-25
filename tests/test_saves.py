@@ -123,6 +123,18 @@ class Saves(unittest.TestCase):
         self.assertEqual(error["code"], "lost")
         self.assertEqual(self.on_pc(), {})
 
+    def test_a_connection_that_cannot_be_opened_is_said_in_words(self):
+        with FtpCard(str(self.sd)) as self.server:
+            for verb in ("PASS", "TYPE"):  # at the login, and at the first look
+                self.server.hang_up = {verb}
+                error = self.run_engine("card", expect=False)
+                self.assertEqual(error["code"], "no_card")
+                self.assertIn("stopped answering", error["text"])
+            self.server.hang_up, self.server.refuse = set(), {"PASS": "530 no"}
+            error = self.run_engine("card", expect=False)
+        self.assertEqual(error["code"], "no_card")
+        self.assertIn("password", error["text"])
+
     def test_puts_one_on_the_card_and_never_over_another(self):
         mine = backup(self.tmp / "old" / EVENING, 9, top="save/")
         data = self.run_engine("save-put", self.pc, self.tmp / "old" / EVENING)

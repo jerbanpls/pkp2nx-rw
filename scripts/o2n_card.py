@@ -25,7 +25,7 @@ import card_ftp
 import card_mtp
 import card_winmtp
 from card_core import (RESCUE_APP, RESCUE_DIR, ROOT_NEW, ROOT_OLD,  # noqa: F401
-                       CardError, Progress)
+                       CardError, CardLost, Progress)
 from card_mtp import mtp_card
 from card_winmtp import win_mtp_helper  # noqa: F401 (tools/engine)
 
@@ -123,7 +123,10 @@ def open_card(via, tmpdir=None, *, repo=None):
     card = _reach((via or "ftp").strip(), tmpdir or tempfile.gettempdir(), repo)
     try:
         use_root(card)
-    except BaseException:
+    except BaseException as e:
         card.close()
+        if isinstance(e, Exception) and card.lost(e) and not isinstance(e, CardError):
+            raise CardLost("the console stopped answering. Check that it is awake and has a good "
+                           "connection, then try again.") from e
         raise
     return card

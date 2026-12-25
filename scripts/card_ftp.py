@@ -43,7 +43,13 @@ def connect_from_env():
     except OSError as e:
         raise CardLost("cannot reach the console: nothing answers at its address, port %d. Is it "
                         "awake, on the same network, and its FTP app open?" % port) from e
-    link.login(env("O2N_FTP_USER", "anonymous"), env("O2N_FTP_PASS", ""))
+    try:
+        link.login(env("O2N_FTP_USER", "anonymous"), env("O2N_FTP_PASS", ""))
+    except error_perm as e:
+        raise CardError("the FTP app on the console does not take this user name and password. "
+                        "Compare them with the ones it shows, or leave both empty.") from e
+    except (OSError, EOFError, error_temp, error_reply, error_proto) as e:
+        raise CardLost("the console stopped answering. Is it awake, and its FTP app still open?") from e
     link.set_pasv(True)
     link.timeout = REPLY_IN  # of the connections for data
     link.sock.settimeout(REPLY_IN)

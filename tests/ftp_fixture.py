@@ -7,6 +7,7 @@ folder as the console's card and can fail as a console does.
       environment = server.environment()    # for scripts/sdftp.py
       server.cut = [("STOR", 1000)]         # hang up after 1000 bytes, once
       server.refuse = {"RNFR": "550 no"}    # answer a command so, always
+      server.hang_up = {"NLST"}             # hang up at a command, always
       server.log                            # the commands, in order
 """
 import os
@@ -37,6 +38,8 @@ class Session(socketserver.StreamRequestHandler):
                 self.server.log.append(" ".join([verb, what]).strip())
                 refused = self.server.refuse.get(verb) or \
                     self.server.refuse.get("%s %s" % (verb, what))
+                if verb in self.server.hang_up:
+                    return
                 if refused:
                     self.say(refused)
                 elif not hasattr(self, "do_" + verb):
@@ -202,6 +205,7 @@ class FtpCard(socketserver.ThreadingTCPServer):
         self.log = []
         self.cut = []             # [(STOR, APPE or RETR, bytes)], each once
         self.refuse = {}          # {verb or whole command: answer}
+        self.hang_up = set()
         self.silent = []          # seconds until a STOR or APPE is answered, each once
         self.silent_cuts = []     # the same for a transfer that the other end cut
         self.pause = 0            # seconds after each block that arrives
