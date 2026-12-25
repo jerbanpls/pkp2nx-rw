@@ -9,7 +9,7 @@
  * whether the frame will be shown. o2n_nvn_present_gate decides that: one in
  * k is. k comes from the service thread, which times the shown frames
  * (nvn_dk.c). What the gate's thread submits in the other frames carries
- * NVN_SUBMIT_UNSHOWN, and the replay leaves out its drawing (unshown_drops). */
+ * NVN_SUBMIT_UNSHOWN, and the replay leaves out its drawing (unshown_leaves_out). */
 NvnGate g_nvn_gate = {.k = 1, .k_max = O2N_PGATE_KMAX};
 static bool g_pg_on;               /* there is a gate (both from the boot) */
 static uint64_t g_pg_thread;       /* the gate's thread (TLS address), 0: no frame yet */
