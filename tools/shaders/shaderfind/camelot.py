@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PKP2NX contributors
 """The shaders in Camelot's CRA archives (the format itself: ../o2n_cra.py)."""
+import struct
 import sys
 
 import o2n_cra
@@ -52,7 +53,7 @@ def jobs(path, label, modules, parts=64):
         try:
             entries = o2n_cra.Index(module).files()
             break
-        except o2n_cra.Error:
+        except (o2n_cra.Error, ValueError, IndexError, struct.error):  # as o2n_movies.py
             continue
     else:
         return None
