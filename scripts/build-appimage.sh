@@ -213,7 +213,7 @@ EOF
 }
 
 add_launcher() {
-    local icon=$tree/pkp2nx.png
+    local icon=$tree/pkp2nx.png converter
     # Without a library path of ours: what the app starts (a file window, the
     # browser, ffmpeg) belongs to the system and needs the system's libraries.
     cat >"$tree/AppRun" <<'EOF'
@@ -224,10 +224,10 @@ EOF
     printf '%s\n' '[Desktop Entry]' Type=Application Name=PKP2NX Exec=pkp2nx-gui Icon=pkp2nx \
         'Comment=Switch 2 games on a Switch 1' 'Categories=Utility;' Terminal=false \
         >"$tree/pkp2nx.desktop"
-    if command -v magick >/dev/null 2>&1; then
-        magick src/settings/icon.jpg "$icon"
-    elif command -v convert >/dev/null 2>&1; then
-        convert src/settings/icon.jpg "$icon"
+    # ImageMagick: the name in version 7, then the one before.
+    converter=$(command -v magick || command -v convert) || converter=""
+    if [ -n "$converter" ]; then
+        "$converter" src/settings/icon.jpg "$icon"
     else
         cp src/settings/res/img/o2n_icon.png "$icon"
     fi

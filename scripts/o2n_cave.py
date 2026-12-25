@@ -232,18 +232,16 @@ def target(src):
 
 def compare(src, out, text):
     try:
-        with open(out) as f:
-            there = f.read()
+        same = Path(out).read_text() == text
     except OSError:
-        there = None
-    if there != text:
+        same = False
+    if not same:
         raise Fail("%s is not what %s gives; run scripts/o2n_cave.py %s" % (out, src, src))
 
 
 def write(_src, out, text):
     os.makedirs(os.path.dirname(out), exist_ok=True)  # the first patch of a version
-    with open(out, "w") as f:
-        f.write(text)
+    Path(out).write_text(text)
     print("%s: %d code line(s)" % (out, text.count("\ncode = ")))
 
 

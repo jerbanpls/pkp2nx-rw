@@ -182,7 +182,7 @@ def files(path, version=None):
         patch_dirs.append(os.path.join(own, PATCH_DIR))
     # By name: the settings app shows its rows in the order of these files.
     order.extend((file, "patches") for _name, file in sorted(_patch_files(patch_dirs).items()))
-    local = os.path.join(folder, LOCAL_NAME)
+    local = _local_file(path)
     return order + ([(local, "local")] if os.path.exists(local) else [])
 
 
@@ -231,19 +231,22 @@ def local_from_template(exefs):
     return filled
 
 
+def _local_file(path):
+    """The local.ini of a profile, there or not; None for a single file."""
+    folder = profile_folder(path)
+    return None if folder is None else os.path.join(folder, LOCAL_NAME)
+
+
 def where_local(path):
     """The file a message should name for this machine's paths."""
-    folder = profile_folder(path)
-    return path if folder is None else os.path.join(folder, LOCAL_NAME)
+    return _local_file(path) or path
 
 
 def local_exefs(path):
     """The dump's exefs folder as local.ini has it, or ""."""
-    folder = profile_folder(path)
-    if folder is None:
-        return ""
-    keys = map(_split, _text_of(os.path.join(folder, LOCAL_NAME)).splitlines())
-    return next((value for key, value in keys if key == "exefs"), "")
+    file = _local_file(path)
+    rows = _text_of(file).splitlines() if file else []
+    return next((value for key, value in map(_split, rows) if key == "exefs"), "")
 
 
 # --- versions ---

@@ -13,6 +13,7 @@ fail() {
     echo "bootstrap: $*" >&2
     exit 1
 }
+heading() { echo "== $* =="; }
 installed() { command -v "$1" >/dev/null 2>&1; }
 
 system="$(uname -s)"
@@ -21,7 +22,7 @@ case "$system" in
     *) windows=no exe="" ;;
 esac
 
-echo "== PKP2NX bootstrap =="
+heading PKP2NX bootstrap
 
 # --- devkitPro ---
 [ -d "$DEVKITPRO" ] ||
@@ -41,8 +42,7 @@ part -x "tools/bin/uam$exe" \
 # For borealis on the console. The PC's own glm is of no use to this compiler.
 part -f portlibs/switch/include/glm/vec2.hpp \
     "glm not found under $DEVKITPRO/portlibs/switch (install the devkitPro package switch-glm)"
-echo "  devkitA64: $("$DEVKITPRO/$gcc" -dumpversion)"
-echo "  libnx:     $DEVKITPRO/libnx"
+printf '  %-10s %s\n' devkitA64: "$("$DEVKITPRO/$gcc" -dumpversion)" libnx: "$DEVKITPRO/libnx"
 
 # --- the PC's programs ---
 # cmake and ninja: the settings app. patch: our changes to deko3d.
@@ -73,7 +73,7 @@ if [ -d .git ]; then
     git config core.hooksPath .githooks
 fi
 
-echo "== checks =="
+heading checks
 make check-public
 # Before the runtime: its present upscalers' shaders need our uam. It can do
 # without, but then has these upscalers off.

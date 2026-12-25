@@ -92,7 +92,8 @@ import posixpath
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+SCRIPTS = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, SCRIPTS)
 import o2n_card  # noqa: E402
 import o2n_profile  # noqa: E402 (tools/engine takes it from here)
 import sdftp_edit  # noqa: E402
@@ -112,7 +113,7 @@ from sdftp_fetch import pull_modules  # noqa: E402
 from sdftp_remove import PARTS as RM_PARTS, remove_game, rm_targets  # noqa: E402
 
 # What other programs set or read on this module.
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # build/, games/, private/
+REPO = os.path.dirname(SCRIPTS)  # build/, games/, private/
 ROOT = o2n_card.ROOT       # PKP2NX's folder on the open card
 TMPDIR = None              # --tmp
 ROMFS_SPLIT = 4 << 30      # a file from this size on goes in parts, since FAT32 ends there,
@@ -147,18 +148,19 @@ def command(name, usage="", count=None, flags=()):
     return wrap
 
 
-def of_profile(name, *needed):
-    """The same for a command that takes a profile and no more: it gets the
-    profile's folder and what read_profile says of it. `needed` are the paths
-    that local.ini has to give. Both are looked at before the card changes."""
+def of_profile(name, *needed, more="", count=(1,), flags=()):
+    """The same for a command whose first word is a profile: after it comes
+    what read_profile says of it. `needed` are the paths that local.ini has to
+    give. Both are looked at before the card changes. `more`: the usage behind
+    <profile>."""
     def wrap(run):
-        @command(name, "<profile>", (1,))
+        @command(name, ("<profile> " + more).strip(), count, flags)
         @functools.wraps(run)
-        def checked(card, profile):
+        def checked(card, profile, *words, **given):
             prof = read_profile(profile)
             for key in needed:
                 local_path(prof, key)
-            run(card, profile, prof)
+            run(card, profile, prof, *words, **given)
         return checked
     return wrap
 
@@ -268,18 +270,16 @@ def cmd_push_movies(card, _profile, prof):
     sdftp_game.push_movies(card, prof)
 
 
-@command("push-romfs", "<profile> [--full] [--pack]", (1,), ("--full", "--pack"))
-def cmd_push_romfs(card, profile, full, pack=False):
-    prof = read_profile(profile)
+@of_profile("push-romfs", more="[--full] [--pack]", flags=("--full", "--pack"))
+def cmd_push_romfs(card, profile, prof, full, pack):
     sdftp_game.check_dump(profile, prof)
     park_updates(card, profile, prof)
     push_base_romfs(card, prof, full, pack)
     push_aoc(card, prof, full)
 
 
-@command("push-aoc", "<profile> [--full]", (1,), ("--full",))
-def cmd_push_aoc(card, profile, full):
-    prof = read_profile(profile)
+@of_profile("push-aoc", more="[--full]", flags=("--full",))
+def cmd_push_aoc(card, profile, prof, full):
     sdftp_game.check_dump(profile, prof)
     if not push_aoc(card, prof, full):
         print("no add-on content (aoc/<id>/romfs) of this game beside the dump", flush=True)
@@ -294,7 +294,7 @@ def cmd_stage_romfs(_card, *words):
         die("usage: stage-romfs <profile> <card folder | usb | URI> [--full] [--tmp DIR]")
     profile, way = words
     sdftp_game.check_dump(profile, read_profile(profile))
-    on_card(way, tmpdir or TMPDIR, cmd_push_romfs, [profile] + ["--full"] * full)
+    on_card(way, tmpdir or TMPDIR, COMMANDS["push-romfs"], [profile] + ["--full"] * full)
 
 
 @command("push-exefs")
@@ -363,9 +363,9 @@ def cmd_send_logs(_card, *words):
         die(str(e))
 
 
-@command("pull-settings", "<profile> <dir>", (2,))
-def cmd_pull_settings(card, profile, dest):
-    folder = game_folder(card, read_profile(profile))
+@of_profile("pull-settings", more="<dir>", count=(2,))
+def cmd_pull_settings(card, _profile, prof, dest):
+    folder = game_folder(card, prof)
     os.makedirs(dest, exist_ok=True)
     for name in "settings.ini", "game.ini":
         path, local = "%s/%s" % (folder, name), os.path.join(dest, name)
@@ -376,14 +376,12 @@ def cmd_pull_settings(card, profile, dest):
             sdftp_fetch.say_file(local)
 
 
-@command("pull-modules", "<profile> [dir]", (1, 2))
-def cmd_pull_modules(card, profile, dest=None):
-    if pull_modules(card, profile, dest):
-        return
-    prof = read_profile(profile)
-    die("no modules of %s in %s/%s yet: start the game with it on the console, then run this "
-        "again" % ("update %d" % prof["version"] if prof["version"] else "the base game",
-                   game_folder(card, prof), MODULE_DIR))
+@of_profile("pull-modules", more="[dir]", count=(1, 2))
+def cmd_pull_modules(card, profile, prof, dest=None):
+    if not pull_modules(card, profile, dest):
+        which = "update %d" % prof["version"] if prof["version"] else "the base game"
+        die("no modules of %s in %s/%s yet: start the game with it on the console, then run this "
+            "again" % (which, game_folder(card, prof), MODULE_DIR))
 
 
 @command("pull-album")
