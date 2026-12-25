@@ -297,7 +297,7 @@ Now dumpNow(const GameState& g)
     if (failed(check))
         return wrong("This dump can't be used", errorText(check), choose, details(folder));
     return next("Add your " + g.name() + " dump",
-                "PKP2NX works from your own copy of the game. Choose the folder with your .nup file, or with a dump "
+                "PKP2NX works from your own copy of the game. Choose the folder with your NUP file, or with a dump "
                 "that is unpacked already.", choose,
                 details(folder));
 }

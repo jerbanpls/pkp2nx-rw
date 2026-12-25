@@ -35,6 +35,8 @@ are kept.
 ### Changed
 
 - **New pages in both apps.** The first page of the desktop app shows the next step.
+- **Clearer settings.** Names and notes say what each one does, and what it costs in speed where
+  we measured it. Your choices stay as they are.
 - **Copies to the Switch are safer.** After a lost connection each file goes on by itself, and a
   full SD card or a wrong password is said in plain words.
 - **The shaders are built faster:** about 40% less time on a small Windows laptop with four
