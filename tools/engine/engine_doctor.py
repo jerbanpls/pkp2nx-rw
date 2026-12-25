@@ -226,7 +226,7 @@ def cmd_build_nsp(args):
     core.progress("nsp", 0, 1, "steps", "Packing the title")
     packer = core.pack_game()
     with core.scripts_output():
-        packer.cmd_pack([place])
+        packer.cmd_pack(place)
     nsp = profiles.nsp_path(profiles.game_info(folder))
     # On the disk before a copy: WSL may stop as soon as the app closes.
     getattr(os, "sync", lambda: None)()
