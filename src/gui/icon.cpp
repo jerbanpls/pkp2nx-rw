@@ -31,8 +31,8 @@
 #endif
 #endif
 // Only what is needed of it: each kind of picture is one more way for a bad file to do harm.
-#define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_STATIC // borealis has a copy of its own
 #define STBI_NO_STDIO
 #define STBI_ONLY_JPEG
 #define STBI_ONLY_PNG
@@ -41,8 +41,8 @@
 #define STBI_ONLY_PSD
 #include "stb_image.h"
 
-#define STB_IMAGE_WRITE_STATIC
 #define STB_IMAGE_WRITE_IMPLEMENTATION
+#define STB_IMAGE_WRITE_STATIC
 #define STBI_WRITE_NO_STDIO
 #include "stb_image_write.h"
 #ifdef __GNUC__
