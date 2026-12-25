@@ -84,6 +84,7 @@ static bool load(Test *t)
     if (!t->self) {
         return test_fail(t, "own process handle: 0x%x", rc);
     }
+    O2N_INFO("selftest: this process has the handle 0x%x", t->self);
     rc = o2n_heap_set_extra(O2N_HEAP_ALIGN);
     if (R_FAILED(rc)) {
         return test_fail(t, "heap extend: 0x%x", rc);
