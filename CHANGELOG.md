@@ -4,28 +4,58 @@ What is new in each version. The text of a release on GitHub is made from the
 list here (`scripts/release-notes.sh`), so a version without one cannot be
 released.
 
-## Unreleased
+## PKP1.4-pre4
+
+The fourth test build of PKP1.4. You must own the game and supply your own dump. No
+game data is included. Everyone else can stay on PKP1.3.2.
+
+**Both apps have a new look**, and saves, copying and installing are now done inside them.
 
 **Building the shader pack no longer takes over your computer.** It leaves memory and
 processor time to your other programs, on every system, and there is nothing to
 turn on. After this update the shaders are translated once more; the finished ones
 are kept.
 
+### How to update
+
+1. **Back up your save first**, with JKSV (homebrew menu → JKSV → Pokopia → back up).
+2. **Desktop app:** download it below, or press **Check for updates** in its Settings
+   with **Test builds** on. Press **Prepare**, then **Copy**.
+3. On the Switch, open the PKP2NX app and press **Install**, if it offers that.
+
+### Added
+
+- **Saves page, in both apps.** On the Switch: back up, restore and delete, without another
+  program. Your present save is always backed up before a restore. On the PC: copy backups from
+  the Switch, delete them, and ask for a new one, which the Switch app then makes.
+- **Copy and install.** The desktop app copies the title it made, and the Switch app installs it.
+  It takes only a title that your own desktop app made, and checks every byte first.
+- **Light and dark look**, or the same as your system.
+
 ### Changed
 
-- **The shaders are built faster**, most of all on Windows: about a third less time on a
-  small laptop with four processor threads. Every shader comes out as before.
+- **New pages in both apps.** The first page of the desktop app shows the next step.
+- **Copies to the Switch are safer.** After a lost connection each file goes on by itself, and a
+  full SD card or a wrong password is said in plain words.
+- **The shaders are built faster:** about 40% less time on a small Windows laptop with four
+  processor threads. Every shader comes out as before.
 - **Room for other programs.** A quarter of the memory, and 2 GB at least, stays free
-  during a shader or movie build. With up to four processor threads the build uses half
+  during a shader or movie build. With four processor threads the build uses three
   of them, with more it leaves two alone. Its programs run at low priority. **Threads**
   and **Memory** in Settings are now the most a build may use.
 - **Short of memory, the build waits.** It stops one of its own programs if it has to,
-  says so on the Dump page, does the stopped work again later and speeds up again by itself after
+  says so in the app, does the stopped work again later and speeds up again by itself after
   two quiet minutes. If there is no room for 30 minutes, it ends and keeps what
   is finished. The same goes for a drive that is nearly full.
 
 ### Fixed
 
+- **Many smaller faults** in the game's runtime, the mods and both apps, found in a
+  full review of the code. Among them: **Add item** fills only the bag slots you have unlocked, a chosen
+  rain stops when you pick **Game's own** again, and a second movie of another size is shown right.
+- **Consoles fitted with 8 GB of memory: the game keeps to what a normal Switch has.** With large
+  textures it could crash. **Extra memory** in the settings lets it use the rest. Not
+  tested on such a console, as we have none: if you do, please send your log.
 - **With little memory free, a build used all processor threads at once** and could bring
   the whole computer to a halt.
 - **Desktop app: the Activity page no longer shows the name of your home folder.** It says `~` there,
@@ -36,6 +66,11 @@ are kept.
   starts, or with **Use it at this app's version** under Setup.
 - **Desktop app: Copy the title only** shows its progress, a Stop button and, if it
   fails, the reason.
+
+### Known problems
+
+- **Craft from anywhere does not see the Portal Pod** (issue #19): ingredients there only count
+  next to the workbench. Use a Storage Box for now.
 
 ## PKP1.4-pre3
 
