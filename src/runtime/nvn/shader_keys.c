@@ -46,6 +46,7 @@ static struct {
     uint32_t used, full;
 } g_keys_are;
 
+/* For the memory report: how full the table is, and how often it was too full. */
 void o2n_nvn_shader_cache_stats(uint32_t *used, uint32_t *full)
 {
     *used = COUNTED(g_keys_are.used);
@@ -338,7 +339,7 @@ static uint32_t code_pool_at(uint64_t a)
 {
     uint32_t top = nvn_pools_top();
     for (uint32_t slot = 1; slot <= top; slot++) {
-        const NvnPoolHost *h = &g_nvn.pools[slot - 1];
+        const NvnPoolHost *const h = pool_at(slot);
         if (h->used && h->cpu && (h->flags & NVN_POOL_SHADER_CODE) && pool_whole(h) &&
             a - (uint64_t)(uintptr_t)h->cpu < h->size) {
             return slot;
@@ -449,7 +450,7 @@ static void code_pool_prekey(uint64_t cpu, const uint8_t *ctl)
     static uint32_t missed;
     const uint32_t slot = code_pool_at(cpu);
     NvnPoolHost *const h = pool_at(slot);
-    if (!h || __atomic_exchange_n(&h->prekeyed, 1, __ATOMIC_ACQ_REL)) {
+    if (!h || __atomic_exchange_n(&h->prekeyed, 1, __ATOMIC_ACQ_REL)) { /* once for each pool */
         return;
     }
     const O2nCommit *const c = &g_o2n_commit;

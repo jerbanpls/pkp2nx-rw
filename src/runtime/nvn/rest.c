@@ -216,12 +216,12 @@ typedef struct {
     int32_t n;                    /* how many it has */
     int32_t sample_shading;       /* kept for the getter only */
 } NvnProgBuilder;
-_Static_assert(sizeof(NvnProgBuilder) <= 24, "NVNprogramBuilder");
+_Static_assert(sizeof(NvnProgBuilder) <= 24, "NvnProgBuilder");
 
 static void nvnProgramBuilderSetDefaults(NvnProgBuilder *b)
 {
     *b = (NvnProgBuilder){0};
-    FIRST("nvnProgramBuilderSetDefaults (NVN2)");
+    FIRST_CALL();
 }
 
 static void nvnProgramBuilderSetShaders(NvnProgBuilder *b, int n, const NvnShaderData *sd)
@@ -240,10 +240,10 @@ GETTER(nvnProgramBuilderGetShaders, NvnProgBuilder, const NvnShaderData *, o->sh
 /* True also for a builder with no shaders: the game sets them later. */
 static bool nvnProgramInitializeFromBuilder(NvnProg *p, const NvnProgBuilder *b)
 {
-    FIRST("nvnProgramInitializeFromBuilder (NVN2)");
+    FIRST_CALL();
     bool made = b && nvnProgramInitialize(p, b->dev);
     if (made && b->n > 0 && b->shaders && !nvnProgramSetShaders(p, b->n, b->shaders)) {
-        nvnProgramFinalize(p);
+        nvnProgramFinalize(p); /* the game sees a failure, so it will not */
         made = false;
     }
     return made;
@@ -282,7 +282,7 @@ typedef struct {
 _Static_assert(sizeof(NvnDlssBuilder) <= 0x108, "NVNdlssNetworkBuilder");
 
 /* A network: how it was made, and what the log says about it. */
-#define NVN_DLSS_MAGIC NVN_MAGIC('O', 'D', 'L', 'S') /* "ODLS" */
+#define NVN_DLSS_MAGIC NVN_MAGIC('O', 'D', 'L', 'S')
 typedef struct {
     uint32_t magic;
     uint32_t serial, evals; /* which one it is; recorded so far */
@@ -290,6 +290,7 @@ typedef struct {
 } NvnDlssNet;
 _Static_assert(sizeof(NvnDlssNet) <= 0x800, "NVNdlssNetwork");
 
+/* The textures an evaluation names. Only the colour and the output are used. */
 enum { DLSS_COLOR, DLSS_DEPTH, DLSS_MOTION, DLSS_OUTPUT, DLSS_BIAS, DLSS_EXPOSURE, DLSS_TEX };
 /* One of them, and where in it the rectangle for the network starts. */
 typedef struct {

@@ -43,7 +43,7 @@ static TexelRows texel_rows(const NvnTex *t, const NvnView *v, const NvnCopyRegi
 /* Who reads and writes texels, how often and how long it takes, by the
    game's call site and texture: for the frame pacing summary. */
 NvnTexelSite g_nvn_texel_sites[NVN_TEXEL_SITES];
-uint64_t g_nvn_texel_sites_full;
+uint64_t g_nvn_texel_sites_full; /* calls that found no room there */
 
 enum {
     TEXELS_LINEAR = 0, /* copied by the CPU */
@@ -168,7 +168,7 @@ static bool bl_inside(int32_t at, int32_t n, uint32_t size)
 static const char *bl_tex_refused(const NvnTex *t)
 {
     enum { FLAT = 1u << NVN_TARGET_2D | 1u << NVN_TARGET_RECTANGLE };
-    if (t->pool->flags & NVN_POOL_CPU_NO_ACCESS) { /* maybe there is no memory at all */
+    if (t->pool->flags & NVN_POOL_CPU_NO_ACCESS) {
         return "its pool has no CPU access";
     }
     if (t->cut) {

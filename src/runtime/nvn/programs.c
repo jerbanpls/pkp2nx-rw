@@ -264,9 +264,10 @@ static void win_host_start(NvnWinHost *h, const NvnWinBuilder *b)
     h->interval = b->interval;
     h->ntex = b->ntex;
     h->next = 0; /* the texture the first acquire takes */
-    o2n_memset(h->crop, 0, sizeof(h->crop)); /* no crop: all of the texture */
-    for (int i = 0; i < NVN_WINDOW_TEXTURES; i++) {
-        __atomic_store_n(&h->present_seq[i], 0u, __ATOMIC_RELEASE);
+    /* The slot may have had another window before. */
+    o2n_memset(h->crop, 0, sizeof(h->crop));
+    for (uint32_t t = 0; t < NVN_WINDOW_TEXTURES; t++) {
+        __atomic_store_n(&h->present_seq[t], 0, __ATOMIC_RELEASE);
     }
     for (int i = 0; i < b->ntex && i < NVN_WINDOW_TEXTURES; i++) {
         const NvnTex *t = b->tex[i];

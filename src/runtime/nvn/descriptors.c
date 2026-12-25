@@ -91,10 +91,10 @@ GETTER(nvnTexturePoolGetSize, NvnDescPool, int, o->n)
 
 /* Which texture and view each id was registered with (nvn_reg_find): pages
    of entries, given to a range of ids at its first registration. */
-uint16_t g_nvn_reg_img_dir[NVN_REG_IDS >> NVN_REG_PAGE_BITS]; /* range -> page, 0: none */
-NvnRegEntry g_nvn_reg_img[NVN_REG_IMG_PAGES * NVN_REG_PAGE];
-uint16_t g_nvn_reg_tex_dir[NVN_REG_IDS >> NVN_REG_PAGE_BITS];
 NvnRegEntry g_nvn_reg_tex[NVN_REG_TEX_PAGES * NVN_REG_PAGE];
+NvnRegEntry g_nvn_reg_img[NVN_REG_IMG_PAGES * NVN_REG_PAGE];
+uint16_t g_nvn_reg_tex_dir[NVN_REG_IDS / NVN_REG_PAGE];
+uint16_t g_nvn_reg_img_dir[NVN_REG_IDS / NVN_REG_PAGE];
 
 /* The two tables: textures, images. */
 typedef struct {
@@ -387,6 +387,7 @@ static bool register_as(uint8_t *at, NvnRegEntry *e, const NvnTex *t, SeenAs *as
     return from != NULL;
 }
 
+/* Puts texture t, seen as v says, at id of the pool. */
 static void register_tex(const NvnDescPool *tp, int id, const NvnTex *t, const NvnView *v,
                          bool image)
 {

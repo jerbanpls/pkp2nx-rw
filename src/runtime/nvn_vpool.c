@@ -119,7 +119,7 @@ static struct {
     bool looked;
     NvAddressSpace *as;
 } g_space;
-static DkMemBlock g_carrier;
+static DkMemBlock g_carrier; /* what images are made on (carrier_image) */
 
 /* deko3d's GPU address space, NULL if it is not to be found. */
 static NvAddressSpace *gpu_space(void)
@@ -140,7 +140,7 @@ static NvAddressSpace *gpu_space(void)
     } else {
         O2N_ERR("NVN: the GPU address space cannot be found in deko3d where version 0.5.0 has it "
                 "(init %d, page 0x%x); virtual memory pools go without a GPU range",
-                (int)as->has_init, (unsigned)as->page_size);
+                as->has_init, (unsigned)as->page_size);
     }
     return g_space.as;
 }
@@ -619,7 +619,7 @@ static uint32_t alias_make(uint32_t slot, NvnPoolHost *v, const NvnVmapReq *q, u
     v->virt.alias_off = (uint64_t)q->poff;
     v->cpu = p->cpu + q->poff;
     /* Last: a game thread takes a pool without the flag for one with memory. */
-    v->flags &= ~NVN_POOL_VIRTUAL;
+    __atomic_and_fetch(&v->flags, ~NVN_POOL_VIRTUAL, __ATOMIC_RELEASE);
     O2N_INFO("NVN: virtual memory pool %u now stands for memory pool %u + 0x%lx (GPU page mapping "
              "is off, so this cannot be changed later)",
              slot, q->pslot, UL(q->poff));
@@ -652,7 +652,7 @@ static uint32_t vmap_one(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, con
                   "its pages are mapped like any others, as textures need them",
                   (unsigned)q->storage_class);
     }
-    if (vp->rekinded) {
+    if (p && vp->rekinded) {
         ONCE_INFO("NVN: virtual memory pool %u gets new memory under depth textures whose pages "
                   "had their own kind; in the depth range the new pages have the generic one",
                   slot);
@@ -858,7 +858,7 @@ void o2n_nvn_vpool_destroy(uint32_t slot)
         vpool_free(slot, h, idle);
     }
     if (h->virt.alias) { /* it goes back to a virtual pool without memory */
-        h->flags |= NVN_POOL_VIRTUAL;
+        __atomic_or_fetch(&h->flags, NVN_POOL_VIRTUAL, __ATOMIC_RELEASE);
         h->cpu = NULL;
         h->virt.alias = h->virt.alias_off = 0;
     }
@@ -1026,7 +1026,7 @@ bool o2n_nvn_vtex(DkImage *img, const DkImageLayout *l, uint32_t slot, uint64_t 
     /* What is mapped from now on may be behind a texture: it must not wait. */
     __atomic_store_n(&h->virt.told, 1, __ATOMIC_RELEASE);
     const uint64_t size = dkImageLayoutGetSize(l);
-    (void)o2n_nvn_vpool_ensure(slot, off, size);
+    (void)o2n_nvn_vpool_ensure(slot, off, size); /* what stays unmapped shows in tex_address */
     bool good;
     const uint64_t gpu = tex_address(slot, h, vp, off, size, (uint8_t)kind, &good);
     if ((!good && g_nvn_tested.rekind == 3) || !image_place(img, gpu, (uint8_t)kind)) {
@@ -1073,7 +1073,7 @@ static struct {
     uint32_t slot;
     uint8_t kind;
 } g_kind_log[KIND_LOG_N];
-static uint32_t g_kind_log_n;
+static uint32_t g_kind_log_n; /* all there ever were */
 
 /* The nvmap handle in deko3d's block over [cpu, cpu + size), 0 if what is there
    does not look like it. */
@@ -1096,7 +1096,7 @@ static bool own_handle(uint32_t slot, struct NvnXImg *x, uint8_t *cpu, bool cpu_
     O2N_ERR("NVN: memory pool %u: could not get an nvmap handle to make image mappings "
             "over 0x%lx bytes: 0x%x; draws go without its textures",
             slot, UL(x->size), rc);
-    o2n_nv_out_of_memory("an nvmap handle for image mappings");
+    o2n_nv_out_of_memory("making an nvmap handle for image mappings");
     return false;
 }
 
@@ -1129,7 +1129,7 @@ struct NvnXImg *o2n_nvn_ximg_create(uint32_t slot, DkMemBlock mb, uint8_t *cpu, 
               "the generic 16Bx2 one with the first texture that needs it, using %s",
               slot, UL(size),
               x->own ? "a new nvmap handle (that of the block was not to be read)"
-                     : "the block's nvmap handle");
+                     : "the block's own nvmap handle");
     return x;
 }
 

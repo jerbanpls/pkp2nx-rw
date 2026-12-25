@@ -52,7 +52,7 @@ typedef struct MarkPair {
     uint32_t at;   /* word index of a word in a chunk at +32; MARK_NONE: no pair */
     uint32_t a, b; /* that word, and the one 32 bytes on */
 } MarkPair;
-typedef struct {
+typedef struct TiledMark {
     uint64_t sig; /* spread_sig */
     MarkPair first, second;
 } TiledMark;

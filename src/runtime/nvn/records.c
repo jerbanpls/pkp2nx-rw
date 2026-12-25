@@ -421,8 +421,8 @@ static void viewport_seen(const float *v, uint64_t lr, const void *fp)
     if (viewport_size_new(w << 16 | (h & 0xFFFFu))) {
         uint64_t from[NVN_TEX_CALLERS] = {0};
         game_callers(fp, from, NVN_TEX_CALLERS);
-        O2N_INFO("NVN: viewport %ux%u at %u,%u first set from 0x%lx < 0x%lx < 0x%lx < 0x%lx < "
-                 "0x%lx (raw addresses)",
+        O2N_INFO("NVN: a viewport of a new size, %ux%u at %u,%u, is set from 0x%lx; that was "
+                 "called from 0x%lx, 0x%lx, 0x%lx, 0x%lx (nearest first, 0: not found)",
                  (unsigned)w, (unsigned)h, (unsigned)v[0], (unsigned)v[1], (unsigned long)lr,
                  (unsigned long)from[0], (unsigned long)from[1], (unsigned long)from[2],
                  (unsigned long)from[3]);
