@@ -160,7 +160,7 @@ static const O2nPackIndex *load_find(uint64_t key, uint64_t *src, PackPart **par
         ix = pack_find(key, part);
     }
     if (!ix) {
-        note_missing(key);
+        shader_missing(key);
         if (++g_shaders_missing <= 16) {
             O2N_ERR("NVN: the shader pack lacks shader %016lx%s", LU(key),
                     g_shaders_missing == 16 ? " (from now on they are only counted)" : "");
@@ -229,7 +229,7 @@ static bool load_scratch_ok(uint64_t key, bool compute, uint32_t scratch)
         O2N_ERR("NVN: shader %016lx is not loaded: it needs 0x%x bytes of scratch per warp, and "
                 "the queues have 0x%x (0x%x for compute shaders)%s",
                 LU(key), scratch, g_first_queue.scratch, BIG_SCRATCH_MAX,
-                g_shaders_scratch == 8 ? " (later ones are counted only)" : "");
+                g_shaders_scratch == 8 ? " (later ones are only counted)" : "");
     }
     return false;
 }
@@ -392,7 +392,7 @@ static NvnShader *load_shader(uint64_t key)
     }
     g_shaders_loaded++;
     g_shaders_fix += from_fix(part);
-    note_loaded(key, part);
+    shader_loaded(key, part);
     s->kept = sh_keep(s);
     if (g_shaders_loaded <= 4 || !(g_shaders_loaded & (g_shaders_loaded - 1))) {
         O2N_INFO("NVN: %u shader(s) loaded from the pack so far (%u of them from %s), %u were "
@@ -457,7 +457,8 @@ static bool c1_room(uint32_t size)
         dkMemBlockMakerDefaults(&mk, g_nvn.dev, C1_BLOCK);
         mb = memblock_create(&mk);
         if (!mb) {
-            ONCE("NVN: no memory block for shader constants");
+            ONCE("NVN: no memory for more shader constants: a shader whose own do not fit goes "
+                 "without");
         }
     } else {
         ONCE("NVN: %u MiB of shader constants are in use, which is all there is for them; "
@@ -648,8 +649,6 @@ static bool prog_load_stage(NvnProgHost *p, uint32_t i)
     g_loads.n++;
     if (p->sh[i]) {
         prog_banks(p, i);
-    } else {
-        g_nvn.programs_missing++;
     }
     return p->sh[i] != NULL;
 }
@@ -696,7 +695,7 @@ static __attribute__((noinline)) void prog_try(NvnProgHost *p)
     }
     if (good == p->n) {
         p->dk_mask = mask;
-        p->pg_keep = 0;
+        p->pg_keep = 0; /* asked again */
         p->state = PROG_LOADED;
         g_prog_gen++;
     } else if (g_load_passing) {
@@ -796,8 +795,8 @@ static void rast_bind(DkCmdBuf cb, const NvnReplayState *rs)
    shaders. The phase follows the uptime, whatever the frame rate, and is
    drawn as a number in the picture's top left corner (bisect_record), so
    that each frame of a recording tells its phase. */
-static uint32_t g_bisect_n, g_bisect_ms, g_bisect_phases, g_bisect_phase;
-static uint64_t g_bisect_left_out; /* draws */
+static uint32_t g_bisect_n, g_bisect_phases, g_bisect_phase, g_bisect_ms;
+static uint64_t g_bisect_left_out;
 
 /* Whether this phase leaves out what uses s. NvnShader.bisect: 0 not looked
    up yet, 1 not listed, else 2 + its index. */
@@ -807,14 +806,14 @@ static bool bisect_shader(NvnShader *s)
         const uint32_t i = key_index(g_profile->game->bisect, g_bisect_n, s->key);
         s->bisect = (uint16_t)(i < g_bisect_n ? i + 2 : 1);
     }
-    return s->bisect >= 2 && o2n_bisect_skips(g_bisect_phase, s->bisect - 2u);
+    return s->bisect > 1 && o2n_bisect_skips(g_bisect_phase, s->bisect - 2u);
 }
 
 /* gpu_skip: draws and dispatches with a listed shader are left
    out; the first few are logged with what they would have read. */
 static uint32_t g_skip_n;
-static uint64_t g_skip_left_out, g_skip_draws_left_out; /* dispatches; draws */
-static bool g_skip_last; /* that is why draw_ready said no */
+static uint64_t g_skip_draws_left_out, g_skip_left_out;
+static bool g_skip_last;
 
 /* NvnShader.skip: 0 not looked up yet, 1 not listed, 2 listed. */
 static bool skip_shader(NvnShader *s)

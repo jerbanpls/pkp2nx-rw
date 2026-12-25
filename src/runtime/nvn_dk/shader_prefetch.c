@@ -16,7 +16,7 @@
  * the oldest makes room. shader_prefetch_mib is for games that register
  * shaders long before their first draw. */
 #define PF_ENTS_MAX 4096u
-static uint32_t g_pf_ents = 512u; /* PF_ENTS_MAX with shader_prefetch_mib */
+static uint32_t g_pf_ents = 512;
 static uint32_t g_pf_bytes = MIB(8);
 /* With shader_prefetch_mib, a read has to leave this much of the runtime's
    heap (O2N_LAUNCHER_HEAP) free. */
@@ -29,14 +29,14 @@ typedef struct PfEnt {
     uint64_t key;   /* in the pack */
     uint64_t asked; /* the tick of the request */
     uint8_t *buf;   /* what was read: size bytes, from malloc; NULL before */
-    uint32_t size;
+    uint32_t size;  /* of the entry, once the thread has looked it up */
 } PfEnt;
 TAILQ_HEAD(PfQueue, PfEnt);
 
 static struct {
     bool up, failed; /* the thread runs; it could not be started */
     Thread thread;
-    FILE *f[O2N_PACK_PARTS + 1]; /* the thread's own, as g_packs */
+    FILE *f[sizeof(g_packs) / sizeof(g_packs[0])]; /* its own, one for each of g_packs */
     /* All below under the lock. */
     Mutex lock;
     CondVar work, done;         /* a request came; a read ended */
@@ -294,7 +294,7 @@ static void pf_main(void *arg)
         const uint64_t begun = armGetSystemTick();
         g_pf.queue_ticks += begun - e->asked;
 
-        mutexUnlock(&g_pf.lock); /* the read takes long */
+        mutexUnlock(&g_pf.lock);
         bool no_room = false;
         uint8_t *const buf = pf_read(e, &no_room);
         mutexLock(&g_pf.lock);
@@ -463,7 +463,7 @@ static void list_loaded(uint64_t key, const PackPart *part, int64_t known_ms, bo
 }
 
 /* Key was loaded from part: for the next run and the lists, each key once. */
-static void note_loaded(uint64_t key, const PackPart *part)
+static void shader_loaded(uint64_t key, const PackPart *part)
 {
     static uint64_t place[32768];
     static KeySet noted = {.key = place, .size = 32768};
@@ -613,7 +613,7 @@ note_uncached(uint32_t slot, uint64_t tag, const char *fmt, ...)
     if (told.n == 128 || !slot || slot > nvn_pools_top()) {
         return;
     }
-    const NvnPoolHost *h = &g_nvn.pools[slot - 1];
+    const NvnPoolHost *const h = &g_nvn.pools[slot - 1];
     if (!(h->flags & NVN_POOL_GPU_UNCACHED)) {
         return;
     }

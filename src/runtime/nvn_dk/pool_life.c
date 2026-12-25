@@ -112,7 +112,7 @@ static void tex_slot_free(uint32_t slot)
         return;
     }
     h->fini = h->ok = 0;
-    __atomic_store_n(&h->used, 0, __ATOMIC_RELEASE); /* last: game threads look at it */
+    __atomic_store_n(&h->used, 0, __ATOMIC_RELEASE);
     if (g_tex_slots.low >= slot) {
         g_tex_slots.low = slot - 1;
     }
@@ -326,7 +326,7 @@ static void pool_close_parts(uint32_t slot, NvnPoolHost *h)
 {
     gpu_span_drop_all(slot);
     o2n_tex_keep_drop(&g_tex_slots.kept, tex_of_pool_free, &slot);
-    o2n_nvn_vpool_destroy(slot); /* a virtual pool's own mappings, or those that show this one */
+    o2n_nvn_vpool_destroy(slot);
     range_drop_all(slot, h);
 }
 

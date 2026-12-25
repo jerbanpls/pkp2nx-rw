@@ -394,7 +394,7 @@ static void submit_begin(NvnQueueHost *q, uint32_t flags)
     rs->vtx.nattr_sent = NVN_VTX_UNSENT;
     rs->vtx.nstream_sent = NVN_VTX_UNSENT;
     rs->own.support_sent = 0;
-    cs_submit_edge();
+    cs_submit_edge(); /* a clear of the submit before does not count here */
 }
 
 /* Replays command list `handle` on q. */

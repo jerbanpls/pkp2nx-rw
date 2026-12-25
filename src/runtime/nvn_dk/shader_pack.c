@@ -70,7 +70,7 @@ static int32_t key_add(KeySet *s, uint64_t key)
     return (int32_t)i;
 }
 
-/* --- shader pack ---------------------------------------------------------------- */
+/* --- the shader pack and the files beside it ------------------------------------------- */
 
 /* The path of a file in the game's folder, good until the next call; NULL: too
    long. Service thread. */
@@ -165,9 +165,9 @@ typedef struct {
     uint32_t count;
     uint32_t scratch;    /* what its graphics shaders need at most, per warp */
 } PackPart;
-static PackPart g_packs[O2N_PACK_PARTS + 1];
+static PackPart g_packs[1 + O2N_PACK_PARTS]; /* in the order they are searched */
 static uint32_t g_npacks;
-static bool g_fix_open;
+static bool g_fix_open; /* the first of them is the fix pack */
 
 static bool from_fix(const PackPart *part)
 {
@@ -193,7 +193,7 @@ static bool pack_open_part(const char *path, bool required)
             O2N_ERR("NVN: could not read the index of shader pack %s (%u entries)", path,
                     head.count);
         } else {
-            O2N_ERR("NVN: %s is not a shader pack", path);
+            O2N_ERR("NVN: %s is not a shader pack this version of PKP2NX can use", path);
         }
         fclose(f);
         return false;
@@ -424,7 +424,7 @@ static void code_drop(void)
 
 /* logs/shaders-missing.txt: the keys no pack has, a hex key a line, each once.
    The next translation needs just these. */
-static void note_missing(uint64_t key)
+static void shader_missing(uint64_t key)
 {
     static uint64_t place[16384];
     static KeySet told = {.key = place, .size = 16384};

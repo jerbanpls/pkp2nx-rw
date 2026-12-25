@@ -25,8 +25,8 @@
 #define KICK_SUBMIT 0x1Bu
 #define KICK_RETRY 0x1Cu
 static uint32_t g_kick_again = KICK_RETRY; /* KICK_SUBMIT for a driver without that request */
-static uint32_t g_kick_busy;               /* submissions not taken at once */
-static uint64_t g_kick_busy_ticks;         /* until each was, or was given up */
+static uint32_t g_kick_busy;       /* submissions the driver did not take at once, */
+static uint64_t g_kick_busy_ticks; /* and the time spent on repeating them */
 /* The last one the caller was told has failed, and how many those are. */
 static struct {
     Result rc;
@@ -37,7 +37,7 @@ static struct {
 /* gpu_kick_split: parts of KICK_ENTRIES, see __wrap_nvGpuChannelAppendEntry. */
 #define KICK_ENTRIES 512u
 static bool g_kick_split;
-static uint32_t g_kick_parts;
+static uint32_t g_kick_parts; /* sent so far */
 
 /* The request's argument, as the driver has it. */
 typedef struct {
@@ -192,10 +192,10 @@ static void guard_log(const char *call)
 }
 
 /* For the reports about a GPU error (gpu_error_report, gpu_channel_log). */
-static uint64_t g_ring_rec_lo[NVN_MAX_QUEUES];
-static uint32_t g_fault_reporting; /* one is being written (o2n_nvn_fault_report_wait) */
-static uint64_t g_fault_addr;      /* the last page fault, if g_fault_addr_set */
-static bool g_fault_addr_set;
+static uint64_t g_ring_rec_lo[NVN_MAX_QUEUES]; /* the open list's records come after this one */
+static uint32_t g_fault_reporting; /* one is being written; atomic, for any thread */
+static uint64_t g_fault_addr;      /* of the last page fault, */
+static bool g_fault_addr_set;      /* if there was one */
 
 /* Where deko3d 0.5.0's Queue has its libnx channel. */
 #define DK_QUEUE_CHANNEL_OFFSET 0x18
@@ -253,8 +253,8 @@ static void dk_clear_check(DkDevice dev)
    third_party/deko3d puts that right (o2n_dk_extra.cpp). Asks deko3d's own
    function, a method of the device object: size (3 words), image size, layer
    size, zeta type, total. */
-extern void _ZN2dk6detail6Device20calcZcullStorageInfoERNS0_16ZcullStorageInfoEjjj13DkImageFormat8DkMsMode(
-    DkDevice dev, uint32_t out[7], uint32_t width, uint32_t height, uint32_t depth,
+void _ZN2dk6detail6Device20calcZcullStorageInfoERNS0_16ZcullStorageInfoEjjj13DkImageFormat8DkMsMode(
+    DkDevice dev, uint32_t *info, uint32_t width, uint32_t height, uint32_t depth,
     DkImageFormat format, DkMsMode ms);
 
 static void dk_zcull_check(DkDevice dev)

@@ -50,7 +50,7 @@ static struct {
     TsPending ring[TS_RING]; /* by index % TS_RING; the indices wrap */
 } g_ts;
 
-static uint32_t g_shown_gen; /* presents so far */
+static uint32_t g_shown_gen; /* presents so far (loading.c counts them) */
 
 /* Sample counts. */
 #define SC_LAST 24u /* fit into the summary's line */
@@ -60,7 +60,7 @@ static struct {
         uint64_t min, max;
         uint64_t same_ts;     /* time word unchanged: the GPU's write is not visible */
         uint64_t nocpu, lost; /* no CPU address; no room in the ring */
-        uint32_t lag_max;     /* most presents between recording and reading one */
+        uint32_t lag_max;     /* the most presents between a count and its reading */
     } now;
     uint32_t nlast; /* counts ever put into last[], a ring */
     struct {

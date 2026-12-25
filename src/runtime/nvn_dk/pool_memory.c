@@ -123,7 +123,7 @@ static void pool_attr_check(uint32_t slot, uint64_t at, uint64_t size, uint32_t 
             }
             continue;
         }
-        o2n_nvn_cached_pool_left(); /* the game's flushes are done from now on */
+        o2n_nvn_cached_pool_left();
         if (bad++ < 8) {
             O2N_ERR("NVN: memory pool %u: 0x%lx is still CPU-cached (query 0x%x, state 0x%x, "
                     "permission %u, attributes 0x%x) and the GPU may miss what the game writes "
@@ -196,7 +196,7 @@ static uint8_t gb_set_up(void)
                 LU(base), LU(size));
         return GB_FAILED;
     }
-    g_o2n_gb.dropped = g_gb_drop_bits; /* after the init, which clears it */
+    g_o2n_gb.dropped = g_gb_drop_bits;
     O2nGbKeep *const keep = &g_o2n_gb_keep;
     keep->of = &g_o2n_gb;
     keep->hash = o2n_gb_hash;
@@ -260,7 +260,7 @@ static bool chunks_wait(void)
 {
     const bool wakes = g_o2n_oom_wake;
     if (!wakes) {
-        svcSleepThread(O2N_COMMIT_OOM_WAIT_NS);
+        svcSleepThread((s64)O2N_COMMIT_OOM_WAIT_NS);
     }
     return !wakes || o2n_commit_oom_wait();
 }
@@ -716,7 +716,7 @@ static void gb_status_log(void)
     O2N_INFO("memory: the system holds %lu MiB taken from the game's %s, %lu MiB at the most; "
              "since the start %lu MiB went there and %lu MiB came back%s%s",
              LU(RLX(g_o2n_gb.out) >> 20),
-             own ? "GPU-only pools and own memory" : "GPU-only pools",
+             own ? "own memory and GPU-only pools" : "GPU-only pools",
              LU(RLX(g_o2n_gb.peak) >> 20), LU(given >> 20), LU(taken >> 20), touched,
              by_reclaims);
     gb_status_finalized();

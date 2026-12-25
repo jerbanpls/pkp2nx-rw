@@ -8,7 +8,7 @@
  *
  * nvn_discard_pool: the textures of one pool that are not render targets are
  * not drawn, and their texels need no memory. */
-static uint32_t g_discard_pool; /* its slot, 0: none */
+static uint32_t g_discard_pool;
 static uint64_t g_discarded, g_discarded_bytes; /* textures left out, and their size */
 static uint64_t g_discard_sweeps;
 
@@ -208,8 +208,8 @@ static void top_kinds_log(void)
         const TexKind *const k = &g_kinds.row[s->row].is;
         char from[48 * (NVN_TEX_CALLERS + 1)];
         top_from(&g_kinds.row[s->row], from, sizeof(from));
-        O2N_INFO("memory: textures #%u: %u live of %u made, %dx%dx%d, %d level(s), format 0x%x, "
-                 "flags 0x%x, target %u, pool %u: %lu MiB live, %lu MiB made (first made from %s)",
+        O2N_INFO("memory: texture kind %u: %u live of %u made, %dx%dx%d with %d level(s), format "
+                 "0x%x, flags 0x%x, target %u, pool %u; %lu MiB live, %lu MiB made; first from %s",
                  (uint32_t)(s - top) + 1, s->live_n, s->made_n, k->w, k->h, k->d, k->levels,
                  k->format, k->flags, k->target, k->pool, LU(s->live >> 20), LU(s->made >> 20),
                  from);
@@ -691,8 +691,8 @@ static void tex_depth_note(const TexNew *n, const TexHome *in)
         return;
     }
     told++;
-    O2N_INFO("NVN: depth texture %u (%ux%u format 0x%x) in memory pool %u at +0x%lx: "
-             "image of 0x%lx bytes at 0x%lx, in the block over 0x%lx..0x%lx%s, submit "
+    O2N_INFO("NVN: depth texture %u: %ux%u, format 0x%x, pool %u at offset 0x%lx, 0x%lx bytes; its "
+             "image is at GPU 0x%lx, in the mapping 0x%lx to 0x%lx%s; submits before it: "
              "%lu",
              n->slot, h->width, h->height, h->format, h->pool, LU(n->t->off), LU(n->isize),
              LU(tex_img_gpu(h)), LU(in->lo), LU(in->lo + in->size),
@@ -779,11 +779,12 @@ static uint32_t tex_init(NvnCall *c)
     NvnTexHost is = tex_describe(t);
     const uint32_t slot = tex_slot_take(&is);
     if (!slot) {
-        ONCE("NVN: texture table full");
+        ONCE("NVN: a texture gets no slot: all %u are in use, or there is no memory for more of "
+             "them",
+             NVN_TEX_BLOCK * NVN_TEX_BLOCKS);
         return k_fail;
     }
-    NvnTexHost *h = nvn_tex_host(slot);
-    g_nvn.textures++;
+    NvnTexHost *const h = nvn_tex_host(slot);
     c->a[0] = slot;
     c->a[1] = 0;
     DkImageLayout whole, rest;
@@ -851,7 +852,7 @@ static uint32_t tex_init(NvnCall *c)
 
 /* --- samplers ---------------------------------------------------------------------- */
 
-static float g_max_aniso; /* gpu_max_anisotropy; 0: as the game asks */
+static float g_max_aniso;
 
 /* Counts what the game asked for: 1, 2, 4, 8, and 16 or more. */
 static void aniso_count(float asked)
@@ -975,6 +976,6 @@ static uint32_t sampler_desc(NvnCall *c)
     /* The words as they are: floats, or integers from the i and ui setters. */
     _Static_assert(sizeof(s.borderColor) == sizeof(p->border), "words of a border colour");
     memcpy(s.borderColor, p->border, sizeof(s.borderColor));
-    dkSamplerDescriptorInitialize((DkSamplerDescriptor *)c->out[0], &s);
+    dkSamplerDescriptorInitialize(c->out[0], &s);
     return 0;
 }
