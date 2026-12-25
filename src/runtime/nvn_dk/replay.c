@@ -387,7 +387,7 @@ static void submit_begin(NvnQueueHost *q, uint32_t flags)
     g_pg.unshown_submits += rs->unshown;
     o2n_nvn_nocpu_sweep();
     /* These two settings count as they are now for the whole submit. */
-    const bool info = o2n_log_get_level() >= O2N_LOG_INFO;
+    const bool info = log_keeps(O2N_LOG_INFO);
     o2n_nvn_rx_put(RX_FR | RX_DIAG,
                    (info ? RX_FR : 0) | (g_o2n_gfx.diagnostics ? RX_DIAG : 0));
     ring_begin(q);

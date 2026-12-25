@@ -722,6 +722,25 @@ static void tex_image_virtual(const TexNew *n, NvnCall *c)
     tex_made(n, c, n->ph->gpu + at);
 }
 
+/* A texture got no image, mostly for want of memory at this moment. The game is
+   told that all is well and nobody tries again: it stays undrawn until the
+   game makes it anew. How many there are tells whether that is what a player
+   sees. The first ones are told, then at each power of two. */
+static void tex_lost(const TexNew *n, const char *why)
+{
+    static uint32_t lost;
+    static uint64_t bytes;
+    bytes += n->size;
+    if (++lost > 4 && (lost & (lost - 1))) {
+        return;
+    }
+    const NvnTexHost *const h = n->h;
+    O2N_ERR("NVN: texture %u (%ux%u, format 0x%x) is not drawn as long as it lives: %s (pool %u, "
+            "flags 0x%x, offset 0x%lx, 0x%lx bytes); %u such textures so far, %lu KiB",
+            n->slot, h->width, h->height, h->format, why, h->pool, n->ph->flags, LU(n->t->off),
+            LU(n->size), lost, LU(bytes >> 10));
+}
+
 /* The image of any other. */
 static void tex_image(const TexNew *n, NvnCall *c)
 {
@@ -729,9 +748,7 @@ static void tex_image(const TexNew *n, NvnCall *c)
     const uint64_t off = (uint64_t)n->t->off;
     const TexHome in = tex_home(n);
     if (!in.mb) {
-        ONCE("NVN: no GPU block lies under the storage of a texture (pool %u, flags 0x%x, offset "
-             "0x%lx, 0x%lx bytes), so it cannot be drawn",
-             h->pool, n->ph->flags, LU(off), LU(n->size));
+        tex_lost(n, "no GPU block lies under its storage");
         return;
     }
     const uint64_t at = off + n->lead - in.lo;
@@ -758,8 +775,7 @@ static void tex_image(const TexNew *n, NvnCall *c)
     h->ok = *in.ximg && o2n_nvn_ximg_tex(&h->img, n->layout, h->pool, *in.ximg, in.gpu, at) &&
             g_dk_errors == errors;
     if (!h->ok) {
-        ONCE("NVN: a texture not drawn: there is no image for it in memory pool %u, offset 0x%lx",
-             h->pool, LU(off));
+        tex_lost(n, "no image could be made in its block");
         return;
     }
     tex_made(n, c, in.gpu + at);

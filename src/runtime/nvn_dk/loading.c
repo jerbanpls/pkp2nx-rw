@@ -15,6 +15,9 @@
  * The game's picture is looked at through a few of its texels, on every
  * LOAD_LOOK_EVERY-th present. When it is over, its memory goes. */
 #define LOAD_LOOK_EVERY 4u
+/* An error can cut commands off before their fence: so many presents after it
+   the GPU is through with the memory they use, and it goes. */
+#define ERROR_KEEPS 600u
 /* The strip begins this far in, bright: the first present stays for seconds.
    When the game stops presenting, the strip goes on from where it was. */
 #define DITTO_FROM_MS 1000u
@@ -246,6 +249,7 @@ static struct {
     bool off, on;                /* on: the strip is there */
     uint32_t in, out, left_out;  /* pictures asked for, handed over, and without a free slot */
     uint64_t presents, first, last;
+    uint32_t after_error; /* presents since */
 } g_strip;
 
 static void strip_fini(void)
@@ -425,20 +429,28 @@ static bool lscr_over(const NvnTexHost *t)
         o2n_strip_drop();
         o2n_start_reads_end(true);
     }
-    return !g_load.look.mem && !g_strip.off && t && t->width && t->height &&
+    return !g_load.look.mem && t && t->width && t->height &&
            (g_strip.on || o2n_strip_wanted());
 }
 
-/* A present after an error ended it. Its commands may have been cut off before
-   their fence, so its memory waits for many presents as well. */
+/* A present after an error ended it. */
 static void lscr_failed(void)
 {
-    enum { PRESENTS = 600 };
-    if (g_load.after_error < PRESENTS) {
+    if (g_load.after_error < ERROR_KEEPS) {
         g_load.after_error++;
     } else if ((g_load.mem || g_load.look.mem) && lscr_idle(0) && lscr_idle(1)) {
         lscr_fini();
         o2n_strip_drop();
+    }
+}
+
+/* A present after the strip's recording was given up. */
+static void strip_failed(void)
+{
+    if (g_strip.after_error < ERROR_KEEPS) {
+        g_strip.after_error++;
+    } else if (g_strip.on || g_strip.look.mem) {
+        strip_fini();
     }
 }
 
@@ -453,7 +465,10 @@ static void lscr_record(NvnQueueHost *q, const DkImageView *screen, const NvnWin
         return;
     }
     if (g_load.started && g_load.state.over) {
-        if (lscr_over(t) && !guarded("the loading strip's recording", strip_record, &now)) {
+        if (g_strip.off) {
+            strip_failed();
+        } else if (lscr_over(t) &&
+                   !guarded("the loading strip's recording", strip_record, &now)) {
             g_strip.off = true;
         }
     } else if (!guarded("the loading screen", lscr_step, &now)) {
@@ -503,7 +518,9 @@ static void present_probes(NvnQueueHost *q, const NvnWinHost *w, const DkImageVi
 {
     const uint64_t n = w->presents + 1;
     probe_read();
-    probe_record(q, screen, w->width, w->height, w->height - OVL_H + 4, image, tslot, n);
+    if (log_keeps(O2N_LOG_INFO)) { /* its lines are all that comes of it */
+        probe_record(q, screen, w->width, w->height, w->height - OVL_H + 4, image, tslot, n);
+    }
     shot_send();
     shot_record(q, w, t, tslot, n);
     crop_log(w);

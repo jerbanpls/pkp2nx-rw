@@ -321,7 +321,7 @@ static void fp_read_marks(const FpFrame *b, FpGpu *g)
     const uint64_t *counters[O2N_PT_CTRS];
     /* The counters count if the GPU wrote them up to the last mark; frames
        without pass timestamps have none. */
-    bool counted = n != 0;
+    bool counted = n != 0 && g_fp.reports == FP_REPORTS;
     for (uint32_t c = 0; c < O2N_PT_CTRS; c++) {
         counters[c] = values[c];
         counted = counted && g_fp.marks.cpu[fp_marks_at(b->no, c + 1) + n - 1].ts != 0;
@@ -388,7 +388,7 @@ static void fp_sum_up(uint64_t least, bool background)
                  "%lu frames since the last",
                  UL(frames));
     }
-    fp_window_log();
+    fp_window_end();
 }
 
 /* Shown frame b for the resolution controller, with its GPU time if it was
@@ -431,6 +431,28 @@ static void fp_gate_group(const FpFrame *b, const uint64_t *d, uint64_t took_ns,
     pgate_note(b->group, &f);
 }
 
+/* Frame b, with d the totals since the present before, goes into the window's
+   sums and the frame times of the run. */
+static void fp_count(const FpFrame *a, const FpFrame *b, const uint64_t *d, uint64_t took,
+                     uint64_t ms)
+{
+    FpWindow *w = &g_fp.w;
+    for (uint32_t i = 0; i < TOT_COUNT; i++) {
+        w->tot[i] += d[i];
+    }
+    probes_add(w->probe, w->probe_frames, a, b);
+    w->frames++;
+    w->cpu += took;
+    w->cb_max = max_u64(w->cb_max, b->cb_max);
+    w->l2_frames += b->l2;
+    w->cs_frames += b->cs;
+    w->tb_frames += b->tb;
+    w->hist[ms < 20 ? 0 : ms < 34 ? 1 : ms < 50 ? 2 : ms < 67 ? 3 : ms < 100 ? 4 : ms < 200 ? 5
+                                                                                           : 6]++;
+    o2n_ft_add(&w->ft, armTicksToNs(took));
+    o2n_ft_add(&g_ft_all, armTicksToNs(took));
+}
+
 /* Frame r, FP_LAG presents after its own. */
 static void fp_read(uint64_t r)
 {
@@ -442,32 +464,26 @@ static void fp_read(uint64_t r)
     uint64_t d[TOT_COUNT];
     for (uint32_t i = 0; i < TOT_COUNT; i++) {
         d[i] = b->tot[i] - a->tot[i];
-        w->tot[i] += d[i];
-    }
-    probes_add(w->probe, w->probe_frames, a, b);
-    if (!w->frames++) {
-        w->first = r;
     }
     const uint64_t took = b->tick - a->tick, took_ns = armTicksToNs(took), ms = fp_ms(took);
-    w->cpu += took;
-    w->cb_max = max_u64(w->cb_max, b->cb_max);
-    w->l2_frames += b->l2;
-    w->cs_frames += b->cs;
-    w->tb_frames += b->tb;
-    w->hist[ms < 20 ? 0 : ms < 34 ? 1 : ms < 50 ? 2 : ms < 67 ? 3 : ms < 100 ? 4 : ms < 200 ? 5
-                                                                                           : 6]++;
-    o2n_ft_add(&w->ft, took_ns);
-    o2n_ft_add(&g_ft_all, took_ns);
-
-    FpGpu gpu;
-    fp_read_marks(b, &gpu);
+    FpGpu gpu = {0};
+    if (!w->frames && !w->pauses) {
+        w->first = r;
+    }
+    if (ms < FP_PAUSE_MS) {
+        fp_count(a, b, d, took, ms);
+        fp_read_marks(b, &gpu);
+    } else {
+        w->pauses++;
+        w->gpu0 = w->gpu1 = 0; /* the GPU's tick rate is measured from the next frame on */
+    }
     const bool timed = gpu.read && gpu.timed, whole = b->marks + 2 <= g_fp.cap;
     const uint64_t gpu_us = timed && whole ? fp_gpu_us(gpu.busy) : 0;
     if (g_nvn_gpu_time.fps && timed) {
         fp_scene_time(b, d, took, gpu_us, whole);
     }
     fp_gate_group(b, d, took_ns, gpu_us);
-    if (ms >= FP_HITCH_MS && w->hitches < FP_HITCH_LINES) {
+    if (ms >= FP_HITCH_MS && w->hitches < FP_HITCH_LINES && log_keeps(O2N_LOG_INFO)) {
         w->hitches++;
         fp_long_frame_log(a, b, d, gpu.read, gpu.busy, gpu.timed);
     }
@@ -525,16 +541,18 @@ static void fp_totals(uint64_t t[TOT_COUNT])
 }
 
 /* The report's block, at the first present. Only the diagnostics setting has
-   enough marks to need the large one. */
+   enough marks to need the large one, and the counters (fp_detailed). */
 static bool fp_make(uint32_t qslot)
 {
     const uint32_t cap = g_o2n_gfx.diagnostics ? FP_MARKS_DIAG : FP_MARKS;
-    if (!marks_make(&g_fp.marks, FP_REPORTS * FP_RING * cap,
+    const uint32_t reports = g_o2n_gfx.diagnostics ? FP_REPORTS : 1;
+    if (!marks_make(&g_fp.marks, reports * FP_RING * cap,
                     "NVN: frame pacing: there is no report, as there is no memory block for the "
                     "GPU timestamps")) {
         return false;
     }
     g_fp.cap = cap; /* for the run: the block has that size */
+    g_fp.reports = reports;
     o2n_pt_init(&g_passes);
     O2N_INFO("NVN: frame pacing: measured on queue %u, with %s; every %u frames there is a "
              "summary, and a frame of %u ms or more has lines of its own (the first %u in each "
@@ -602,7 +620,7 @@ static void fp_next_frame(void)
     f->valid = false;
     f->no = g_now.frame;
     f->marks = f->others = 0;
-    for (uint32_t report = 0; report < FP_REPORTS; report++) {
+    for (uint32_t report = 0; report < g_fp.reports; report++) {
         marks_clear(&g_fp.marks, fp_marks_at(f->no, report), used);
     }
 }

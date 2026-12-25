@@ -123,7 +123,7 @@ static void cs_part_wait(uint32_t part)
                      "waited for it",
                      LU(n));
         }
-        dkFenceWait(fence, -1);
+        fence_wait(dq, fence);
     }
 }
 

@@ -712,8 +712,13 @@ static uint64_t ms_all_pools_log(void)
     return mapped;
 }
 
+/* All of it is for info lines. Without those in the log the walk over the pools
+   would only hold up the thread that finds memory for the game. */
 void o2n_nvn_mem_status(bool final)
 {
+    if (!log_keeps(O2N_LOG_INFO)) {
+        return;
+    }
     if (!__atomic_load_n(&g_o2n_commit.limit, __ATOMIC_ACQUIRE)) {
         /* No lazy memory: nothing to count pages in. */
         pools_status_log();

@@ -235,7 +235,7 @@ static void slice_wait(NvnQueueHost *q, const QueueRing *r, RingSlice *s)
     }
     const uint64_t start = armGetSystemTick();
     if (s->fenced) {
-        dkFenceWait(&s->fence, -1);
+        fence_wait(q->q, &s->fence);
     } else {
         /* The slice was taken for its list's report, after the last fence.
            Rare: the ring has to come round before the GPU ends that list. */

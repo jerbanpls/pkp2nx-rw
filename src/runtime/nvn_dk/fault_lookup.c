@@ -9,6 +9,14 @@
  * order. "submits" is always o2n_nvn_submits_all at that time. Service thread,
  * but blocks can also come and go on others. */
 
+/* Does the log keep lines of this level (O2N_LOG_*)? What only such lines tell
+   need not be worked out otherwise. The level can go up during a run, never
+   down (o2n_log_force_info). */
+static inline bool log_keeps(int level)
+{
+    return o2n_log_get_level() >= level;
+}
+
 static inline uint32_t queue_index(const NvnQueueHost *q)
 {
     return (uint32_t)(q - g_nvn.queues);
@@ -144,10 +152,14 @@ static bool target_same(const SeenTarget *s, uint32_t tex, uint64_t img, ViewPar
 }
 
 /* For each target that is bound: the texture tex as `view` shows it goes into
-   the list. */
+   the list. As for the write log below, only error lines tell of it: without
+   those in the log nothing is noted. */
 static void target_note(SeenTarget *list, uint32_t n, const NvnQueueHost *q, uint32_t tex,
                         ViewPart view)
 {
+    if (!log_keeps(O2N_LOG_ERROR)) {
+        return;
+    }
     const TexNow now = tex_now(tex);
     SeenTarget *at = list; /* its entry, or the one to go: a free one first */
     for (SeenTarget *s = list; s < list + n; s++) {
@@ -316,7 +328,9 @@ static WlogEntry *wlog_add(const NvnQueueHost *q, uint32_t kind, uint64_t lo, ui
 /* n bytes at GPU address a are written, 0 for not known. */
 static void wlog_buf(const NvnQueueHost *q, uint32_t kind, uint64_t a, uint64_t n)
 {
-    wlog_add(q, kind, a, n);
+    if (log_keeps(O2N_LOG_ERROR)) {
+        wlog_add(q, kind, a, n);
+    }
 }
 
 /* A side of a region: the game may pass anything. */
@@ -329,6 +343,9 @@ static inline uint32_t wlog_side(int32_t texels)
 static void wlog_tex(const NvnQueueHost *q, uint32_t kind, const RecTarget *to,
                      const NvnCopyRegion *part)
 {
+    if (!log_keeps(O2N_LOG_ERROR)) {
+        return;
+    }
     const TexNow now = tex_now(to->tex);
     WlogEntry *const e = wlog_add(q, kind, now.img, now.bytes);
     e->tex = to->tex;

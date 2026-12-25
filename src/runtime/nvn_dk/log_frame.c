@@ -532,22 +532,41 @@ static void fp_window_next(void)
     fp_alternate(++windows);
 }
 
+/* The end of a window that the log does not want to hear of. gpu_frame_ahead
+   still learns from it which sync is the game's frame sync: at the second
+   window at the earliest, as with a log (fp_cpu_log only takes its starting
+   values at the first). */
+static void fp_window_untold(void)
+{
+    if (g_fp.untold) {
+        uint64_t most;
+        (void)o2n_nvn_feed_pick(&most);
+    }
+    g_fp.untold = true;
+}
+
 /* The summary of the window. Tools parse these lines. */
 static void fp_window_log(void)
 {
     const FpWindow *w = &g_fp.w;
     const uint64_t n = w->frames;
-    const uint64_t wall_ns = armTicksToNs(w->tick1 - w->tick0);
-    if (w->gpu1 > w->gpu0 && wall_ns >= 1000000u) {
-        g_fp.tpm = (w->gpu1 - w->gpu0) * 1000000u / wall_ns;
+    if (g_fp.untold) { /* the log came on during the run */
+        g_fp.untold = false;
+        O2N_INFO("frame pacing: this is the first summary of a run that began without a log: what "
+                 "it counts from the summary before is counted from the start of the game here");
     }
     char lows[96];
     o2n_ft_text(&w->ft, lows, sizeof(lows));
     O2N_INFO("frame pacing: frames %lu-%lu: %lu.%lu ms between presents on average; under 20 ms "
              "%lu, 20-34 %lu, 34-50 %lu, 50-67 %lu, 67-100 %lu, 100-200 %lu, 200 or more %lu; %s",
-             UL(w->first), UL(w->first + n - 1), TENTHS(ms10(w->cpu, n)), UL(w->hist[0]),
-             UL(w->hist[1]), UL(w->hist[2]), UL(w->hist[3]), UL(w->hist[4]), UL(w->hist[5]),
-             UL(w->hist[6]), lows);
+             UL(w->first), UL(w->first + n + w->pauses - 1), TENTHS(ms10(w->cpu, n)),
+             UL(w->hist[0]), UL(w->hist[1]), UL(w->hist[2]), UL(w->hist[3]), UL(w->hist[4]),
+             UL(w->hist[5]), UL(w->hist[6]), lows);
+    if (w->pauses) {
+        O2N_INFO("frame pacing: %lu of these frames took %u s or more, as when the console sleeps: "
+                 "left out of all figures here and of the run's frame times",
+                 UL(w->pauses), (unsigned)FP_PAUSE_MS / 1000u);
+    }
     const SceneSummary scene = scene_summary_take();
     if (scene.frames) {
         O2N_INFO("frame pacing: scene size (the viewport most draws went to) in %u frames: smallest "
@@ -589,5 +608,22 @@ static void fp_window_log(void)
     fp_pass_log(n);
     oq_window_log();
     fp_texel_sites_log(n);
+}
+
+/* The window is over. Its summary only goes to the log, and takes a tour of
+   the cores, requests to the system and questions about each game thread:
+   without info lines in the log it is not made. */
+static void fp_window_end(void)
+{
+    const FpWindow *w = &g_fp.w;
+    const uint64_t wall_ns = armTicksToNs(w->tick1 - w->tick0);
+    if (w->gpu1 > w->gpu0 && wall_ns >= 1000000u) {
+        g_fp.tpm = (w->gpu1 - w->gpu0) * 1000000u / wall_ns;
+    }
+    if (log_keeps(O2N_LOG_INFO)) {
+        fp_window_log();
+    } else {
+        fp_window_untold();
+    }
     fp_window_next();
 }
