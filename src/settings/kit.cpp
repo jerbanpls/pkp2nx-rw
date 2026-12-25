@@ -70,6 +70,11 @@ const Palette LIGHT = {
     nvgRGB(8, 49, 58), nvgRGB(66, 97, 104), nvgRGB(92, 119, 125),
     nvgRGB(255, 107, 74), nvgRGB(255, 130, 101), nvgRGB(43, 13, 5),
     nvgRGB(11, 85, 99), nvgRGB(14, 107, 70), nvgRGB(138, 84, 0), nvgRGB(179, 38, 30),
+    {nvgRGB(11, 85, 99), nvgRGB(255, 255, 255), nvgRGB(201, 230, 229)},
+    {nvgRGB(138, 214, 202), nvgRGB(6, 40, 47), nvgRGB(6, 40, 47)},
+    {nvgRGB(255, 201, 187), nvgRGB(58, 18, 11), nvgRGB(58, 18, 11)},
+    {nvgRGB(211, 231, 229), nvgRGB(8, 49, 58), nvgRGB(8, 49, 58)},
+    {nvgRGB(255, 255, 255), nvgRGB(8, 49, 58), nvgRGB(66, 97, 104)},
 };
 const Palette DARK = {
     nvgRGB(5, 24, 29), nvgRGB(7, 31, 37), nvgRGB(15, 49, 58), nvgRGB(24, 67, 80),
@@ -77,6 +82,11 @@ const Palette DARK = {
     nvgRGB(234, 247, 246), nvgRGB(166, 196, 200), nvgRGB(128, 160, 165),
     nvgRGB(255, 124, 94), nvgRGB(255, 148, 122), nvgRGB(43, 13, 5),
     nvgRGB(127, 224, 210), nvgRGB(110, 220, 160), nvgRGB(255, 200, 87), nvgRGB(255, 157, 146),
+    {nvgRGB(15, 86, 102), nvgRGB(255, 255, 255), nvgRGB(185, 220, 221)},
+    {nvgRGB(95, 184, 172), nvgRGB(6, 32, 31), nvgRGB(6, 32, 31)},
+    {nvgRGB(122, 52, 38), nvgRGB(255, 255, 255), nvgRGB(255, 226, 219)},
+    {nvgRGB(20, 58, 68), nvgRGB(234, 247, 246), nvgRGB(190, 215, 217)},
+    {nvgRGB(15, 49, 58), nvgRGB(234, 247, 246), nvgRGB(166, 196, 200)},
 };
 
 NVGcolor thin(NVGcolor c, float opacity)
@@ -106,7 +116,7 @@ std::vector<std::pair<const char*, NVGcolor>> themeOf(const Palette& p)
         {"brls/click_pulse", thin(p.accent, 0.16f)},
         {"brls/highlight/background", p.raised},
         {"brls/highlight/color1", p.accent},
-        {"brls/highlight/color2", p.action},
+        {"brls/highlight/color2", p.text},
         {"brls/applet_frame/separator", p.stroke},
         {"brls/sidebar/background", p.bar},
         {"brls/sidebar/active_item", p.accent},
@@ -228,6 +238,31 @@ brls::Label* o2n::ui::text(const std::string& words, float size, const NVGcolor&
     label->setFontSize(size);
     label->setTextColor(ink);
     label->setText(words);
+    return label;
+}
+
+namespace
+{
+// Drawn twice, a little apart.
+class Headline : public brls::Label
+{
+  public:
+    void draw(NVGcontext* vg, float x, float y, float w, float h, brls::Style style,
+              brls::FrameContext* ctx) override
+    {
+        brls::Label::draw(vg, x, y, w, h, style, ctx);
+        brls::Label::draw(vg, x + getFontSize() / 45.0f, y, w, h, style, ctx);
+    }
+};
+} // namespace
+
+brls::Label* o2n::ui::headline(const std::string& words, float size, const NVGcolor& ink)
+{
+    auto* label = new Headline();
+    label->setFontSize(size);
+    label->setTextColor(ink);
+    label->setText(words);
+    label->setSingleLine(true);
     return label;
 }
 

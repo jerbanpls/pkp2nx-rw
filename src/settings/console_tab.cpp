@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 //
-// The screen with its tabs, and the tabs that are not about one game: System, About, and the one
-// that stands in when there are no games.
+// The screen around the pages, and the pages that are not about one game: Something wrong?, This
+// app, and the one that stands in when there are no games.
 
 #include "games.hpp"
 #include "kit.hpp"
@@ -14,8 +14,10 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <fstream>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Defined by their full names: what does not match the header does not compile.
@@ -31,22 +33,23 @@ std::string hexCode(uint32_t rc)
     return buf;
 }
 
-brls::Box* makeKeyBadge(const std::string& keyText)
+// A button of the console as a round sign.
+brls::Box* makeKeyBadge(const std::string& key)
 {
-    auto* b = row();
-    b->setBackgroundColor(color.card);
-    b->setBorderColor(color.stroke);
-    b->setBorderThickness(1.0f);
-    b->setCornerRadius(6.0f);
-    b->setPadding(3.0f, 9.0f, 3.0f, 9.0f);
-    b->setShrink(0.0f);
-    auto* lbl = text(keyText, 14.0f, color.secondary);
-    lbl->setSingleLine(true);
-    b->addView(lbl);
-    return b;
+    brls::Label* const sign = headline(key, 15.0f, color.background);
+    brls::Box* const badge  = row({sign});
+    badge->setJustifyContent(brls::JustifyContent::CENTER);
+    badge->setBackgroundColor(color.text);
+    badge->setHeight(30.0f);
+    badge->setMinWidth(30.0f);
+    badge->setCornerRadius(15.0f);
+    badge->setShrink(0.0f);
+    if (key.size() > 1)
+        badge->setPadding(0.0f, 12.0f, 0.0f, 12.0f);
+    return badge;
 }
 
-// ---- System ----
+// ---- Something wrong? ----
 
 // What the HOME menu shows for a game, against the icon the game has now.
 std::string iconVerdict(uint64_t title)
@@ -82,14 +85,18 @@ void checkIcons()
 class SystemPage : public Page
 {
   public:
-    SystemPage()
+    // `game` may be null.
+    SystemPage(const Game* game, const std::function<void(Place)>& open)
     {
         end->setMarginRight(16.0f);
-#ifdef PKP_SWITCH_UPDATE
-        add({section("Updates"), swupd::controls()});
-#endif
         add({section("Last run"), card({outcome, log})});
         add({section("Running now"), card({runs, aboutIt, spaced(16.0f, row({end, refresh}))})});
+        if (game)
+            add({section("Reset, bug reports, remove"),
+                 card({note("Set everything back, turn on more logging, see the game's details, or "
+                            "remove the game", 17.0f),
+                       spaced(14.0f, row({button("Open", ButtonKind::Plain,
+                                                 [open] { open(Place::Repair); }, BUTTON)}))})});
         addClocks();
         add({section("HOME menu icons"),
              card({note("Old icons or a stale wireless cache? Clearing affects every title. "
@@ -218,12 +225,32 @@ class SystemPage : public Page
     }
 };
 
-// ---- Tabs that never change ----
+// ---- This app ----
 
-Page* aboutPage()
+// Its own settings, apart from those of the games: only the look so far.
+std::string lookFile() { return onCard("app.ini"); }
+
+Page* aboutPage(const std::function<void()>& looksNew)
 {
     auto* page = new Page();
-    page->add({card({
+    auto* look = new brls::SelectorCell();
+    look->init("App colors", {"Same as system", "Light", "Dark"}, static_cast<int>(savedLook()),
+               [looksNew](int chosen) {
+                   if (chosen < 0 || chosen > 2 || chosen == static_cast<int>(savedLook()))
+                       return;
+                   const char* const words[] = {"system", "light", "dark"};
+                   std::ofstream out(lookFile(), std::ios::trunc);
+                   out << "look = " << words[chosen] << "\n";
+                   out.close();
+                   if (!out)
+                       return alert("Couldn't save", "Could not write " + lookFile() + ".");
+                   looksNew();
+               });
+    page->add({new Setting(look)});
+#ifdef PKP_SWITCH_UPDATE
+    page->add({section("Updates"), swupd::controls()});
+#endif
+    page->add({section("About"), card({
         text("PKP2NX " O2N_UI_VERSION, 28.0f),
         spaced(4.0f, note("Runs Switch 2 games on a Switch 1. Start games from the HOME menu; "
                           "this app only changes settings",
@@ -250,280 +277,211 @@ Page* aboutPage()
     return page;
 }
 
-Page* noGamesPage()
+Page* noGamesPage(const std::function<void(Place)>& open)
 {
     auto* page = new Page();
     page->add({card({
-        text("No games yet", 26.0f),
-        spaced(4.0f, note("Upload a game with sdftp.py push-game, install its NSP, then reopen "
-                          "this app. Games folder: " +
-                              onCard("games"),
-                          18.0f)),
-    })});
+                   text("No games yet", 26.0f),
+                   spaced(4.0f, note("Upload a game with sdftp.py push-game, install its NSP, then "
+                                     "reopen this app. Games folder: " +
+                                         onCard("games"),
+                                     18.0f)),
+               }),
+               spaced(20.0f, row({button("Something wrong?", ButtonKind::Plain,
+                                         [open] { open(Place::Help); }, 260.0f),
+                                  button("This app", ButtonKind::Plain,
+                                         [open] { open(Place::App); }, 260.0f)}))});
     return page;
 }
 
 // ---- The screen around them ----
 
-struct TabEntry
+const char* titleOf(Place place)
 {
-    std::string title;
-    std::function<brls::View*()> make;
-};
+    switch (place)
+    {
+        case Place::Picture:    return "How should the game run?";
+        case Place::AllPicture: return "Picture";
+        case Place::Extras:     return "Extras";
+        case Place::Saves:      return "Saves";
+        case Place::Help:       return "Something wrong?";
+        case Place::Repair:     return "Reset, bug reports, remove";
+        case Place::App:        return "This app";
+        case Place::Home:       break;
+    }
+    return "PKP2NX";
+}
 
-struct PillRefs
-{
-    brls::Box* box    = nullptr;
-    brls::Label* text = nullptr;
-    brls::Box* bar    = nullptr;
-};
-
+// A header, one page, and what the buttons do. B goes back to the page before.
 class Shell : public brls::Box
 {
   public:
     Shell() : brls::Box(brls::Axis::COLUMN)
     {
-        setBackgroundColor(color.background);
         setAlignItems(brls::AlignItems::STRETCH);
 
-        auto* top = row();
-        top->setHeight(68.0f);
-        top->setShrink(0.0f);
-        top->setBackgroundColor(color.bar);
-        top->setPadding(0.0f, 32.0f, 0.0f, 32.0f);
-
-        auto* icon = new brls::Image();
-        icon->setImageFromRes("img/o2n_icon.png");
-        icon->setWidth(30.0f);
-        icon->setHeight(30.0f);
-        icon->setCornerRadius(7.0f);
-        top->addView(icon);
-
-        auto* brand = text("PKP2NX", 21.0f, color.text);
-        brand->setMarginLeft(12.0f);
-        brand->setSingleLine(true);
-        top->addView(brand);
-
-        auto* sep = new brls::Box();
-        sep->setWidth(1.0f);
-        sep->setHeight(24.0f);
-        sep->setMarginLeft(22.0f);
-        sep->setMarginRight(16.0f);
-        sep->setBackgroundColor(color.stroke);
-        top->addView(sep);
-
-        top->addView(makeKeyBadge("L"));
-
-        tabsRow = row();
-        tabsRow->setMarginLeft(10.0f);
-        tabsRow->setMarginRight(10.0f);
-        tabsRow->setShrink(1.0f);
-        top->addView(tabsRow);
-
-        top->addView(makeKeyBadge("R"));
-
-        auto* spacer = new brls::Box();
-        spacer->setGrow(1.0f);
-        top->addView(spacer);
-
-        auto* discord = row();
-        discord->setBackgroundColor(color.card);
-        discord->setBorderColor(color.accent);
-        discord->setBorderThickness(1.0f);
-        discord->setCornerRadius(14.0f);
-        discord->setPadding(5.0f, 14.0f, 5.0f, 14.0f);
-        discord->setShrink(0.0f);
-        auto* discLbl = text("Join the Discord: discord.pkp2nx.com", 16.0f, color.accent);
-        discLbl->setSingleLine(true);
-        discord->addView(discLbl);
-        top->addView(discord);
-
+        // Holds the focus while the page is changed. It is not seen.
         anchor = new brls::Box();
         anchor->setWidth(1.0f);
-        anchor->setHeight(1.0f);
-        anchor->setShrink(0.0f);
+        anchor->setHeight(0.0f);
         anchor->setFocusable(true);
         anchor->setHideHighlight(true);
-        top->addView(anchor);
+        addView(anchor);
+        inside = column();
+        inside->setGrow(1.0f);
+        inside->setHeight(0.0f);
+        addView(inside);
 
-        addView(top);
-
-        auto* line1 = new brls::Box();
-        line1->setHeight(1.0f);
-        line1->setShrink(0.0f);
-        line1->setBackgroundColor(color.stroke);
-        addView(line1);
-
-        body = column();
-        body->setGrow(1.0f);
-        body->setShrink(1.0f);
-        addView(body);
-
-        auto* line2 = new brls::Box();
-        line2->setHeight(1.0f);
-        line2->setShrink(0.0f);
-        line2->setBackgroundColor(color.stroke);
-        addView(line2);
-
-        auto* footer = row();
-        footer->setHeight(42.0f);
-        footer->setShrink(0.0f);
-        footer->setBackgroundColor(color.bar);
-        footer->setPadding(0.0f, 36.0f, 0.0f, 36.0f);
-
-        const std::pair<const char*, const char*> hints[] = {
-            {"L / R", "Switch tab"},
-            {"A", "Select"},
-            {"B", "Back"},
-            {"+", "Exit"},
-        };
-        for (size_t i = 0; i < 4; ++i)
-        {
-            auto* badge = makeKeyBadge(hints[i].first);
-            if (i > 0)
-                badge->setMarginLeft(24.0f);
-            footer->addView(badge);
-            auto* hl = text(hints[i].second, 15.0f, color.secondary);
-            hl->setMarginLeft(8.0f);
-            hl->setSingleLine(true);
-            footer->addView(hl);
-        }
-        addView(footer);
-
-        registerAction(
-            "", brls::BUTTON_LB,
-            [this](brls::View*) {
-                stepTab(-1);
-                return true;
-            },
-            true);
-        registerAction(
-            "", brls::BUTTON_RB,
-            [this](brls::View*) {
-                stepTab(1);
-                return true;
-            },
-            true);
+        registerAction("", brls::BUTTON_B, [this](brls::View*) { return goBack(); }, true);
+        for (const int step : {-1, 1})
+            registerAction(
+                "", step < 0 ? brls::BUTTON_LB : brls::BUTTON_RB,
+                [this, step](brls::View*) { return nextGame(step); }, true);
     }
 
-    void rebuild(int focus)
+    // The first page, of this game or else the last one.
+    void start(int number)
     {
-        tabs.clear();
-        pills.clear();
-        tabsRow->clearViews();
-
-        const std::vector<Game>& list = games();
-        for (const Game& game : list)
-        {
-            const int here = static_cast<int>(tabs.size());
-            tabs.push_back({game.displayName(), [game, here] { return makeGameTab(game, here); }});
-        }
-        for (const Game& game : list)
-        {
-            if (game.folder != "pokopia")
-                continue;
-            const std::string title =
-                list.size() == 1 ? "Save editor" : game.displayName() + ": save editor";
-            tabs.push_back({title, [dir = game.dir] { return makeSaveEditorTab(dir); }});
-        }
-        if (list.empty())
-            tabs.push_back({"Games", noGamesPage});
-        tabs.push_back({"System", [] { return new SystemPage(); }});
-        tabs.push_back({"About", aboutPage});
-
-        for (int i = 0; i < static_cast<int>(tabs.size()); ++i)
-        {
-            auto* p = column();
-            p->setPadding(7.0f, 16.0f, 5.0f, 16.0f);
-            p->setCornerRadius(8.0f);
-            p->setShrink(0.0f);
-            if (i > 0)
-                p->setMarginLeft(6.0f);
-
-            auto* lbl = text(tabs[i].title, 18.0f, color.secondary);
-            lbl->setSingleLine(true);
-            p->addView(lbl);
-
-            auto* bar = new brls::Box();
-            bar->setHeight(2.0f);
-            bar->setMarginTop(4.0f);
-            bar->setCornerRadius(1.0f);
-            p->addView(bar);
-
-            p->setFocusable(false);
-            p->registerClickAction([this, i](brls::View*) {
-                openTab(i);
-                return true;
-            });
-            p->addGestureRecognizer(new brls::TapGestureRecognizer([this, i](brls::TapGestureStatus st, brls::Sound*) {
-                if (st.state == brls::GestureState::END)
-                    openTab(i);
-            }));
-
-            tabsRow->addView(p);
-            pills.push_back({p, lbl, bar});
-        }
-
-        currentTab = -1;
-        int clamped = std::clamp(focus, 0, static_cast<int>(tabs.size()) - 1);
-        openTab(clamped);
+        const int last = static_cast<int>(games().size()) - 1;
+        game           = std::clamp(number, 0, std::max(0, last));
+        way.clear();
+        now = Place::Home;
+        show(Place::Home);
     }
 
   private:
-    brls::Box* tabsRow = nullptr;
-    brls::Box* body    = nullptr;
-    brls::Box* anchor  = nullptr;
-    std::vector<TabEntry> tabs;
-    std::vector<PillRefs> pills;
-    int currentTab = -1;
+    brls::Box* anchor = nullptr;
+    brls::Box* inside = nullptr;
+    int game          = 0;
+    std::vector<Place> way; // the pages that led here
+    Place now = Place::Home, before = Place::Home;
 
-    void stepTab(int delta)
+    const Game* current() const
     {
-        if (tabs.empty())
-            return;
-        int n    = static_cast<int>(tabs.size());
-        int next = ((currentTab < 0 ? 0 : currentTab) + delta + n) % n;
-        openTab(next);
+        return games().empty() ? nullptr : &games()[static_cast<size_t>(game)];
     }
 
-    void stylePills()
+    void open(Place place)
     {
-        for (int i = 0; i < static_cast<int>(pills.size()); ++i)
+        if (place != now)
+            way.push_back(now);
+        // The page asks from inside a button of its own.
+        brls::sync([this, place] { show(place); });
+    }
+
+    bool goBack()
+    {
+        if (way.empty())
+            return true;
+        const Place back = way.back();
+        way.pop_back();
+        show(back);
+        return true;
+    }
+
+    bool nextGame(int step)
+    {
+        const int count = static_cast<int>(games().size());
+        if (now != Place::Home || count < 2)
+            return false;
+        start((game + step + count) % count);
+        return true;
+    }
+
+    brls::View* pageOf(Place place)
+    {
+        const Game* const of = current();
+        const auto opener    = [this](Place to) { open(to); };
+        if (place == Place::Help)
+            return new SystemPage(of, opener);
+        if (place == Place::App)
+            return aboutPage([this] {
+                brls::sync([this] {
+                    applyStyle(savedLook());
+                    show(Place::App);
+                });
+            });
+        if (!of)
+            return noGamesPage(opener);
+        switch (place)
         {
-            bool sel = (i == currentTab);
-            if (sel)
-            {
-                pills[i].box->setBackgroundColor(color.raised);
-                pills[i].text->setTextColor(color.text);
-                pills[i].bar->setBackgroundColor(color.accent);
-            }
-            else
-            {
-                pills[i].box->setBackgroundColor(nvgRGBA(0, 0, 0, 0));
-                pills[i].text->setTextColor(color.secondary);
-                pills[i].bar->setBackgroundColor(nvgRGBA(0, 0, 0, 0));
-            }
+            case Place::Picture:    return makePictureChoice(*of, opener);
+            case Place::AllPicture: return makeGamePage(*of, GamePart::Picture, game);
+            case Place::Extras:     return makeGamePage(*of, GamePart::Extras, game);
+            case Place::Repair:     return makeGamePage(*of, GamePart::Repair, game);
+            case Place::Saves:      return makeSaveEditorTab(of->dir);
+            default:                return makeHome(*of, opener, before);
         }
     }
 
-    void openTab(int index)
+    brls::Box* header()
     {
-        if (index < 0 || index >= static_cast<int>(tabs.size()) || index == currentTab)
-            return;
-        currentTab = index;
-        stylePills();
+        const bool home      = now == Place::Home;
+        const Game* const of = current();
+        auto* icon           = new brls::Image();
+        icon->setImageFromRes("img/o2n_icon.png");
+        icon->setWidth(38.0f);
+        icon->setHeight(38.0f);
+        icon->setCornerRadius(9.0f);
+        brls::Label* const title = headline(home && of ? of->displayName() : titleOf(now), 34.0f);
+        title->setMarginLeft(16.0f);
+        title->setGrow(1.0f);
+        brls::Box* const top = row({icon, title});
+        top->setHeight(76.0f);
+        top->setShrink(0.0f);
+        top->setPadding(18.0f, 44.0f, 0.0f, 44.0f);
+        if (home)
+        {
+            brls::Label* const version = text("PKP2NX " O2N_UI_VERSION, 18.0f, color.secondary);
+            version->setSingleLine(true);
+            version->setShrink(0.0f);
+            top->addView(version);
+        }
+        return top;
+    }
 
+    brls::Box* footer()
+    {
+        std::vector<std::pair<const char*, const char*>> hints{{"A", "Choose"}, {"+", "Exit"}};
+        if (now != Place::Home)
+            hints.insert(hints.begin() + 1, {"B", "Back"});
+        else if (games().size() > 1)
+            hints.insert(hints.begin(), {"L / R", "Other game"});
+        brls::Box* const line = row();
+        line->setHeight(54.0f);
+        line->setShrink(0.0f);
+        line->setPadding(0.0f, 44.0f, 10.0f, 44.0f);
+        line->setJustifyContent(brls::JustifyContent::FLEX_END);
+        for (const auto& [key, does] : hints)
+        {
+            brls::Box* const badge = makeKeyBadge(key);
+            badge->setMarginLeft(28.0f);
+            brls::Label* const words = text(does, 19.0f);
+            words->setSingleLine(true);
+            words->setMarginLeft(10.0f);
+            line->addView(badge);
+            line->addView(words);
+        }
+        return line;
+    }
+
+    void show(Place place)
+    {
+        before = std::exchange(now, place);
+        setBackgroundColor(color.background);
         anchor->setFocusable(true);
         brls::Application::giveFocus(anchor);
-        body->clearViews();
+        inside->clearViews();
 
-        brls::View* page = tabs[index].make();
+        brls::View* const page = pageOf(place);
         page->setGrow(1.0f);
-        body->addView(page);
-
-        if (brls::View* def = page->getDefaultFocus())
+        page->setHeight(0.0f);
+        inside->addView(header());
+        inside->addView(page);
+        inside->addView(footer());
+        if (brls::View* const first = page->getDefaultFocus())
         {
-            brls::Application::giveFocus(def);
+            brls::Application::giveFocus(first);
             anchor->setFocusable(false);
         }
     }
@@ -533,10 +491,19 @@ Shell* g_shell = nullptr;
 
 } // namespace
 
+Look o2n::ui::savedLook()
+{
+    const std::string words = readText(lookFile());
+    for (const Look look : {Look::Light, Look::Dark})
+        if (words.find(look == Look::Light ? "look = light" : "look = dark") != std::string::npos)
+            return look;
+    return Look::System;
+}
+
 brls::Activity* o2n::ui::mainActivity()
 {
     g_shell = new Shell();
-    g_shell->rebuild(0);
+    g_shell->start(0);
     return new brls::Activity(g_shell);
 }
 
@@ -545,5 +512,5 @@ void o2n::ui::reloadTabs(int focus)
     loadGames();
     refreshApp();
     if (g_shell)
-        g_shell->rebuild(focus);
+        g_shell->start(focus);
 }

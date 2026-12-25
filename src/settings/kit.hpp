@@ -14,6 +14,12 @@ namespace o2n::ui
 
 // ---- The look ----
 
+// A colored surface, what is written on it, and the same for lines that matter less.
+struct Surface
+{
+    NVGcolor fill, ink, soft;
+};
+
 // The colors by what they are for.
 struct Palette
 {
@@ -37,6 +43,8 @@ struct Palette
     NVGcolor good;
     NVGcolor warn;
     NVGcolor bad;
+    // tiles: the one that matters most, two that stand out, and the others
+    Surface main, sea, warm, quiet, plain;
 };
 // The palette in use. It is filled by applyStyle, so nothing may copy a color before that.
 extern Palette color;
@@ -76,7 +84,9 @@ brls::Box* row(Views inside = {});
 brls::Box* card(Views inside = {});
 
 brls::Label* text(const std::string& words, float size = 20.0f, const NVGcolor& ink = color.text);
-// Grey text that wraps.
+// The same, bolder. The console has no bold font.
+brls::Label* headline(const std::string& words, float size, const NVGcolor& ink = color.text);
+// Gray text that wraps.
 brls::Label* note(const std::string& words, float size = 16.0f);
 // The title over a part of a page.
 brls::Header* section(const std::string& title);

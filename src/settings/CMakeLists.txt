@@ -109,7 +109,7 @@ set(O2N_SAVE_EDITOR save_reader container jksv_zip save_fields stage tables_buil
 list(TRANSFORM O2N_SAVE_EDITOR REPLACE "^(.+)$" "${O2N_ROOT}/src/save_editor/\\1.cpp")
 add_executable(o2n-settings
     main.cpp kit.cpp
-    games.cpp game_tab.cpp console_tab.cpp remove_page.cpp save_tab.cpp # the pages
+    games.cpp home.cpp game_tab.cpp console_tab.cpp remove_page.cpp save_tab.cpp # the pages
     ${O2N_SAVE_EDITOR}
     script.cpp)
 add_dependencies(o2n-settings o2n_settings_resources)

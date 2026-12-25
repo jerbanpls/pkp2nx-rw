@@ -267,7 +267,7 @@ Remarks always(const std::string& words)
 class GameTab : public Page
 {
   public:
-    GameTab(const Game& of, int itsTab)
+    GameTab(const Game& of, GamePart part, int itsTab)
         : game(of), tab(itsTab), info(game.info.get()), file(game.settingsPath())
     {
         const Game* const now = runningGame();
@@ -282,18 +282,29 @@ class GameTab : public Page
             options.resize(o2n_option_rows(info, options.data(), O2N_OPTION_MAX));
         }
 
-        addHead(runs);
-        addGraphics();
-        addGameOptions();
-        addMemoryAndCpu();
-        addEvents();
-        addExtras();
-        addExperimental();
-        addTroubleshooting();
-        addReset();
-        add({section("Details"), card({note(buildDetailsText(game), 17.0f)})});
-        if (!runs)
-            add({section("Remove"), removeCard(game, tab)});
+        if (runs)
+            addRunning();
+        switch (part)
+        {
+            case GamePart::Picture:
+                addGraphics();
+                break;
+            case GamePart::Extras:
+                addEvents();
+                addExtras();
+                addGameOptions();
+                addMemoryAndCpu();
+                addExperimental();
+                break;
+            case GamePart::Repair:
+                addReset();
+                addTroubleshooting();
+                addHead(runs);
+                add({section("Details"), card({note(buildDetailsText(game), 17.0f)})});
+                if (!runs)
+                    add({section("Remove"), removeCard(game, tab)});
+                break;
+        }
         showAll();
     }
 
@@ -441,12 +452,13 @@ class GameTab : public Page
             });
         });
 
-        if (!runs)
-            return;
-        brls::Box* const banner = spaced(
-            16.0f,
+    }
+
+    void addRunning()
+    {
+        brls::Box* const banner =
             card({text("Running", 20.0f, color.warn),
-                  spaced(4.0f, note("Close the game from the HOME menu to apply changes."))}));
+                  spaced(4.0f, note("Close the game from the HOME menu to apply changes."))});
         banner->setBorderColor(color.warn);
         add({banner});
     }
@@ -702,7 +714,7 @@ class GameTab : public Page
 
 } // namespace
 
-brls::View* o2n::ui::makeGameTab(const Game& game, int tab)
+brls::View* o2n::ui::makeGamePage(const Game& game, GamePart part, int number)
 {
-    return new GameTab(game, tab);
+    return new GameTab(game, part, number);
 }

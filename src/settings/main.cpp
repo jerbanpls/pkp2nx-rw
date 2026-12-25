@@ -77,7 +77,7 @@ int main(int argc, char* argv[])
 #ifdef __SWITCH__
     drawLabelsInStandardFont();
 #endif
-    o2n::ui::applyStyle();
+    o2n::ui::applyStyle(o2n::ui::savedLook());
     brls::Application::setGlobalQuit(true);
     brls::Application::pushActivity(o2n::ui::mainActivity());
 #ifdef PKP_SWITCH_UPDATE
