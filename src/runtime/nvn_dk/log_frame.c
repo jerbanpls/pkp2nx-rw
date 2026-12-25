@@ -254,14 +254,14 @@ static void fp_busy_log(uint64_t n)
                   UL(g_fp.tpm), UL(w->late), UL(w->untimed), TENTHS(ns_ms10(service, n)),
                   KIND(0), KIND(1), KIND(2));
 #undef KIND
-    if (w->clk_n) {
-        const int64_t lo = w->clk_min / 100000, hi = w->clk_max / 100000;
+    if (w->behind.frames) {
+        const int64_t lo = w->behind.least / 100000, hi = w->behind.most / 100000;
         /* Up to the ms read by scripts/pacing.py. */
         O2N_INFO("frame pacing: GPU clock: on the CPU's clock the GPU ended a frame %s%ld.%ld to "
                  "%s%ld.%ld ms after its present (%lu frames; near 0 when the two clocks began "
                  "together)",
                  lo < 0 ? "-" : "", labs((long)lo) / 10, labs((long)lo) % 10, hi < 0 ? "-" : "",
-                 labs((long)hi) / 10, labs((long)hi) % 10, UL(w->clk_n));
+                 labs((long)hi) / 10, labs((long)hi) % 10, UL(w->behind.frames));
     }
 }
 

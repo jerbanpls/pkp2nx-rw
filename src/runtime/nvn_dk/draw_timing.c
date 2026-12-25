@@ -22,14 +22,39 @@ static bool ds_ready(void)
     return true;
 }
 
-/* A frame starts: is it one to time? Not in the control slot, whose GPU time
-   stands for a frame without reports; the diagnostics setting is not needed.
-   One timed before has to be read or given up first. */
-static void ds_begin(void)
+/* Adds up the timed frame, `age` presents after its own, or gives it up as the
+   GPU takes too long. */
+static void ds_collect(uint64_t age)
+{
+    static uint64_t ts[DS_MARKS], values[O2N_DT_CTRS][DS_MARKS];
+    const uint64_t *const counters[O2N_DT_CTRS] = {values[0], values[1]};
+    _Static_assert(O2N_DT_CTRS == 2, "one row of values each");
+    marks_copy(ts, &g_ds.marks, 0, g_ds.n, true);
+    marks_copy(values[0], &g_ds.marks, 1 * DS_MARKS, g_ds.n, false);
+    marks_copy(values[1], &g_ds.marks, 2 * DS_MARKS, g_ds.n, false);
+    uint64_t frame_busy; /* the table has the sum */
+    const bool read =
+        o2n_dt_charge(&g_ds.dt, ts, g_ds.ent, g_ds.start, g_ds.n, counters, &frame_busy);
+    if (read || age > FP_RING) {
+        g_ds.marks_read += read ? g_ds.n : 0;
+        g_ds.dropped += !read;
+        g_ds.state = DS_IDLE;
+    }
+}
+
+/* A frame is over and g_now.frame starts: is it one to time? Not in the
+   control slot, whose GPU time stands for a frame without reports; the
+   diagnostics setting is not needed. The one timed before has to be read or
+   given up first. */
+static void ds_next_frame(void)
 {
     const uint64_t frame = g_now.frame;
-    if (g_ds.state == DS_RECORDING) {
+    if (g_ds.state != DS_IDLE) {
+        const uint64_t age = frame - 1 - g_ds.frame;
         g_ds.state = DS_RECORDED;
+        if (age >= FP_LAG) {
+            ds_collect(age);
+        }
     }
     const bool turn = frame % DS_EVERY == DS_EVERY / 2 && !fp_bare_turn(frame);
     if (!turn || !g_o2n_gfx.draw_timing || g_ds.state != DS_IDLE || !ds_ready()) {
@@ -40,32 +65,6 @@ static void ds_begin(void)
     g_ds.frame = frame;
     g_ds.open = g_ds.full = false;
     g_ds.n = 0;
-}
-
-/* At each present: adds up the timed frame when the GPU is done with it, or
-   gives it up. */
-static void ds_collect(void)
-{
-    static uint64_t ts[DS_MARKS], values[O2N_DT_CTRS][DS_MARKS];
-    const uint64_t age = g_ds.state == DS_IDLE ? 0 : g_now.frame - g_ds.frame;
-    if (age < FP_LAG) {
-        return;
-    }
-    const uint64_t *counters[O2N_DT_CTRS];
-    marks_copy(ts, &g_ds.marks, 0, g_ds.n, true);
-    for (uint32_t c = 0; c < O2N_DT_CTRS; c++) {
-        marks_copy(values[c], &g_ds.marks, (c + 1) * DS_MARKS, g_ds.n, false);
-        counters[c] = values[c];
-    }
-    uint64_t frame_busy; /* the table has the sum */
-    if (o2n_dt_charge(&g_ds.dt, ts, g_ds.ent, g_ds.start, g_ds.n, counters, &frame_busy)) {
-        g_ds.marks_read += g_ds.n;
-    } else if (age > FP_RING) {
-        g_ds.dropped++;
-    } else {
-        return; /* once more at the next present */
-    }
-    g_ds.state = DS_IDLE;
 }
 
 /* The draws that took the most GPU time in the nf frames of t. */

@@ -235,8 +235,10 @@ typedef struct {
     /* A frame's GPU end less its present, both in ns: how far the GPU is
        behind, if both clocks began at one time. Games do rely on that (one
        may subtract a CPU tick from a GPU report's time). */
-    int64_t clk_min, clk_max;
-    uint64_t clk_n;
+    struct {
+        int64_t least, most;
+        uint64_t frames;
+    } behind;
     uint64_t binds, binds_untimed;
     uint64_t l2, l2_asked; /* barriers that flushed the L2 cache; that asked for it */
     uint64_t l2_frames, cs_frames, tb_frames; /* frames with those switches on */
@@ -318,25 +320,23 @@ static uint64_t fp_keep_after(void)
 static bool fp_mark_place(const FpFrame *f, uint32_t kind, uint8_t from)
 {
     const uint32_t left = g_fp.cap - f->marks;
-    if (kind == O2N_PT_SUBMIT_START) {
+    const bool was_open = g_now.open;
+    switch (kind) {
+    case O2N_PT_SUBMIT_START:
         /* The submit before may still be open, if deko3d failed in it. */
         g_now.over = false;
         g_now.open = left >= 2; /* this one and the end */
         g_fp.w.untimed += !g_now.open;
         return g_now.open;
+    case O2N_PT_BIND:
+        /* Without room, the work from here to the end of the submit is of
+           several sets. */
+        g_now.over |= was_open && left < 2;
+        return was_open && left >= 2;
+    default: /* its end; an early list goes on with a start, a bind and an end */
+        g_now.open = was_open && left < (from == O2N_PT_FROM_SUBMIT ? 1 : 4);
+        return was_open && !g_now.open;
     }
-    if (!g_now.open) {
-        return false;
-    }
-    if (kind == O2N_PT_BIND) {
-        /* If not, the work from here to the end of the submit is of several
-           sets. */
-        g_now.over |= left < 2;
-        return left >= 2;
-    }
-    /* An early list goes on after its end: with a start, a bind and an end. */
-    g_now.open = left < (from == O2N_PT_FROM_SUBMIT ? 1 : 4);
-    return !g_now.open;
 }
 
 /* A timestamp on the queue that presents: a submit's start or end, or a bind

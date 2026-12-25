@@ -274,13 +274,9 @@ static void fp_read_marks(const FpFrame *b, FpGpu *g)
     w->gpu1 = g->end;
     w->tick1 = b->tick;
     const int64_t behind = (int64_t)o2n_gpu_ticks_to_ns(g->end) - (int64_t)armTicksToNs(b->tick);
-    if (!w->clk_n || behind < w->clk_min) {
-        w->clk_min = behind;
-    }
-    if (!w->clk_n || behind > w->clk_max) {
-        w->clk_max = behind;
-    }
-    w->clk_n++;
+    const bool first = !w->behind.frames++;
+    w->behind.least = first || behind < w->behind.least ? behind : w->behind.least;
+    w->behind.most = first || behind > w->behind.most ? behind : w->behind.most;
     if (nvn_ft_active()) {
         /* The frame trace: did a traced frame wait for the GPU? */
         const uint64_t gpu = fp_gpu_us(g->busy);
@@ -476,7 +472,7 @@ static void fp_next_frame(void)
        the GPU's work, its texture pool) is not the last pass's. A draw before
        a bind still goes to the bound targets (rt_cur). */
     g_now.cur = O2N_PT_NONE;
-    ds_begin();
+    ds_next_frame();
     FpFrame *const f = fp_frame(g_now.frame);
     const uint32_t used = f->marks < g_fp.cap ? f->marks : g_fp.cap;
     f->valid = false;
@@ -509,7 +505,6 @@ static void fp_present(uint32_t qslot)
         fp_read(done);
         oq_read(fp_frame(done));
     }
-    ds_collect();
     fp_next_frame();
 }
 
