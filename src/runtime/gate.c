@@ -74,10 +74,9 @@ enum {
 O2nGateConfig g_o2n_gate;
 O2nStopInfo g_o2n_stop;
 O2nGateStats g_o2n_gate_stats;
-O2nGateSleeps g_o2n_gate_sleeps;
+static O2nGateSleeps g_sleeps;
 O2nGatePhys g_o2n_gate_phys;
-uint64_t g_o2n_frame_tls, g_o2n_feed_tls;
-O2nFrameWaits g_o2n_frame_waits, g_o2n_feed_waits;
+O2nTimedThread g_o2n_frame, g_o2n_feed;
 O2nLockSpin g_o2n_lock_spin;
 uint64_t g_o2n_hid_shmem;
 O2nGateModule g_o2n_self = {.name = "o2n"};
@@ -1226,8 +1225,8 @@ static uint32_t g_traced[0x100];
 
 static void trace(const Call *c)
 {
-    if (g_o2n_gate.svc_trace == O2N_TRACE_OFF ||
-        (count_one(&g_traced[c->n & 0xFF]) >= 4 && g_o2n_gate.svc_trace == O2N_TRACE_FIRST)) {
+    if (g_o2n_gate.trace.svc == O2N_TRACE_OFF ||
+        (count_one(&g_traced[c->n & 0xFF]) >= 4 && g_o2n_gate.trace.svc == O2N_TRACE_FIRST)) {
         return;
     }
     o2n_log(O2N_LOG_INFO, "svc %02x %s @%s (%lx %lx %lx %lx) -> %x %lx%s%s", c->n,
@@ -1682,6 +1681,13 @@ static void svc_exit_thread(Call *c)
     pass_on(c);
 }
 
+O2nGateSleeps o2n_gate_sleeps(void)
+{
+    return (O2nGateSleeps){.yields = get64(&g_sleeps.yields),
+                           .sleeps = get64(&g_sleeps.sleeps),
+                           .sleep_ns = get64(&g_sleeps.sleep_ns)};
+}
+
 /* The values 0, -1 and -2 are yields, which let in threads of equal priority
    only. The game's locks spin with them, which works with as many cores as a
    Switch 2 has; with fewer, the owner of the lock may need the very core that
@@ -1692,10 +1698,10 @@ static void svc_sleep_thread(Call *c)
     static bool told;
     const int64_t ns = (int64_t)c->r[0];
     if (ns > 0) {
-        add64(&g_o2n_gate_sleeps.sleeps, 1);
-        add64(&g_o2n_gate_sleeps.sleep_ns, (uint64_t)ns);
+        add64(&g_sleeps.sleeps, 1);
+        add64(&g_sleeps.sleep_ns, (uint64_t)ns);
     } else {
-        add64(&g_o2n_gate_sleeps.yields, 1);
+        add64(&g_sleeps.yields, 1);
         if (!__atomic_load_n(&told, __ATOMIC_RELAXED) &&
             !__atomic_exchange_n(&told, true, __ATOMIC_RELAXED)) {
             O2N_INFO("game yields (svcSleepThread %ld) are made sleeps of %u us: otherwise a "
@@ -1916,7 +1922,7 @@ static void send_request(Call *c, uint32_t session, void *msg, size_t cap)
     uint32_t svc = c->n;
     map_for_ipc(svc, session, msg, cap);
     O2nIpcCall ipc;
-    const O2nIpcSender by = {send_own, &svc, g_o2n_gate.ipc_trace};
+    const O2nIpcSender by = {send_own, &svc, g_o2n_gate.trace.ipc};
     if (o2n_ipc_request(&ipc, &by, session, msg, cap)) {
         c->r[0] = ipc.local_kernel_rc;
     } else {
@@ -2135,8 +2141,8 @@ void o2n_gate_dispatch(O2nGateFrame *f, uint64_t game_fp)
     const bool track = g_o2n_gate.lazy && c.n != 0x0A && c.n != 0x28;
     Flight *flight = track ? flight_begin(c.n, in) : NULL;
     const uint64_t tls = tls_base();
-    O2nFrameWaits *watch = tls == get64(&g_o2n_frame_tls)  ? &g_o2n_frame_waits
-                           : tls == get64(&g_o2n_feed_tls) ? &g_o2n_feed_waits
+    O2nFrameWaits *watch = tls == get64(&g_o2n_frame.tls)  ? &g_o2n_frame.waits
+                           : tls == get64(&g_o2n_feed.tls) ? &g_o2n_feed.waits
                                                            : NULL;
     if (watch) {
         const uint64_t t0 = armGetSystemTick();

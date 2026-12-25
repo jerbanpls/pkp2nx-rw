@@ -694,8 +694,8 @@ void boot_apply_gate(void)
     g->heap_base = heap;
     g->heap_reserve = reserve;
     g->own_bytes = g_boot.record ? O2N_VIDEO_CAPTURE_BYTES : 0;
-    g->svc_trace = cfg->svc_trace;
-    g->ipc_trace = cfg->ipc_trace;
+    g->trace.svc = cfg->svc_trace;
+    g->trace.ipc = cfg->ipc_trace;
     g->retry_stop = cfg->retry_stop;
     O2N_INFO("game stack at 0x%lx, game heap starts 0x%lx into the heap", LU(g_boot.stack_dst),
              LU(reserve));

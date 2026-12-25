@@ -350,7 +350,7 @@ static uint32_t wait_bin(uint64_t ticks)
    after the last wait for it ended. */
 static void feed_fenced(void)
 {
-    note_thread(&g_o2n_feed_tls, &g_nvn_feed.fence.tid);
+    note_thread(&g_o2n_feed.tls, &g_nvn_feed.fence.tid);
     uint64_t since = __atomic_exchange_n(&g_followed.wait_ended, 0, __ATOMIC_ACQ_REL);
     if (since) {
         uint64_t gap = armGetSystemTick() - since;

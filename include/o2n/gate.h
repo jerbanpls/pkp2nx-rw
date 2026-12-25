@@ -38,7 +38,7 @@
 /* ---- types ---- */
 
 /* Why the game was stopped. */
-typedef enum {
+enum {
     O2N_STOP_NONE,          /* it was not */
     O2N_STOP_EXIT,          /* it ended */
     O2N_STOP_BREAK,         /* svcBreak */
@@ -49,7 +49,7 @@ typedef enum {
     O2N_STOP_UNIMPLEMENTED, /* something we lack */
     O2N_STOP_MEMORY,        /* out of memory */
     O2N_STOP_GPU_MEMORY     /* out of graphics memory */
-} O2nStopReason;
+};
 
 /* The game's registers as the trampoline saves them. */
 typedef struct {
@@ -71,7 +71,7 @@ typedef struct {
 
 /* What stopped the game, for the report. */
 typedef struct {
-    int reason;        /* O2nStopReason */
+    int reason;        /* O2N_STOP_* */
     uint64_t code;     /* result or fault code */
     uint64_t arg0;     /* two values that */
     uint64_t arg1;     /* depend on reason */
@@ -108,8 +108,7 @@ typedef struct {
     uint64_t lazy_used7;            /* base of the used-memory */
     uint64_t lazy_used22;           /* figures it is told */
     uint64_t own_bytes;             /* kept for us, hidden from it */
-    int svc_trace;                  /* O2nTraceMode */
-    int ipc_trace;                  /* O2nTraceMode */
+    struct { int svc, ipc; } trace; /* each an O2nTraceMode */
     uint32_t retry_stop;            /* see o2n/config.h */
 } O2nGateConfig;
 
@@ -179,14 +178,15 @@ extern O2nGateConfig g_o2n_gate;
 extern O2nStopInfo g_o2n_stop;
 extern O2nGatePhys g_o2n_gate_phys;
 extern O2nGateStats g_o2n_gate_stats;
-extern O2nGateSleeps g_o2n_gate_sleeps;
 extern O2nLockSpin g_o2n_lock_spin;
 
-/* TLS values of the frame and feed threads, and their waits */
-extern uint64_t g_o2n_frame_tls;
-extern O2nFrameWaits g_o2n_frame_waits;
-extern uint64_t g_o2n_feed_tls;        /* the feed thread */
-extern O2nFrameWaits g_o2n_feed_waits;
+/* A thread whose calls are timed: found by its TLS address (0: not known yet). */
+typedef struct {
+    uint64_t tls;
+    O2nFrameWaits waits;
+} O2nTimedThread;
+
+extern O2nTimedThread g_o2n_frame, g_o2n_feed; /* presents; feeds the GPU */
 
 extern uint64_t g_o2n_hid_shmem;         /* where input is mapped */
 extern O2nGateModule g_o2n_self;         /* our own code */
@@ -202,6 +202,7 @@ void o2n_gate_dispatch(O2nGateFrame *f, uint64_t game_fp);
 void o2n_svc_invoke(uint64_t regs[8], uint32_t num); /* the real call */
 const char *o2n_gate_svc_name(uint32_t n);
 O2nGateLongest o2n_gate_take_longest(void); /* since the last call */
+O2nGateSleeps o2n_gate_sleeps(void);         /* since the game started */
 void o2n_gate_reset(void);
 
 /* ---- threads ---- */

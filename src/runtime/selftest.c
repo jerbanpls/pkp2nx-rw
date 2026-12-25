@@ -244,7 +244,7 @@ int o2n_selftest(char *err, size_t errsz)
     o2n_gate_reset();
     memset(g_o2n_gate.svc_allowed, 0xFF, sizeof(g_o2n_gate.svc_allowed));
     g_o2n_gate.scale_ticks = true;
-    g_o2n_gate.svc_trace = O2N_TRACE_ALL;
+    g_o2n_gate.trace.svc = O2N_TRACE_ALL;
     bool good = load(t) && map_code(t);
     if (good) {
         const uint64_t before = armGetSystemTick();

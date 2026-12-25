@@ -267,7 +267,7 @@ static void fp_feed_log(uint64_t n)
     (void)all_grown(last.fence.gap_bins, g_nvn_feed.fence.gap_bins, gaps, 6);
     const uint64_t win_waits = all_grown(last.window.bins, g_nvn_feed.window.bins, win, 6);
     const uint64_t ctl_waits = all_grown(last.pair_bins, g_nvn_feed.pair_bins, ctl, 8);
-    const uint64_t in_svcs = all_grown(fw_last, g_o2n_feed_waits.ticks, fw, O2N_FW_KINDS);
+    const uint64_t in_svcs = all_grown(fw_last, g_o2n_feed.waits.ticks, fw, O2N_FW_KINDS);
     uint64_t ran, wall;
     const bool ran_known = feed_cpu(&ran, &wall);
     if (waits) {
@@ -379,7 +379,7 @@ static void fp_cpu_log(uint64_t n)
 
     /* The presenting thread's SVCs, which the gate adds up. */
     static uint64_t fw_ticks_last[O2N_FW_KINDS], fw_calls_last[O2N_FW_KINDS];
-    O2nFrameWaits *fw = &g_o2n_frame_waits;
+    O2nFrameWaits *fw = &g_o2n_frame.waits;
     uint64_t fw_ticks[O2N_FW_KINDS], fw_calls[O2N_FW_KINDS];
     const uint64_t fw_all = all_grown(fw_ticks_last, fw->ticks, fw_ticks, O2N_FW_KINDS);
     const uint64_t fw_all_calls = all_grown(fw_calls_last, fw->calls, fw_calls, O2N_FW_KINDS);
@@ -418,9 +418,10 @@ static void fp_cpu_log(uint64_t n)
     }
     static O2nGateSleeps sleeps_last;
     O2nGateSleeps sleeps;
-    sleeps.yields = grown_at(&sleeps_last.yields, &g_o2n_gate_sleeps.yields);
-    sleeps.sleeps = grown_at(&sleeps_last.sleeps, &g_o2n_gate_sleeps.sleeps);
-    sleeps.sleep_ns = grown_at(&sleeps_last.sleep_ns, &g_o2n_gate_sleeps.sleep_ns);
+    const O2nGateSleeps total = o2n_gate_sleeps();
+    sleeps.yields = grown_at(&sleeps_last.yields, &total.yields);
+    sleeps.sleeps = grown_at(&sleeps_last.sleeps, &total.sleeps);
+    sleeps.sleep_ns = grown_at(&sleeps_last.sleep_ns, &total.sleep_ns);
     if (first || !n) {
         return;
     }
