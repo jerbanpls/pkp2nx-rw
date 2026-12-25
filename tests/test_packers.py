@@ -49,6 +49,26 @@ class Packers(unittest.TestCase):
         fix = shpack.all_shaders(str(self.dir / shpack.FIX_NAME))
         self.assertEqual(list(fix), keys[:1])
 
+    def test_the_files_of_a_pack_change_together(self):
+        def shaders(fill):
+            return [("%016x" % n, module(fill) * 4) for n in range(1, 21)]
+
+        pack = str(self.dir / "shaders.pack")
+        second = self.dir / "shaders.1.pack"
+        with contextlib.redirect_stdout(io.StringIO()):
+            shpack.write_whole(pack, shaders(1), 7000)
+            before = {p.name: p.read_bytes() for p in self.dir.iterdir()}
+            self.assertGreater(len(before), 1)
+            # Stopped in the second file, cut at another shader, by a full drive.
+            second.with_name(second.name + ".tmp").mkdir()
+            with self.assertRaises(OSError):
+                shpack.write_whole(pack, shaders(2), 5000)
+            second.with_name(second.name + ".tmp").rmdir()
+            self.assertEqual({p.name: p.read_bytes() for p in self.dir.iterdir()}, before)
+            shpack.write_whole(pack, shaders(2), 1 << 20)
+        self.assertEqual([p.name for p in self.dir.iterdir()], ["shaders.pack"])
+        self.assertEqual(len(shpack.all_shaders(pack)), 20)
+
     def test_romfs_pack(self):
         src, out = self.dir / "romfs", self.dir / "pack"
         (src / "empty").mkdir(parents=True)

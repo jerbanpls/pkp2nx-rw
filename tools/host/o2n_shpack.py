@@ -29,6 +29,7 @@ o2n_shbuild.py knows that and writes it afterwards.
 include/o2n/nvn_pack.h describes the files. A pack is made from a game's
 shaders: it is game data and stays out of the source tree.
 """
+import contextlib
 import json
 import os
 import struct
@@ -346,12 +347,25 @@ def all_shaders(pack):
     return found
 
 
+def fresh(path):
+    """Where the new file is until it takes the place of `path`."""
+    return path + ".tmp"
+
+
+def write_fresh(path, pieces):
+    try:
+        with open(fresh(path), "wb") as f:
+            f.writelines(pieces)
+    except OSError:  # a full drive: the half file goes, what was there stays
+        with contextlib.suppress(OSError):
+            os.remove(fresh(path))
+        raise
+
+
 def replace_file(path, pieces):
     """The file has all of the pieces or stays what it was."""
-    fresh = path + ".tmp"
-    with open(fresh, "wb") as f:
-        f.writelines(pieces)
-    os.replace(fresh, path)
+    write_fresh(path, pieces)
+    os.replace(fresh(path), path)
 
 
 def holds(path, pieces, size):
@@ -367,6 +381,15 @@ def holds(path, pieces, size):
 
 def write_pack_file(path, shaders):
     """Writes [(key, bytes)], sorted by key, as one file; its size."""
+    size, new = prepare_pack_file(path, shaders)
+    if new:
+        os.replace(fresh(path), path)
+    return size
+
+
+def prepare_pack_file(path, shaders):
+    """The same up to the last step: (its size, whether fresh(path) has to take
+    the place of what is there)."""
     places, body = [], []
     at = PACK_HEAD.size + PLACE.size * len(shaders)
     for key, shader in shaders:
@@ -379,9 +402,10 @@ def write_pack_file(path, shaders):
     scratch = SCRATCH_KNOWN | graphics_scratch(shader for _key, shader in shaders)
     pieces = [PACK_HEAD.pack(PACK_MAGIC, len(shaders), scratch)]
     pieces += [PLACE.pack(*place) for place in places] + body
-    if not holds(path, pieces, at):
-        replace_file(path, pieces)
-    return at
+    new = not holds(path, pieces, at)
+    if new:
+        write_fresh(path, pieces)
+    return at, new
 
 
 def split(shaders, limit):
@@ -610,20 +634,31 @@ class Report:
 
 
 def write_whole(out, shaders, limit):
-    """Writes the pack's files and removes those of a longer pack; the size."""
+    """Writes the pack's files and removes those of a longer pack; the size.
+    They change places together, once all are written: files of two packs, cut
+    at different shaders, would lack some."""
     files, total = split(shaders, limit), 0
     if len(files) > MOST_FILES:
         sys.exit("%d parts needed; the runtime reads at most %d" % (len(files), MOST_FILES))
-    for number in range(MOST_FILES):
-        path = pack_file(out, number)
-        if number < len(files):
-            size = write_pack_file(path, files[number])
+    ready = []
+    try:
+        for number, part in enumerate(files):
+            path = pack_file(out, number)
+            size, new = prepare_pack_file(path, part)
             total += size
+            if new:
+                ready.append(path)
             if len(files) > 1:
-                print("%s: part %d, %d shaders, %.1f MiB" % (path, number, len(files[number]),
-                                                           mib(size)))
-        elif os.path.exists(path):
-            os.remove(path)
+                print("%s: part %d, %d shaders, %.1f MiB" % (path, number, len(part), mib(size)))
+    except OSError:
+        for path in ready:
+            os.remove(fresh(path))
+        raise
+    for path in ready:
+        os.replace(fresh(path), path)
+    for number in range(len(files), MOST_FILES):
+        if os.path.exists(pack_file(out, number)):
+            os.remove(pack_file(out, number))
     return total
 
 
