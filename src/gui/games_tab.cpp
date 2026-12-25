@@ -101,7 +101,7 @@ struct Removal
             refreshGame(folder);
             if (t.ok)
                 return;
-            alert("Some files are still there", errorText(t));
+            alert("Not everything was removed", errorText(t));
         };
         startTask("remove-local:" + folder, { "remove-local", folder, joined(pcIds, ",") }, over);
     }
@@ -706,9 +706,10 @@ class GameStep
     // Stops what the step shows then.
     Button* stopButton() const
     {
-        return button("Stop", Kind::Danger, [to = targets, folder = folder] {
+        return button("Stop", Kind::Danger, [to = targets] {
+            // A shader build is only watched from here: it has a stop of its own.
             if (startsWith(to->task, "watch:")) {
-                stopShaders(folder);
+                stopShaders(folderOf(to->task));
             } else {
                 stopTask(to->task);
             }
@@ -1845,7 +1846,6 @@ struct Notice
 void addNotice(brls::Box* body, const Notice& notice)
 {
     auto box = panel();
-    box->setPadding(gap::xl, gap::xl, gap::xl, gap::xl);
     add(box, new Text(notice.head, size::lead, notice.colour, Face::SemiBold));
     if (!notice.say.empty()) {
         add(box, o2n::desk::body(notice.say), gap::s);
@@ -2027,7 +2027,7 @@ class GameList
         if (!title.empty()) {
             auto head = heading(title);
             head->setMarginBottom(gap::m);
-            head->setMarginTop(rows.empty() ? 0 : gap::xl);
+            head->setMarginTop(body->getChildren().empty() ? 0 : gap::xl);
             body->addView(head);
         }
         constexpr float PAD = gap::xs + 2;
@@ -2061,11 +2061,11 @@ class GameList
         tile->setWidth(TILE);
         tile->setHeight(TILE);
         tile->setShrink(0);
-        tile->setJustifyContent(brls::JustifyContent::CENTER);
         tile->setAlignItems(brls::AlignItems::CENTER);
+        tile->setJustifyContent(brls::JustifyContent::CENTER);
         tile->setBackgroundColor(color::field());
         tile->setCornerRadius(CONTROL_RADIUS);
-        tile->addView(new Icon(glyph::GAMES, 24, color::text3()));
+        tile->addView(new Icon(glyph::GAMES, TILE / 2, color::text3()));
         r.icon = new IconImage(TILE);
         r.icon->setPositionTop(0);
         r.icon->setPositionLeft(0);
@@ -2361,7 +2361,7 @@ class GamePage
             auto row  = hbox();
             auto sign = new Icon(glyph::WARN, 18, color::warn());
             auto line = o2n::desk::body(texts[i]);
-            row->setAlignItems(brls::AlignItems::FLEX_START);
+            row->setAlignItems(brls::AlignItems::FLEX_START); // the sign stands at the first line
             row->setMarginTop(i ? gap::s : 0);
             sign->setMarginRight(gap::m);
             line->setGrow(1);
@@ -2389,7 +2389,7 @@ class GamePage
 // --- the tab --------------------------------------------------------------
 
 class GamesTab;
-GamesTab* g_live = nullptr; // while the page is shown
+GamesTab* g_live = nullptr; // the one in the window, if the page is shown
 
 // The game shown. A tab's page is made anew each time it is shown, and opens
 // where it was left.

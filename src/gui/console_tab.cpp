@@ -234,7 +234,7 @@ class ConsoleTab : public brls::Box
         modeSeg->setChosen(wayIndex(mode));
         modeStack->showPage(static_cast<size_t>(wayIndex(mode)));
         hostF->setPlaceholder(addressFromEnv() ? "From .env in the checkout"
-                                               : "Shown by the FTP app on your Switch");
+                                               : "The address the FTP app shows");
         hostF->setText(settings().host);
         portF->setText(settings().port);
         userF->setText(settings().user);
