@@ -18,7 +18,7 @@
  * (copy, WriteTexels, render target or image binding) or it is finalized.
  *
  * When, at a flush (tiled_flush): the part of the storage it covers. The
- * candidate keeps the range done, so no byte is swapped twice. A part where
+ * candidate keeps the parts done, so no byte is swapped twice. A part where
  * the swap changes nothing (zeros, say) does not count as done.
  * When, at init (tiled_init): asset textures whose storage has data already;
  * the game may never flush it again. All of it at once.
@@ -62,7 +62,7 @@ typedef struct TiledTex {
     uint32_t tex, pool;
     uint64_t base;     /* pool offset of the whole storage */
     uint64_t off, end; /* the part to convert: from the first level kept */
-    uint64_t lo, hi;   /* the range already done, empty if lo == hi */
+    O2nDoneSpans done; /* parts already done, in the pool */
     uint64_t gpu;
     bool at_init; /* done at init, and mark is how it was left */
     bool found;   /* by an earlier texture: this one's init changed nothing */
@@ -449,8 +449,7 @@ static const char *tiled_init_convert(TiledTex *e, uint8_t *mem, uint64_t room)
         done_note((uint64_t)(uintptr_t)mem, size, skip, &e->mark, false);
     }
     e->at_init = true;
-    e->lo = e->off; /* all of it is done */
-    e->hi = e->end;
+    (void)o2n_done_add(&e->done, (O2nDoneSpan){e->off, e->end});
     return how;
 }
 
@@ -557,41 +556,21 @@ static void tiled_flush_note(const TiledTex *e, bool same)
     }
 }
 
-static bool swap_range(uint8_t *mem, uint64_t from, uint64_t to)
-{
-    return from < to && swap_chunks(mem + from, to - from);
-}
-
 /* Converts [a, b) of the pool, a part of e's storage in whole units, but for
    what is done already; whether that changed anything. Lock held. */
 static bool tiled_convert(TiledTex *e, uint8_t *mem, uint64_t a, uint64_t b)
 {
-    const uint64_t lo = e->lo, hi = e->hi;
-    if (lo == hi) { /* nothing is done yet */
-        if (!swap_range(mem, a, b)) {
-            return false;
-        }
-    } else {
-        const bool front = swap_range(mem, a, b < lo ? b : lo);
-        const bool back = swap_range(mem, a > hi ? a : hi, b);
-        if (!front && !back) {
-            return false;
-        }
-        if (a <= hi && lo <= b) {
-            a = a < lo ? a : lo;
-            b = b > hi ? b : hi;
-        } else {
-            /* There is a gap, and only one range is kept: the larger. A later
-               flush over the other part would swap it back; counted. */
-            g_tiled_stat.split++;
-            if (b - a <= hi - lo) {
-                return true;
-            }
-        }
+    bool changed = false;
+    O2nDoneSpan gap;
+    for (O2nDoneSpan left = {a, b}; o2n_done_gap(&e->done, left, &gap); left.lo = gap.hi) {
+        changed |= swap_chunks(mem + gap.lo, gap.hi - gap.lo);
     }
-    e->lo = a;
-    e->hi = b;
-    return true;
+    /* With more parts than are kept, a later flush over the one forgotten
+       would swap it back; counted. */
+    if (changed && !o2n_done_add(&e->done, (O2nDoneSpan){a, b})) {
+        g_tiled_stat.split++;
+    }
+    return changed;
 }
 
 /* All of candidate e's storage was converted by flushes, the last of them
@@ -624,7 +603,7 @@ static bool tiled_flush_one(TiledTex *e, const NvnPool *p, uint64_t lo, uint64_t
             return true;
         }
         e->at_init = e->found = false; /* from here on like any other */
-        e->lo = e->hi = 0;
+        e->done.n = 0;
     }
     /* The part of the storage, in whole units counted from its start. */
     const uint64_t first = lo > e->off ? (lo - e->off) & ~127ull : 0;
@@ -632,7 +611,7 @@ static bool tiled_flush_one(TiledTex *e, const NvnPool *p, uint64_t lo, uint64_t
     const uint64_t a = e->off + first, b = e->off + ((stop - e->off + 127) & ~127ull);
     const bool changed = tiled_convert(e, mem, a, b);
     g_tiled_stat.bytes += changed ? b - a : 0;
-    if (e->lo == e->off && e->hi == e->end) {
+    if (o2n_done_all(&e->done, (O2nDoneSpan){e->off, e->end})) {
         tiled_flushed_whole(e, mem, lo, hi);
         return true;
     }
@@ -713,7 +692,7 @@ static void tiled_summary(bool final)
     }
     O2N_INFO("NVN: Switch 2 tiled CPU data: %lu textures may bring it; converted whole at a "
              "flush %lu (%lu MiB), not yet %u, GPU's own data %lu, no room in the list %lu; "
-             "flushed in parts %lu, aliases %lu, GPU copies in %lu",
+             "flushed in too many parts %lu, aliases %lu, GPU copies in %lu",
              (unsigned long)s.made, (unsigned long)s.whole, (unsigned long)(s.bytes >> 20),
              waiting, (unsigned long)s.gpu_wrote, (unsigned long)s.full, (unsigned long)s.split,
              (unsigned long)s.alias, (unsigned long)s.copies);
