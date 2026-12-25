@@ -143,7 +143,7 @@ static bool map_code(Test *t)
         return test_fail(t, "SetProcessMemoryPermission: 0x%x", rc);
     }
     O2N_INFO("selftest: mapped at 0x%lx, running", LU(t->dst));
-    o2n_logfile_pump(); /* it may crash the console */
+    o2n_logfile_pump(); /* on the card before the code runs */
     return true;
 }
 
@@ -226,7 +226,6 @@ static bool undo(const Test *t)
     } else if (t->heap) {
         o2n_heap_set_extra(0);
     }
-    o2n_gate_reset();
     return R_SUCCEEDED(rc);
 }
 
@@ -236,13 +235,13 @@ int o2n_selftest(char *err, size_t errsz)
     Test *t = &test;
     *t = (Test){.err = err, .errsz = errsz};
     t->word[CELL] = 10;
-    O2N_INFO("selftest: start");
+    O2N_INFO("selftest: a small function goes the way of the game's code");
     if (!envIsNso()) {
         test_fail(t, "needs the installed NSP (this is the NRO build)");
         return -1;
     }
     o2n_gate_reset(); /* then: a game that may make every call */
-    memset(g_o2n_gate.svc_allowed, 0xFF, sizeof(g_o2n_gate.svc_allowed));
+    o2n_memset(g_o2n_gate.svc_allowed, 0xFF, sizeof(g_o2n_gate.svc_allowed));
     g_o2n_gate.scale_ticks = true;
     g_o2n_gate.trace.svc = O2N_TRACE_ALL;
     bool good = load(t) && map_code(t);
@@ -251,7 +250,7 @@ int o2n_selftest(char *err, size_t errsz)
         good = run(t) && check(t, before, armGetSystemTick());
     }
     if (good) {
-        O2N_INFO("selftest: all checks passed");
+        O2N_INFO("selftest: passed");
     }
     if (!undo(t)) {
         good = false;
