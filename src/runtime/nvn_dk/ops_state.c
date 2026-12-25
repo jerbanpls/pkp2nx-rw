@@ -84,10 +84,14 @@ static inline bool held_back(bool yes)
     return yes;
 }
 
-static inline void vbuf_send(DkCmdBuf cb, uint32_t slot, uint64_t addr, uint32_t size)
+/* The GPU gets a vertex buffer, and vtx_check knows of it. */
+static inline void vbuf_send(NvnReplayState *rs, DkCmdBuf cb, uint32_t slot, uint64_t addr,
+                             uint32_t size)
 {
     const DkBufExtents e = {addr, size};
     dkCmdBufBindVtxBuffers(cb, slot, &e, 1);
+    rs->vtx.addr[slot] = addr;
+    rs->vtx.ok &= addr != 0;
 }
 
 static void stencil_send(DkCmdBuf cb, const NvnReplayState *rs, uint32_t face)
@@ -126,7 +130,7 @@ static __attribute__((noinline)) void held_send(NvnQueueHost *q)
     uint32_t sent = 0;
     for (uint32_t m = o2n_held_slots(h, O2N_HELD_VBUF); m; m &= m - 1, sent++) {
         const uint32_t s = (uint32_t)__builtin_ctz(m);
-        vbuf_send(cb, s, h->vbuf_addr[s], h->vbuf_size[s]);
+        vbuf_send(&q->rs, cb, s, h->vbuf_addr[s], h->vbuf_size[s]);
     }
     if (h->waiting & O2N_HELD_VATTRIB) {
         attribs_send(&q->rs, cb, h->attrib, h->nattrib);
@@ -697,9 +701,7 @@ static inline void op_vbuf(NvnQueueHost *q, const RecBuffer *r)
         o2n_held_vbuf(&rs->held, slot, r->addr, size);
         return;
     }
-    vbuf_send(q->cb, slot, r->addr, size);
-    rs->vtx.addr[slot] = r->addr;
-    rs->vtx.ok &= r->addr != 0;
+    vbuf_send(rs, q->cb, slot, r->addr, size);
 }
 
 /* Stream strides and divisors, two words each. */
