@@ -11,17 +11,33 @@ NvnFeedStat g_nvn_feed;
 static struct {
     uint64_t ticks, looked;
 } g_sync_waited[NVN_MAX_SYNCS];
-/* The sync the figures follow (1-based), and when the last wait for it
-   returned; 0 again once a fence on it was counted. */
-static uint32_t g_feed_slot;
-static uint64_t g_feed_ret;
-/* The window texture thread's last window wait: when it ended (0 once the
-   thread's next fence wait was counted) and how long it was. Pairs of it
-   and that fence wait: the last 8, logged when the game changes its present
-   interval (NvnFeedStat.pair_bins has them all). */
-static uint32_t g_ctl_n;
-static uint64_t g_ctl_w[8], g_ctl_t[8];
-static uint64_t g_win_dur, g_win_ret;
+
+/* The sync whose waits and fences g_nvn_feed counts. */
+static struct {
+    uint32_t slot;       /* 0: none */
+    uint64_t wait_ended; /* the last wait for it; 0 once the fence after it was counted */
+} g_followed;
+
+/* The thread that takes the window textures: its last wait for one, and the
+   last pairs of such a wait and its next fence wait. They are logged when the
+   game changes its present interval; NvnFeedStat.pair_bins has them all. Only
+   that thread uses this. */
+static struct {
+    uint64_t took, ended; /* the wait; ended is 0 once it is in a pair */
+    uint32_t pairs;       /* so far; pair n is in last[n % 8] */
+    struct {
+        uint64_t took, between; /* from its end to that of the fence wait */
+    } last[8];
+} g_window_wait;
+
+/* Raises a figure to v, if it is lower. */
+static void raise_figure(uint64_t *most, uint64_t v)
+{
+    uint64_t is = __atomic_load_n(most, __ATOMIC_RELAXED);
+    while (is < v &&
+           !__atomic_compare_exchange_n(most, &is, v, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+    }
+}
 
 /* `slot` was waited for longest at this look. gpu_frame_ahead takes it for
    the game's frame sync, for good, if the look before said the same and the
@@ -30,7 +46,7 @@ static void frame_sync_seen(uint32_t slot)
 {
     const uint64_t waiter = __atomic_load_n(&g_nvn_feed.wait.tls, __ATOMIC_RELAXED);
     if (__atomic_load_n(&g_nvn_fa.slot, __ATOMIC_RELAXED) ||
-        __atomic_load_n(&g_feed_slot, __ATOMIC_RELAXED) != slot || !waiter ||
+        __atomic_load_n(&g_followed.slot, __ATOMIC_RELAXED) != slot || !waiter ||
         __atomic_load_n(&g_nvn_feed.window.tls, __ATOMIC_RELAXED) != waiter) {
         return;
     }
@@ -56,24 +72,44 @@ uint32_t o2n_nvn_feed_pick(uint64_t *ticks)
     }
     if (longest) {
         frame_sync_seen(longest);
-        __atomic_store_n(&g_feed_slot, longest, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_followed.slot, longest, __ATOMIC_RELAXED);
     }
     return longest;
 }
 
 NvnTimestamps g_nvn_ts;
 bool g_nvn_present_game;
-/* gpu_present_wait = game: the TLS address of the thread that took the newest
-   window texture, and the number of the present that frees that texture. What
-   the thread queues before that present is held back in the replay
-   (NvnPostEntry.need): some games never wait for the texture's sync, and
-   would draw into a picture that is yet to be shown. */
-static uint32_t g_acq_need;
-static uint64_t g_acq_tls;
 
 void o2n_nvn_set_present_wait(bool by_game)
 {
     g_nvn_present_game = by_game;
+}
+
+/* gpu_present_wait = game: the newest window texture that a present has yet to
+   free. What its thread queues before that present is held back in the replay
+   (NvnPostEntry.need): some games never wait for the texture's sync, and
+   would draw into a picture that is yet to be shown. */
+static struct {
+    uint32_t present; /* its number */
+    uint64_t tls;     /* the thread's */
+} g_taken;
+
+/* The thread that calls this took it. */
+static void taken_note(uint32_t present)
+{
+    __atomic_store_n(&g_taken.present, present, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_taken.tls, tls_self(), __ATOMIC_RELEASE); /* last: see taken_here */
+}
+
+/* Whether this thread took it. *present: the present that frees it; a thread
+   that finds itself finds the number it wrote before. */
+static bool taken_here(uint32_t *present)
+{
+    if (__atomic_load_n(&g_taken.tls, __ATOMIC_ACQUIRE) != tls_self()) {
+        return false;
+    }
+    *present = __atomic_load_n(&g_taken.present, __ATOMIC_ACQUIRE);
+    return true;
 }
 
 /* --- calls to the service thread ---------------------------------------------- */
@@ -94,16 +130,19 @@ static void rpc_waited(uint32_t op, uint64_t ticks)
         break;
     }
     __atomic_fetch_add(&g_nvn_waited.ticks[why], ticks, __ATOMIC_RELAXED);
-    uint64_t longest = __atomic_load_n(&g_nvn_waited.longest, __ATOMIC_RELAXED);
-    while (ticks > longest &&
-           !__atomic_compare_exchange_n(&g_nvn_waited.longest, &longest, ticks, true,
-                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-        /* another thread changed it: longest is its value now */
-    }
+    raise_figure(&g_nvn_waited.longest, ticks);
 }
 
-static void slow_call_log(uint32_t op, uint64_t ms)
+/* gfx has written its own line about a slow call by now; this one names the
+   call. */
+static void slow_call_log(uint32_t op, uint64_t ticks)
 {
+    enum { SLOW_MS = 100, LINES = 32 };
+    static uint32_t lines;
+    const uint64_t ms = armTicksToNs(ticks) / 1000000ull;
+    if (ms < SLOW_MS || __atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) >= LINES) {
+        return;
+    }
     u64 self = 0;
     svcGetThreadId(&self, CUR_THREAD_HANDLE);
     O2N_INFO("NVN: about the slow service call above: thread %lu had asked for NC_* number %u "
@@ -115,8 +154,6 @@ static void slow_call_log(uint32_t op, uint64_t ms)
    waits for the answer. */
 static uint32_t rpc(NvnCall *c)
 {
-    enum { SLOW_MS = 100, SLOW_LINES = 32 };
-    static uint32_t slow_lines;
     const uint32_t op = c->op; /* the caller's object, but the service thread writes to it */
     const uint64_t start = armGetSystemTick();
     const uint32_t untaken = o2n_gfx_run(o2n_nvn_service, c, NVN_RPC_MS);
@@ -127,12 +164,7 @@ static uint32_t rpc(NvnCall *c)
         O2N_ERR("NVN: the service thread did not take call %u: 0x%x", c->op, untaken);
         c->result = untaken;
     }
-    /* gfx has written its own line about a slow call by now; this one names
-       the call. */
-    const uint64_t ms = armTicksToNs(took) / 1000000ull;
-    if (ms >= SLOW_MS && __atomic_fetch_add(&slow_lines, 1, __ATOMIC_RELAXED) < SLOW_LINES) {
-        slow_call_log(op, ms);
-    }
+    slow_call_log(op, took);
     return c->result;
 }
 
@@ -140,32 +172,42 @@ static uint32_t rpc(NvnCall *c)
 
 NvnPost g_nvn_post;
 
+/* The tail first: the other way round, what comes in between could be missed. */
 bool o2n_nvn_post_busy(void)
 {
-    const NvnPost *q = &g_nvn_post;
-    uint32_t done = __atomic_load_n(&q->tail, __ATOMIC_ACQUIRE);
-    return done != __atomic_load_n(&q->head, __ATOMIC_ACQUIRE);
+    const uint32_t run = __atomic_load_n(&g_nvn_post.tail, __ATOMIC_ACQUIRE);
+    return __atomic_load_n(&g_nvn_post.head, __ATOMIC_ACQUIRE) != run;
 }
 
-/* A lock on the kernel's address arbiter: 0 free, 1 held, 2 held with
-   threads that may be asleep on it. */
+/* A lock on the kernel's address arbiter. Its holder copies whole lists, and
+   the threads that wait may have a higher priority: they have to sleep. */
+enum {
+    LOCK_FREE,
+    LOCK_HELD,
+    LOCK_AWAITED /* held, and threads may be asleep on it */
+};
+
 static void post_lock(uint32_t *l)
 {
-    uint32_t seen = 0;
-    if (__atomic_compare_exchange_n(l, &seen, 1, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+    uint32_t was = LOCK_FREE;
+    if (__atomic_compare_exchange_n(l, &was, LOCK_HELD, false, __ATOMIC_ACQUIRE,
+                                    __ATOMIC_RELAXED)) {
         return;
     }
-    while (__atomic_exchange_n(l, 2, __ATOMIC_ACQUIRE) != 0) {
-        /* Sleeps only while the word is still 2. */
-        svcWaitForAddress(l, ArbitrationType_WaitIfEqual, 2, -1);
+    /* Who had to wait cannot tell whether others still do, so it holds the
+       lock as awaited: at worst that wakes nobody. */
+    for (;;) {
+        was = __atomic_exchange_n(l, LOCK_AWAITED, __ATOMIC_ACQUIRE);
+        if (was == LOCK_FREE) {
+            return;
+        }
+        svcWaitForAddress(l, ArbitrationType_WaitIfEqual, LOCK_AWAITED, -1);
     }
 }
 
-/* Frees l and wakes one of the threads that may sleep on it. */
 static void post_unlock(uint32_t *l)
 {
-    uint32_t was = __atomic_exchange_n(l, 0, __ATOMIC_RELEASE);
-    if (was == 2) {
+    if (__atomic_exchange_n(l, LOCK_FREE, __ATOMIC_RELEASE) == LOCK_AWAITED) {
         svcSignalToAddress(l, SignalType_Signal, 0, 1);
     }
 }
@@ -239,6 +281,20 @@ static void post_unfit(NvnPost *q, int32_t why, uint32_t n)
               reason);
 }
 
+/* The queue is full: the service thread is a whole queue behind and gets some
+   time. Without the lock. False: it is stuck and will not catch up. */
+static bool post_full_pause(NvnPost *q)
+{
+    enum { PAUSE_NS = 200000 }; /* a call takes it some 10 to some 100 us */
+    if (o2n_gfx_stuck()) {
+        return false;
+    }
+    __atomic_add_fetch(&q->stat.full_waits, 1, __ATOMIC_RELAXED);
+    o2n_gfx_kick();
+    svcSleepThread(PAUSE_NS);
+    return true;
+}
+
 /* Takes the queue's lock at a moment when an entry and the ring have room for
    n lists of len[] entries, and plans where those go (ring_plan). *end: the
    ring's head after them. False, without the lock: there will be no room. */
@@ -263,39 +319,37 @@ static bool post_enter(NvnPost *q, const uint32_t *len, uint32_t n, uint32_t *en
                       n, need, NVN_POST_CTL);
             return false;
         }
-        /* The service thread is a whole queue behind. It gets time to catch
-           up, unless it is stuck and never will. */
-        if (o2n_gfx_stuck()) {
+        if (!post_full_pause(q)) {
             return false;
         }
-        __atomic_add_fetch(&q->stat.full_waits, 1, __ATOMIC_RELAXED);
-        o2n_gfx_kick();
-        svcSleepThread(200000);
     }
 }
 
 /* Copies the n lists of a submit to their places in the ring; the copied list
-   of handles, which name the copies. Lock held. */
+   of handles, which name the copies, or NULL without lists. Lock held. */
 static const uint64_t *post_copy(NvnPost *q, const uint64_t *h, uint32_t n, const uint32_t *len)
 {
-    uint64_t *handles = &q->ctl[g_post_at[0] % NVN_POST_CTL];
-    for (uint32_t i = 0; i < n; i++) {
-        uint64_t *list = &q->ctl[g_post_at[i + 1] % NVN_POST_CTL];
-        o2n_nvn_cmd_flatten(h[i], list, (int32_t)len[i] - 1);
-        handles[i] = (uint64_t)(uintptr_t)list;
+    if (!n) {
+        return NULL;
+    }
+    uint64_t *const handles = &q->ctl[g_post_at[0] % NVN_POST_CTL];
+    const uint32_t *at = g_post_at + 1;
+    for (uint64_t *to = handles; to < handles + n; to++, at++, len++) {
+        uint64_t *const list = &q->ctl[*at % NVN_POST_CTL];
+        o2n_nvn_cmd_flatten(*h++, list, (int32_t)*len - 1);
+        *to = (uint64_t)(uintptr_t)list;
     }
     return handles;
 }
 
 /* The present that has to run before what this thread queues now, 0: none.
-   Only for the thread that took the newest window texture, and until the
-   present that frees that texture has run (gpu_present_wait). */
+   Only until it has run (gpu_present_wait). */
 static uint32_t post_need(const NvnPost *q)
 {
-    if (!g_nvn_present_game || tls_self() != __atomic_load_n(&g_acq_tls, __ATOMIC_ACQUIRE)) {
+    uint32_t need;
+    if (!g_nvn_present_game || !taken_here(&need)) {
         return 0;
     }
-    const uint32_t need = __atomic_load_n(&g_acq_need, __ATOMIC_ACQUIRE);
     const uint32_t run = __atomic_load_n(&q->presents_run, __ATOMIC_ACQUIRE);
     return (int32_t)(run - need) < 0 ? need : 0;
 }
@@ -347,7 +401,7 @@ static bool post(const NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind)
        head, with which the service thread may take the entry. */
     NvnPostEntry *entry = &q->e[q->head % NVN_POST_SLOTS];
     entry->c = *c;
-    entry->handles = n ? post_copy(q, h, n, len) : NULL;
+    entry->handles = post_copy(q, h, n, len);
     entry->ctl_end = q->ctl_head = end;
     entry->need = post_need(q);
     switch (c->op) {
@@ -363,7 +417,7 @@ static bool post(const NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind)
     __atomic_store_n(&q->head, q->head + 1, __ATOMIC_RELEASE);
     q->stat.queued[kind]++;
     post_unlock(&q->lock);
-    o2n_gfx_kick();
+    o2n_gfx_kick(); /* not before: the service thread would run into the lock */
     return true;
 }
 
@@ -388,32 +442,48 @@ static void present_room(void)
     const uint64_t start = armGetSystemTick();
     __atomic_add_fetch(&q->stat.present_waits, 1, __ATOMIC_RELAXED);
     do {
+        /* Not for good, should a wake get lost. */
+        enum { SLEEP_NS = 100000000 };
         o2n_gfx_kick();
-        svcWaitForAddress(&q->presents_run, ArbitrationType_WaitIfEqual, (s32)run, 100000000ll);
+        svcWaitForAddress(&q->presents_run, ArbitrationType_WaitIfEqual, (s32)run, SLEEP_NS);
     } while (presents_full(q, &run));
     __atomic_fetch_add(&g_nvn_waited.ticks[0], armGetSystemTick() - start, __ATOMIC_RELAXED);
 }
 
+/* Has the service thread make the deko3d device, if there is none yet, with
+   the modes the game set by now. If that fails, so does what needs it. */
 static void ensure_device(void)
 {
-    if (!__atomic_load_n(&g_nvn.device_up, __ATOMIC_ACQUIRE)) {
-        NvnCall c = {.op = NC_DEVICE, .a = {g_nvn.origin, g_nvn.depth}};
-        rpc(&c);
+    if (__atomic_load_n(&g_nvn.device_up, __ATOMIC_ACQUIRE)) {
+        return;
     }
+    rpc(&(NvnCall){.op = NC_DEVICE, .a = {g_nvn.origin, g_nvn.depth}});
 }
 
-/* Claims a free record of a host table: n records, stride bytes apart, whose
-   uint32_t `used` is at *used in the first. Its 1-based slot, 0: all taken. */
-static uint32_t take_slot(uint32_t *used, size_t stride, uint32_t n)
+/* The host tables whose records are taken and given back: each record begins
+   with its `used` word. */
+#define USED_FIRST(type) _Static_assert(offsetof(type, used) == 0, #type " begins with used")
+USED_FIRST(NvnPoolHost);
+USED_FIRST(NvnQueueHost);
+USED_FIRST(NvnSyncHost);
+USED_FIRST(NvnWinHost);
+#undef USED_FIRST
+
+/* Takes the first free one of n records of `size` bytes: its slot, 0 if all
+   are taken. */
+static uint32_t take_slot(void *table, size_t size, uint32_t n)
 {
-    uint8_t *at = (uint8_t *)used;
-    uint32_t slot = 0;
+    uint8_t *record = table;
+    uint32_t slot = 1;
     o2n_spin_lock(&g_nvn.lock);
-    for (uint32_t i = 1; i <= n && !slot; i++, at += stride) {
-        if (!*(uint32_t *)at) {
-            *(uint32_t *)at = 1;
-            slot = i;
-        }
+    while (slot <= n && *(const uint32_t *)record) {
+        record += size;
+        slot++;
+    }
+    if (slot > n) {
+        slot = 0;
+    } else {
+        *(uint32_t *)record = 1;
     }
     o2n_spin_unlock(&g_nvn.lock);
     return slot;
