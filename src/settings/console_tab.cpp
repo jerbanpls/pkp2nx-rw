@@ -136,6 +136,13 @@ class SystemPage : public Page
     {
         std::string summary, dir, game;
         const bool any = lastRun(summary, dir, game) && !summary.empty();
+        // What boot.c leaves behind before the game takes over. Closing it from the HOME Menu, as
+        // most players do, ends that way too.
+        const std::string left = "Game entered but the runtime did not write a final report";
+        const size_t end       = summary.find('\n');
+        if (!summary.compare(0, left.size(), left))
+            summary = "The game ran and was closed. If it froze or closed by itself, the log tells more." +
+                      (end == std::string::npos ? "" : summary.substr(end));
         if (any && !game.empty())
             summary = game + ": " + summary;
         outcome->setText(any ? summary : "No game has run yet.");
