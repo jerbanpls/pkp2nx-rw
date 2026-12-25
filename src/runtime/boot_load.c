@@ -7,6 +7,7 @@
 
 #include "boot_priv.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -94,6 +95,29 @@ static bool check_romfs(void)
            boot_fail("%s", why);
 }
 
+/* The add-ons a copy began with have such a list beside their data, too, which
+   also shows a folder that never came. Others are as they were found. */
+static bool check_add_ons(void)
+{
+    char path[O2N_PATH_MAX + 320], why[200] = "";
+    snprintf(path, sizeof(path), "%s/aoc", g_boot.dir);
+    DIR *dir = opendir(path);
+    bool whole = true;
+    for (struct dirent *de; dir && whole && (de = readdir(dir)) != NULL;) {
+        const int chars = snprintf(path, sizeof(path), "%s/aoc/%s/romfs", g_boot.dir, de->d_name);
+        whole = de->d_name[0] == '.' || chars >= (int)sizeof(path) ||
+                o2n_romfs_expect_check(path, why, sizeof(why));
+    }
+    if (dir) {
+        closedir(dir);
+    }
+    if (!whole) {
+        O2N_ERR("add-on content %s: %s", path, why);
+    }
+    return whole || boot_fail("The add-on content (DLC) on the SD card is incomplete.\nCopy the "
+                              "game again with Copy to the console in the PKP2NX app on your PC.");
+}
+
 static void log_npdm(const O2nNpdm *np)
 {
     O2N_INFO("main.npdm: %s, title %016lx, for %s, %s-bit, address space type %u; main thread: priority %u, core %u, stack "
@@ -138,7 +162,7 @@ bool boot_find_game(void)
              dump->romfs[0] && dump->romfs_version != dump->exefs_version
                  ? ": the base game's, because the update has no data of its own"
                  : "");
-    return check_romfs() && read_npdm();
+    return check_romfs() && check_add_ons() && read_npdm();
 }
 
 /* --- the modules, in the heap ------------------------------------------------- */
