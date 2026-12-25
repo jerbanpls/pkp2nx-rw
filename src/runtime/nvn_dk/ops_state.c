@@ -346,7 +346,7 @@ static inline __attribute__((always_inline)) bool rec_left_out(NvnQueueHost *q, 
         return false;
     }
     const bool out = unshown_leaves_out(rs, rec);
-    if (rx & (RX_DD | RX_DD_VB)) {
+    if (rx & RX_DD) {
         dd_gate(q, rec.op, out);
     }
     g_pg.dropped_records += out;
