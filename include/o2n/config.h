@@ -458,8 +458,16 @@ bool o2n_config_reset(O2nConfig *cfg, const O2nGameInfo *gi, const char *path);
 /* ---- options and values ---- */
 
 bool o2n_config_set_option(O2nConfig *cfg, const char *name, bool on);
-/* Option k of the profile: whether it is on; *chosen: the player said so. */
-bool o2n_option_on(const O2nGameInfo *gi, const O2nConfig *cfg, uint32_t k, bool *chosen);
+/* How option k of the profile stands: by its default, or as the player chose. */
+typedef struct {
+    bool on;
+    bool chosen;
+} O2nOptionState;
+O2nOptionState o2n_option_state(const O2nGameInfo *gi, const O2nConfig *cfg, uint32_t k);
+static inline bool o2n_option_on(const O2nGameInfo *gi, const O2nConfig *cfg, uint32_t k)
+{
+    return o2n_option_state(gi, cfg, k).on;
+}
 /* The group in a "group:value" name: its length, and whether two share it. */
 size_t o2n_option_group_len(const char *name);
 bool o2n_option_same_group(const char *a, const char *b);
@@ -469,8 +477,12 @@ bool o2n_parse_date(const char *v, uint32_t *out);
 const char *o2n_trace_name(O2nTraceMode m);
 const char *o2n_stop_name(O2nBootStop s);
 const char *o2n_level_name(int level);
-/* A retired key's name, and in *why the reason it went. */
-const char *o2n_config_gone(uint32_t key, const char **why);
+/* A key that profiles no longer have, and what took over. */
+typedef struct {
+    const char *name;
+    const char *why;
+} O2nGoneKey;
+const O2nGoneKey *o2n_config_gone(uint32_t key);
 
 /* ---- render size and upscaling ---- */
 

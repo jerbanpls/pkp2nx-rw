@@ -290,8 +290,8 @@ static void choices(void)
     CHECK(!strcmp(c.upscaling,"fsr1") && c.online_events && c.ram_compression);
     CHECK(o2n_option_same_group("up:a","up:b") && o2n_option_group_len("up:a")==2);
     CHECK(!o2n_option_same_group("x","y") && !o2n_option_group_len("x"));
-    bool chosen;
-    CHECK(o2n_option_on(&game,&c,0,&chosen) && !chosen);
+    O2nOptionState state=o2n_option_state(&game,&c,0);
+    CHECK(state.on && !state.chosen);
     CHECK(o2n_upscaling_member(&game,&c)==2 && !o2n_present_upscale(&game,&c));
     CHECK(o2n_scene_upscale(&game,&c)==O2N_UP_FSR1 && o2n_scene_fxaa(&game,&c));
     CHECK(o2n_scene_live(&game) && o2n_scene_dynamic(&game) && o2n_scene_interval(&game));
@@ -310,7 +310,8 @@ static void choices(void)
     /* 30 fps at scene_aim 85 is 35.29 (0x420d2d2d): the word takes the high half, rounded down. */
     CHECK(plan[6].new_word==(0x52a00008u | 0x420du<<5));
     CHECK(o2n_config_set_option(&c,"quality",false));
-    CHECK(!o2n_option_on(&game,&c,0,&chosen) && chosen && !o2n_scene_fxaa(&game,&c));
+    state=o2n_option_state(&game,&c,0);
+    CHECK(!state.on && state.chosen && !o2n_scene_fxaa(&game,&c));
     CHECK(o2n_patch_plan(&game,&c,&ch,plan,O2N_PATCH_USE_MAX,&number,err,sizeof err)==6);
     put("bad.ini","title_id=0x0100000000000123\npatch=broken\ncode=broken\n"
                   "lazy_heap_mib=1\nlazy_chunk_kib=5\nsize=old\nreclaim_own=on\n"
@@ -319,8 +320,8 @@ static void choices(void)
     CHECK(game.patch_bad==1 && game.patch_bad_line==2 && game.code_bad_line==3);
     CHECK(game.mem_bad_line==4 && game.size_old_line==6 && game.gone_line==7);
     CHECK(game.option_bad_line==9 && game.romfs_hide_bad_line==10);
-    const char *why;
-    CHECK(!strcmp(o2n_config_gone(game.gone_key,&why),"reclaim_own") && *why);
+    const O2nGoneKey *gone=o2n_config_gone(game.gone_key);
+    CHECK(!strcmp(gone->name,"reclaim_own") && *gone->why);
 }
 
 int main(int argc, char **argv)

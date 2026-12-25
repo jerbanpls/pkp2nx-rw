@@ -431,7 +431,7 @@ static void apply_memory(void)
 
 static bool option_active(uint32_t number)
 {
-    return !number || o2n_option_on(g_boot.gi, g_boot.cfg, number - 1, NULL);
+    return !number || o2n_option_on(g_boot.gi, g_boot.cfg, number - 1);
 }
 
 static void apply_shaders(void)
