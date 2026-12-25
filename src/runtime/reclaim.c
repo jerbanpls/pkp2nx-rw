@@ -99,12 +99,12 @@ typedef struct {
     uint64_t passed_over; /* in a pool or named by an SVC */
 } Tally;
 
-static bool g_ready;
+static bool g_ready; /* set up, and the self-test on the heap passed */
 /* 1 while a pass runs, and while somebody has the game paused. A pass takes the
    second one for each of its pauses. */
 static uint32_t g_passing, g_pausing;
-static uint64_t g_urgent_below;
-static O2nRpace g_pace; /* of the supervisor's current pass */
+static O2nRpace g_pace;         /* the supervisor's, from its last look at the free memory */
+static uint64_t g_urgent_below; /* o2n_reclaim_set_urgent_below, in bytes */
 
 /* A pass that was asked for in one way: when, and what it found. */
 typedef struct {
@@ -258,7 +258,7 @@ static bool must_keep(uint64_t addr)
 static void keep_range(void *ctx, uint64_t addr, uint64_t size)
 {
     (void)ctx;
-    const O2nCommit *c = &g_o2n_commit;
+    const O2nCommit *const c = &g_o2n_commit;
     const uint64_t top = c->base + c->limit, end = addr + size;
     if (!size || end < addr || addr >= top || end <= c->base) {
         return;
@@ -350,7 +350,7 @@ static int scan_page(const void *p, size_t n)
 /* The heap's part of a scan: until it has read or found enough. */
 static void heap_scan(void)
 {
-    const O2nCommit *c = &g_o2n_commit;
+    const O2nCommit *const c = &g_o2n_commit;
     O2nCommitWalk walk = o2n_commit_walk(c, &g_heap_cursor);
     static const O2nZeroSearch search = {RUN_MIN_PAGES, scan_page, list_add, &g_runs};
     uint64_t chunk;
@@ -832,7 +832,7 @@ static void give_zero_runs(Job *j, bool own_ok)
    memory any more is in use again and forgotten; the others stay noted. */
 static void give_kept(Job *j)
 {
-    O2nGbKeep *k = &g_o2n_gb_keep;
+    O2nGbKeep *const k = &g_o2n_gb_keep;
     j->left = j->list_busy = false;
     if (!o2n_nvn_kept_trylock()) {
         g_stat.kept_locked++;
@@ -901,12 +901,12 @@ static void give_copies(Job *j)
 static bool pause_and_give(Job *j)
 {
     Threads t;
-    g_o2n_reclaim_step = "the pause lock";
+    g_o2n_reclaim_step = "waiting for another pause to end";
     o2n_pause_lock();
-    g_o2n_reclaim_step = "pausing the game's threads";
+    g_o2n_reclaim_step = "pausing the game";
     j->since = armGetSystemTick();
     bool ok = pause_game(&t);
-    g_o2n_reclaim_step = "giving back, the game paused";
+    g_o2n_reclaim_step = "giving memory back";
     if (ok) {
         keep_refresh(o2n_nvn_pool_spans);
         list_empty(&g_held);
@@ -923,11 +923,11 @@ static bool pause_and_give(Job *j)
         } else if (own_ok) {
             give_kept(j);
         } else {
-            g_stat.kept_refused++;
+            g_stat.kept_refused++; /* what is in use is not known */
             j->left = j->list_busy = false;
         }
     }
-    g_o2n_reclaim_step = "resuming the game's threads";
+    g_o2n_reclaim_step = "resuming the game";
     resume_game(&t);
     const uint64_t took = since_ns(j->since);
     o2n_pause_unlock();
@@ -973,7 +973,7 @@ static Quiet quiet_begin(void)
                R_SUCCEEDED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, -3, SCAN_CORES));
     q.lowered = prio_known && low_flag(0, 1);
     if (q.lowered && R_FAILED(svcSetThreadPriority(CUR_THREAD_HANDLE, SCAN_PRIORITY))) {
-        __atomic_store_n(&g_o2n_reclaim_low, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_o2n_reclaim_low, 0, __ATOMIC_RELEASE); /* whatever it holds by now */
         q.lowered = false;
     }
     return q;
@@ -1019,7 +1019,7 @@ static void announce(bool *done, const char *what)
     }
     *done = true;
     const u64 self = my_id();
-    O2N_INFO("memory reclaim: %s (thread %lu; if the log ends here, that step never ended)", what,
+    O2N_INFO("memory reclaim: %s, on thread %lu (a log that ends here: it did not return)", what,
              LU(self));
     if (o2n_launcher_thread_is(self)) {
         o2n_logfile_pump();
@@ -1316,7 +1316,7 @@ static uint64_t pass(const Request *ask)
     }
     part_over(&course, KEPT_DONE, &j);
     if (go_on && j.got < j.want && o2n_zram_mode() != O2N_ZRAM_OFF) {
-        g_o2n_reclaim_step = "compressing";
+        g_o2n_reclaim_step = "RAM compression";
         const uint64_t rounds = g_stat.squeeze_rounds;
         compress(&j, background, ask->failed);
         const uint64_t slept = (g_stat.squeeze_rounds - rounds) * g_pace.squeeze.gap_ns;
@@ -1339,9 +1339,9 @@ static uint64_t pass(const Request *ask)
     if (!background && ms >= SLOW_PASS_MS && slow_lines < SLOW_PASS_LINES) {
         slow_lines++;
         /* Scripts read this line: its words and their order stay. */
-        O2N_INFO_LONG("memory reclaim: an urgent pass %s took %lu ms: scan %lu ms (%lu chunks, %lu "
-                      "memory queries, %u runs of zero pages), zero pages %lu ms (%lu MiB), "
-                      "finalized pools' data %lu ms (%lu MiB), RAM compression %lu ms (%lu MiB)%s",
+        O2N_INFO_LONG("memory reclaim: a pass %s took %lu ms: scan %lu ms (%lu heap chunks read, "
+                      "%lu memory queries, %u runs found), zero pages %lu ms (%lu MiB), data of "
+                      "finalized pools %lu ms (%lu MiB), RAM compression %lu ms (%lu MiB)%s",
                       ask->who, LU(ms), LU(part_ms(&course, START, SCANNED)), LU(chunks),
                       LU(queries), runs, LU(part_ms(&course, SCANNED, ZERO_DONE)),
                       LU(part_mib(&course, SCANNED, ZERO_DONE)),
@@ -1353,16 +1353,16 @@ static uint64_t pass(const Request *ask)
     return j.got;
 }
 
-uint64_t o2n_reclaim_now(uint64_t want, bool failed)
+void o2n_reclaim_now(uint64_t want, bool failed)
 {
     const u64 now = armGetSystemTick();
     if (!g_ready || !due(g_by_service, now, NOW_EVERY_NS)) {
-        return 0;
+        return;
     }
     g_by_service = now;
-    return pass(&(Request){.want = want,
-                           .failed = failed,
-                           .who = "on the graphics service thread for a GPU map"});
+    (void)pass(&(Request){.want = want,
+                          .failed = failed,
+                          .who = "on the graphics service thread for a GPU map"});
 }
 
 bool o2n_reclaim_oom_ready(void)
@@ -1417,13 +1417,11 @@ static void log_kept(void)
           g_stat.kept_reused_left)) {
         return;
     }
-    O2N_INFO_LONG("memory reclaim: data finalized pools left: %lu MiB given back in all "
-                  "(%lu runs, %lu of them made over again before, for a map that "
-                  "failed; %lu passed over because a pool was made over them again; "
-                  "%lu forgotten because their bytes changed, %lu because "
-                  "they are no plain memory now, %lu failed unmaps, %lu passed over in "
-                  "a live pool or named by an SVC, %lu batches that could not check "
-                  "them, %lu that found the list busy)",
+    O2N_INFO_LONG("memory reclaim: data of finalized pools: %lu MiB given back in %lu runs (%lu of "
+                  "them under a pool made again); left: %lu runs because a pool was made there "
+                  "again, %lu changed meanwhile, %lu no plain memory, %lu failed, %lu in a pool or "
+                  "named by SVCs; pauses for it without a try: %lu as not all users were known, %lu "
+                  "as the list was in use",
                   LU(g_stat.kept_bytes >> 20), LU(n[O2N_RECLAIM_DONE]), LU(g_stat.kept_reused),
                   LU(g_stat.kept_reused_left), LU(n[O2N_RECLAIM_NOT_ZERO]),
                   LU(n[O2N_RECLAIM_BUSY]), LU(n[O2N_RECLAIM_FAILED]), LU(g_stat.kept.passed_over),
@@ -1432,35 +1430,33 @@ static void log_kept(void)
 
 static void log_scan(void)
 {
-    O2N_INFO("memory reclaim: last scan read %lu chunks (%lu in NVN pools passed over; %lu pages "
-             "not mapped or not readable, %lu memory queries): %lu MiB in all-zero pages, %lu "
-             "MiB of them in %u runs of %u pages or more (wanted %lu MiB)",
+    O2N_INFO("memory reclaim: last scan: %lu heap chunks read, %lu in pools, %lu pages not readable, "
+             "%lu memory queries; %lu MiB of zero pages, %lu MiB of them in %u runs of %d pages or more "
+             "(%lu MiB wanted)",
              LU(g_scan.chunks), LU(g_scan.pooled), LU(g_scan.unread), LU(g_scan.queries),
              LU((g_scan.zero_pages * O2N_COMMIT_PAGE) >> 20), LU(g_runs.bytes >> 20), g_runs.n,
              RUN_MIN_PAGES, LU(g_scan.want >> 20));
     if (g_own_scan.too_many_pools) {
-        O2N_INFO("memory reclaim: the game's own memory was not read (more than %u NVN pools)",
+        O2N_INFO("memory reclaim: own memory was not scanned: more than %d separate pools",
                  MAX_SPANS);
     } else if (g_own_scan.read || g_own_scan.pooled || g_own_scan.out) {
-        O2N_INFO_LONG("memory reclaim: the game's own memory (MapPhysicalMemory): the last scan read "
-                 "%lu MiB outside the NVN pools (%lu MiB in pools passed over, %lu MiB given "
-                 "back already, %lu MiB not readable, %lu memory queries): %lu MiB in all-zero "
-                 "64 KiB chunks (%s)",
-                 LU(g_own_scan.read >> 20), LU(g_own_scan.pooled >> 20), LU(g_own_scan.out >> 20),
-                 LU(g_own_scan.unread >> 20), LU(g_own_scan.queries), LU(g_own_scan.zero >> 20),
-                 g_own.on ? "own-memory reclaims: given back" : "counted, not given back");
+        O2N_INFO_LONG("memory reclaim: last scan of what the game maps itself: %lu MiB read, %lu MiB in "
+                      "pools, %lu MiB given back before, %lu MiB gone meanwhile, %lu memory queries; %lu MiB "
+                      "of zero chunks (%s)",
+                      LU(g_own_scan.read >> 20), LU(g_own_scan.pooled >> 20), LU(g_own_scan.out >> 20),
+                      LU(g_own_scan.unread >> 20), LU(g_own_scan.queries), LU(g_own_scan.zero >> 20),
+                      g_own.on ? "own-memory reclaims: given back" : "counted, not given back");
     }
     if (!g_own.on) {
         return;
     }
     const Tally *t = &g_stat.own;
-    O2N_INFO_LONG("memory reclaim: own memory: %lu MiB of the game's own memory given back in all "
-             "(%lu runs; %lu kept by the kernel, %lu written meanwhile, %lu failed unmaps, "
-             "%lu in a pool or named by an SVC, %lu left out by a batch that could not list "
-             "them); %lu chunks touched and mapped again so far (all give-backs)",
-             LU(g_stat.own_bytes >> 20), LU(t->n[O2N_RECLAIM_DONE]), LU(t->n[O2N_RECLAIM_BUSY]),
-             LU(t->n[O2N_RECLAIM_NOT_ZERO]), LU(t->n[O2N_RECLAIM_FAILED]), LU(t->passed_over),
-             LU(g_stat.own_refused), LU(__atomic_load_n(&g_o2n_gb.faults, __ATOMIC_RELAXED)));
+    O2N_INFO_LONG("memory reclaim: own memory: %lu MiB given back in %lu runs; left: %lu in use, %lu "
+                  "written meanwhile, %lu failed, %lu in a pool or named by SVCs, %lu as not all users were "
+                  "known; %lu chunks touched again",
+                  LU(g_stat.own_bytes >> 20), LU(t->n[O2N_RECLAIM_DONE]), LU(t->n[O2N_RECLAIM_BUSY]),
+                  LU(t->n[O2N_RECLAIM_NOT_ZERO]), LU(t->n[O2N_RECLAIM_FAILED]), LU(t->passed_over),
+                  LU(g_stat.own_refused), LU(__atomic_load_n(&g_o2n_gb.faults, __ATOMIC_RELAXED)));
     log_kept();
 }
 
@@ -1497,7 +1493,7 @@ static void log_pass(uint64_t left, uint64_t got)
              LU(g_stat.refused), LU(g_stat.pause_ns_max / 1000));
     log_scan();
     if (g_stat.pause_rc) {
-        O2N_INFO("memory reclaim: a game thread could not be paused (0x%x); that pass stopped",
+        O2N_INFO("memory reclaim: a game thread could not be paused (0x%x), so the pass ended there",
                  g_stat.pause_rc);
         g_stat.pause_rc = 0;
     }
@@ -1508,7 +1504,7 @@ static void log_pass(uint64_t left, uint64_t got)
 /* Tells the threads that wait after a failed map that nothing is left. */
 static void oom_nothing(void)
 {
-    __atomic_add_fetch(&g_o2n_commit.oom_empty, 1, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&g_o2n_commit.oom_empty, 1, __ATOMIC_RELEASE);
 }
 
 void o2n_reclaim_tick(void)
@@ -1669,7 +1665,8 @@ static bool heap_self_test(O2nCommit *c)
     const uint64_t page = O2N_COMMIT_PAGE, chunk = 1ull << c->shift, base = c->base;
     const bool can = chunk >= (SECOND + 4) * page && !c->limit && c->enabled;
     if (!can) {
-        O2N_INFO("memory reclaim self-test: skipped (chunk 0x%lx, limit 0x%lx, enabled %u)",
+        O2N_INFO("memory reclaim self-test: not run: it needs chunks of 64 KiB or more and a heap "
+                 "that is on and still empty (chunk 0x%lx, limit 0x%lx, on: %u)",
                  LU(chunk), LU(c->limit), c->enabled);
         return false;
     }
@@ -1678,7 +1675,7 @@ static bool heap_self_test(O2nCommit *c)
     O2N_INFO("memory reclaim self-test: on 0x%lx (a log that ends here means that the exception "
              "entry does not map a reclaimed page again)",
              LU(base));
-    o2n_logfile_pump(); /* on the card before the first touch */
+    o2n_logfile_pump();
     const uint64_t retries0 = c->repeats;
     O2nReclaimResult part = O2N_RECLAIM_BUSY, whole = O2N_RECLAIM_BUSY;
     uint32_t hole = 0xff, unlocked = 0xffffffff;
@@ -1722,8 +1719,8 @@ static bool own_self_test(O2nGiveback *g)
     const uint64_t a = side ? side + O2N_SIDE_SIZE - MIB(4) - 4 * OWN_CHUNK : 0;
     const uint64_t both = 2 * OWN_CHUNK;
     if (!a || !g->bits || a < g->base || a + both > g->base + g->size) {
-        O2N_INFO("memory reclaim: own-memory self-test: skipped (side range 0x%lx, give-back "
-                 "range 0x%lx+0x%lx)",
+        O2N_INFO("memory reclaim: own-memory self-test: no room for it (side range 0x%lx, "
+                 "give-back range 0x%lx+0x%lx)",
                  LU(side), LU(g->base), LU(g->size));
         return false;
     }
@@ -1742,8 +1739,8 @@ static bool own_self_test(O2nGiveback *g)
     O2N_INFO("memory reclaim: own-memory self-test on 0x%lx (a log that ends here means that the "
              "exception entry does not map a chunk given back again)",
              LU(a));
-    o2n_logfile_pump(); /* on the card before the first touch */
-    __atomic_store_n(&g->own, 1, __ATOMIC_RELEASE); /* the entry retries locked pages */
+    o2n_logfile_pump();
+    __atomic_store_n(&g->own, 1, __ATOMIC_RELEASE); /* the entry maps its chunks again from now on */
     volatile uint64_t *first = word_at(a), *second = word_at(a + OWN_CHUNK);
     second[MARK] = 0x5a5a5a5a;
     const O2nReclaimResult refused = o2n_gb_reclaim(g, a, both); /* not all zero */
@@ -1773,7 +1770,9 @@ static bool own_self_test(O2nGiveback *g)
     g->reclaimed = before.reclaimed;
     const bool works = ok && !unmapped && type_at(a) == MemType_Unmapped;
     if (!works) {
-        __atomic_store_n(&g->own, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&g->own, 0, __ATOMIC_RELEASE); /* the entry and all others: not ours */
+        O2N_INFO("memory reclaim: own-memory self-test: its chunks unmapped at the end -> 0x%x",
+                 unmapped);
     }
     return works;
 }

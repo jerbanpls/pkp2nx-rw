@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 /* The game's large memsets of zero skip memory that is already zero because it has none. This is the smallest fill looked at. */
-#define O2N_ZERO_FILL_MIN 0x20000u
+#define O2N_ZERO_FILL_MIN (128u << 10)
 
 typedef struct {
     uint64_t body;                   /* the real memset, past its first instruction; 0: not hooked */
@@ -27,8 +27,9 @@ void o2n_zero_fill_hooked(uint64_t body);
 /* From now on large zero fills leave alone what has no memory. */
 void o2n_zero_fill_start(void);
 
-void o2n_memset_entry(void);         /* hook entry */
-void *o2n_memset_orig(void *dst, int c, size_t n); /* the game's own */
+/* In hook_asm.s: where the hook leads, and the real memset for the runtime. */
+void *o2n_memset_entry(void *dst, int value, size_t n);
+void *o2n_memset_orig(void *dst, int value, size_t n);
 /* Ours, entered by a jump from the hook with memset's own registers: a zero fill of
    [start, +size), answers start. */
 uint64_t o2n_zero_fill(uint64_t start, uint32_t zero, uint64_t size);

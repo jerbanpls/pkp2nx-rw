@@ -13,24 +13,26 @@
 
 /* ---- limits ---- */
 
-#define O2N_COMMIT_PAGE        0x1000u
-#define O2N_COMMIT_MIN_SHIFT   12           /* 4 KiB chunks */
-#define O2N_COMMIT_MAX_SHIFT   21           /* 2 MiB chunks */
-#define O2N_COMMIT_TOP_PCS     64           /* faulting places counted */
-#define O2N_COMMIT_OOM_TRIES   400u         /* waits for memory, */
-#define O2N_COMMIT_OOM_WAIT_NS 5000000ull   /* each this long */
+#define O2N_COMMIT_PAGE 0x1000u
+/* the size of a chunk: 4 KiB to 2 MiB */
+#define O2N_COMMIT_MIN_SHIFT 12u
+#define O2N_COMMIT_MAX_SHIFT 21u
+#define O2N_COMMIT_TOP_PCS 64u /* the assembly has the table's size too */
+/* A map without memory waits this often, and this long each time. */
+#define O2N_COMMIT_OOM_TRIES 400u
+#define O2N_COMMIT_OOM_WAIT_NS 5000000ull
 /* And all of them together, those that a give-back ended too: other threads may
    take what comes back each time. */
 #define O2N_COMMIT_OOM_MOST_NS 6000000000ull
 
 /* results of a failed map after which waiting can help, and one more */
-#define O2N_COMMIT_RC_LIMIT       0x10801u  /* resource limit */
-#define O2N_COMMIT_RC_NOMEM       0xd001u   /* out of memory */
-#define O2N_COMMIT_RC_ARB_CHANGED 0xfa01u   /* address value changed */
+#define O2N_COMMIT_RC_LIMIT 0x10801u      /* the process is at its memory limit */
+#define O2N_COMMIT_RC_NOMEM 0xd001u       /* the kernel has no memory, or no room to note it */
+#define O2N_COMMIT_RC_ARB_CHANGED 0xfa01u /* a wait on an address: its value was another one */
 
 /* special values of a chunk's compression record */
-#define O2N_ZREC_BUSY  0xffffffffu          /* being compressed */
-#define O2N_ZREC_PROBE 0xfffffffeu          /* on probation, needs no memory */
+#define O2N_ZREC_BUSY 0xffffffffu  /* a thread is working on it */
+#define O2N_ZREC_PROBE 0xfffffffeu /* hidden from the game, its memory still there */
 
 /* ---- callbacks ---- */
 
@@ -44,16 +46,16 @@ typedef void (*O2nCommitFillFn)(uint64_t addr, uint64_t size);
 /* what taking memory back and giving it again needs from the system */
 typedef struct {
     bool (*plain)(uint64_t addr, uint64_t size);
-    uint32_t (*protect)(uint64_t addr, uint64_t size, bool writable);
+    uint32_t (*protect)(uint64_t addr, uint64_t size, bool writable); /* 0 or a result code */
     O2nCommitMapFn unmap;
     O2nAllZeroFn all_zero;
     O2nCommitMapFn map;                  /* memory again; only the give-back asks for it */
 } O2nReclaimOps;
 
 typedef enum {
-    O2N_RECLAIM_DONE,      /* memory returned */
-    O2N_RECLAIM_BUSY,      /* in use, try later */
-    O2N_RECLAIM_NOT_ZERO,  /* holds data */
+    O2N_RECLAIM_DONE,      /* the memory went back */
+    O2N_RECLAIM_BUSY,      /* not looked at: in use, or not plain memory */
+    O2N_RECLAIM_NOT_ZERO,  /* something is in it */
     O2N_RECLAIM_FAILED     /* a call failed */
 } O2nReclaimResult;
 
@@ -94,7 +96,7 @@ typedef struct {
     uint64_t repeat_far;        /* address of the last repeat */
     uint32_t repeat_run;        /* repeats of it in a row */
     uint32_t gave_up;
-    O2nCommitPc pcs[O2N_COMMIT_TOP_PCS];
+    O2nCommitPc pcs[O2N_COMMIT_TOP_PCS];     /* who faulted */
     uint32_t oom_want;          /* threads waiting for memory */
     uint32_t oom_gen;           /* grows when memory is freed */
     uint64_t oom_waits;
@@ -103,7 +105,7 @@ typedef struct {
     uint64_t filling;           /* refills under way */
 
     /* from here on: C only */
-    O2nCommitPc retired[O2N_COMMIT_TOP_PCS]; /* counts already reported */
+    O2nCommitPc retired[O2N_COMMIT_TOP_PCS]; /* those that fault no more */
     uint64_t retired_other;
     uint64_t other_seen;
     uint64_t cap;               /* largest limit */
@@ -111,7 +113,7 @@ typedef struct {
     uint64_t dropped;           /* chunks unmapped on request */
     O2nCommitMapFn map, unmap;
     uint64_t reclaimed;         /* chunks taken back */
-    uint32_t oom_empty;
+    uint32_t oom_empty;         /* passes for a failed map that found nothing */
     uint32_t (*zin)(uint64_t addr);  /* decompress a chunk */
     void (*zdrop)(uint64_t idx);     /* forget its record */
 } O2nCommit;
@@ -143,9 +145,9 @@ O2N_COMMIT_AT(holes, 0x878);
 O2N_COMMIT_AT(filling, 0x880);
 #undef O2N_COMMIT_AT
 
-extern O2nCommit g_o2n_commit;
-extern uint8_t g_o2n_oom_wake;   /* 1: waiters and reclaim signal each other instead of polling */
-extern uint64_t g_o2n_oom_woken; /* waits ended by a wake */
+extern O2nCommit g_o2n_commit;   /* the game's heap (commit_boot.c) */
+extern bool g_o2n_oom_wake;      /* setting memory_wait_wake: waits end when memory comes back */
+extern uint64_t g_o2n_oom_woken; /* waits that did */
 extern uint64_t g_o2n_oom_late;  /* maps given up after O2N_COMMIT_OOM_MOST_NS */
 
 static inline bool o2n_commit_rc_waits(uint32_t rc) {
@@ -199,20 +201,20 @@ void o2n_commit_oom_freed(void);
 
 /* ---- questions ---- */
 
-bool o2n_commit_inside(const O2nCommit *c, uint64_t addr);
+bool o2n_commit_inside(const O2nCommit *c, uint64_t addr); /* below the current size */
 bool o2n_commit_mapped(const O2nCommit *c, uint64_t addr);
 /* false: the chunk lost pages that a read would bring back */
 bool o2n_commit_whole(const O2nCommit *c, uint64_t addr);
 /* bytes of a range that need memory, and that have it */
 uint64_t o2n_commit_unmapped(const O2nCommit *c, uint64_t addr, uint64_t size);
 uint64_t o2n_commit_mapped_bytes(const O2nCommit *c, uint64_t addr, uint64_t size);
-uint64_t o2n_commit_bytes(const O2nCommit *c); /* of the whole heap */
+uint64_t o2n_commit_bytes(const O2nCommit *c); /* of all mapped chunks */
 
 /* ---- zero memory ---- */
 
 /* reads and copies that survive a fault */
-int o2n_safe_all_zero(const void *p, size_t n);
-int o2n_safe_copy(void *dst, const void *src, size_t n);
+int o2n_safe_all_zero(const void *p, size_t n);          /* an O2nAllZeroFn; multiples of 8 */
+int o2n_safe_copy(void *dst, const void *src, size_t n); /* 0, or below; n: a multiple of 16 */
 /* zero pages in the chunk at addr, -1 if unknown */
 int32_t o2n_commit_zero_pages(const O2nCommit *c, uint64_t addr, uint32_t page,
                               O2nAllZeroFn all_zero);

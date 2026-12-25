@@ -10,11 +10,11 @@
 #include "o2n/spin.h"
 
 /* sizes */
-#define O2N_SLAB_PAGE_SHIFT 16
-#define O2N_SLAB_PAGE       (1u << O2N_SLAB_PAGE_SHIFT)
-#define O2N_SLAB_MIN_SHIFT  4
-#define O2N_SLAB_CLASSES    (O2N_SLAB_PAGE_SHIFT - O2N_SLAB_MIN_SHIFT)
+#define O2N_SLAB_MIN_SHIFT  4                /* 16 bytes */
+#define O2N_SLAB_PAGE_SHIFT 16               /* 64 KiB: 512 MiB in all */
+#define O2N_SLAB_PAGE       ((size_t)1 << O2N_SLAB_PAGE_SHIFT)
 #define O2N_SLAB_MAX_PAGES  8192u
+#define O2N_SLAB_CLASSES    (O2N_SLAB_PAGE_SHIFT - O2N_SLAB_MIN_SHIFT) /* up to half a page */
 
 typedef struct {
     O2nSpin lock;                    /* one for all */
@@ -24,9 +24,9 @@ typedef struct {
     uint64_t in_use;                 /* bytes */
     uint64_t peak;                   /* most bytes */
     uint64_t fails;                  /* refused */
-    void *free_list[O2N_SLAB_CLASSES]; /* by size */
-    uint8_t kind[O2N_SLAB_MAX_PAGES]; /* use of a page */
-    uint32_t run[O2N_SLAB_MAX_PAGES]; /* pages of a run */
+    void *free_list[O2N_SLAB_CLASSES]; /* free blocks of each size */
+    uint8_t kind[O2N_SLAB_MAX_PAGES];  /* 0 free, size class + 1, or part of a large block */
+    uint32_t run[O2N_SLAB_MAX_PAGES];  /* at a large block's first page: how many it has */
 } O2nSlab;
 
 /* ---- the block: set up, grow, give pages at the end back ---- */

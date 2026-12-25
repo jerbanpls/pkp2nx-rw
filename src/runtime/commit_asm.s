@@ -157,13 +157,13 @@
     .size   \name, . - \name
     .endm
 
-    .section .text.o2n_commit_entry, "ax", %progbits
+    /* --- the exception entry --- */
 
     /* Kept in all of it:
          x19  the kernel's frame     x20  g_o2n_commit
          x21  the address            x25  its chunk's number
          x22  its chunk, and x24 the size of that (map_chunk) */
-    entry   __wrap___libnx_exception_entry
+    function __wrap___libnx_exception_entry
     cbz     x1, .Llibnx             /* no frame: libnx aborts */
     sub     sp, sp, #SAVED
     saved_regs stp
@@ -698,12 +698,12 @@ run_c:
     /* The macro \what for each register that is tested: q0 to q31, or the x
        registers but for x0, which has the address, and x18. */
     .macro each_q what
-    .irp    n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    .irp    n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
     \what   \n
     .endr
     .endm
     .macro each_x what
-    .irp    n, 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,19,20,21,22,23,24,25,26,27,28,29,30
+    .irp    n, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30
     \what   \n
     .endr
     .endm

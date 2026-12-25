@@ -124,9 +124,9 @@ static void log_outside(const O2nCommit *c, bool final)
                                     s < STATES ? k_states[s] : "other", MIB(bytes[s]));
         }
     }
-    O2N_INFO("memory: outside lazy memory %lu MiB mapped (MiB by state%s; io and reserved "
-             "not counted)",
-             MIB(total), len ? line : ": none");
+    O2N_INFO_LONG("lazy memory: the process also has %lu MiB mapped outside the game's heap%s (MiB by kind "
+                  "of memory)",
+                  MIB(total), len ? line : ": none");
 }
 
 /* --- who touched it ---------------------------------------------------------------- */
@@ -171,8 +171,8 @@ static void log_window(O2nCommit *c)
         return;
     }
     const Mib mib = chunks_mib(c, all), rest_mib = chunks_mib(c, top.other);
-    O2N_INFO("lazy memory: %lu.%lu MiB mapped on fault since the last status line, "
-             "by faulting pc and lr (approximate; %lu.%lu MiB at pairs not counted):",
+    O2N_INFO("lazy memory: first touched since the last status: %lu.%lu MiB, by these callers most "
+             "(%lu.%lu MiB by others):",
              mib.whole, mib.tenth, rest_mib.whole, rest_mib.tenth);
     log_pairs(c, pair, top.n);
 }
@@ -183,7 +183,7 @@ static void log_whole_run(const O2nCommit *c)
     O2nCommitPcList top = {.at = pair, .room = TOP_PAIRS};
     o2n_commit_top_pcs(c, &top);
     if (top.n) {
-        O2N_INFO("lazy memory: chunks mapped on fault, by faulting pc and lr (approximate):");
+        O2N_INFO("lazy memory: who touched chunks first, in the whole run:");
         log_pairs(c, pair, top.n);
     }
     if (top.other) {
@@ -213,21 +213,21 @@ static void check_tls_pages(const O2nCommit *c)
     }
     most = inside > most ? inside : most;
     most_met = met;
-    O2N_ERR("lazy memory: %u thread TLS page(s) inside the game's heap range now (the "
-            "first at 0x%lx); %lu met while showing chunks (the first at 0x%lx): the "
-            "game's heap can write over those threads' TLS",
+    O2N_ERR("lazy memory: the kernel put TLS pages of threads inside the game's heap, which will "
+            "overwrite them: %u there now (first at 0x%lx), %lu met while chunks were shown (first "
+            "at 0x%lx)",
             inside, LU(first), LU(met),
             LU(__atomic_load_n(&g_o2n_heap_stat.tls_first, __ATOMIC_RELAXED)));
 }
 
 static void log_alias(const O2nCommit *c)
 {
-    const O2nHeapAliasStat *h = &g_o2n_heap_stat;
+    const O2nHeapAliasStat *const h = &g_o2n_heap_stat;
     if (!o2n_heap_alias_on()) {
         return;
     }
-    O2N_INFO("lazy memory: heap aliases: %lu shown whole, %lu in pieces, %lu taken back whole, "
-             "%lu in pieces; %u failed (first 0x%x)",
+    O2N_INFO("lazy memory: heap at two addresses: shown to the game %lu times in one step and %lu in "
+             "pieces, hidden %lu and %lu times; %u kernel calls refused (the first with 0x%x)",
              LU(h->shown), LU(h->pieced), LU(h->taken), LU(h->taken_pieced), h->fails,
              h->fail_rc);
     check_tls_pages(c);
@@ -237,8 +237,8 @@ static void log_pinned(void)
 {
     const O2nPinStat p = o2n_pin_stat();
     if (p.faults || p.refused || p.gave_up) {
-        O2N_INFO("lazy memory: %lu faults inside SDK critical sections mapped by a helper "
-                 "(longest wait %lu us), %lu not handled (last at 0x%lx)",
+        O2N_INFO("lazy memory: threads that could not wait themselves: a helper served %lu faults "
+                 "(longest %lu us) and left %lu; last address 0x%lx",
                  LU(p.faults), LU(p.longest_ns / 1000), LU(p.refused + p.gave_up),
                  LU(p.last_far));
     }
@@ -252,9 +252,9 @@ static void log_waits(const O2nCommit *c)
         return;
     }
     woken = woken < waits ? woken : waits; /* counted at another moment */
-    O2N_INFO("lazy memory: game threads waited %lu times for memory after a failed map "
-             "(each wait asks for a reclaim pass): %lu ran the full %lu ms, %lu ended early "
-             "when memory was given back",
+    O2N_INFO("lazy memory: %lu waits of threads whose chunk the kernel had no memory for: %lu lasted "
+             "the full %lu ms, %lu ended early because memory was "
+             "given back",
              LU(waits), LU(waits - woken), LU(O2N_COMMIT_OOM_WAIT_NS / 1000000), LU(woken));
     const uint64_t late = __atomic_load_n(&g_o2n_oom_late, __ATOMIC_RELAXED);
     if (late) {
@@ -266,12 +266,12 @@ static void log_waits(const O2nCommit *c)
 
 void o2n_commit_log_status(bool final)
 {
-    O2nCommit *c = &g_o2n_commit;
+    O2nCommit *const c = &g_o2n_commit;
     if (!g_o2n_gate.lazy) {
         return;
     }
-    O2N_INFO("lazy memory: %lu MiB mapped (%lu chunks: %lu on fault, %lu before SVCs; %lu "
-             "repeats) of a %lu MiB heap; system resource %lu of %lu KiB; process %lu of %lu "
+    O2N_INFO("lazy memory: %lu MiB mapped in %lu chunks (%lu faults, %lu mapped ahead, %lu repeats) of "
+             "a %lu MiB heap; system resource %lu of %lu KiB, process memory %lu of %lu "
              "MiB",
              MIB(o2n_commit_bytes(c)), LU(c->chunks), LU(c->faults), LU(c->pre), LU(c->repeats),
              MIB(__atomic_load_n(&c->limit, __ATOMIC_RELAXED)),
@@ -285,13 +285,13 @@ void o2n_commit_log_status(bool final)
     const uint64_t skipped = __atomic_load_n(&g_o2n_zero_fill.skipped, __ATOMIC_RELAXED);
     const uint64_t dropped = __atomic_load_n(&c->dropped, __ATOMIC_RELAXED);
     if (skipped || dropped) {
-        O2N_INFO("lazy memory: zero fills left %lu MiB unmapped so far; %lu MiB given back "
-                 "(content no longer needed)",
+        O2N_INFO("lazy memory: zero fills left %lu MiB unmapped that had no memory anyway; %lu MiB went "
+                 "back because their contents were of no more use",
                  MIB(skipped << c->shift), MIB(dropped << c->shift));
     }
     log_waits(c);
     if (c->fail_count) {
-        O2N_ERR("lazy memory: %u map(s) failed, the first for the chunk at 0x%lx: 0x%x",
+        O2N_ERR("lazy memory: %u maps failed; the first at 0x%lx with 0x%x",
                 c->fail_count, LU(c->fail_addr), c->fail_rc);
     }
     if (c->gave_up) {

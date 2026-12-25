@@ -54,7 +54,7 @@ typedef struct {
 
 uint64_t g_o2n_zstack_top;
 
-static bool g_on; /* set up, and its self-test did not fail */
+static bool g_on;
 
 /* The store and its page map: a bit per page, 1: taken. */
 #define STORE_PAGES ((uint32_t)(STORE_SIZE / O2N_COMMIT_PAGE))
@@ -120,7 +120,7 @@ static struct {
 } g_returns;
 
 /* Whose record starts at each page of the reserve: the chunk's index + 1. */
-static uint64_t g_res[ZRAM_RESERVE_PAGES];
+static uint32_t g_res[ZRAM_RESERVE_PAGES];
 
 /* The chunks put on probation, the oldest at head. */
 static struct {
@@ -536,7 +536,8 @@ static uint32_t back_by_pages(const Chunk *c, uint32_t rec, u64 began) {
 }
 
 /* Before an SVC that names addr: its chunk has its data. A read of it brings
-   that back through the exception entry. */
+   that back through the exception entry. After 2 s it gives up, as if there
+   were no memory. */
 static uint32_t zin(uint64_t addr) {
     const uint64_t idx = chunk_of(addr).idx;
     uint32_t rec = rec_now(idx);
@@ -545,8 +546,11 @@ static uint32_t zin(uint64_t addr) {
             svcSleepThread(ZRAM_BUSY_WAIT_NS); /* another thread is at it */
         else
             (void)*(const volatile uint8_t *)(uintptr_t)addr;
-        if (tries == 20000u)
+        if (tries == 20000u) {
+            O2N_ERR("RAM compression: a system call waited 2 s for chunk 0x%lx (record 0x%x) and goes on without it",
+                    LU(addr), rec);
             return O2N_COMMIT_RC_LIMIT;
+        }
         rec = rec_now(idx);
     }
     return 0u;
@@ -1040,7 +1044,7 @@ static void backoff_make(size_t chunks, size_t *sum) {
     }
     free(until);
     free(level);
-    O2N_ERR("RAM compression: no memory for the backoff's %lu KiB; zram_hot_backoff off",
+    O2N_ERR("RAM compression: chunks that keep coming back are not left out for longer (no memory: %lu KiB)",
             LU(bytes >> 10));
 }
 
@@ -1189,7 +1193,7 @@ void o2n_zram_self_test(void) {
     o2n_summary_write("Stopped in the RAM compression self-test at boot (a read of a compressed chunk did not resume). See last.log.");
     O2N_INFO("RAM compression self-test: on 0x%lx (if the log ends here, the exception entry does not bring a compressed chunk back)",
              LU(heap->base));
-    o2n_logfile_pump(); /* on the card before the first touch */
+    o2n_logfile_pump();
 
     ZramTrial t = {0};
     const bool backed = trial_on_first_chunk(heap, &t);
