@@ -83,7 +83,7 @@ struct Settings
 
 // The ones in use. Whoever changes one saves them.
 Settings& settings();
-std::string settingsFile();
+std::string settingsFile(); // where they are kept
 Settings readSettings();
 void saveSettings(); // a failure is logged, and shown once
 
@@ -101,11 +101,12 @@ std::string findRepo();
 std::string enginePath(const std::string& repo);
 std::string newestCheckoutWithGames(const std::string& exclude);
 bool checkoutHasRuntime(const std::string& repo);
-std::string checkoutOrigin(const std::string& repo);
+std::string checkoutOrigin(const std::string& repo); // "app" for one that came with the app
 // Of one the app downloaded, in words and as a commit ("?" when its note about that is damaged).
 // Both are empty for any other.
 std::string checkoutSource(const std::string& repo);
 std::string checkoutCommit(const std::string& repo);
+// Whether its code may run: the user confirmed this version of it, or it was not downloaded.
 bool checkoutTrusted(const std::string& repo);
 void trustCheckout(const std::string& repo);
 

@@ -97,7 +97,7 @@ json::Value g_hello;
 std::deque<LogLine> g_log;
 
 std::mutex g_jobsMutex;
-std::vector<std::shared_ptr<Job>> g_jobs;
+std::vector<std::shared_ptr<Job>> g_jobs; // those that ended go when the next one starts
 int g_nextJobId = 1;
 std::atomic<int> g_generation{0};
 
@@ -189,7 +189,7 @@ std::filesystem::path appFolder(const SystemFolder& system)
 std::vector<std::filesystem::path> entries(const std::filesystem::path& folder)
 {
     std::vector<std::filesystem::path> found;
-    std::error_code ec;
+    std::error_code ec; // a folder that is not there has nothing in it
     for (std::filesystem::directory_iterator at(folder, ec), end; !ec && at != end; at.increment(ec))
         found.push_back(at->path());
     return found;
