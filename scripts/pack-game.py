@@ -526,10 +526,11 @@ def cmd_new(dump, name, folder, place=None, *_more):
     local = o2n_profile.where_local(profile)
     if not FOLDER_NAME.fullmatch(folder):
         die("folder may only use letters, digits and ._- (got %r)" % folder)
-    if not os.path.isfile(os.path.join(exefs, "main")):
-        die("%s has no file main in it, so it is not the exefs folder of a dump" % exefs)
+    if not os.path.isfile(os.path.join(exefs, "main.npdm")):
+        die("%s has no main.npdm in it, so it is not the exefs folder of a dump" % exefs)
     if os.path.exists(profile):
-        die("%s is there already, and is left as it is. To build from this dump with "
+        die("%s is there already, and is left as it is. Keep its title_id: the console "
+            "files the player's save under it. To build from this dump with "
             "it, copy games/local.ini.template to %s and set exefs there" % (profile, local))
 
     os.makedirs(os.path.join(place, o2n_profile.PATCH_DIR), exist_ok=True)

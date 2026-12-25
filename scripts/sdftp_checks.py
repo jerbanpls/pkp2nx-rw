@@ -298,7 +298,8 @@ def scene_sizes(lines):
     for at, key, value in lines.of("size", "size_step", "scene_size"):
         if key == "size":
             die("%s: the runtime no longer takes size lines. The player chooses the render size; "
-                "scene_size lines name the words it goes into" % at)
+                "delete the size lines of the profile and the options that "
+                "belonged to them (docs/profile.md)" % at)
         elif key == "size_step":
             m = re.fullmatch("([0-9]{1,3})x([0-9]{1,3})", value)
             if step or not m or not all(1 <= int(n) <= 512 for n in m.groups()):
@@ -312,7 +313,8 @@ def scene_sizes(lines):
                     "<kind>[-<rank>/<ranks>] [note]' (a 4-aligned offset; kind fixed, dyn, fps[f], "
                     "interval, handheld.w/.h[f], docked.w/.h[f], floor.lo/.hi or live.lo/.hi; "
                     "new word: any for fixed and dyn; for sizes, fps and interval 0 or the movz or "
-                        "movk that takes the value; for floor.lo/hi a movz or movk with that half's shift; "
+                    "movk that takes the value; for floor.lo/hi a movz or movk with that half's "
+                    "shift; "
                     "for live.lo/hi 0 (a data word); or b:/bl:<module>+0x.. on "
                     "fixed and dyn; ranks only on sizes, rank 0..ranks, ranks 1..%d)" %
                     (at, SCENE_RANKS))

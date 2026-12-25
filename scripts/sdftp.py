@@ -294,7 +294,8 @@ def cmd_stage_romfs(_card, *words):
     check_tmp(tmpdir)
     words, full = take_flag(words, "--full")
     if len(words) != 2:
-        die("usage: stage-romfs <profile> <WAY> [--full] [--tmp DIR]")
+        die("usage: stage-romfs <profile> <WAY> [--full] [--tmp DIR] (WAY: the folder the card is "
+            "mounted at, usb, or a URI such as mtp://...)")
     profile, way = words
     sdftp_game.check_dump(profile, read_profile(profile))
     on_card(way, tmpdir or TMPDIR, cmd_push_romfs, [profile] + ["--full"] * full)
@@ -316,7 +317,8 @@ def cmd_push_settings(card, *_words):
 @command("set")
 def cmd_set(card, *words):
     if len(words) < 2 or not all("=" in w for w in words[1:]):
-        die("usage: set <profile> <key>=<value> ...")
+        die("usage: set <profile> <key>=<value> ... (an option of the profile is written "
+            "option.<name>=on or option.<name>=off)")
     path = game_folder(card, read_profile(words[0])) + "/settings.ini"
     options, _ = options_and_patches(Lines(words[0]))
     edits = sdftp_edit.edits_from(words[1:], options)

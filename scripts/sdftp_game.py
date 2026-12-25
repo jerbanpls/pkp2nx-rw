@@ -33,7 +33,7 @@ def check_dump(profile, prof):
     """Stops for a dump that the game would not start with, before anything
     changes on the card: a module cut short, another update than the
     profile's, game data with files missing."""
-    exefs = local_path(prof, "exefs")
+    exefs = os.path.expanduser(local_path(prof, "exefs"))
     for name in sorted(os.listdir(exefs)) if os.path.isdir(exefs) else []:
         cut = o2n_profile.nso_cut_short(os.path.join(exefs, name))
         if cut:
@@ -277,7 +277,8 @@ def receipt_text(title):
         sha = digest(f, 0, size)
     try:
         with open(path + ".json", encoding="utf-8") as f:
-            version = str(json.load(f).get("version") or "")
+            note = json.load(f)
+        version = str(note.get("version") or "") if isinstance(note, dict) else ""
     except (OSError, ValueError):
         version = ""  # packed before versions were noted
     return ("# With this file, the PKP2NX app on the console can install the title beside it.\n"

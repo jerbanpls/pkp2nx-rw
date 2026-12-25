@@ -252,8 +252,8 @@ class Card:
         took = max(time.time() - began, 1e-3)
         if not whole:
             self.remove(part)
-            raise CardError("%s: verification failed, so the card keeps what it had there. Copy "
-                            "again" % path)
+            raise CardError("%s: verification failed. The damaged copy was removed from the card. "
+                            "Copy again" % path)
         if part != path:
             self.promote(part, path)
         print("  %-8s %s (%d bytes%s, %.1f MB/s, %s ok)" % (

@@ -135,8 +135,9 @@ def pull_modules(card, profile, dest=None):
     if not names:
         die("no modules in %s. The runtime saves each module there when the game loads it: "
             "start the game on the console, play until it has loaded what you are after, then "
-            "run this again. If there is still nothing, the game's log tells what went wrong: "
-            "pull-logs" % source)
+            "run this again. If there is still nothing, turn on Log detail in the game's "
+            "Troubleshooting settings (PKP2NX app), play again, and fetch the log, which then "
+            "tells what went wrong: pull-logs" % source)
     # The card's folder has what every update loaded that ever ran. An
     # update's game data lists the SHA-256 of the modules it may load.
     listed = None
