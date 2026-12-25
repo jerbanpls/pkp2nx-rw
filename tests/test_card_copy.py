@@ -219,6 +219,45 @@ class Ftp(Case):
         self.assertEqual(self.sdftp("set", self.profile, "log_level=3")[0], 0)
         self.assertEqual(self.on_card(game + "/settings.ini"), b"log_level = 3\n")
 
+    def test_settings_are_never_lost_by_a_cut(self):
+        server = self.serve()
+        ini = HOME + "/games/demo/settings.ini"
+        mine, wanted = b"render = 960x540\nlog_level = 2\n", b"render = 960x540\nlog_level = 3\n"
+        self.write("card" + ini, mine)
+        self.write("card%s.new" % ini, b"half of an old sa")
+        # The connection goes for good before each step that changes the card.
+        for step in range(20):
+            for left in self.sd.rglob("settings.ini*"):
+                left.unlink()
+            self.write("card" + ini, mine)
+            self.write("card%s.new" % ini, b"half of an old sa")
+            changes, run = [], server.finish_change
+            server.finish_change = lambda line: changes.append(line) or len(changes) <= step
+            code, said = self.sdftp("set", self.profile, "log_level=3")
+            server.finish_change = run
+            # What the console finds at its next start (include/o2n/wholefile.h).
+            kept = self.on_card(ini) or self.on_card(ini + ".new")
+            self.assertIn(kept, (mine, wanted), (step, changes))
+            pulled = self.tmp / "pulled"
+            self.assertEqual(self.sdftp("pull-settings", self.profile, pulled)[0], 0)
+            self.assertEqual((pulled / "settings.ini").read_bytes(), kept)
+            self.assertEqual(self.sdftp("set", self.profile, "log_level=3")[0], 0)
+            self.assertEqual(self.on_card(ini), wanted, step)
+            if not code:
+                break
+        self.assertGreater(step, 3)
+
+    def test_set_goes_on_with_what_a_cut_save_of_the_console_left(self):
+        ini = HOME + "/games/demo/settings.ini"
+        for way in (), ("--via", self.sd):
+            if not way:
+                self.serve()
+            self.write("card%s.new" % ini, b"render = 960x540\n")
+            (self.sd / ini.strip("/")).unlink(missing_ok=True)
+            self.assertEqual(self.sdftp(*way, "set", self.profile, "log_level=3")[0], 0)
+            self.assertEqual(self.on_card(ini), b"render = 960x540\nlog_level = 3\n")
+            self.assertIsNone(self.on_card(ini + ".new"))
+
     def test_an_empty_file(self):
         self.serve()
         self.write("dump/romfs/a/empty.bin", b"")

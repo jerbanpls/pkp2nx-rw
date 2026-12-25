@@ -322,7 +322,7 @@ def cmd_set(card, *words):
     path = game_folder(card, read_profile(words[0])) + "/settings.ini"
     options, _ = options_and_patches(Lines(words[0]))
     edits = sdftp_edit.edits_from(words[1:], options)
-    card.put_bytes(sdftp_edit.edited(card.read(path), edits), path)
+    card.put_bytes(sdftp_edit.edited(card.read(card.whole(path)), edits), path)
 
 
 @command("draw-dump")
@@ -370,7 +370,7 @@ def cmd_pull_settings(card, _profile, prof, dest):
     folder = game_folder(card, prof)
     os.makedirs(dest, exist_ok=True)
     for name in "settings.ini", "game.ini":
-        path, local = "%s/%s" % (folder, name), os.path.join(dest, name)
+        path, local = card.whole("%s/%s" % (folder, name)), os.path.join(dest, name)
         if card.size(path) is None:
             print("  %s is not on the card" % path)
         else:

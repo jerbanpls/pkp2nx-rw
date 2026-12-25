@@ -34,6 +34,9 @@ PAUSES = (2, 5, 10, 20)  # seconds before each new connection
 BROKE = ("the connection to the console broke. Check that it is awake and has a good connection, "
          "then copy again: it goes on where it stopped")
 FULL = "the SD card is full. Make room on it, then copy again: what is done already stays done"
+# Files that the console saves by way of <name>.new and finishes after a cut
+# (include/o2n/wholefile.h).
+SWAPPED = ("settings.ini",)
 SAMPLES = 8  # a quick check reads this many ranges of 1 MiB
 
 
@@ -197,10 +200,26 @@ class Card:
         """The name a file has while it is copied."""
         return path + ".part"
 
+    def whole(self, path):
+        """Where the file is that belongs at path: under <path>.new when a save
+        or a copy of a file of SWAPPED was cut before its last step."""
+        fresh = path + ".new"
+        if posixpath.basename(path) in SWAPPED and self.size(path) is None and \
+                self.size(fresh) is not None:
+            return fresh
+        return path
+
     def promote(self, src, dst):
         """Puts src in the place of dst. By default dst goes first, since not
-        every way renames over a file; src is a checked, whole copy by then."""
+        every way renames over a file; src is a checked, whole copy by then. A
+        file of SWAPPED waits under the name where the console looks for it."""
         if self.size(dst) is not None:
+            if posixpath.basename(dst) in SWAPPED:
+                fresh = dst + ".new"
+                if self.size(fresh) is not None:
+                    self.remove(fresh)
+                self.rename(src, fresh)
+                src = fresh
             self.remove(dst)
         self.rename(src, dst)
 
@@ -229,6 +248,9 @@ class Card:
         path = self.owned(path)
         if size is None:
             size = os.path.getsize(local) - base
+        found = self.whole(path)
+        if found != path:
+            self.rename(found, path)
 
         def progress():
             return self.progress(posixpath.basename(path), size, done_before,
