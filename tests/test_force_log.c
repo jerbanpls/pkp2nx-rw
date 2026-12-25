@@ -85,7 +85,7 @@ int main(int argc, char **argv)
     o2n_logfile_close();
 
     /* Errors only: the open file stays; the level goes up. */
-    assert(o2n_logfile_open(at("last.log")));
+    assert(o2n_log_begin(NULL, true));
     o2n_log_set_level(O2N_LOG_ERROR);
     O2N_INFO("not written: errors only");
     assert(o2n_log_force_info("Testing features turned on"));

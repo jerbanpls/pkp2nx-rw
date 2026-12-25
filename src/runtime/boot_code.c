@@ -128,8 +128,8 @@ static int install_table(const char *what, const O2nHookDef *defs, uint32_t n, b
     for (uint32_t m = 0; m < g_boot.lay.count; m++) {
         const O2nModuleLayout *ml = &g_boot.lay.mod[m];
         char why[WHY];
-        const int k = o2n_hook_install(boot_image(ml), ml->size, &ml->hdr, module_addr(ml), &g_t,
-                                       defs, n, done, why, sizeof(why));
+        const O2nHookImage in = {boot_image(ml), ml->size, &ml->hdr, module_addr(ml)};
+        const int k = o2n_hook_install(&in, &g_t, defs, n, done, why, sizeof(why));
         if (k < 0) {
             module_fail(ml, why);
             return -1;
@@ -526,7 +526,7 @@ static const char *note_of(const O2nPatch *g)
     return g->note[0] ? g->note : "no note";
 }
 
-/* Those of modules loaded later are ldr:ro's (o2n_ro_set_entries). */
+/* Those of modules loaded later are ldr:ro's (o2n_ro_setup). */
 static bool install_places(void)
 {
     for (uint32_t k = 0; k < g_boot.gi->game_log_count; k++) {
@@ -614,8 +614,7 @@ static void vibration_mode(void)
         if (!o2n_hook_find(img, ml->size, &ml->hdr, VIB_SETTER)) {
             continue;
         }
-        const uint64_t flag =
-            o2n_hook_setter_global(img, ml->size, ml->size, &ml->hdr, VIB_SETTER);
+        const uint64_t flag = o2n_hook_set_by(img, ml->size, &ml->hdr, VIB_SETTER);
         if (!flag) {
             O2N_ERR("%-8s vibration: the Nx compatible mode setter has an unknown form; "
                     "vibration will send Switch 2 hid commands",
@@ -765,12 +764,12 @@ static bool apply_patches(uint32_t *cave)
 bool boot_patch_words(uint64_t *words)
 {
     const O2nGameInfo *gi = g_boot.gi;
-    *words += o2n_hook_reserve_words(g_o2n_gfx_hook_count);
-    *words += o2n_hook_reserve_words(g_o2n_movie_hook_count);
-    *words += o2n_hook_reserve_words(g_o2n_vdec_hook_count);
-    *words += o2n_hook_reserve_words(O2N_GAME_LOG_MAX);
-    *words += o2n_hook_reserve_words(1); /* memset */
-    *words += o2n_probe_reserve_words(O2N_PROBE_SLOTS);
+    const uint32_t hooks[] = {g_o2n_gfx_hook_count, g_o2n_movie_hook_count,
+                              g_o2n_vdec_hook_count, O2N_GAME_LOG_MAX, 1 /* memset */};
+    for (size_t i = 0; i < O2N_ARRAY_SIZE(hooks); i++) {
+        *words += o2n_hook_room(hooks[i], O2N_HOOK_VENEER_WORDS);
+    }
+    *words += o2n_hook_room(O2N_PROBE_SLOTS, O2N_PROBE_VENEER_WORDS);
     *words += o2n_mod_reserve_words();
     /* For every patch of the cave, its option on or not, and the alignment. */
     g_boot.cave_bytes = o2n_cave_need(&gi->code, gi->patch, gi->patch_count);

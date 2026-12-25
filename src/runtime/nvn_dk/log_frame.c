@@ -479,7 +479,7 @@ static void fp_alternate(uint32_t windows)
         {g_render_cond_mode == O2N_RENDER_COND_ALTERNATE, &g_render_cond},
         /* Game threads read these: in the gate at a lock wait, in the
            recorder when a command buffer is out of memory. */
-        {g_o2n_lock_spin_mode == O2N_LOCK_SPIN_ALTERNATE, &g_o2n_lock_spin_on},
+        {g_o2n_lock_spin.mode == O2N_LOCK_SPIN_ALTERNATE, &g_o2n_lock_spin.on},
         {g_o2n_nvn_cmd_spill_alt, &g_o2n_nvn_cmd_spill},
     };
     uint32_t every = 1;

@@ -409,10 +409,12 @@ static void dd_close(void)
     dd_flush();
     const bool closed = fclose(g_dd.f) == 0;
     dd_off();
+    char path[O2N_PATH_MAX];
+    o2n_log_path(path, sizeof(path), "draw-dump.bin");
     O2N_INFO("NVN draw dump: %s %lu records with %lu draws, %lu KiB, from present %lu to %lu, in "
-             "%s/draw-dump.bin",
+             "%s",
              closed && !g_dd.failed ? "wrote" : "could not write all of", LU(g_dd.recs),
-             LU(g_dd.draws), LU(g_dd.bytes >> 10), LU(g_dd.from), LU(g_dd.to), o2n_log_dir());
+             LU(g_dd.draws), LU(g_dd.bytes >> 10), LU(g_dd.from), LU(g_dd.to), path);
 }
 
 /* Writes what the ring kept of the time before the dump, oldest first, and

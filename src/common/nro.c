@@ -123,7 +123,7 @@ static bool install_patches(O2nRo *ro,O2nRoModule *m,O2nRewriteTarget *t,const O
     bool installed[O2N_HOOK_TABLE_MAX]={0};
     if(ro->hook_count>O2N_HOOK_TABLE_MAX)return false;
     if(ro->hook_count){
-        info->hooks=o2n_hook_install(img,m->nro_size,h,m->base,t,ro->hooks,ro->hook_count,installed,err,cap);
+        info->hooks=o2n_hook_install(&(O2nHookImage){img,m->nro_size,h,m->base},t,ro->hooks,ro->hook_count,installed,err,cap);
         if(info->hooks<0)return false;
     }
     for(unsigned type=0;type<2;++type){
@@ -206,8 +206,8 @@ uint32_t o2n_ro_map(O2nRo *ro,const O2nRoOps *ops,uint64_t addr,uint64_t size,ui
     name_module(ro,&m);
     if(ops->save)ops->save(ctx,img,size,m.build_id,m.name);
     o2n_rewrite_scan((const uint32_t *)img,m.text_size/4,&ro->opt,&info->st);
-    uint64_t words=info->st.patch_words+o2n_hook_reserve_words(ro->hook_count+ro->game_log_count)+
-        o2n_probe_reserve_words(ro->probe_count)+5ull*ro->patch_count;
+    uint64_t words=info->st.patch_words+o2n_hook_room(ro->hook_count+ro->game_log_count,O2N_HOOK_VENEER_WORDS)+
+        o2n_hook_room(ro->probe_count,O2N_PROBE_VENEER_WORDS)+5ull*ro->patch_count;
     if(info->st.unsupported||words>(O2N_RO_BRANCH_REACH/4))goto done;
     uint64_t reserve=O2N_ALIGN_UP(words*4+16,O2N_RO_PAGE);
     m.patch_size=reserve;

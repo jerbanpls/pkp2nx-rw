@@ -531,7 +531,10 @@ static void present_steps(uint32_t qslot, uint64_t n)
     /* The frame's timestamps, then the older reports that can be read. */
     fp_present(qslot);
     ts_poll();
-    o2n_saltynx_present();
+    if (g_o2n_fps.block) {
+        o2n_fps_frame(g_o2n_fps.block, &g_o2n_fps.state, armGetSystemTick(),
+                      armGetSystemTickFreq());
+    }
     pass_present(n);
     cap_present(n);
     dd_present(n);

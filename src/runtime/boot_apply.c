@@ -190,9 +190,13 @@ void boot_apply_ipc(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
     o2n_ipc_reset();
-    o2n_ro_setup(&g_boot.opt);
-    o2n_ro_set_patches(g_boot.nro_patches, g_boot.nro_patch_n, boot_text, NULL);
-    o2n_ro_set_entries(gi->game_log, gi->game_log_count, g_boot.probes, g_boot.probe_n);
+    o2n_ro_setup(&(O2nRoPlan){
+        .opt = &g_boot.opt,
+        .patches = {g_boot.nro_patches, g_boot.nro_patch_n},
+        .text = boot_text,
+        .game_log = {gi->game_log, gi->game_log_count},
+        .probes = {g_boot.probes, g_boot.probe_n},
+    });
     o2n_ipc_set_language(gi->language);
     o2n_ipc_set_system_language(g_boot.cfg->system_language ? console_language() : NULL);
     o2n_ipc_set_vibration_gain(gi->vibration_gain ? gi->vibration_gain : 100);
@@ -513,9 +517,9 @@ static void apply_probes(void)
     o2n_game_log_set_peeks(gi->stall_dump, gi->stall_dump_count);
     o2n_probe_set(g_boot.probes, g_boot.probe_n, gi->probe_if, gi->probe_if_count);
     o2n_probe_set_values(gi->probe_values, gi->probe_values_count);
-    o2n_probe_set_gate(g_boot.gate_slot, gi->present_gate_reg);
-    o2n_probe_set_load(g_boot.load_slot, gi->scene_gpu_time_reg);
-    o2n_probe_set_steps(g_boot.steps_slot, gi->frame_steps_reg);
+    o2n_probe_set_job(O2N_PROBE_GATE, g_boot.gate_slot, gi->present_gate_reg);
+    o2n_probe_set_job(O2N_PROBE_LOAD, g_boot.load_slot, gi->scene_gpu_time_reg);
+    o2n_probe_set_job(O2N_PROBE_STEPS, g_boot.steps_slot, gi->frame_steps_reg);
 }
 
 static void apply_gpu_aids(void)
@@ -619,8 +623,8 @@ void boot_apply_profile(void)
         o2n_nvn_set_frame_gen(true);
     }
     const bool spin = gi->lock_spin == O2N_LOCK_SPIN_ON;
-    g_o2n_lock_spin_mode = gi->lock_spin;
-    g_o2n_lock_spin_on = spin;
+    g_o2n_lock_spin.mode = gi->lock_spin;
+    g_o2n_lock_spin.on = spin;
     if (gi->lock_spin != O2N_LOCK_SPIN_OFF) {
         PROFILE("before the kernel's wait for a game lock, the call gate checks the lock "
                 "for %u us in case its owner frees it%s (lock_spin %s)",
@@ -650,7 +654,7 @@ void boot_apply_gate(void)
     const O2nConfig *cfg = g_boot.cfg;
     const O2nNpdm *np = &g_boot.npdm;
     const O2nArenaLayout *lay = &g_boot.lay;
-    const uint64_t patch = g_boot.dst + lay->patch_offset, heap = o2n_heap_base();
+    const uint64_t patch = g_boot.dst + lay->patch_offset, heap = o2n_heap_at(0);
     const uint64_t reserve = O2N_LAUNCHER_HEAP + g_boot.extra;
     memcpy(g->svc_allowed, np->syscalls, sizeof(np->syscalls));
     g->scale_ticks = np->switch2;
@@ -676,7 +680,7 @@ void boot_apply_gate(void)
     }
     g->modules_start = g_boot.dst;
     g->modules_end = patch;
-    place(&g->hidden[0], "o2n", g_o2n_self_start, g_o2n_self_end - g_o2n_self_start);
+    g->hidden[0] = g_o2n_self;
     place(&g->hidden[1], "patch", patch, lay->patch_size);
     place(&g->hidden[2], "o2n-heap", heap, reserve);
     g->hidden_count = 3;

@@ -508,7 +508,7 @@ static void rb_crops_write(void)
     d->done = rb_crops_done; /* it reads the next two */
     g_rb_df_frame = g_rb_frame;
     g_rb_df_used = g_rbc_used;
-    o2n_snprintf(d->path, sizeof(d->path), "%s/rb-%u.bin", o2n_log_dir(), g_rb_k);
+    o2n_log_path(d->path, sizeof(d->path), "rb-%u.bin", g_rb_k);
     if (!o2n_diagfile_post(d)) {
         O2N_ERR("NVN rb: frame %lu: no %s: too many diagnostic files wait to be written",
                 LU(g_rb_frame), d->path);

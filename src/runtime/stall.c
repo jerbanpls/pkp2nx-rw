@@ -367,7 +367,7 @@ static void snap_log(const Snap *s, const char *who)
    Each is read once a report, from the first thread that is at its place. More
    than O2N_PEEK_SIZE_MAX bytes go to a file instead of the log. */
 
-#define DUMP_FILE "stall-dumps.bin" /* in o2n_log_dir() */
+#define DUMP_FILE "stall-dumps.bin" /* in the log folder */
 #define DUMP_MAGIC 0x444E324Fu      /* "O2ND" */
 
 /* One record, little-endian; `read` bytes follow it. */
@@ -502,7 +502,7 @@ static void peek_write(uint32_t i)
         return;
     }
     char path[O2N_PATH_MAX];
-    snprintf(path, sizeof(path), "%s/%s", o2n_log_dir(), DUMP_FILE);
+    o2n_log_path(path, sizeof(path), DUMP_FILE);
     FILE *f = fopen(path, started ? "ab" : "wb");
     if (!f) {
         O2N_ERR("stall: cannot open %s for dump %s", path, p->text);

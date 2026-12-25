@@ -618,7 +618,7 @@ static bool hls_write(void)
         g_hls.seg[3 + i] = (O2nDiagSeg){pictures + g_hls.snap[i].off, g_hls.snap[i].size};
         d->size += g_hls.snap[i].size;
     }
-    o2n_snprintf(d->path, sizeof(d->path), "%s/hl-snap.bin", o2n_log_dir());
+    o2n_log_path(d->path, sizeof(d->path), "hl-snap.bin");
     d->segs = g_hls.seg;
     d->nsegs = 3 + g_hls.nsnap;
     d->fill = NULL;
