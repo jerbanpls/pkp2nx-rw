@@ -97,8 +97,9 @@ def _parts_there(sd, card, profile, here):
     title = sd.o2n_profile.title_name(profile["name"], folder)
     parts = [p for p in sd.RM_PARTS if p != "fix"] if here else ["title"]
     # A half copy's .part file and the modules the game saved are not the part.
+    # Nor is a title's receipt without the title.
     have = {part for part, path in sd.rm_targets(card, folder, title, parts)
-            if not path.endswith((".part", "/modules"))}
+            if not path.endswith((".part", "/modules", sd.RECEIPT_SUFFIX))}
     if here:
         names = card.list("%s/games/%s" % (sd.ROOT, folder))
         if "game.ini" in names:
@@ -210,6 +211,16 @@ class _Push:
                                                  [self.folder])
         if again:
             self.todo = self.changed()
+        if changed and "nsp" not in self.todo and self.receipt_missing(sd, card):
+            self.todo.append("nsp")  # the title itself is found the same and not sent
+
+    def receipt_missing(self, sd, card):
+        """Whether the copied title is without its receipt: copied by an older
+        app, or cut off just before it."""
+        if not any(p["id"] == "title" and p["status"] == "copied" for p in self.state()):
+            return False
+        return not record.title_installable(self.folder) or \
+            not sd.receipt_there(card, sd.built_title(self.place))
 
     def copy(self, sd, card):
         self.check_card(sd, card)
@@ -231,7 +242,7 @@ class _Push:
             getattr(sd, PUSH[push])(card, [self.place])
             dump = record.copied_dump(self.info)
             record.write_copied(self.folder, now, PUSH_RECORDS[push],
-                                {"title": {"icon": icon}, "pack": {"dump": dump},
+                                {"title": {"icon": icon, "receipt": True}, "pack": {"dump": dump},
                                  "movies": {"dump": dump}})
         # The settings app goes with every copy (push game sends it itself):
         # an old one would hide the rows of a newer runtime.
@@ -252,6 +263,8 @@ class _Push:
         return {"pushed": self.todo, "game": self.folder, "missing": missing,
                 "reinstall": title and not same, "settings_app": app,
                 "first_title": title and old is None,
+                # The settings app on the console can install the title.
+                "installable": record.title_installable(self.folder),
                 # The home menu keeps the old icon until its cache is emptied.
                 "icon_changed": title and old is not None and
                 old.get("icon") != record.title_icon(self.info)}

@@ -44,7 +44,13 @@ This computer:
 The card:
   card                        reachable, and the games on it
   push <folder> <what>        game, code, ini, nsp, pack, fix, movies, romfs,
-                              or changed. The settings app goes along.
+                              or changed. The settings app goes along. A
+                              title is followed by its receipt, install/<Name>
+                              .install.ini, with which the settings app can
+                              install it (1.15). The answer's "installable"
+                              says so, and so does state's copy.installable:
+                              false for a copy of an older app, which "changed"
+                              completes without sending the title again.
   pull <folder> modules       the modules the game saved, beside its dump
   pull-logs                   logs and crash reports into private/logs/
   push-settings               build/PKP2NX.nro

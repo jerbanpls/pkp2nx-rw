@@ -25,6 +25,7 @@
 #define O2N_DRAWDUMP_FILE    o2n_sd_drawdump_file()
 #define O2N_SETTINGS_NAME    "settings.ini"      /* the player's choices */
 #define O2N_GAME_INFO_NAME   "game.ini"          /* the profile */
+#define O2N_RECEIPT_SUFFIX   ".install.ini"      /* install/<Name>.install.ini, beside <Name>.nsp */
 #define O2N_WARM_NAME        "shaders-warm.txt"  /* shader warm-up list */
 #define O2N_GAME_LOG_DIR     "logs"              /* inside the game's folder */
 #define O2N_MODULE_DIR       "modules"           /* inside the game's folder */
@@ -201,6 +202,17 @@ typedef struct {
     bool enabled;
     char url[192];
 } O2nUpdateConfig;
+
+/* ---- the receipt of a title in install/ ---- */
+
+/* The desktop app writes it after the title it packed (scripts/sdftp_game.py, receipt_text). */
+typedef struct {
+    char file[O2N_NAME_MAX + 8]; /* the title's file, beside the receipt */
+    uint64_t size;               /* of that file */
+    uint8_t sha256[32];          /* of that file */
+    uint64_t title_id;
+    char version[32];            /* of PKP2NX in the title; may be empty */
+} O2nReceipt;
 
 /* ---- game.ini ---- */
 
@@ -412,6 +424,8 @@ bool o2n_config_save(const O2nConfig *cfg, const char *path);
 uint64_t o2n_profile_load(O2nGameInfo *gi, const char *path);
 void o2n_update_load(O2nUpdateConfig *out, const char *path);
 bool o2n_update_save(const O2nUpdateConfig *cfg, const char *path);
+/* False when one of its lines is missing or cannot be read (the version may be missing). */
+bool o2n_receipt_load(O2nReceipt *out, const char *path);
 
 /* Settings as the profile wants them, and writing those over the file. */
 void o2n_config_game_defaults(O2nConfig *cfg, const O2nGameInfo *gi);

@@ -215,6 +215,7 @@ static void full_card(void) {
         "PKP2NX/games/g/logs/l1", "PKP2NX/games/g/logs/sub/l2", "PKP2NX/games/g/drawdump.txt",
         "PKP2NX/games/g/settings.ini", "PKP2NX/games/g/game.ini",
         "PKP2NX/install/T.nsp", "PKP2NX/install/T.nsp.part", "PKP2NX/install/Other.nsp",
+        "PKP2NX/install/T.install.ini", "PKP2NX/install/Other.install.ini",
         "PKP2NX/games/h/settings.ini", "PKP2NX/games/h/base/romfs/q",
         "PKP2NX/card-id", "PKP2NX/PKP2NX.nro", "PKP2NX/logs/shared.log",
     };
@@ -225,6 +226,7 @@ static int untouched_bystanders(void) {
     return kind("PKP2NX/games/h/settings.ini") == 1 && kind("PKP2NX/games/h/base/romfs/q") == 1 &&
            kind("PKP2NX/card-id") == 1 && kind("PKP2NX/PKP2NX.nro") == 1 &&
            kind("PKP2NX/logs/shared.log") == 1 && kind("PKP2NX/install/Other.nsp") == 1 &&
+           kind("PKP2NX/install/Other.install.ini") == 1 &&
            kind("PKP2NX/games") == 2 && kind("PKP2NX/install") == 2 && kind("outside/keep.txt") == 1;
 }
 
@@ -348,6 +350,10 @@ static void test_allowed(void) {
     CHECK(allowed("g", "T", "install/T.nsp.part"));
     CHECK(allowed("g", "T U", "install/T U.nsp"));
     CHECK(allowed("g", "A(b)_1.2-c", "install/A(b)_1.2-c.nsp"));
+    CHECK(allowed("g", "T", "install/T.install.ini"));
+    CHECK(allowed("g", "T", "install/T.install.ini.part"));
+    CHECK(!allowed("g", "T", "install/T.ini"));
+    CHECK(!allowed("g", "T", "install/U.install.ini"));
     CHECK(!allowed("g", "T", "install/T.nsp.x"));
     CHECK(!allowed("g", "T", "install/T.nspx"));
     CHECK(!allowed("g", "T", "install/T.NSP"));
@@ -390,8 +396,8 @@ static void test_plan_parts(void) {
     CHECK(plan_is("g", "T", M, "4:0:/games/g/movies.pack\n"));
     CHECK(plan_is("g", "T", L, "5:0:/games/g/drawdump.txt\n5:1:/games/g/logs\n"));
     CHECK(plan_is("g", "T", S, "6:0:/games/g/settings.ini\n"));
-    CHECK(plan_is("g", "T", T, "7:0:/install/T.nsp\n7:0:/install/T.nsp.part\n"));
-    CHECK(plan_is("g", "T", ALL, "8:0:/install/T.nsp\n8:0:/install/T.nsp.part\n8:1:/games/g\n"));
+    CHECK(plan_is("g", "T", T, "7:0:/install/T.install.ini\n7:0:/install/T.nsp\n7:0:/install/T.nsp.part\n"));
+    CHECK(plan_is("g", "T", ALL, "8:0:/install/T.install.ini\n8:0:/install/T.nsp\n8:0:/install/T.nsp.part\n8:1:/games/g\n"));
     CHECK(plan_is("g", "T", 0, ""));
     // the order of parts goes by part, whatever order the bits are given in
     CHECK(plan_is("g", "T", S | M | F,
@@ -530,7 +536,9 @@ static void test_run_game(void) {
     expect += count_entries(p);
     snprintf(p, sizeof p, "%s/PKP2NX/install/T.nsp.part", base);
     expect += count_entries(p);
-    CHECK(do_plan("g", "T", ALL, &pl) == 0 && pl.count == 3);
+    snprintf(p, sizeof p, "%s/PKP2NX/install/T.install.ini", base);
+    expect += count_entries(p);
+    CHECK(do_plan("g", "T", ALL, &pl) == 0 && pl.count == 4);
     Prog pr = {0, 0};
     CHECK(run_plan("g", "T", &pl, &pr, err, sizeof err) == 0);
     CHECK(kind("PKP2NX/games/g") == 0);

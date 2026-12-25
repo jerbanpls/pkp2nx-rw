@@ -217,6 +217,13 @@ def title_icon(info):
     return record.get("icon") if isinstance(record, dict) else None
 
 
+def title_installable(folder):
+    """Whether the title was copied with its receipt, so that the console's
+    settings app can install it. Not so for copies by apps before 1.15."""
+    title = read_copied(folder).get("title")
+    return isinstance(title, dict) and title.get("receipt") is True
+
+
 def _sizes(pid, stamp):
     if pid == "title":
         return int(stamp[0])

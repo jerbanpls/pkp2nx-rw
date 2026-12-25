@@ -716,6 +716,63 @@ bool o2n_update_save(const O2nUpdateConfig *cfg, const char *path)
 }
 
 /* ---------------------------------------------------------------------- */
+/* The receipt of a title                                                   */
+/* ---------------------------------------------------------------------- */
+
+/* Exactly `count` bytes, two digits each. */
+static bool parse_bytes(const char *s, uint8_t *out, size_t count)
+{
+    if (strlen(s) != 2 * count)
+        return false;
+    for (size_t i = 0; i < count; i++) {
+        const unsigned high = o2n_hex_digit(s[2 * i]), low = o2n_hex_digit(s[2 * i + 1]);
+        if (high > 15 || low > 15)
+            return false;
+        out[i] = (uint8_t)(high << 4 | low);
+    }
+    return true;
+}
+
+typedef struct {
+    O2nReceipt *to;
+    bool file, size, sha256, title_id;
+} ReceiptReader;
+
+static bool receipt_line(void *ctx, char *line)
+{
+    ReceiptReader *r = ctx;
+    O2nReceipt *to = r->to;
+    char *key, *val;
+    if (!split_line(line, &key, &val))
+        return true;
+    if (!strcmp(key, "file")) {
+        r->file = *val && o2n_strlcpy(to->file, val, sizeof to->file) < sizeof to->file;
+    } else if (!strcmp(key, "size")) {
+        char *end;
+        errno = 0;
+        to->size = strtoull(val, &end, 10);
+        r->size = is_digit(*val) && !*end && !errno;
+    } else if (!strcmp(key, "sha256")) {
+        r->sha256 = parse_bytes(val, to->sha256, sizeof to->sha256);
+    } else if (!strcmp(key, "title_id")) {
+        uint8_t id[8];
+        r->title_id = parse_bytes(val, id, sizeof id);
+        to->title_id = r->title_id ? __builtin_bswap64(o2n_rd64(id)) : 0;
+    } else if (!strcmp(key, "version")) {
+        o2n_strlcpy(to->version, val, sizeof to->version);
+    }
+    return true;
+}
+
+bool o2n_receipt_load(O2nReceipt *out, const char *path)
+{
+    memset(out, 0, sizeof *out);
+    ReceiptReader r = {.to = out};
+    each_line(path, LINE_BUF, receipt_line, &r);
+    return r.file && r.size && r.sha256 && r.title_id;
+}
+
+/* ---------------------------------------------------------------------- */
 /* game.ini                                                                 */
 /* ---------------------------------------------------------------------- */
 

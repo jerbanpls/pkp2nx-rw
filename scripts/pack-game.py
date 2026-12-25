@@ -372,13 +372,14 @@ def icon_stamp(icon):
     return sha256_of(icon) if icon else None
 
 
-def shown_version(prof):
-    """The title's version on the console; the runtime's if the profile has none."""
-    given = prof.get("display_version") or prof.get("game_version")
-    if given:
-        return given
+def runtime_version():
     header = Path(REPO, "include", "o2n", "version.h").read_text()
     return next(iter(re.findall(r'O2N_VERSION\s+"([^"]+)"', header)), "0.0.0")
+
+
+def shown_version(prof):
+    """The title's version on the console; the runtime's if the profile has none."""
+    return prof.get("display_version") or prof.get("game_version") or runtime_version()
 
 
 NO_UPSCALERS = (
@@ -626,8 +627,10 @@ def cmd_pack(profile):
             _place_icon(work, icon)
         print("pack-game: packing %(name)s (title %(title_id)016x)" % prof)
         shutil.copyfile(_make_nsp(packer, keys, work, prof["title_id"]), title)
-        # Lets the desktop app tell when the title has to be built again.
-        _write_text(title + ".json", json.dumps({"icon": icon_stamp(icon), "runtime": runtime}))
+        # Lets the desktop app tell when the title has to be built again, and
+        # the console's receipt (sdftp_game.py) name the version.
+        _write_text(title + ".json", json.dumps({"icon": icon_stamp(icon), "runtime": runtime,
+                                                 "version": runtime_version()}))
     print("pack-game: " + title)
 
 
