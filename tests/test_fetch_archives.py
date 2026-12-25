@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/engine"))
@@ -58,6 +59,34 @@ class Archives(unittest.TestCase):
                     self.install(names, **how)
                 self.assertEqual(caught.exception.code, code)
                 self.assertFalse((self.dir / "out").exists())
+
+    def install_while_open(self, refusals):
+        """As Windows does it while a virus scanner reads the new files."""
+        move, left = fetch.os.replace, [None] * refusals
+
+        def busy(source, target):
+            if left:
+                left.pop()
+                raise PermissionError(13, "in use")
+            move(source, target)
+
+        source = self.dir / "new"
+        source.mkdir()
+        with mock.patch.object(fetch.os, "replace", busy), \
+                mock.patch.object(fetch.os, "name", "nt"), \
+                mock.patch.object(fetch, "SCANNER_DONE_IN", 0.5):
+            fetch.move(str(source), str(self.dir / "out"))
+
+    def test_a_scanner_is_waited_for(self):
+        self.install_while_open(2)
+        self.assertTrue((self.dir / "out").is_dir())
+        self.assertEqual(fetch.OUT.getvalue().count("waiting"), 1)
+
+    def test_one_that_stays_is_named(self):
+        with self.assertRaises(fetch.Failure) as caught:
+            self.install_while_open(1000)
+        self.assertEqual(caught.exception.code, "in_use")
+        self.assertIn("virus scanner", caught.exception.text)
 
 
 if __name__ == "__main__":

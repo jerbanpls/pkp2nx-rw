@@ -82,6 +82,7 @@ MAX_ENTRIES = 100_000
 MAX_UNPACKED = 4 << 30  # bytes
 CHUNK = 64 * 1024
 PROGRESS_EVERY = 0.25  # seconds
+SCANNER_DONE_IN = 30  # seconds
 
 SYSTEMS = {"win32": "windows", "darwin": "macos"}
 MACHINES = {"amd64": "x86_64", "x64": "x86_64", "aarch64": "arm64"}
@@ -176,6 +177,29 @@ def read_json(path):
 def write_json(path, data):
     with open(path, "w") as f:
         json.dump(data, f, indent=1)
+
+
+def move(source, target):
+    """Gives a finished file or folder its place. Windows refuses that while
+    any file in it is open, as new ones are for a virus scanner; that is over
+    in some seconds."""
+    until = None
+    while True:
+        try:
+            return os.replace(source, target)
+        except PermissionError as e:
+            if os.name != "nt":
+                raise
+            name = os.path.basename(target)
+            if until is None:
+                until = time.monotonic() + SCANNER_DONE_IN
+                emit("log", level="info", text="Another program has %s open: waiting up to %d "
+                     "seconds." % (name, SCANNER_DONE_IN))
+            elif time.monotonic() > until:
+                raise Failure("in_use", "%s could not be put in its place: another program has it "
+                              "open, most likely your virus scanner." % name,
+                              "Wait a few minutes until the scan is over, then try again.") from e
+        time.sleep(0.2)
 
 
 def parse_sums(lines):
@@ -381,7 +405,7 @@ def install_source(archive, about, target, work, what):
         raise Failure("not_ounce2nx", "%s has no %s, so this app cannot work with it."
                       % (what, "/".join(ENGINE_PATH)))
     write_json(os.path.join(fresh, SOURCE_FILE), dict(about, fetched=stamp()))
-    os.rename(fresh, target)
+    move(fresh, target)
 
 
 # --- Toolkit ------------------------------------------------------------------
@@ -442,13 +466,13 @@ def install_toolkit(archive, want, digest, checkout, src, work):
         os.makedirs(os.path.dirname(final), exist_ok=True)
         if os.path.isdir(final) and not os.path.islink(final):
             raise Failure("exists", "%s is a folder." % final)
-        os.replace(unpacked, final)
+        move(unpacked, final)
 
     record = os.path.join(checkout, TOOLKIT_FILE)
     os.makedirs(os.path.dirname(record), exist_ok=True)
     write_json(record + ".tmp", dict(manifest, asset=want, asset_sha256=digest, ref=src["ref"],
                                      installed=stamp()))
-    os.replace(record + ".tmp", record)
+    move(record + ".tmp", record)
     return list(moves)
 
 
@@ -507,7 +531,7 @@ def install_python(carried, final):
             print(name, file=f)
         if os.path.exists(final):  # left over from a copy that was cut off
             shutil.rmtree(final)
-        os.rename(fresh, final)
+        move(fresh, final)
     Meter("python", "Python copied", "files").show(total, total)
 
 
@@ -873,7 +897,7 @@ def cmd_app_update(repository, version, parent, testing=False, key=PROD_KEY):
         os.remove(partial)
         raise Failure("hash_mismatch", "The download does not match its checksum.",
                       "Try again; if it happens again, the release is broken.")
-    os.replace(partial, path)
+    move(partial, path)
     return dict(found, file=path, asset=want)
 
 
