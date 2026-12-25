@@ -1,31 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
+//
+// What the pages of the settings app are built from, and the start that both apps share.
 #pragma once
 
 #include <borealis.hpp>
 #include <functional>
+#include <initializer_list>
 #include <string>
 
 namespace o2n::ui
 {
 
-// ---- The look: colours, spacing, theme ----
+// ---- The look ----
 
-namespace color
+// The colours by what they are for.
+struct Palette
 {
-// Surfaces, from the furthest back.
-NVGcolor background();
-NVGcolor card();
-NVGcolor raised();
-NVGcolor stroke();
-// Writing and marks.
-NVGcolor text();
-NVGcolor secondary();
-NVGcolor accent();
-NVGcolor good();
-NVGcolor warn();
-NVGcolor bad();
-} // namespace color
+    // surfaces, from the furthest back
+    NVGcolor background = nvgRGB(17, 21, 27);
+    NVGcolor card       = nvgRGB(24, 30, 38);
+    NVGcolor raised     = nvgRGB(32, 40, 52);
+    NVGcolor stroke     = nvgRGB(39, 49, 63);
+    // writing
+    NVGcolor text      = nvgRGB(237, 241, 245);
+    NVGcolor secondary = nvgRGBA(237, 241, 245, 165);
+    // marks
+    NVGcolor accent = nvgRGB(56, 189, 248);
+    NVGcolor good   = nvgRGB(52, 211, 153);
+    NVGcolor warn   = nvgRGB(251, 191, 36);
+    NVGcolor bad    = nvgRGB(248, 113, 113);
+};
+inline const Palette color;
 
 // Space at the sides of a page, and inside a card or under a setting.
 constexpr float SIDE  = 88.0f;
@@ -38,19 +44,26 @@ void readArguments(int argc, char* argv[]);
 // Starts borealis with this language and opens the window. False, with a line in the log, when
 // it cannot.
 bool openWindow(const std::string& locale);
-// Puts the colours and sizes into borealis' theme and style; both apps are dark.
+// Gives borealis our colours and sizes. After the window is open and before the first page.
 void applyStyle();
 
 // ---- Views to build a page from ----
 
-brls::Label* text(const std::string& value, float size = 20.0f, NVGcolor c = color::text());
+// What goes into a box, from its start to its end.
+using Views = std::initializer_list<brls::View*>;
+
+brls::Box* column(Views inside = {});
+brls::Box* row(Views inside = {});
+// A column on a surface of its own.
+brls::Box* card(Views inside = {});
+
+brls::Label* text(const std::string& words, float size = 20.0f, const NVGcolor& ink = color.text);
 // Grey text that wraps.
-brls::Label* note(const std::string& value, float size = 16.0f);
+brls::Label* note(const std::string& words, float size = 16.0f);
+// The title over a part of a page.
 brls::Header* section(const std::string& title);
-brls::Box* row();
-brls::Box* column();
-brls::Box* card();
-brls::Box* pill(const std::string& value, NVGcolor c);
+// A word or two in a coloured frame.
+brls::Box* pill(const std::string& words, const NVGcolor& ink);
 
 enum class ButtonKind
 {
@@ -59,41 +72,51 @@ enum class ButtonKind
     Danger,
 };
 
-brls::Button* button(const std::string& label, ButtonKind kind, std::function<void()> onClick);
+// Without a width it is as wide as its place lets it be.
+brls::Button* button(const std::string& label, ButtonKind kind, std::function<void()> onClick,
+                     float width = brls::View::AUTO);
+
+// The same view with this much room above it.
+template <class AnyView>
+AnyView* spaced(float above, AnyView* view)
+{
+    view->setMarginTop(above);
+    return view;
+}
 
 // A tab's content: scrolls, also over parts that cannot take the focus.
 class Page : public brls::ScrollingFrame
 {
   public:
-    brls::Box* content = nullptr;
-
     Page();
+    void add(Views views);
+
     brls::View* getDefaultFocus() override;
-    brls::View* getNextFocus(brls::FocusDirection direction, brls::View* currentView) override;
+    brls::View* getNextFocus(brls::FocusDirection towards, brls::View* from) override;
+
+    brls::Box* const content = column();
 
   private:
-    bool handleVertical(brls::FocusDirection direction);
-    bool stepScroll(int sign);
-
-    // Whether a view has a neighbour above or below in this page. While it is asked, the page
-    // answers for itself that it has none, and the question does not leave it.
-    bool hasNeighbour(brls::View* view, brls::FocusDirection direction);
-    bool asking = false;
+    bool goVertically(bool down);
+    bool hasNeighbour(brls::View* from, bool down);
+    bool scroll(bool down);
 };
 
 // ---- Settings and dialogs ----
 
-// One setting: its cell and the note under it.
-struct Setting
+// One setting: its cell, the note under it, and a line below both.
+class Setting : public brls::Box
 {
-    std::function<void()> refresh;
-    brls::DetailCell* cell = nullptr;
-    brls::Label* noteLabel = nullptr;
+  public:
+    explicit Setting(brls::DetailCell* cell);
+    // What the note says now; nothing takes no room.
+    void say(const std::string& words, const NVGcolor& ink = color.secondary);
+
+  private:
+    brls::Label* remark;
 };
 
-void addSetting(brls::Box* box, Setting& s);
-void setNote(Setting& s, const std::string& value, NVGcolor c = color::secondary());
-
+// Something to know, with one button to close it. The title may be empty.
 void alert(const std::string& title, const std::string& message);
 void confirm(const std::string& message, const std::string& yes, std::function<void()> onYes);
 void toast(const std::string& message);

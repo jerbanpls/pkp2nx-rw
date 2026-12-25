@@ -179,8 +179,7 @@ void begin(bool install) {
 } // namespace
 
 void idle() {
-  O2nUiApp a{};
-  o2n_ui_running_app(&a);
+  const O2nUiApp a = o2n_ui_running_app();
   require(!a.rc && (!a.pid || a.self),
           "Close the game and reopen settings in full application mode.");
 }
@@ -268,7 +267,7 @@ brls::Box *controls() {
   const string versions = versionNote(checkVersions(paths, O2N_VERSION), O2N_VERSION);
   if (!versions.empty()) {
     auto vn = note(versions, 17);
-    vn->setTextColor(color::warn());
+    vn->setTextColor(color.warn);
     vn->setMarginBottom(10);
     box->addView(vn);
   }
@@ -338,12 +337,12 @@ brls::Box *controls() {
   auto track = column();
   track->setHeight(8);
   track->setCornerRadius(4);
-  track->setBackgroundColor(color::raised());
+  track->setBackgroundColor(color.raised);
   track->setMarginTop(6);
   progressFill = column();
   progressFill->setHeight(8);
   progressFill->setCornerRadius(4);
-  progressFill->setBackgroundColor(color::accent());
+  progressFill->setBackgroundColor(color.accent);
   progressFill->setWidthPercentage(0);
   track->addView(progressFill);
   progressBox->addView(track);

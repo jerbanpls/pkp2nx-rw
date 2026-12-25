@@ -14,14 +14,17 @@ extern "C" {
 
 namespace o2n::ui {
 
-// One folder under games/ on the SD card.
+// One folder under games/ on the SD card. A copy stays good when the list is read again.
 struct Game {
-    // game.ini, where the folder has one that reads.
-    std::unique_ptr<O2nGameInfo> info;
-    bool hasInfo = false;
-    std::string folder;
+    // Reads the game.ini of the folder with this name.
+    explicit Game(const std::string& name);
 
-    std::string dir() const;
+    std::string folder;
+    std::string dir; // the whole path of the folder
+    // What game.ini says. Null when there is none, or a bad one: the game stays in the list by
+    // its folder's name. Shared, as it is large.
+    std::shared_ptr<const O2nGameInfo> info;
+
     std::string logDir() const;
     std::string settingsPath() const;
     std::string displayName() const;
@@ -29,27 +32,33 @@ struct Game {
 
 // ---- The games ----
 
+// The list as of the last loadGames, which also makes the folders it looks in.
+const std::vector<Game>& games();
 void loadGames();
-std::vector<Game>& games();
-// The one that runs now, as an index into games().
-int runningGame();
 
-// ---- The running application, asked when refreshApp() is called ----
+// ---- The running application ----
 
+// The console is only asked by refreshApp; the other two go by its last answer.
 void refreshApp();
 const O2nUiApp& runningApp();
+// The game that runs, or null: none, an app, or not known.
+const Game* runningGame();
 
 // ---- The SD card and the logs ----
 
-std::string root();
+// A path in the PKP2NX folder.
+std::string onCard(const std::string& below);
 std::string logDir();
-std::string readText(const std::string& path, size_t limit = 4096);
+// The start of a file, without blanks and line ends at its end. Empty when there is no file.
+std::string readText(const std::string& path, size_t most = 4096);
 uint64_t folderBytes(const std::string& dir, int depth = 32);
+// How many logs could not be deleted.
 int deleteLogs();
 bool lastRun(std::string& summary, std::string& dir, std::string& game);
 
 // ---- Writing numbers ----
 
 std::string sizeText(uint64_t bytes);
-std::string hex16(uint64_t v);
+// 16 digits, as title IDs are written.
+std::string hex16(uint64_t number);
 }

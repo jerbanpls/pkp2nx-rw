@@ -28,7 +28,7 @@ namespace
 // which quotes and accented letters are as wide as a Chinese sign. The console's standard font
 // takes that name here; what it lacks still comes from the fonts of borealis. To be done before
 // the first label: borealis looks the font up only once.
-void useStandardFont()
+void drawLabelsInStandardFont()
 {
     using brls::Application;
     PlFontData font{};
@@ -69,13 +69,13 @@ int main(int argc, char* argv[])
 {
     o2n::ui::readArguments(argc, argv);
     updater::init(argc > 0 ? argv[0] : nullptr);
-    o2n::ui::loadGames();
+    o2n::ui::loadGames(); // the first page shows them
 
     if (!o2n::ui::openWindow(brls::LOCALE_AUTO))
         return 1;
     updater::prepareFolder();
 #ifdef __SWITCH__
-    useStandardFont();
+    drawLabelsInStandardFont();
 #endif
     o2n::ui::applyStyle();
     brls::Application::setGlobalQuit(true);

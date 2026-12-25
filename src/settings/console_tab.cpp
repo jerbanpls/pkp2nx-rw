@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
+//
+// The screen with its tabs, and the tabs that are not about one game: System, About, and the one
+// that stands in when there are no games.
 
 #include "games.hpp"
 #include "kit.hpp"
@@ -15,8 +18,9 @@
 #include <string>
 #include <vector>
 
-namespace o2n::ui
-{
+// Defined by their full names: what does not match the header does not compile.
+using namespace o2n::ui;
+
 namespace
 {
 
@@ -30,25 +34,27 @@ std::string hexCode(uint32_t rc)
 brls::Box* makeKeyBadge(const std::string& keyText)
 {
     auto* b = row();
-    b->setBackgroundColor(color::card());
-    b->setBorderColor(color::stroke());
+    b->setBackgroundColor(color.card);
+    b->setBorderColor(color.stroke);
     b->setBorderThickness(1.0f);
     b->setCornerRadius(6.0f);
     b->setPadding(3.0f, 9.0f, 3.0f, 9.0f);
     b->setShrink(0.0f);
-    auto* lbl = text(keyText, 14.0f, color::secondary());
+    auto* lbl = text(keyText, 14.0f, color.secondary);
     lbl->setSingleLine(true);
     b->addView(lbl);
     return b;
 }
 
+// ---- System ----
+
 // What the HOME menu shows for a game, against the icon the game has now.
-std::string iconVerdict(const Game& g)
+std::string iconVerdict(uint64_t title)
 {
-    O2nUiIcon icon{};
-    if (uint32_t rc = o2n_ui_icon_compare(g.info->title_id, &icon))
-        return "can't check (ns " + hexCode(rc) + ")";
-    if (icon.cache_bytes == 0 || icon.storage_bytes == 0)
+    const O2nUiIcon icon = o2n_ui_icon_compare(title);
+    if (icon.rc)
+        return "can't check (ns " + hexCode(icon.rc) + ")";
+    if (!icon.menu.bytes || !icon.installed.bytes)
         return "an icon is missing";
     return icon.same ? "up to date" : "OLD ICON";
 }
@@ -61,291 +67,203 @@ void emptyIconCache()
         alert("Cache emptied", "Restart the console to see the new icons.");
 }
 
-class ConsoleTab : public Page
+void checkIcons()
+{
+    std::string list;
+    for (const Game& game : games())
+        if (game.info)
+            list += game.displayName() + ": " + iconVerdict(game.info->title_id) + "\n";
+    if (list.empty())
+        list = "No installed games to check.\n";
+    confirm(list + "\nEmpty the icon cache? Icons reload after a restart", "Empty cache",
+            emptyIconCache);
+}
+
+class SystemPage : public Page
 {
   public:
-    ConsoleTab()
+    SystemPage()
     {
+        end->setMarginRight(16.0f);
 #ifdef PKP_SWITCH_UPDATE
-        content->addView(section("Updates"));
-        content->addView(swupd::controls());
+        add({section("Updates"), swupd::controls()});
 #endif
-        buildLastRun();
-        buildRunningNow();
-        buildClocks();
-        buildIcons();
-        buildLogs();
+        add({section("Last run"), card({outcome, log})});
+        add({section("Running now"), card({runs, aboutIt, spaced(16.0f, row({end, refresh}))})});
+        addClocks();
+        add({section("HOME menu icons"),
+             card({note("Old icons or a stale wireless cache? Clearing affects every title. "
+                        "Restart afterwards. For an installed wireless ID mismatch, check the PC "
+                        "build instead.",
+                        17.0f),
+                   spaced(14.0f, row({button("Check icons", ButtonKind::Plain, checkIcons,
+                                             BUTTON)}))})});
+        add({section("Logs"), card({note("Each game keeps its logs in its folder", 17.0f),
+                                    spaced(14.0f, logButtons())})});
+        showLastRun();
+        showRunning();
     }
 
   private:
-    brls::Label* lastLine = nullptr;
-    brls::Label* lastNote = nullptr;
+    static constexpr float BUTTON = 240.0f; // all but the longest label fit
 
-    brls::Label* runTitle   = nullptr;
-    brls::Label* runNote    = nullptr;
-    brls::Button* endBtn    = nullptr;
-    brls::Button* refreshBt = nullptr;
+    // How the last run of any game ended, and where its log is.
+    brls::Label* const outcome = text("", 19.0f);
+    brls::Label* const log     = spaced(4.0f, note(""));
+    // What runs on the console, as it was last asked.
+    brls::Label* const runs    = text("");
+    brls::Label* const aboutIt = spaced(4.0f, note(""));
+    brls::Button* const end =
+        button("End game", ButtonKind::Danger, [this] { askToEnd(); }, BUTTON);
+    brls::Button* const refresh = button("Refresh", ButtonKind::Plain,
+                                         [this] {
+                                             refreshApp();
+                                             showRunning();
+                                         },
+                                         BUTTON);
 
-    void buildLastRun()
-    {
-        content->addView(section("Last run"));
-        auto* c  = card();
-        lastLine = text("", 19.0f);
-        lastNote = note("", 16.0f);
-        lastNote->setMarginTop(4.0f);
-        c->addView(lastLine);
-        c->addView(lastNote);
-        content->addView(c);
-        fillLastRun();
-    }
-
-    void fillLastRun()
+    void showLastRun()
     {
         std::string summary, dir, game;
-        if (!lastRun(summary, dir, game) || summary.empty())
-        {
-            lastLine->setText("No game has run yet.");
-            lastNote->setVisibility(brls::Visibility::GONE);
-            return;
-        }
-        lastLine->setText(game.empty() ? summary : game + ": " + summary);
-        lastNote->setText("Log: " + dir + "/last.log");
-        lastNote->setVisibility(brls::Visibility::VISIBLE);
+        const bool any = lastRun(summary, dir, game) && !summary.empty();
+        if (any && !game.empty())
+            summary = game + ": " + summary;
+        outcome->setText(any ? summary : "No game has run yet.");
+        log->setText("Log: " + dir + "/last.log");
+        log->setVisibility(any ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
     }
 
-    void buildRunningNow()
+    void showRunning()
     {
-        content->addView(section("Running now"));
-        auto* c  = card();
-        runTitle = text("", 20.0f);
-        runNote  = note("", 16.0f);
-        runNote->setMarginTop(4.0f);
-        c->addView(runTitle);
-        c->addView(runNote);
-
-        auto* r = row();
-        r->setMarginTop(16.0f);
-        endBtn = button("End game", ButtonKind::Danger, [this]() { onEndGame(); });
-        endBtn->setWidth(240.0f);
-        endBtn->setMarginRight(16.0f);
-        r->addView(endBtn);
-
-        refreshBt = button("Refresh", ButtonKind::Plain, [this]() {
-            refreshApp();
-            fillRunningNow();
-        });
-        refreshBt->setWidth(240.0f);
-        r->addView(refreshBt);
-
-        c->addView(r);
-        content->addView(c);
-        fillRunningNow();
-    }
-
-    void fillRunningNow()
-    {
-        const O2nUiApp& app = runningApp();
-        int rg              = runningGame();
-
+        const O2nUiApp& app    = runningApp();
+        const Game* const game = runningGame();
+        const auto say         = [this](const std::string& what, const std::string& more) {
+            runs->setText(what);
+            aboutIt->setText(more);
+        };
         if (app.pid == 0)
-        {
-            runTitle->setText("Nothing");
-            runNote->setText("No game or app is open.");
-        }
+            say("Nothing", "No game or app is open.");
         else if (app.self)
-        {
-            runTitle->setText("This app");
-            runNote->setText("It runs in place of a game (title ID " + hex16(app.tid) + ").");
-        }
-        else if (rg >= 0)
-        {
-            runTitle->setText(games()[rg].displayName());
-            runNote->setText("Changes to its settings apply after a restart.");
-        }
+            say("This app", "It runs in place of a game (title ID " + hex16(app.tid) + ").");
+        else if (game)
+            say(game->displayName(), "Changes to its settings apply after a restart.");
         else
-        {
-            runTitle->setText("Another game or app");
-            runNote->setText("Title ID " + hex16(app.tid) + ". Not an Ounce2NX game.");
-        }
+            say("Another game or app",
+                "Title ID " + hex16(app.tid) + ". Not an Ounce2NX game.");
 
-        if (rg >= 0)
-        {
-            endBtn->setVisibility(brls::Visibility::VISIBLE);
-        }
-        else
-        {
-            if (brls::Application::getCurrentFocus() == endBtn)
-                brls::Application::giveFocus(refreshBt);
-            endBtn->setVisibility(brls::Visibility::GONE);
-        }
+        // The focus must not stay on a button that goes.
+        if (!game && brls::Application::getCurrentFocus() == end)
+            brls::Application::giveFocus(refresh);
+        end->setVisibility(game ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
     }
 
-    void onEndGame()
+    void askToEnd()
     {
-        int rg = runningGame();
-        if (rg < 0)
+        const Game* const game = runningGame();
+        if (!game)
             return;
-        std::string name = games()[rg].displayName();
-        confirm("End " + name + "?\n\nUnsaved progress is lost.", "End game",
-                [this]() {
-                    uint32_t rc = o2n_ui_end_app(runningApp().pid);
-                    refreshApp();
-                    if (rc != 0)
-                        alert("Couldn't end the game", "pm:shell answered " + hexCode(rc) + ".");
+        confirm("End " + game->displayName() + "?\n\nUnsaved progress is lost.", "End game",
+                [this] {
+                    const uint32_t refused = o2n_ui_end_app(&runningApp());
+                    refreshApp(); // whatever the answer was
+                    if (refused)
+                        alert("Couldn't end the game",
+                              "pm:shell answered " + hexCode(refused) + ".");
                     else
                         toast("Game ended");
-                    fillRunningNow();
+                    showRunning();
                 });
     }
 
-    void buildClocks()
+    void addClocks()
     {
-        content->addView(section("Recommended clocks"));
-        auto* c = card();
-        c->addView(text("Handheld, as in our published numbers", 20.0f));
-        auto* n1 = note("CPU: stock. GPU: governor on. Memory: overclocked, about 1866 MHz on a "
-                        "Switch V1 and 2000 MHz on a Switch Lite (Horizon OC 2.6.2).",
-                        17.0f);
-        n1->setMarginTop(4.0f);
-        c->addView(n1);
-        auto* n2 = note("Not compared with other clock settings, so this is a starting point, "
-                        "not a proven best. Stock clocks work. PKP2NX does not set overclocks: "
-                        "use a clock tool. Overclocking is at your own risk. If the game crashes "
-                        "or the picture glitches, go back to stock.",
-                        17.0f);
-        n2->setMarginTop(8.0f);
-        c->addView(n2);
-        content->addView(c);
+        add({section("Recommended clocks"),
+             card({text("Handheld, as in our published numbers"),
+                   spaced(4.0f, note("CPU: stock. GPU: governor on. Memory: overclocked, about "
+                                     "1866 MHz on a Switch V1 and 2000 MHz on a Switch Lite "
+                                     "(Horizon OC 2.6.2).",
+                                     17.0f)),
+                   spaced(8.0f, note("Not compared with other clock settings, so this is a "
+                                     "starting point, not a proven best. Stock clocks work. "
+                                     "PKP2NX does not set overclocks: use a clock tool. "
+                                     "Overclocking is at your own risk. If the game crashes or "
+                                     "the picture glitches, go back to stock.",
+                                     17.0f))})});
     }
 
-    void buildIcons()
+    brls::Box* logButtons()
     {
-        content->addView(section("HOME menu icons"));
-        auto* c = card();
-        c->addView(note("Old icons or a stale wireless cache? Clearing affects every title. "
-                        "Restart afterwards. For an installed wireless ID mismatch, check the PC "
-                        "build instead.",
-                        17.0f));
-        auto* r = row();
-        r->setMarginTop(14.0f);
-        auto* btn = button("Check icons", ButtonKind::Plain, []() { onCheckIcons(); });
-        btn->setWidth(240.0f);
-        r->addView(btn);
-        c->addView(r);
-        content->addView(c);
-    }
-
-    static void onCheckIcons()
-    {
-        std::string list;
-        for (const Game& g : games())
-            if (g.hasInfo && g.info)
-                list += g.displayName() + ": " + iconVerdict(g) + "\n";
-        if (list.empty())
-            list = "No installed games to check.\n";
-        confirm(list + "\nEmpty the icon cache? Icons reload after a restart", "Empty cache",
-                emptyIconCache);
-    }
-
-    void buildLogs()
-    {
-        content->addView(section("Logs"));
-        auto* c = card();
-        c->addView(note("Each game keeps its logs in its folder", 17.0f));
-        auto* r = row();
-        r->setMarginTop(14.0f);
+        brls::Box* const buttons = row();
 #ifdef PKP_SWITCH_UPDATE
         if (swupd::logsConfigured())
-        {
-            auto* sendBtn =
-                button("Send logs to developer", ButtonKind::Primary, []() { swupd::sendLogs(); });
-            r->addView(sendBtn);
-        }
+            buttons->addView(button("Send logs to developer", ButtonKind::Primary,
+                                    [] { swupd::sendLogs(); }));
 #endif
-        auto* delBtn = button("Delete logs", ButtonKind::Danger, [this]() {
-            confirm("Delete the logs of every game?", "Delete",
-                    [this]() {
-                        int n = deleteLogs();
-                        fillLastRun();
-                        if (n > 0)
-                        {
-                            alert("Couldn't delete every log",
-                                  std::to_string(n) +
-                                      (n == 1 ? " file could not be deleted."
-                                              : " files could not be deleted."));
-                        }
-                        else
-                        {
-                            toast("Logs deleted");
-                        }
-                    });
-        });
-        delBtn->setWidth(240.0f);
-        r->addView(delBtn);
-        c->addView(r);
-        content->addView(c);
+        buttons->addView(button("Delete logs", ButtonKind::Danger, [this] {
+            confirm("Delete the logs of every game?", "Delete", [this] { removeLogs(); });
+        }, BUTTON));
+        return buttons;
+    }
+
+    void removeLogs()
+    {
+        const int left = deleteLogs();
+        showLastRun();
+        if (left > 0)
+            alert("Couldn't delete every log",
+                  std::to_string(left) + (left == 1 ? " file" : " files") +
+                      " could not be deleted.");
+        else
+            toast("Logs deleted");
     }
 };
 
-class AboutTab : public Page
+// ---- Tabs that never change ----
+
+Page* aboutPage()
 {
-  public:
-    AboutTab()
-    {
-        auto* hero = card();
-        hero->addView(text("PKP2NX " O2N_UI_VERSION, 28.0f));
-        auto* sub = note("Runs Switch 2 games on a Switch 1. Start games from the HOME menu; this "
-                         "app only changes settings",
-                         18.0f);
-        sub->setMarginTop(4.0f);
-        hero->addView(sub);
-        content->addView(hero);
-
-        content->addView(section("Files"));
-        auto* files = card();
-        files->addView(note("Games: " + root() +
-                                "/games\nSettings: settings.ini in each game folder\nLogs: logs "
-                                "in each game folder",
-                            17.0f));
-        content->addView(files);
-
-        content->addView(section("Community"));
-        auto* comm = card();
-        comm->addView(note("Join the NX2NX1 Discord for help, test results, and porting talk: "
-                           "discord.pkp2nx.com",
-                           17.0f));
-        content->addView(comm);
-
-        content->addView(section("Open source"));
-        auto* oss = card();
-        oss->addView(note("PKP2NX (GPL-3.0-or-later), based on Ounce2NX (MIT)\n"
+    auto* page = new Page();
+    page->add({card({
+        text("PKP2NX " O2N_UI_VERSION, 28.0f),
+        spaced(4.0f, note("Runs Switch 2 games on a Switch 1. Start games from the HOME menu; "
+                          "this app only changes settings",
+                          18.0f)),
+    })});
+    page->add({section("Files"),
+               card({note("Games: " + onCard("games") +
+                              "\nSettings: settings.ini in each game folder\nLogs: logs in each "
+                              "game folder",
+                          17.0f)})});
+    page->add({section("Community"),
+               card({note("Join the NX2NX1 Discord for help, test results, and porting talk: "
+                          "discord.pkp2nx.com",
+                          17.0f)})});
+    page->add({section("Open source"),
+               card({note("PKP2NX (GPL-3.0-or-later), based on Ounce2NX (MIT)\n"
                           "borealis: Apache 2.0, with nanovg (zlib), yoga (MIT), fmt (MIT), "
                           "tinyxml2 (zlib), tweeny (MIT) and libpulsar (MIT)\n"
                           "Material icons: Apache 2.0\n"
                           "libnx: ISC\n"
                           "deko3d: zlib\n"
                           "The full licence texts are in this app's romfs, in the folder licenses.",
-                          17.0f));
-        content->addView(oss);
-    }
-};
+                          17.0f)})});
+    return page;
+}
 
-class NoGamesTab : public Page
+Page* noGamesPage()
 {
-  public:
-    NoGamesTab()
-    {
-        auto* c = card();
-        c->addView(text("No games yet", 26.0f));
-        auto* n = note("Upload a game with sdftp.py push-game, install its NSP, then reopen this "
-                       "app. Games folder: " +
-                           root() + "/games",
-                       18.0f);
-        n->setMarginTop(4.0f);
-        c->addView(n);
-        content->addView(c);
-    }
-};
+    auto* page = new Page();
+    page->add({card({
+        text("No games yet", 26.0f),
+        spaced(4.0f, note("Upload a game with sdftp.py push-game, install its NSP, then reopen "
+                          "this app. Games folder: " +
+                              onCard("games"),
+                          18.0f)),
+    })});
+    return page;
+}
+
+// ---- The screen around them ----
 
 struct TabEntry
 {
@@ -365,7 +283,7 @@ class Shell : public brls::Box
   public:
     Shell() : brls::Box(brls::Axis::COLUMN)
     {
-        setBackgroundColor(color::background());
+        setBackgroundColor(color.background);
         setAlignItems(brls::AlignItems::STRETCH);
 
         auto* top = row();
@@ -381,7 +299,7 @@ class Shell : public brls::Box
         icon->setCornerRadius(7.0f);
         top->addView(icon);
 
-        auto* brand = text("PKP2NX", 21.0f, color::text());
+        auto* brand = text("PKP2NX", 21.0f, color.text);
         brand->setMarginLeft(12.0f);
         brand->setSingleLine(true);
         top->addView(brand);
@@ -391,7 +309,7 @@ class Shell : public brls::Box
         sep->setHeight(24.0f);
         sep->setMarginLeft(22.0f);
         sep->setMarginRight(16.0f);
-        sep->setBackgroundColor(color::stroke());
+        sep->setBackgroundColor(color.stroke);
         top->addView(sep);
 
         top->addView(makeKeyBadge("L"));
@@ -409,13 +327,13 @@ class Shell : public brls::Box
         top->addView(spacer);
 
         auto* discord = row();
-        discord->setBackgroundColor(color::card());
-        discord->setBorderColor(color::accent());
+        discord->setBackgroundColor(color.card);
+        discord->setBorderColor(color.accent);
         discord->setBorderThickness(1.0f);
         discord->setCornerRadius(14.0f);
         discord->setPadding(5.0f, 14.0f, 5.0f, 14.0f);
         discord->setShrink(0.0f);
-        auto* discLbl = text("Join the Discord: discord.pkp2nx.com", 16.0f, color::accent());
+        auto* discLbl = text("Join the Discord: discord.pkp2nx.com", 16.0f, color.accent);
         discLbl->setSingleLine(true);
         discord->addView(discLbl);
         top->addView(discord);
@@ -433,7 +351,7 @@ class Shell : public brls::Box
         auto* line1 = new brls::Box();
         line1->setHeight(1.0f);
         line1->setShrink(0.0f);
-        line1->setBackgroundColor(color::stroke());
+        line1->setBackgroundColor(color.stroke);
         addView(line1);
 
         body = column();
@@ -444,7 +362,7 @@ class Shell : public brls::Box
         auto* line2 = new brls::Box();
         line2->setHeight(1.0f);
         line2->setShrink(0.0f);
-        line2->setBackgroundColor(color::stroke());
+        line2->setBackgroundColor(color.stroke);
         addView(line2);
 
         auto* footer = row();
@@ -465,7 +383,7 @@ class Shell : public brls::Box
             if (i > 0)
                 badge->setMarginLeft(24.0f);
             footer->addView(badge);
-            auto* hl = text(hints[i].second, 15.0f, color::secondary());
+            auto* hl = text(hints[i].second, 15.0f, color.secondary);
             hl->setMarginLeft(8.0f);
             hl->setSingleLine(true);
             footer->addView(hl);
@@ -494,30 +412,24 @@ class Shell : public brls::Box
         pills.clear();
         tabsRow->clearViews();
 
-        const auto& list = games();
+        const std::vector<Game>& list = games();
+        for (const Game& game : list)
+        {
+            const int here = static_cast<int>(tabs.size());
+            tabs.push_back({game.displayName(), [game, here] { return makeGameTab(game, here); }});
+        }
+        for (const Game& game : list)
+        {
+            if (game.folder != "pokopia")
+                continue;
+            const std::string title =
+                list.size() == 1 ? "Save editor" : game.displayName() + ": save editor";
+            tabs.push_back({title, [dir = game.dir] { return makeSaveEditorTab(dir); }});
+        }
         if (list.empty())
-        {
-            tabs.push_back({"Games", []() { return makeNoGamesTab(); }});
-        }
-        else
-        {
-            for (int k = 0; k < static_cast<int>(list.size()); ++k)
-                tabs.push_back({list[k].displayName(), [k]() { return makeGameTab(k); }});
-
-            for (size_t k = 0; k < list.size(); ++k)
-            {
-                if (list[k].folder == "pokopia")
-                {
-                    std::string dir   = list[k].dir();
-                    std::string title = (list.size() == 1)
-                                            ? "Save editor"
-                                            : list[k].displayName() + ": save editor";
-                    tabs.push_back({title, [dir]() { return makeSaveEditorTab(dir); }});
-                }
-            }
-        }
-        tabs.push_back({"System", []() { return makeConsoleTab(); }});
-        tabs.push_back({"About", []() { return makeAboutTab(); }});
+            tabs.push_back({"Games", noGamesPage});
+        tabs.push_back({"System", [] { return new SystemPage(); }});
+        tabs.push_back({"About", aboutPage});
 
         for (int i = 0; i < static_cast<int>(tabs.size()); ++i)
         {
@@ -528,7 +440,7 @@ class Shell : public brls::Box
             if (i > 0)
                 p->setMarginLeft(6.0f);
 
-            auto* lbl = text(tabs[i].title, 18.0f, color::secondary());
+            auto* lbl = text(tabs[i].title, 18.0f, color.secondary);
             lbl->setSingleLine(true);
             p->addView(lbl);
 
@@ -581,14 +493,14 @@ class Shell : public brls::Box
             bool sel = (i == currentTab);
             if (sel)
             {
-                pills[i].box->setBackgroundColor(color::raised());
-                pills[i].text->setTextColor(color::text());
-                pills[i].bar->setBackgroundColor(color::accent());
+                pills[i].box->setBackgroundColor(color.raised);
+                pills[i].text->setTextColor(color.text);
+                pills[i].bar->setBackgroundColor(color.accent);
             }
             else
             {
                 pills[i].box->setBackgroundColor(nvgRGBA(0, 0, 0, 0));
-                pills[i].text->setTextColor(color::secondary());
+                pills[i].text->setTextColor(color.secondary);
                 pills[i].bar->setBackgroundColor(nvgRGBA(0, 0, 0, 0));
             }
         }
@@ -621,34 +533,17 @@ Shell* g_shell = nullptr;
 
 } // namespace
 
-brls::View* makeConsoleTab()
-{
-    return new ConsoleTab();
-}
-
-brls::View* makeAboutTab()
-{
-    return new AboutTab();
-}
-
-brls::View* makeNoGamesTab()
-{
-    return new NoGamesTab();
-}
-
-brls::Activity* mainActivity()
+brls::Activity* o2n::ui::mainActivity()
 {
     g_shell = new Shell();
     g_shell->rebuild(0);
     return new brls::Activity(g_shell);
 }
 
-void reloadTabs(int focus)
+void o2n::ui::reloadTabs(int focus)
 {
     loadGames();
     refreshApp();
     if (g_shell)
         g_shell->rebuild(focus);
 }
-
-} // namespace o2n::ui

@@ -6,95 +6,105 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Each service is opened for one question and closed again, also when the
+ * question failed: this app may stay open for hours. */
+
 const char *o2n_ui_root(void)
 {
     return o2n_sd_root();
 }
 
-void o2n_ui_running_app(O2nUiApp *out)
+/* pm:dmnt is open. Fills in who runs only when all of it is known. */
+static Result ask_running(O2nUiApp *app)
 {
-    O2nUiApp answer = {0};
-    uint64_t process, program;
-    answer.rc = pmdmntInitialize();
-    if (R_SUCCEEDED(answer.rc)) {
-        answer.rc = pmdmntGetApplicationProcessId(&process);
-        if (R_SUCCEEDED(answer.rc))
-            answer.rc = pmdmntGetProgramId(&program, process);
-        if (R_SUCCEEDED(answer.rc)) {
-            answer.pid = process;
-            answer.tid = program;
-            uint64_t current = 0;
-            if (R_SUCCEEDED(svcGetProcessId(&current, CUR_PROCESS_HANDLE)))
-                answer.self = process == current;
-        }
+    uint64_t process, title, own;
+    Result rc = pmdmntGetApplicationProcessId(&process);
+    if (R_SUCCEEDED(rc))
+        rc = pmdmntGetProgramId(&title, process);
+    if (R_FAILED(rc))
+        return rc;
+    app->pid = process;
+    app->tid = title;
+    app->self = R_SUCCEEDED(svcGetProcessId(&own, CUR_PROCESS_HANDLE)) && own == process;
+    return rc;
+}
+
+O2nUiApp o2n_ui_running_app(void)
+{
+    O2nUiApp app = { .rc = pmdmntInitialize() };
+    if (R_SUCCEEDED(app.rc)) {
+        app.rc = ask_running(&app);
         pmdmntExit();
     }
-    *out = answer;
+    return app;
 }
 
-uint32_t o2n_ui_end_app(uint64_t pid)
+uint32_t o2n_ui_end_app(const O2nUiApp *app)
 {
-    Result result = pmshellInitialize();
-    if (R_SUCCEEDED(result)) {
-        result = pmshellTerminateProcess(pid);
-        pmshellExit();
-    }
-    return result;
+    Result rc = pmshellInitialize();
+    if (R_FAILED(rc))
+        return rc;
+    rc = pmshellTerminateProcess(app->pid);
+    pmshellExit();
+    return rc;
 }
 
-/* Public libnx control-data layout puts the icon after the NACP. The returned
- * byte count includes both. Bound the icon size before comparing buffers. */
-static Result read_icon(NsApplicationControlSource source, uint64_t title,
-                        NsApplicationControlData *buffer, uint64_t *bytes)
+/* Control data is the NACP with the picture behind it, and ns counts both. */
+static O2nUiIconCopy read_icon(NsApplicationControlSource source, uint64_t title,
+                               NsApplicationControlData *data)
 {
     uint64_t total = 0;
-    Result result = nsGetApplicationControlData(source, title, buffer,
-                                               sizeof *buffer, &total);
-    *bytes = 0;
-    if (R_SUCCEEDED(result) && total > offsetof(NsApplicationControlData, icon)) {
-        uint64_t n = total - offsetof(NsApplicationControlData, icon);
-        *bytes = n > sizeof buffer->icon ? sizeof buffer->icon : n;
+    O2nUiIconCopy copy = {
+        .rc = nsGetApplicationControlData(source, title, data, sizeof *data, &total)
+    };
+    const uint64_t head = offsetof(NsApplicationControlData, icon);
+    if (R_SUCCEEDED(copy.rc) && total > head) {
+        copy.bytes = total - head;
+        if (copy.bytes > sizeof data->icon)
+            copy.bytes = sizeof data->icon;
     }
-    return result;
+    return copy;
 }
 
-uint32_t o2n_ui_icon_compare(uint64_t tid, O2nUiIcon *out)
+O2nUiIcon o2n_ui_icon_compare(uint64_t tid)
 {
-    *out = (O2nUiIcon){0};
-    Result result = nsInitialize();
-    if (R_FAILED(result))
-        return result;
+    O2nUiIcon icon = { .rc = nsInitialize() };
+    if (R_FAILED(icon.rc))
+        return icon;
 
-    NsApplicationControlData *cached = malloc(sizeof *cached);
-    NsApplicationControlData *installed = malloc(sizeof *installed);
-    if (cached && installed) {
-        out->rc_cache = read_icon(NsApplicationControlSource_CacheOnly, tid,
-                                 cached, &out->cache_bytes);
-        out->rc_storage = read_icon(NsApplicationControlSource_StorageOnly, tid,
-                                   installed, &out->storage_bytes);
-        out->same = out->cache_bytes > 0 && out->cache_bytes == out->storage_bytes &&
-                    memcmp(cached->icon, installed->icon, out->cache_bytes) == 0;
+    /* over 128 KiB each: too large for the stack */
+    NsApplicationControlData *data = malloc(2 * sizeof *data);
+    if (data) {
+        icon.menu = read_icon(NsApplicationControlSource_CacheOnly, tid, &data[0]);
+        icon.installed = read_icon(NsApplicationControlSource_StorageOnly, tid, &data[1]);
+        icon.same = icon.menu.bytes && icon.menu.bytes == icon.installed.bytes &&
+                    !memcmp(data[0].icon, data[1].icon, icon.menu.bytes);
+        free(data);
     } else {
-        out->rc_cache = out->rc_storage = MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
+        icon.menu.rc = icon.installed.rc = MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
     }
-    free(cached);
-    free(installed);
     nsExit();
-    return 0;
+    return icon;
+}
+
+/* ns is open. Command 401 of its application manager drops the whole cache (Switchbrew). */
+static Result empty_cache(void)
+{
+    Service manager;
+    Result rc = nsGetApplicationManagerInterface(&manager);
+    if (R_FAILED(rc))
+        return rc;
+    rc = serviceDispatch(&manager, 401);
+    serviceClose(&manager);
+    return rc;
 }
 
 uint32_t o2n_ui_icon_cache_clear(void)
 {
-    Result result = nsInitialize();
-    if (R_SUCCEEDED(result)) {
-        Service manager = {0};
-        result = nsGetApplicationManagerInterface(&manager);
-        if (R_SUCCEEDED(result)) {
-            /* Switchbrew documents command 401 as cache invalidation. */
-            result = serviceDispatch(&manager, 401);
-            serviceClose(&manager);
-        }
-        nsExit();
-    }
-    return result;
+    Result rc = nsInitialize();
+    if (R_FAILED(rc))
+        return rc;
+    rc = empty_cache();
+    nsExit();
+    return rc;
 }
