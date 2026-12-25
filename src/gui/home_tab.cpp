@@ -15,6 +15,8 @@
 #include "tasks.hpp"
 #include "widgets.hpp"
 
+#include <algorithm>
+#include <cstddef>
 #include <functional>
 #include <string>
 #include <utility>
@@ -101,11 +103,23 @@ Now follow(const std::string& head, const std::string& say, const Task& t, Deed 
     return now;
 }
 
+// What went wrong, as far as the tile has room for it. The Activity page has all of it.
+std::string briefly(const std::string& trouble)
+{
+    constexpr size_t LINES = 4, LETTERS = 280;
+    if (trouble.size() <= LETTERS && std::count(trouble.begin(), trouble.end(), '\n') < std::ptrdiff_t(LINES))
+        return trouble;
+    size_t cut = std::min(trouble.find('\n'), LETTERS);
+    while (cut < trouble.size() && cut > 0 && (static_cast<unsigned char>(trouble[cut]) & 0xC0) == 0x80)
+        --cut; // never within a letter
+    return trouble.substr(0, cut) + "\nThe Activity page, under \"Something wrong?\", has all of it.";
+}
+
 Now wrong(const std::string& head, const std::string& say, Deed main, Deed other = {})
 {
     Now now;
     now.head  = head;
-    now.say   = say;
+    now.say   = briefly(say);
     now.main  = std::move(main);
     now.other = std::move(other);
     now.wrong = true;
@@ -325,14 +339,17 @@ Now gameNow(const std::string& folder)
         return copyNow(g);
     if (todo == "dump")
         return dumpNow(g);
-    const json::Value* row = g.step(todo);
-    if (row && (*row)["needs"].size() > 0)
+    // All that is missing for the steps still to do, not only for the next one.
+    std::vector<std::string> lacks;
+    for (const json::Value& step : g.all["steps"].list())
+        for (const json::Value& need : step["needs"].list())
+            if (step["status"].str() != "done" && std::find(lacks.begin(), lacks.end(), need.str()) == lacks.end())
+                lacks.push_back(need.str());
+    if (!lacks.empty())
     {
-        std::vector<std::string> lacks;
-        for (const json::Value& need : (*row)["needs"].list())
-            lacks.push_back(need.str());
-        return next("This PC needs one more thing",
-                    "To prepare " + g.name() + ", PKP2NX needs " + joinAnd(lacks) + ". Setup helps you get it.",
+        return next(lacks.size() == 1 ? "This PC needs one more thing" : "This PC needs a few more things",
+                    "Still missing: " + joinAnd(lacks) + ". Setup shows how to get " +
+                        (lacks.size() == 1 ? "it." : "them."),
                     openSetup(), details(folder));
     }
     if (todo == "modules")
@@ -390,8 +407,18 @@ class HomeTab : public brls::Box
     }
 
   private:
+    // What a step still needs is in the game's state: that is as old as the last look at the tools.
+    static void readAnewIfOld(const std::string& folder)
+    {
+        const Task &state = stateTask(folder), &doctor = task("doctor");
+        if (state.ran && !state.running && doctor.ran && !doctor.running && state.finished < doctor.finished)
+            refreshGame(folder);
+    }
+
     void refresh()
     {
+        if (!gameHere().empty())
+            readAnewIfOld(gameHere());
         const Now now = whatNow();
         if (now.shape() != built)
         {

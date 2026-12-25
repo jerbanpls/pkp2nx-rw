@@ -631,7 +631,7 @@ class GameStep
         stop->setVisibility(Visibility::GONE);
         buttonRow->addView(stop);
         const Screen screen = setupScreen();
-        setup = button(screen == Screen::Console ? "Open Console" : "Open Setup", Kind::Secondary,
+        setup = button(screen == Screen::Console ? "Set up the connection" : "Open Setup", Kind::Secondary,
                        [screen] { goTo(screen); });
         buttonRow->addView(setup);
         addActions();
@@ -1228,7 +1228,7 @@ class ModulesStep : public EngineStep
         copyLine().setState(say, copied ? color::ok() : color::text3());
 
         Button* send = copyLine().button;
-        send->setLabel(noConsole ? "Open Console" : copied ? "Copy again" : "Copy to the console");
+        send->setLabel(noConsole ? "Set up the connection" : copied ? "Copy again" : "Copy to the console");
         send->setKind(isNow && !copied && canCopy ? Kind::Primary : Kind::Secondary);
         send->setEnabled(canCopy && (noConsole || (!card && !run.busy)));
         // Its Stop takes its place while the copy runs. With nothing to copy

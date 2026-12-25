@@ -753,7 +753,7 @@ class SetupTab : public brls::Box
         {
             std::string fix;
             if (id == "console")
-                fix = "Enter it under Console.";
+                fix = "Enter it on the Connection page.";
             else if (pyFailed)
                 fix = errorText(sp);
             else
@@ -832,7 +832,7 @@ class SetupTab : public brls::Box
         else if (id == "console" && stat != "ok")
         {
             action =
-                desk::button("Open Console", desk::Kind::Secondary, []() { goTo(Screen::Console); });
+                desk::button("Set up the connection", desk::Kind::Secondary, []() { goTo(Screen::Console); });
         }
 
         if (action)

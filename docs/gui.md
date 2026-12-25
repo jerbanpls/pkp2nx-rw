@@ -29,7 +29,42 @@ From source, the app is `build/gui/pkp2nx-gui`, made by `make app` and then
 
 ## The pages
 
+The first page always shows what to do next, in one large tile with one button:
+choose your dump, prepare it, copy it to your Switch, finish there. **Prepare**
+builds the title, the shader pack and the movie pack one after the other; you can
+stop it and go on later. If the Switch does not answer, the tile says what to
+look at. Below it are the four parts of the way; click one to see every step.
+The light at the top right shows whether the last try to reach the Switch worked.
+
+The arrow beside a page's name, or Escape, goes back.
+
+### Saves
+
+Copies the backup files of your save between the Switch and this PC, and never
+deletes one. It finds those made in the PKP2NX app on the Switch and those made
+with JKSV. Each copy is checked before it counts. Making a backup of the save in
+use, and putting one back, happens in the PKP2NX app on the Switch.
+
+With **Copy new backups here before each copy to the Switch** (normally off) that
+is done first each time. If it fails, nothing is copied to the Switch.
+
+### Connection
+
+How the app gets to the SD card: over Wi-Fi with an FTP app on the console, over
+USB, or a card reader. A button tests it. If you want to copy the files yourself,
+see [usage.md](usage.md#copying-by-hand).
+
+### Something wrong?
+
+Fetches the game's logs and crash reports from the Switch, copies the settings
+app and Rescue there, and opens **Activity**: everything the tools have printed.
+You can share that: IP addresses, title IDs and the console's serial number are
+taken out of it. They are not taken out of the logs from the Switch.
+
 ### Setup
+
+Opens from **Settings**, and by itself from the first page when something is
+missing.
 
 Lists what the app needs on this PC. If something is missing, it says how to get
 it. Your keyset is chosen here too; the app looks for `~/.switch/prod.keys` by
@@ -39,9 +74,10 @@ where finished titles and packs go, and where there is room for the work on a
 shader pack. **Build PKP2NX itself** is there on Linux and Mac only: the app does
 not build from source on Windows, and you do not need that to play.
 
-### Dump
+### Every step
 
-Every game that has a profile, and with it the version you need, such as
+Opens from the first page and from **Settings**. It lists every game that has a
+profile, and with it the version you need, such as
 "Version 1.1.1 (update 327680)". You cannot add a game here, because somebody
 has to make patches for it first. **Overclocking required** and **Overclocking
 not required, but recommended** are listed apart, the second with our clocks.
@@ -90,19 +126,9 @@ on this PC: the title, the packs, the files of the shader build. It never touche
 your dump or the profile. If you deleted something on the card that the game
 needs, the next copy brings it back.
 
-### Console
-
-Here you say how the app gets to the SD card: over Wi-Fi with an FTP app on the
-console, over USB, or a card reader. A button tests the connection. You can also fetch the
-logs, and copy the settings app by itself. If you want to copy the files
-yourself, see [usage.md](usage.md#copying-by-hand).
-
-### Activity
-
-Everything the tools have printed. You can share it: IP addresses, title IDs
-and the console's serial number are taken out.
-
 ### Settings
+
+**App colors**: as your system has them, or always light or dark.
 
 How shader packs are built:
 
@@ -126,7 +152,7 @@ shown by default.
 
 **Updates** is there if you downloaded a release:
 
-- With **Check at start** (normally on) the app asks GitHub for a newer release
+- With **Check at start** (normally off) the app asks GitHub for a newer release
   when it starts. It then asks you, but not while it is copying or building.
 - **Update now** downloads the file for your computer and compares it with the
   release's checksums. Those are signed with PKP2NX's key, the same one that
