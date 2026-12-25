@@ -13,8 +13,9 @@
 
 /* ---- values ---- */
 
-#define O2N_NVN_CMD_MAGIC 0x434E5632u /* a live command buffer */
-#define O2N_NVN_CMD_DONE  0x464E5632u /* a finalized one */
+/* first word of an object that is in use, and of a finalized one */
+#define O2N_NVN_CMD_MAGIC 0x444D434Fu /* "OCMD" */
+#define O2N_NVN_CMD_DONE  0x454E4F44u /* "DONE" */
 
 /* A command buffer's two memories, numbered as the events that the game's
    memory callback gets. */
@@ -22,27 +23,27 @@ enum { O2N_NVN_OUT_OF_COMMAND_MEMORY, O2N_NVN_OUT_OF_CONTROL_MEMORY };
 
 /* a control entry: kind in bits 62-63, length in words from bit 44, address
    in words below */
-#define O2N_NVN_CTL_PIECE     1ull /* a run of records */
-#define O2N_NVN_CTL_LINK      2ull /* the list goes on elsewhere */
+#define O2N_NVN_CTL_PIECE     1u /* records; the next entry follows */
+#define O2N_NVN_CTL_LINK      2u /* the list goes on at the address */
 #define O2N_NVN_CTL_ADDR_MASK ((1ull << 44) - 1ull)
 #define O2N_NVN_CTL_LEN_MASK  ((1ull << 18) - 1ull)
 #define O2N_NVN_PIECE_MAX     (((1ull << 18) - 1ull) * 8ull) /* bytes */
 
 /* sizes, in bytes unless said */
-#define O2N_NVN_REC_MAX         0x10000u   /* one record */
-#define O2N_NVN_CMD_MIN_DEFAULT 512u       /* least memory asked for */
-#define O2N_NVN_REMEMBER_MAX    (1u << 20) /* most that is remembered */
-#define O2N_NVN_WALK_AHEAD      256u       /* prefetch distance */
-#define O2N_NVN_WALK_MAX_ENTRIES (1u << 22) /* a longer list is a loop */
+#define O2N_NVN_CMD_MIN_DEFAULT  512u         /* the least the callback is asked for */
+#define O2N_NVN_REMEMBER_MAX     (1u << 20)   /* the most, by the last recording's size */
+#define O2N_NVN_REC_MAX          0x10000u     /* a record with its head */
+#define O2N_NVN_WALK_AHEAD       256u         /* how far a walk prefetches */
+#define O2N_NVN_WALK_MAX_ENTRIES (4u << 20)   /* entries; a longer list is a loop */
 
 /* blocks of our own for when the game gives no memory */
-#define O2N_NVN_SPILL_BLOCK 1024u
-#define O2N_NVN_SPILL_MAX   256u /* blocks */
+#define O2N_NVN_SPILL_BLOCK 1024u /* bytes of one, its head included */
+#define O2N_NVN_SPILL_MAX   256u  /* blocks a command buffer can hold */
 
 /* ---- types ---- */
 
 /* the game's callback when memory runs out */
-typedef void (*O2nNvnMemCb)(void *cmdbuf, int event, size_t min_size, void *data);
+typedef void (*O2nNvnMemCb)(void *cmd, int event, size_t need, void *data);
 /* one record of a replay */
 typedef void (*O2nNvnRecFn)(void *ctx, uint32_t op, const void *payload, uint32_t size);
 
@@ -156,23 +157,26 @@ void o2n_nvn_cmd_fini(O2nNvnCmd *c);
 void o2n_nvn_cmd_add(O2nNvnCmd *c, int which, void *mem, size_t size); /* O2N_NVN_OUT_OF_* */
 void o2n_nvn_cmd_set_callback(O2nNvnCmd *c, O2nNvnMemCb cb);
 void o2n_nvn_cmd_set_callback_data(O2nNvnCmd *c, void *data);
+/* bytes left of it */
 size_t o2n_nvn_cmd_command_free(const O2nNvnCmd *c);
 size_t o2n_nvn_cmd_control_free(const O2nNvnCmd *c);
 /* a recording; end returns its handle */
 void o2n_nvn_cmd_begin(O2nNvnCmd *c);
-uint64_t o2n_nvn_cmd_end(O2nNvnCmd *c);
+uint64_t o2n_nvn_cmd_end(O2nNvnCmd *c); /* 0: there was no room for the end mark */
 /* room for one record's payload, NULL when there is none */
-void *o2n_nvn_cmd_put(O2nNvnCmd *c, uint32_t op, uint32_t payload);
-void o2n_nvn_cmd_split(O2nNvnCmd *c); /* close the open piece */
+void *o2n_nvn_cmd_put(O2nNvnCmd *c, uint32_t op, size_t payload);
+void o2n_nvn_cmd_split(O2nNvnCmd *c); /* the next record begins a piece */
 /* add another recording: by reference, or its records */
 bool o2n_nvn_cmd_call(O2nNvnCmd *c, uint64_t handle);
+/* each run of head_op records begins a piece, as in the original */
 bool o2n_nvn_cmd_copy(O2nNvnCmd *c, uint64_t handle, uint32_t head_op);
 
 /* ---- replay ---- */
 
 O2nNvnWalk o2n_nvn_cmd_walk(uint64_t handle, O2nNvnRecFn fn, void *ctx);
-/* the number of pieces, and the list copied into out */
+/* the number of pieces in the first max entries; below 0: as o2n_nvn_cmd_next */
 int32_t o2n_nvn_cmd_pieces(uint64_t handle, uint32_t max);
+/* a list on its own in out: the entries of the first n pieces, and an end mark */
 void o2n_nvn_cmd_flatten(uint64_t handle, uint64_t *out, int32_t n);
 
 /* 1: the next piece's entry is in *word. 0: the list ends here. -1: it->at is

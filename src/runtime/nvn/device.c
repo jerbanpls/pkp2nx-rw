@@ -60,7 +60,7 @@ static void nvnDeviceGetInteger(const NvnDev *dev, int what, int *out)
     (void)dev;
     int32_t v = 0;
     if (o2n_nvn_device_info((uint32_t)what, &v)) {
-        O2N_DEBUG("NVN: nvnDeviceGetInteger 0x%x -> %d", what, v);
+        O2N_DEBUG("NVN: nvnDeviceGetInteger: item 0x%x is %d", what, v);
     } else {
         O2N_ERR("NVN: the game asks nvnDeviceGetInteger for item 0x%x, which the runtime does not "
                 "know; it gets 0", what);
@@ -218,7 +218,7 @@ static void post_or_run(NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind
     }
 }
 
-static bool g_defer_used; /* the game ever recorded a deferred bind or push */
+static bool g_defer_used; /* the game has recorded a deferred command (put_defer) */
 /* state.c */
 static void defer_snapshot(uint64_t handle);
 static void defer_queued(uint64_t handle);
@@ -368,7 +368,7 @@ static void feed_fenced(void)
     }
 }
 
-static void nvnQueueFenceSync(NvnQueue *q, NvnSync *s, int cond, int flags)
+static void nvnQueueFenceSync(NvnQueue *q, const NvnSync *s, int cond, int flags)
 {
     (void)cond;
     (void)flags;
@@ -409,14 +409,15 @@ static bool nvnQueueWaitSync(NvnQueue *q, const NvnSync *s)
 static void sync_reset(NvnSyncHost *h)
 {
     h->state = SYNC_UNFENCED;
-    h->present_at = 0;
+    h->ahead = 0; /* a fence in a command buffer does not set it, but waits for that read it */
     o2n_memset(&h->fence, 0, sizeof(h->fence));
+    h->present_at = 0;
     __atomic_store_n(&h->last.sem, NULL, __ATOMIC_RELAXED);
     __atomic_store_n(&h->before.sem, NULL, __ATOMIC_RELAXED);
-    __atomic_store_n(&h->cmd_fenced, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&h->cmd_fenced, 0, __ATOMIC_RELEASE);
 }
 
-static bool nvnSyncInitialize(NvnSync *s, void *d)
+static bool nvnSyncInitialize(NvnSync *s, NvnDev *d)
 {
     (void)d;
     FIRST_CALL();
@@ -457,7 +458,7 @@ static void nvnSyncFinalize(NvnSync *s)
 static void wait_word(uint32_t *word, uint32_t seen, uint64_t left)
 {
     svcWaitForAddress(word, ArbitrationType_WaitIfEqual, (s32)seen,
-                      (s64)(left < 100000000ull ? left : 100000000ull));
+                      left < 100000000u ? (s64)left : 100000000);
 }
 
 /* One look at a sync in SYNC_PRESENT: the answer for the game, or one of
@@ -604,7 +605,7 @@ static void timestamps_wait(void)
         return;
     }
     uint32_t want = __atomic_add_fetch(&g_nvn_ts.want, 1u, __ATOMIC_ACQ_REL);
-    o2n_gfx_kick();
+    o2n_gfx_kick(); /* it may be asleep */
     uint32_t done = __atomic_load_n(&g_nvn_ts.done, __ATOMIC_ACQUIRE);
     while ((int32_t)(done - want) < 0 && !o2n_gfx_stuck()) {
         wait_word(&g_nvn_ts.done, done, UINT64_MAX);
@@ -694,7 +695,7 @@ static void fence_sleep(FenceWait *w, FenceSeen seen, uint64_t left)
         o2n_gfx_kick();
         wait_word(&w->h->done, w->done, left);
     } else {
-        svcSleepThread((s64)(left < SYNC_LOOK_NS ? left : SYNC_LOOK_NS));
+        svcSleepThread(left < SYNC_LOOK_NS ? (s64)left : SYNC_LOOK_NS);
     }
 }
 
@@ -757,7 +758,7 @@ static int sync_wait_service(uint32_t slot, uint64_t timeout, bool ahead, bool w
             return waited ? NVN_SYNC_CONDITION_SATISFIED : NVN_SYNC_ALREADY_SIGNALED;
         }
         if (answer != NVN_SYNC_TIMEOUT_EXPIRED) {
-            return NVN_SYNC_FAILED;
+            return NVN_SYNC_FAILED; /* also when the service did not take the call */
         }
         waited = true;
         slice = wait_left(&t);

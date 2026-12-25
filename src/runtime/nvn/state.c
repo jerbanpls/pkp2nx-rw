@@ -52,7 +52,7 @@ CMD(BindCoverageModulationTable, (const float *v), if (v) put_st(c, ST_COVERAGE_
    rasterizer state (nvn_dk.c rast_bind). */
 static void nvnCommandBufferSetProvokingVertexMode(O2nNvnCmd *c, int mode)
 {
-    NOTE_ONCE("NVN: SetProvokingVertexMode %d (the %s vertex) first set", mode,
+    NOTE_ONCE("NVN: the game picks which vertex flat shading takes its values from: the %s",
               mode ? "last" : "first");
     put_st1(c, ST_PROVOKING, mode != 0);
 }
@@ -111,8 +111,8 @@ static void nvnCommandBufferBindProgram(O2nNvnCmd *c, const NvnProg *p, int stag
 
 static void put_buffer(O2nNvnCmd *c, uint32_t op, int stage, int i, uint64_t a, uint64_t n)
 {
-    static const char *const what[3] = {"uniform buffer bind", "storage buffer bind",
-                                        "vertex buffer bind"};
+    static const char *const what[3] = {"BindUniformBuffer's buffer", "BindStorageBuffer's buffer",
+                                        "BindVertexBuffer's buffer"};
     static bool noted[3];
     const uint32_t k = op == OP_UBO ? 0 : op == OP_SSBO ? 1 : 2;
     RECORD(c, op, RecBuffer, (uint32_t)stage, (uint32_t)i,
@@ -216,7 +216,7 @@ static void defer_binds(O2nNvnCmd *c, uint32_t op, int stage, int first, int n,
 {
     RecDefer bind = {.op = op, .at = BIND_VALUE, .n = (uint16_t)each,
                      .src = (uint64_t)(uintptr_t)values};
-    o2n_nvn_cmd_split(c); /* the submit writes into the piece: it is this call's own */
+    o2n_nvn_cmd_split(c);
     for (int i = 0; values && i < n; i++, bind.src += each) {
         uint32_t *const payload = put_defer(c, bind, BIND_VALUE + each);
         if (!payload) {

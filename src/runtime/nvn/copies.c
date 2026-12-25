@@ -134,10 +134,8 @@ static void nvnCommandBufferDownsampleTextureView(O2nNvnCmd *c, const NvnTex *s,
 CMD(Downsample, (const NvnTex *s, const NvnTex *d),
     nvnCommandBufferDownsampleTextureView(c, s, NULL, d, NULL))
 
-/* Writes into a uniform buffer in order with the draws, in several records if
-   it is much: deko3d takes at most 0x7FFC bytes at once. */
 /* New data for a uniform buffer, in order with the draws: it goes into the
-   recording. */
+   recording, in several records if it is much. */
 static void nvnCommandBufferUpdateUniformBuffer(O2nNvnCmd *c, uint64_t ubo, size_t ubo_size,
                                                 int64_t off, size_t n, const void *data)
 {
@@ -177,7 +175,7 @@ static void nvnCommandBufferFenceSync(O2nNvnCmd *c, NvnSync *s)
     if (put1(c, OP_FENCE, slot) && slot) {
         /* From now on a wait for it has to wait for queued work, as the
            submit of this may be queued (NvnSyncHost). */
-        __atomic_store_n(&g_nvn.syncs[slot - 1].cmd_fenced, 1u, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_nvn.syncs[slot - 1].cmd_fenced, 1, __ATOMIC_RELEASE);
         sync_fenced(slot);
     }
 }
@@ -189,7 +187,7 @@ static void nvnCommandBufferWaitSync(O2nNvnCmd *c, const NvnSync *s)
         /* State 3: of a window texture that a queued present will free
            (gpu_present_wait = game). The replay cannot run a present in the
            middle of a submit, so the wait is here. */
-        NvnSyncHost *h = &g_nvn.syncs[slot - 1];
+        NvnSyncHost *const h = &g_nvn.syncs[slot - 1];
         if (__atomic_load_n(&h->state, __ATOMIC_ACQUIRE) == 3) {
             (void)present_sync_wait(h, UINT64_MAX);
         }

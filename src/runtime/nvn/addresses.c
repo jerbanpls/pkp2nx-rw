@@ -42,7 +42,7 @@ static uint64_t partial_addr(const NvnPoolHost *h, uint64_t off, uint64_t size)
     if (!win || w >= h->part.nwin) {
         return 0;
     }
-    const NvnRange *r = __atomic_load_n(&win[w], __ATOMIC_ACQUIRE);
+    const NvnRange *const r = __atomic_load_n(&win[w], __ATOMIC_ACQUIRE);
     return r && off >= r->lo && off + size <= r->hi ? r->gpu + (off - r->lo) : 0;
 }
 
@@ -164,9 +164,9 @@ enum {
     CPU_GRAIN_SHIFT = 21,
     CPU_GRAINS = 1 << (39 - CPU_GRAIN_SHIFT)
 };
-static uint64_t g_cpu_map[CPU_GRAINS / 64]; /* bits are set, never cleared */
-static bool g_cpu_far;                      /* some pool's memory lies above the map */
-static uint32_t g_pool_top;                 /* highest pool slot used so far */
+static uint64_t g_cpu_map[CPU_GRAINS / 64];
+static bool g_cpu_far;      /* a pool had memory past the bitmap's end */
+static uint32_t g_pool_top; /* the highest slot a pool ever had */
 
 O2nSpanSet g_nvn_gpu_spans;
 NvnAddrStat g_nvn_addr;
@@ -272,7 +272,7 @@ static CpuPlace cpu_place(uint64_t a, uint64_t n)
     const uint32_t pools = cpu_grain_hit(a) ? __atomic_load_n(&g_pool_top, __ATOMIC_ACQUIRE) : 0;
     for (uint32_t i = 0; i < pools && !found.slot; i++) {
         const NvnPoolHost *const h = &g_nvn.pools[i];
-        if (!__atomic_load_n(&h->used, __ATOMIC_ACQUIRE) || (h->flags & NVN_POOL_VIRTUAL)) {
+        if (!__atomic_load_n(&h->used, __ATOMIC_ACQUIRE) || !h->cpu || (h->flags & NVN_POOL_VIRTUAL)) {
             continue; /* a virtual pool has no memory of its own */
         }
         const int in =
@@ -284,12 +284,18 @@ static CpuPlace cpu_place(uint64_t a, uint64_t n)
 }
 
 /* The info line about n bytes at a, a pointer into the memory of a pool that
-   a command was given and that was turned into gpu. With what the CPU reads
+   a command was given and that was turned into gpu, 0: into nothing. With what the CPU reads
    halfway in: a movie player fills its source just before the copy, so a GPU
    result that does not match this word means the GPU read other memory. */
 static void cpu_pointer_log(const char *what, uint64_t a, uint64_t n, const CpuPlace *at,
                             uint64_t gpu)
 {
+    if (!gpu) {
+        O2N_INFO("NVN: %s: 0x%lx is where the CPU sees pool %u, at + 0x%lx, and the GPU has no "
+                 "address for those 0x%lx bytes; the number is used as it is",
+                 what, (unsigned long)a, at->slot, (unsigned long)at->off, (unsigned long)n);
+        return;
+    }
 #define CPU_POINTER_LOG(more, ...)                                                                 \
     O2N_INFO("NVN: %s: 0x%lx is not a GPU address here but where the CPU sees pool %u, at + "      \
              "0x%lx (on a Switch 2 both are the same); 0x%lx is taken for it (0x%lx bytes" more,   \
@@ -357,7 +363,7 @@ static uint64_t buf_addr_lookup(uint64_t a, uint64_t n, const char *what, bool *
    still moved, those up to its end, instead of left alone. */
 static uint64_t buf_addr(uint64_t a, uint64_t n, const char *what, bool *noted, bool shrink)
 {
-    if (a - NVN_SHADER_POOL_LO < NVN_SHADER_POOL_HI - NVN_SHADER_POOL_LO) {
+    if (a >= NVN_SHADER_POOL_LO && a < NVN_SHADER_POOL_HI) {
         return shader_pool_data(a, n, what, shrink); /* past the GPU's 40 bits: a made-up address */
     }
     if (cpu_grain_hit(a)) {
@@ -432,7 +438,7 @@ const uint8_t *o2n_nvn_gpu_to_cpu(uint64_t gpu, uint64_t size)
  * Switch 1 maps CPU-uncached pools: writes land in memory, reads are slow.
  * Pools the GPU never uses (shader code, command memory, which holds the
  * runtime's own records) get no block and stay cached. */
-static uint32_t g_cached_pools; /* the setting, O2N_CACHED_POOLS_* */
+static uint32_t g_cached_pools = O2N_CACHED_POOLS_UNCACHED;
 /* The kernel left some GPU block over a cached pool cached for the CPU, as it
    does when a page is in an IPC call (libnx ignores that refusal; nvn_dk.c
    pool_attr_check finds it). From then on the game's flushes are done. */
@@ -456,7 +462,8 @@ void o2n_nvn_cached_pool_left(void)
 static void dcache_flush_lazy(uint8_t *p, uint64_t n)
 {
     const O2nCommit *const heap = &g_o2n_commit;
-    uint64_t a = (uint64_t)(uintptr_t)p, end = a + n;
+    uint64_t a = (uintptr_t)p;
+    const uint64_t end = a + n;
     if (!o2n_commit_inside(heap, a)) { /* a pool is in the lazy heap or not, as a whole */
         dcache_flush(p, n);
         return;

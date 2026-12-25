@@ -36,7 +36,7 @@ typedef struct WatchTex {
     uint32_t tex, pool;
     uint32_t serial;    /* of the pool's host record, to know it is still that pool */
     const uint8_t *cpu; /* the storage; NULL: the CPU may not read it */
-    uint64_t off, size, gpu;
+    uint64_t gpu, off, size; /* of the storage: address, offset in the pool, bytes */
     uint64_t sig; /* at init */
 } WatchTex;
 
@@ -176,7 +176,7 @@ static void watch_summary(const char *why)
    read. */
 static void watch_fill(WatchTex *w, const NvnTex *t, uint64_t skip)
 {
-    const NvnPool *p = t->pool;
+    const NvnPool *const p = t->pool;
     const NvnPoolHost *h = pool_at(p->slot);
     const bool visible = p->mem && !(p->flags & NVN_POOL_CPU_NO_ACCESS);
     skip = skip < t->storage_size ? skip : 0;
