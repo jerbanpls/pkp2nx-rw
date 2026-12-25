@@ -196,7 +196,8 @@ static Outcome set_up_chunks(O2nCommit *c, O2nCommitPlan plan, GameRange *game, 
     const size_t words = o2n_commit_bitmap_words(plan.cap, plan.shift);
     plan.bitmap = calloc(words, sizeof(*plan.bitmap));
     if (!plan.bitmap || !o2n_commit_init(c, &plan)) {
-        O2N_ERR("lazy memory: set-up failed (bitmap of %zu words)", words);
+        O2N_ERR("lazy memory: off: no room for its bitmap (%zu words), or a plan that cannot be",
+                words);
         free(plan.bitmap);
         if (game->held) {
             unalias_heap(game);
@@ -209,7 +210,7 @@ static Outcome set_up_chunks(O2nCommit *c, O2nCommitPlan plan, GameRange *game, 
     turn_off(c);
     o2n_commit_release(c);
     if (!game->held) {
-        O2N_ERR("lazy memory: self-test failed; not used");
+        O2N_ERR("lazy memory: off: its self-test failed (the lines above say where)");
         return FAILED;
     }
     /* When showing the first chunk failed, its memory is mapped but not
@@ -240,8 +241,8 @@ static void keep_side_range(uint64_t b, uint64_t region)
 static void start_reclaim(void)
 {
     if (o2n_reclaim_init()) {
-        O2N_INFO("memory reclaim: on; below %u MiB free, all-zero heap pages outside the NVN pools "
-                 "are given back (a fresh page reads zero)",
+        O2N_INFO("memory reclaim: on: with less than %u MiB free, heap pages that hold only zeros "
+                 "go back to the system, but for those in NVN pools (a new page reads zero)",
                  512u);
     }
 }
@@ -250,8 +251,8 @@ static void start_reclaim(void)
 static void start_zero_fill(void)
 {
     o2n_zero_fill_start();
-    O2N_INFO("lazy memory: zero fills of %u KiB or more leave never-mapped chunks alone "
-             "(memset hooked; a fresh chunk reads zero)",
+    O2N_INFO("lazy memory: the game's memset is hooked: clearing %u KiB or more skips chunks "
+             "that have no memory yet (a new chunk reads zero)",
              O2N_ZERO_FILL_MIN >> 10);
 }
 
