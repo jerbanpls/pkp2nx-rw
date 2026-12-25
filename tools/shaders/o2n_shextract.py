@@ -3,7 +3,7 @@
 """The first step of a shader pack: collects every NVN2 shader of a Switch 2
 dump.
 
-usage: o2n_shextract.py [-j N] [--nro <file>]... <exefs dir> <romfs dir> <out dir>
+usage: o2n_shextract.py [-j N] [--nro FILE ...] <exefs dir> <romfs dir> <out dir>
 
 -j N is how many files are read at once, at most (tools/host/o2n_guard.py keeps
 memory and processor threads free for other programs). --nro names a module the game loads;
@@ -43,7 +43,7 @@ from o2n_guard import GIB, MIB, Guard, NoRoom, default_jobs, step_back  # noqa: 
 from shaderfind import files  # noqa: E402
 from shaderfind.nvn2 import GRAPHICS, STAGES  # noqa: E402
 
-MODULE_DIR = "modules"  # include/o2n/config.h O2N_MODULE_DIR
+MODULE_DIR = "modules"  # as in scripts/sdftp_common.py
 BUNDLE = 32 * MIB       # small files are read by one process up to this size together,
 BUNDLE_FILES = 200      # or this number
 READ = "--read"         # how this program starts itself for a bundle
@@ -92,7 +92,7 @@ def _main_of(exefs):
     path = os.path.join(exefs, "main")
     if os.path.isfile(path):
         return path
-    sys.exit("o2n_shextract: no main in %s" % exefs)
+    sys.exit("o2n_shextract: %s has no main. Give the exefs folder of the dump" % exefs)
 
 
 def _empty_parts(out):
@@ -176,7 +176,7 @@ def _merge(jobs, results):
                 kept[key] = stage, part, offset, control, code, where
                 sources[label.split("[", 1)[0]] += 1
             elif kept[key][0] != stage:
-                conflicts.append("%s: stage %s at %s, %s at %s" % (
+                conflicts.append("%s: %s in %s, but %s in %s" % (
                     key, kept[key][0], kept[key][5], stage, where))
     return kept, sources, conflicts
 
@@ -198,7 +198,7 @@ def _summary(kept, programs, sources, skipped, conflicts):
         lines.append("skipped:")
         lines += ["  %7d %s" % (count, why) for why, count in skipped.most_common()]
     if conflicts:
-        lines.append("one key with two stages (kept the first):")
+        lines.append("keys found as two different stages (the first is kept): %d" % len(conflicts))
         lines += ["  " + conflict for conflict in conflicts[:50]]
     return lines
 

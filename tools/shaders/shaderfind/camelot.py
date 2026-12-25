@@ -22,7 +22,7 @@ def _member(data, label, out):
             for number, member in enumerate(o2n_cra.narc_members(data, label)):
                 _member(member, "%s/%d" % (label, number), out)
             return
-    except o2n_cra.Error as e:
+    except Exception as e:  # also what zlib, zstd and LZ4 raise
         _problem(out, "member", label, e)
         return
     blob.scan(data, label, out)

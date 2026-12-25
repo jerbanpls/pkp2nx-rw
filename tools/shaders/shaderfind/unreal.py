@@ -38,14 +38,14 @@ class Cursor:
 
     def __init__(self, data, start, end):
         if not 0 <= start <= end <= len(data):
-            raise ValueError("Unreal table outside the file")
+            raise ValueError("Unreal pak with a part outside the file")
         self.data, self.at, self.end = data, start, end
 
     def take(self, size):
         """Steps over size bytes and gives where they started."""
         start = self.at
         if start + size > self.end:
-            raise ValueError("truncated Unreal table")
+            raise ValueError("Unreal pak with a table that is cut short")
         self.at = start + size
         return start
 
@@ -73,7 +73,7 @@ def shader_archive(data, start, end, name):
     cursor = Cursor(data, start, end)
     version = cursor.number()
     if version != 2:
-        raise ValueError("unsupported Unreal shader archive version %d" % version)
+        raise ValueError("Unreal shader archive of version %d (only 2 is read)" % version)
     for width in (20, 20, 16):      # map hashes, shader hashes, map entries
         cursor.take(cursor.number() * width)
     count = cursor.number()
@@ -93,12 +93,12 @@ def _stored_file(data, packed, packed_size, offset, name, limit):
     at = cursor.number("<I" if flags & 1 << 31 else "<Q")
     size = cursor.number("<I" if flags & 1 << 30 else "<Q")
     if flags & 1 << 22:
-        raise ValueError("encrypted Unreal pak shader archive")
+        raise ValueError("Unreal shader archive that is encrypted")
     if method:
         raise ValueError("unsupported Unreal pak shader archive compression %d" % method)
     start = at + ENTRY_HEADER
     if start + size > limit:
-        raise ValueError("Unreal pak shader archive outside the data area")
+        raise ValueError("Unreal shader archive outside the pak's data")
     return shader_archive(data, start, start + size, name)
 
 
@@ -111,22 +111,22 @@ def archives(data, footer):
         raise ValueError("Unreal pak of version %d (only 10 and 11 are read)" % version)
     limit = footer - 1
     if data[limit]:
-        raise ValueError("encrypted Unreal pak index")
+        raise ValueError("Unreal pak with an encrypted index")
     at, size, _ = cursor.read("<QQ20s")
     if at + size > limit:
-        raise ValueError("Unreal pak primary index outside the file")
+        raise ValueError("Unreal pak whose index is cut short")
     index = Cursor(data, at, at + size)
     index.text()                    # mount point
     _, _, path_hashes = index.read("<IQI")
     if path_hashes:
         index.take(36)
     if not index.number():
-        raise ValueError("Unreal pak has no directory index")
+        raise ValueError("Unreal pak without a list of its folders")
     at, size, _ = index.read("<QQ20s")
     packed_size = index.number()
     packed = index.take(packed_size)
     if at + size > limit:
-        raise ValueError("Unreal pak directory index outside the file")
+        raise ValueError("Unreal pak whose list of folders is cut short")
     listing = Cursor(data, at, at + size)
     for _ in range(listing.number()):
         folder = listing.text()
@@ -156,7 +156,7 @@ def _lslgs(data, label, out):
 
 
 def _shaders(data, label, out, archive, numbers):
-    source = "%s#%s" % (label, ascii(archive.name)[1:-1])
+    source = "%s#%s" % (label, archive.name)
     for number in numbers:
         offset, stored, length, _ = ENTRY.unpack_from(data, archive.table + number * ENTRY.size)
         start = archive.payload + offset
