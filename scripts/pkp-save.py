@@ -44,10 +44,12 @@ import sys
 import tempfile
 import time
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 
 EMUS_NAND = ("eden", "citron", "sudachi", "suyu", "yuzu")
 HEADER = ".nx_save_meta.bin"
+GAME_FILES = ("G00/CMNDAT.BIN", "S00/SYDAT.BIN")  # no save is one without them
 
 
 def die(msg):
@@ -60,7 +62,7 @@ def is_save(d):
 
 
 def has_game_files(d):
-    return (d / "G00" / "CMNDAT.BIN").is_file() and (d / "S00" / "SYDAT.BIN").is_file()
+    return all((d / name).is_file() and (d / name).stat().st_size for name in GAME_FILES)
 
 
 def stamp():
@@ -102,6 +104,15 @@ def subdirs(d):
         return []
 
 
+def whole_zip(path):
+    """Whether a file is a zip with nothing missing or damaged in it."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            return z.testzip() is None
+    except (zipfile.BadZipFile, EOFError, NotImplementedError, RuntimeError, ValueError, zlib.error):
+        return False
+
+
 def newest(d):
     best = 0.0
     for p in d.rglob("*"):
@@ -135,19 +146,29 @@ def find_saves():
 
 # --- a save in any form, as a folder -------------------------------------------------------
 
-def zip_save_prefix(z):
-    """The folder inside zip z that holds G00/ and S00/ ("" for the zip's top)."""
-    names = [PurePosixPath(n) for n in z.namelist()]
-    tops = set()
-    for n in names:
-        parts = n.parts
-        for i, p in enumerate(parts[:-1]):
-            if p in ("G00", "S00"):
-                tops.add(("/".join(parts[:i]), p))
-    for prefix in sorted({t[0] for t in tops}, key=len):
-        if (prefix, "G00") in tops and (prefix, "S00") in tops:
-            return prefix
-    return None
+def saves_in_zip(z):
+    """The folders inside zip z that are saves with the game's data ("" for the zip's top)."""
+    sizes = {i.filename: i.file_size for i in z.infolist()}
+    tops = [n[:-len(GAME_FILES[0])] for n in sizes if ("/" + n).endswith("/" + GAME_FILES[0])]
+    return sorted(top.rstrip("/") for top in tops if all(sizes.get(top + n) for n in GAME_FILES))
+
+
+def saves_in_folder(p):
+    """The folders in p, or p itself, that are saves with the game's data."""
+    if is_save(p):
+        return [p] if has_game_files(p) else []
+    return [c for c in sorted(p.rglob("*")) if c.is_dir() and is_save(c) and has_game_files(c)]
+
+
+def the_one(found, p, choose):
+    """The only save in `found`; which of several to take, only the player can say."""
+    if not found:
+        die("%s holds no whole Pokopia save (%s, with the game's data in them). Copy the save "
+            "again." % (p, " and ".join(GAME_FILES)))
+    if len(found) > 1:
+        die("%s holds %d saves. %s\n%s" % (p, len(found), choose,
+                                          "\n".join("  %s" % (f or "(at the top)") for f in found)))
+    return found[0]
 
 
 def materialize(arg, tmp):
@@ -160,10 +181,10 @@ def materialize(arg, tmp):
         return saves[k - 1][1]
     p = Path(arg).expanduser()
     if p.is_file() and zipfile.is_zipfile(p):
+        if not whole_zip(p):
+            die("%s is damaged; use another backup" % p)
         with zipfile.ZipFile(p) as z:
-            prefix = zip_save_prefix(z)
-            if prefix is None:
-                die("%s holds no Pokopia save (no G00 and S00 folders)" % p)
+            prefix = the_one(saves_in_zip(z), p, "Unpack it, then give the folder of the one you want:")
             out = Path(tmp) / "save"
             out.mkdir()
             for info in z.infolist():
@@ -181,12 +202,10 @@ def materialize(arg, tmp):
                     shutil.copyfileobj(src, f)
             return out
     if p.is_dir():
-        if is_save(p):
-            return p
-        for c in [p / "save"] + sorted(p.rglob("*")):
-            if c.is_dir() and is_save(c):
-                return c
-    die("%s holds no Pokopia save (no G00 and S00 folders)" % p)
+        found = the_one(saves_in_folder(p), p, "Give the folder of the one you want:")
+        print("Using the save in %s" % found)
+        return found
+    die("%s is no folder and no zip" % p)
 
 
 def save_entries(d):
@@ -243,8 +262,6 @@ def cmd_make_zip(args):
     with tempfile.TemporaryDirectory() as tmp:
         src = materialize(args[0], tmp)
         entries = save_entries(src)
-        if not any(n.startswith("S00/") for n, _ in entries):
-            die("the save has no S00 files")
         op.parent.mkdir(parents=True, exist_ok=True)
         part = op.with_name(op.name + ".part")
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
@@ -303,6 +320,23 @@ def cmd_to_emulator(args):
     print("Done. The emulator's previous save is kept at %s" % aside)
 
 
+def fetch_backup(card, path, target):
+    """A backup from the card to `target`, which gets its name only once it is
+    whole. False for one that is damaged on the card already."""
+    part = target.with_name(target.name + ".part")
+    try:
+        size = card.size(path)
+        card.steady(lambda: card.get(path, str(part)))
+        if part.stat().st_size != size:
+            die("the copy of %s is not complete; run pull again" % path)
+        if not whole_zip(part):
+            return False
+        part.replace(target)
+        return True
+    finally:
+        part.unlink(missing_ok=True)
+
+
 def cmd_pull(args):
     out = take(args, "--out")
     via = take(args, "--via", os.environ.get("O2N_VIA", "ftp"))
@@ -311,27 +345,39 @@ def cmd_pull(args):
         die("usage: pull --out DIR [--via ftp|usb|DIR] [--jksv /JKSV]")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import o2n_card  # the repo's card access: FTP, USB or a card folder
-    card = o2n_card.open_card(via)
-    dst = Path(out).expanduser()
     try:
-        games = [g for g in card.list(jksv) if "pokopia" in g.lower()]
-        if not games:
-            die("no Pokopia folder under %s; back the save up in JKSV first" % jksv)
-        got = 0
-        for g in games:
-            for f in card.list(jksv + "/" + g):
-                if not f.lower().endswith(".zip"):
-                    continue
-                t = dst / g / f
-                if t.exists():
-                    continue
-                t.parent.mkdir(parents=True, exist_ok=True)
-                card.get(jksv + "/" + g + "/" + f, str(t))
+        card = o2n_card.open_card(via)
+        try:
+            got, damaged = pull_backups(card, jksv, Path(out).expanduser())
+        finally:
+            card.close()
+    except o2n_card.CardError as e:
+        die(str(e))
+    print("%d zip(s) copied to %s" % (got, out))
+    if damaged:
+        die("not copied, since they are damaged on the card: %s. Make a new backup in JKSV."
+            % ", ".join(damaged))
+
+
+def pull_backups(card, jksv, dst):
+    """Copies what is not in dst yet: (how many zips, the damaged ones)."""
+    games = [g for g in card.list(jksv) if "pokopia" in g.lower()]
+    if not games:
+        die("no Pokopia folder under %s; back the save up in JKSV first" % jksv)
+    got, damaged = 0, []
+    for g in games:
+        for f in card.list(jksv + "/" + g):
+            t = dst / g / f
+            # Half a file with this name is what a copy of an older version left.
+            if not f.lower().endswith(".zip") or t.exists() and whole_zip(t):
+                continue
+            t.parent.mkdir(parents=True, exist_ok=True)
+            if fetch_backup(card, "%s/%s/%s" % (jksv, g, f), t):
                 got += 1
                 print("copied " + str(t))
-    finally:
-        card.close()
-    print("%d zip(s) copied to %s" % (got, dst))
+            else:
+                damaged.append(f)
+    return got, damaged
 
 
 def main():

@@ -201,26 +201,51 @@ class Shell : public desk::Root
 
 Shell* g_shell = nullptr; // the one there is, once the app has started
 
-// The paths chosen for the games come along, from the old checkout or else from the one of
-// the app's own that was used last; then the games are read.
-void bringPathsAlong(const std::string& old, const std::string& path)
+// Where the paths chosen for the games are to come from when `path` takes the place of `old`:
+// from there, or else from the one of the app's own that was used last. A copy that is still
+// due goes on with where it was from, since `old` never got them.
+std::string sourceOfPaths(const std::string& old, const std::string& path)
 {
-    std::string source;
-    if (!sameFolder(old, path))
-        source = enginePath(old).empty() ? newestCheckoutWithGames(path) : old;
+    const std::string& due = settings().adoptFrom;
+    if (!enginePath(due).empty() && !sameFolder(due, path))
+        return due;
+    if (sameFolder(old, path))
+        return {};
+    return enginePath(old).empty() ? newestCheckoutWithGames(path) : old;
+}
 
-    if (source.empty())
+// Brings them along if that is due, then the games are read. The setting stays until it went
+// well, also over the app's end.
+void bringPathsAlong()
+{
+    if (settings().adoptFrom.empty())
         return refreshGames();
-    startTask("adopt-local", {"adopt-local", source}, [](const Task&) { refreshGames(); });
+    startTask("adopt-local", {"adopt-local", settings().adoptFrom}, [](const Task& t) {
+        if (t.ok)
+        {
+            settings().adoptFrom.clear();
+            saveSettings();
+        }
+        else
+        {
+            desk::confirm("Your games' settings are not here yet",
+                          "The dumps, icons and choices of your games could not be copied from the "
+                          "version you used before. " + t.trouble.text + " Nothing is lost: they are "
+                          "still there, and the app tries again at its next start.",
+                          "Try again", bringPathsAlong);
+        }
+        refreshGames();
+    });
 }
 
 void performSwitchRepo(std::string path, std::function<void()> after)
 {
     const std::string old = std::exchange(settings().repo, path);
+    settings().adoptFrom  = sourceOfPaths(old, path);
     saveSettings();
     resetTasks(); // what was learned about the old one
     refreshDoctor();
-    bringPathsAlong(old, path);
+    bringPathsAlong();
     if (after)
         after();
 }
@@ -276,6 +301,8 @@ brls::Activity* gui::mainActivity()
     g_shell->show(notBuilt && !ownVersion ? Screen::Setup : Screen::Home);
     if (ownVersion)
         useBundled();
+    else if (!enginePath(settings().adoptFrom).empty())
+        bringPathsAlong();
     return new brls::Activity(g_shell);
 }
 

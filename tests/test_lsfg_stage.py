@@ -82,6 +82,24 @@ class LsfgStageTests(unittest.TestCase):
             self.assertFalse((card_root / "switch/pkp2nx/lsfg/cache.prev").exists())
             self.assertFalse((card_root / "switch/pkp2nx/lsfg/cache.journal").exists())
 
+    def test_files_of_the_system_do_not_stand_in_the_way(self):
+        """macOS and Windows put them into a folder that the app shows."""
+        with tempfile.TemporaryDirectory() as td:
+            card_root = Path(td) / "sd"
+            card_root.mkdir()
+            card = o2n_card.LocalCard(str(card_root))
+            local = make_valid_cache(Path(td) / "local", modules=2)
+            for name in (".DS_Store", "._00.dksh", "desktop.ini", "Thumbs.db"):
+                (local / name).write_bytes(b"x")
+            self.assertEqual(stage.stage_lsfg_cache(card, local)["files"], 3)
+            there = card_root / "switch/pkp2nx/lsfg/cache"
+            self.assertEqual(sorted(p.name for p in there.iterdir()), ["00.dksh", "01.dksh", "manifest.bin"])
+            (there / ".DS_Store").write_bytes(b"x")
+            self.assertEqual(stage.inspect_lsfg_cache(card)["status"], "ready")
+            (local / "notes.txt").write_bytes(b"x")
+            with self.assertRaises(stage.StageError):
+                stage.stage_lsfg_cache(card, local)
+
     def test_corruption_aborts_before_replacing_old_cache(self):
         with tempfile.TemporaryDirectory() as td:
             card_root = Path(td) / "sd"

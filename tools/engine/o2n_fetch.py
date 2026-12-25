@@ -821,6 +821,14 @@ def read_bytes(path):
         return f.read()
 
 
+def drop_downloads(parent, but):
+    """Removes the downloads of other releases: folders with a checksum list."""
+    for name in os.listdir(parent):
+        folder = os.path.join(parent, name)
+        if name != but and os.path.isfile(os.path.join(folder, "SHA256SUMS")):
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 def cmd_app_update(repository, version, parent, testing=False, key=PROD_KEY):
     """A test build only with --testing, which the app passes only when the
     player asked for test builds in Settings."""
@@ -840,6 +848,7 @@ def cmd_app_update(repository, version, parent, testing=False, key=PROD_KEY):
                           % (version, needed), "Download it by hand from the release page.")
     folder = os.path.join(user_path(parent), tag)
     os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, want)
 
     def fetch(filename, text):
         dest = os.path.join(folder, filename)
@@ -856,12 +865,14 @@ def cmd_app_update(repository, version, parent, testing=False, key=PROD_KEY):
     sums = parse_sums(sums_bytes.decode("utf-8", "replace").splitlines())
     if want not in sums:
         raise Failure("bad_app", "SHA256SUMS of %s does not list %s." % (version, want))
+    drop_downloads(user_path(parent), but=tag)
+    if os.path.isfile(path) and file_sha256(path) == sums[want]:
+        return dict(found, file=path, asset=want)  # downloaded before, but not installed
     partial, digest = fetch(want, "PKP2NX " + version)
     if digest != sums[want]:
         os.remove(partial)
         raise Failure("hash_mismatch", "The download does not match its checksum.",
                       "Try again; if it happens again, the release is broken.")
-    path = os.path.join(folder, want)
     os.replace(partial, path)
     return dict(found, file=path, asset=want)
 

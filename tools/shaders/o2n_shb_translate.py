@@ -84,7 +84,8 @@ def save_fails(opts, fails):
 
 def run_translator(opts, number, share, folder):
     """One translator process over `share`, whose shaders come as one file;
-    ({key: (message, where)} of those it gave up on, the file)."""
+    ({key: (message, where)} of those it gave up on, the file, what it said
+    last)."""
     listing, made = (os.path.join(folder, "%d.%s" % (number, end)) for end in ("json", "out"))
     with open(listing, "w", encoding="utf-8", newline="\n") as out:
         json.dump(share, out)
@@ -98,10 +99,7 @@ def run_translator(opts, number, share, folder):
         cells = text.split("\t") + ["", "", "", "", ""]
         if text.startswith("FAIL\t"):
             failed[cells[1]] = (cells[3], cells[4])
-    # Status 1 says some shaders failed; anything else without a list is fatal.
-    if not failed and done.returncode not in (0, 1):
-        die("the translator failed: %s" % said.strip()[-500:])
-    return failed, made
+    return failed, made, said.strip()[-500:] or "exit %d" % done.returncode
 
 
 def read_made(path):
@@ -123,25 +121,54 @@ def read_made(path):
 
 
 def translate_batch(opts, batch, fails):
+    """One process a share. One that dies takes the shaders after that point
+    with it: they go again in halves, until only the one is left at which the
+    translator stops. That one failed."""
     folder = os.path.join(opts.work, "tmp", "xlate")
     os.makedirs(folder, exist_ok=True)
     placed = place_inputs(opts, batch)
     count = min(opts.j, len(batch))
-    results = [result for _number, result in opts.guard.each(
-        range(count), lambda _number: MEMORY,
-        lambda number: run_translator(opts, number, placed[number::count], folder))]
     for job in batch:
         fails.pop(job["key"], None)
-    for failed, _made in results:
-        fails.update(failed)
 
-    def keep(made):
+    def keep(result):
+        """The keys that the process of this result is through with."""
+        failed, made, _said = result
+        done = set(failed)
         for key, glsl, note in read_made(made):
             opts.store.put(key, {GLSL: pack_glsl(glsl), NOTE: note})
+            done.add(key)
+        return done
 
-    with cf.ThreadPoolExecutor(opts.j) as pool:
-        for _ in pool.map(keep, [made for _failed, made in results]):
-            pass
+    shares = dict(enumerate(placed[number::count] for number in range(count)))
+    works, tries, number = False, 0, count
+    while shares:
+        results = list(opts.guard.each(
+            shares, lambda _number: MEMORY,
+            lambda mine: run_translator(opts, mine, shares[mine], folder)))
+        with cf.ThreadPoolExecutor(opts.j) as pool:
+            through = list(pool.map(keep, [result for _mine, result in results]))
+        again, stopped = [], ""
+        for (mine, (failed, _made, said)), done in zip(results, through):
+            fails.update(failed)
+            works = works or bool(done)
+            left = [job for job in shares[mine] if job["key"] not in done]
+            if not left:
+                continue
+            stopped = said
+            if len(shares[mine]) == 1:
+                fails[left[0]["key"]] = ("the translator stopped: " + said.splitlines()[-1], "")
+            else:
+                again += filter(None, (left[::2], left[1::2]))
+        tries += 1
+        # It did nothing at all: the translator is broken, not a shader.
+        if not works and (tries > 1 or not again):
+            die("the translator failed: %s" % stopped)
+        if again:
+            print("o2n_shbuild: the translator stopped (%s); %d shader(s) go again" % (
+                stopped.splitlines()[-1], sum(map(len, again))), flush=True)
+        shares = dict(enumerate(again, number))
+        number += len(again)
     shutil.rmtree(folder)
     # On the drive before anything says that these are done.
     opts.store.flush()

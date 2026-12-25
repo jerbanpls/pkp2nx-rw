@@ -3,6 +3,7 @@
 
 #include "engine.hpp"
 
+#include "desk.hpp"
 #include "paths.hpp"
 #include "proc.hpp"
 
@@ -472,14 +473,16 @@ constexpr struct
 {
     const char* key;
     std::string Settings::*value;
+    bool asTyped = false; // blanks at its ends belong to it
 } kSettings[] = {
     {"repo", &Settings::repo},
     {"python", &Settings::python},
+    {"adopt_from", &Settings::adoptFrom},
     {"via", &Settings::via},
     {"host", &Settings::host},
     {"port", &Settings::port},
-    {"user", &Settings::user},
-    {"pass", &Settings::pass},
+    {"user", &Settings::user, true},
+    {"pass", &Settings::pass, true},
     {"keys", &Settings::keys},
     {"work", &Settings::work},
     {"output", &Settings::output},
@@ -554,24 +557,30 @@ Settings gui::readSettings()
     std::ifstream in(fromUtf8(settingsFile()));
     for (std::string line; std::getline(in, line);)
     {
-        line            = trimmed(line);
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
         const size_t eq = line.find('=');
-        if (eq == std::string::npos || line[0] == '#')
+        if (eq == std::string::npos || trimmed(line)[0] == '#')
             continue;
-        const std::string key = trimmed(line.substr(0, eq)), value = trimmed(line.substr(eq + 1));
+        const std::string key   = trimmed(line.substr(0, eq));
+        const std::string typed = line.substr(line.compare(eq, 2, "= ") == 0 ? eq + 2 : eq + 1);
+        const std::string value = trimmed(typed);
         if (key == "trusted" && !value.empty())
             found.trusted.push_back(value);
         for (const auto& known : kSettings)
         {
             if (key == known.key)
-                found.*known.value = value;
+                found.*known.value = known.asTyped ? typed : value;
         }
     }
     return found;
 }
 
-// Written beside the old file, which stays as it is if that fails.
-std::string gui::saveSettings()
+namespace
+{
+
+// Written beside the old file, which stays as it is if that fails. Why it did, or nothing.
+std::string writeSettings()
 {
     const auto file = fromUtf8(settingsFile());
     auto fresh      = file;
@@ -594,7 +603,29 @@ std::string gui::saveSettings()
         return "cannot write " + toUtf8(fresh);
     }
     std::filesystem::rename(fresh, file, failed);
-    return failed ? "cannot write " + toUtf8(file) + ": " + failed.message() : "";
+    if (!failed)
+        return {};
+    const std::string why = "cannot write " + toUtf8(file) + ": " + failed.message();
+    std::filesystem::remove(fresh, failed);
+    return why;
+}
+
+} // namespace
+
+void gui::saveSettings()
+{
+    static bool told      = false;
+    const std::string why = writeSettings();
+    if (why.empty())
+        return;
+    addLog(LogLevel::Error, "The app's settings were not saved: " + why);
+    if (std::exchange(told, true))
+        return;
+    brls::sync([why]() {
+        desk::alert("Settings not saved",
+                    "What you change in the app works until you close it, then it is lost: " + why +
+                        ". Make room on that drive, or let the app write to that folder.");
+    });
 }
 
 // Of those the app downloaded, but for one, which may be named by another path.

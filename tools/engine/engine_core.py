@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 PROTOCOL = "1.15"
 ENGINE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -19,6 +20,7 @@ OWN_REPO = os.path.abspath(os.path.join(ENGINE_DIR, os.pardir, os.pardir))
 SCRIPTS = os.path.join(OWN_REPO, "scripts")
 SOURCE_FILE = ".o2n-source.json"  # o2n_fetch.py leaves it in a checkout it downloaded
 SEE_ACTIVITY = "The Activity page has its output."
+READER_DONE_IN = 2  # seconds
 # Windows: a tool started here opens no console window of its own.
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -227,11 +229,25 @@ def read_json(path):
 
 
 def replace_text(path, text):
-    """Writes a file in one move: a reader sees the old text or the new one."""
+    """Writes a file in one move: a reader sees the old text or the new one.
+    Windows refuses the move while a reader has the file open, which is over in
+    a moment."""
     part = "%s.%d.tmp" % (path, os.getpid())
-    with open(part, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
-    os.replace(part, path)
+    try:
+        with open(part, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        until = time.monotonic() + READER_DONE_IN
+        while True:
+            try:
+                return os.replace(part, path)
+            except PermissionError:
+                if os.name != "nt" or time.monotonic() > until:
+                    raise
+            time.sleep(0.02)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(part)
+        raise
 
 
 def write_json(path, value, **layout):

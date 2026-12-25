@@ -6,9 +6,9 @@ import functools
 import re
 
 from card_core import CardError
-from sdftp_common import (DRAWDUMP_NAME, GSFOLD_NAME, MODULE_DIR, MOVIES_NAME, PACK_FIX_NAME,
-                          PACK_NAME, PACK_PART_FMT, PACK_PARTS, RECEIPT_SUFFIX, ROMFS_PACK_SUFFIX,
-                          SBUF_NAME, WARM_NAME, die)
+from sdftp_common import (DRAWDUMP_NAME, EXPECT_SUFFIX, GSFOLD_NAME, MODULE_DIR, MOVIES_NAME,
+                          PACK_FIX_NAME, PACK_NAME, PACK_PART_FMT, PACK_PARTS, RECEIPT_SUFFIX,
+                          ROMFS_PACK_SUFFIX, SBUF_NAME, WARM_NAME, die)
 
 TITLES = {"romfs": "Game data", "code": "Game code", "pack": "Shader pack",
           "fix": "Shader fix pack", "movies": "Movie pack", "logs": "Logs",
@@ -18,7 +18,10 @@ TITLE_NOTE = "Delete the title in System Settings > Data Management."
 
 # Per part: what lies in each update's folder, what lies in the game's folder.
 # Files that are copied may also have left a <name>.part.
-IN_UPDATES = {"romfs": ["romfs", "romfs" + ROMFS_PACK_SUFFIX], "code": ["exefs"]}
+# The note of what a RomFS should hold goes last: until then a folder that is
+# half gone does not count as whole.
+IN_UPDATES = {"romfs": ["romfs", "romfs" + ROMFS_PACK_SUFFIX, "romfs" + EXPECT_SUFFIX + ".part",
+                        "romfs" + EXPECT_SUFFIX], "code": ["exefs"]}
 IN_GAME = {"romfs": ["aoc"], "code": [MODULE_DIR], "logs": ["logs", DRAWDUMP_NAME]}
 COPIED = {"pack": [PACK_NAME, *(PACK_PART_FMT % n for n in range(1, PACK_PARTS)), PACK_FIX_NAME,
                    SBUF_NAME, GSFOLD_NAME, WARM_NAME],

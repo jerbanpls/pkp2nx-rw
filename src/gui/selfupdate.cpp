@@ -140,7 +140,12 @@ void install(const std::string& file, int waits = 0)
         return failed(why);
     }
     // <bundle>/Contents/MacOS/<exe>
-    argv = { "/bin/sh", str(s), pidText(), str(z), str(u8(appDir()).parent_path().parent_path()) };
+    fs::path bundle = u8(appDir()).parent_path().parent_path();
+    if (access(bundle.parent_path().c_str(), W_OK) != 0) {
+        return failed("macOS does not let the app change the folder it is in. Close PKP2NX, move it "
+                      "to your Applications folder in the Finder, open it from there and update again");
+    }
+    argv = { "/bin/sh", str(s), pidText(), str(z), str(bundle) };
 #else
     const char* image = std::getenv("APPIMAGE");
     if (!image || !*image) {
@@ -157,7 +162,15 @@ void install(const std::string& file, int waits = 0)
     drop = { "APPDIR", "APPIMAGE", "ARGV0", "OWD", "LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH" };
 #endif
     if (!appupdate::startDetached(argv, why, drop)) {
+#if defined(_WIN32) || defined(__APPLE__)
         return failed(why);
+#else
+        alert("The update is installed",
+              "The new version is in place, but it could not be started (" + why +
+                  "). Close PKP2NX and open it again by hand. The version you had is next to it, "
+                  "with .previous at the end of its name.");
+        return;
+#endif
     }
     brls::Application::quit();
 }

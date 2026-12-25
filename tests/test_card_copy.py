@@ -24,7 +24,7 @@ import sdftp  # noqa: E402
 import card_core  # noqa: E402
 import card_ftp  # noqa: E402
 from card_core import CardError  # noqa: E402
-from card_ftp import connect_from_env  # noqa: E402
+from card_ftp import FtpWay, connect_from_env  # noqa: E402
 from ftp_fixture import FtpCard  # noqa: E402
 from sdftp_remove import rm_allowed  # noqa: E402
 
@@ -197,6 +197,28 @@ class Ftp(Case):
         self.assertIn("the SD card is full", said)
         self.assertIsNone(self.on_card(TITLE + ".part"))
 
+    def test_a_setting_is_never_written_over_a_file_that_could_not_be_read(self):
+        server = self.serve()
+        game = HOME + "/games/demo"
+        mine = b"render = high\nlog_level = 2\n"
+        self.write("card%s/settings.ini" % game, mine)
+        for refused in ({"NLST " + game: "450 busy"}, {"NLST " + game: "502 no"},
+                        {"SIZE": "502 not known"}, {"SIZE": "451 busy"}):
+            server.refuse = refused
+            code, said = self.sdftp("set", self.profile, "log_level=3")
+            self.assertEqual((code, self.on_card(game + "/settings.ini")), (1, mine), said)
+            self.assertIn("could not tell what is at", said)
+        self.assertEqual(server.changes(), [])
+        # A server that answers so for a folder that is not there.
+        server.refuse = {"NLST " + game: "450 no such folder"}
+        shutil.rmtree(self.sd / game.strip("/"))
+        card = FtpWay(connect_from_env)
+        self.addCleanup(card.close)
+        self.assertEqual(card.list(game), [])
+        server.refuse = {}
+        self.assertEqual(self.sdftp("set", self.profile, "log_level=3")[0], 0)
+        self.assertEqual(self.on_card(game + "/settings.ini"), b"log_level = 3\n")
+
     def test_an_empty_file(self):
         self.serve()
         self.write("dump/romfs/a/empty.bin", b"")
@@ -236,6 +258,23 @@ class Ftp(Case):
         self.assertEqual(self.sdftp("push-code", folder)[0], 0)
         self.assertEqual(self.on_card(HOME + "/games/demo/updates/5.off/exefs/main"), b"other")
         self.assertEqual(self.on_card(HOME + "/games/demo/updates/9/exefs/main"), b"code")
+
+    def test_a_cut_between_code_and_data_leaves_one_update_in_use(self):
+        """The other update steps aside first: its data is never beside the new code."""
+        folder = self.tmp / "two"
+        self.write("two/profile.ini", "name = Demo\nfolder = demo\ntitle_id = 0x0100000000abc000\n")
+        self.write("two/local.ini", "exefs = %s\n" % (self.tmp / "dump/exefs"))
+        (folder / "versions/5").mkdir(parents=True)
+        (folder / "versions/9").mkdir()
+        updates = self.sd / ("%s/games/demo/updates" % HOME).lstrip("/")
+        self.write("card%s/games/demo/updates/5/exefs/main" % HOME, b"other")
+        self.write("card%s/games/demo/updates/5/romfs/a/0.bin" % HOME, b"other")
+        for part in ("push-code", "push-romfs"):
+            code, said = self.sdftp("--via", self.sd, part, folder)
+            self.assertEqual(code, 0, said)
+            self.assertEqual(sorted(p.name for p in updates.iterdir()), ["5.off", "9"], part)
+        self.assertEqual((updates / "5.off/romfs/a/0.bin").read_bytes(), b"other")
+        self.assertTrue((updates / "9/romfs/a/0.bin").is_file())
 
 
 class Folder(Case):
@@ -282,6 +321,16 @@ class Folder(Case):
         self.assertEqual(self.sdftp("--via", self.sd, "rm-game", self.profile, "all", "--yes")[0], 0)
         self.assertIsNone(self.on_card(TITLE))
         self.assertEqual([p.name for p in (self.sd / "switch/pkp2nx/games").iterdir()], ["other"])
+
+    def test_removed_game_data_leaves_nothing_behind(self):
+        self.assertEqual(self.sdftp("--via", self.sd, "push-romfs", self.profile)[0], 0)
+        romfs = "%s/games/demo/base/romfs" % HOME
+        self.assertIsNotNone(self.on_card(romfs + ".o2n-expect"))
+        self.write("card%s.o2n-expect.part" % romfs, b"x")
+        code, said = self.sdftp("--via", self.sd, "rm-game", self.profile, "romfs", "--yes")
+        self.assertEqual(code, 0, said)
+        self.assertEqual(list(self.sd.rglob("romfs*")), [])
+        self.assertFalse((self.sd / romfs.lstrip("/")).parent.exists())
 
     def test_the_guard_of_removal(self):
         game = HOME + "/games/demo"

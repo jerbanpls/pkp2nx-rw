@@ -125,12 +125,12 @@ class Build(unittest.TestCase):
         with open(os.path.join(self.extract, "parts", "0.bin"), "wb") as out:
             out.write(blob)
 
-    def build(self, program=os.path.join(SHADERS, "o2n_shbuild.py")):
+    def build(self, program=os.path.join(SHADERS, "o2n_shbuild.py"), options=()):
         d = self.tmp.name
         env = dict(os.environ, PATH=os.path.join(d, "bin") + os.pathsep + os.environ["PATH"])
         return subprocess.run(
             [sys.executable, "-I", program, "--no-profile",
-             "-j", "2", "--uam", os.path.join(d, "uam"), "--xlate",
+             "-j", "2", *options, "--uam", os.path.join(d, "uam"), "--xlate",
              os.path.join(d, "bin", "o2n_xlate.dll"), self.extract, self.work],
             capture_output=True, text=True, env=env)
 
@@ -224,6 +224,54 @@ class Build(unittest.TestCase):
         for key, (glsl, note, module, result) in again.items():
             self.assertEqual([glsl, note, module], wanted[key][:3])
             self.assertEqual((json.loads(result)["rc"], json.loads(result)["note"]), (0, ""))
+
+    def test_a_translator_that_dies_costs_one_shader(self):
+        with open(os.path.join(self.extract, "shaders.tsv"), "a") as out:
+            for number in range(9):
+                out.write("%s\tps\t0.bin\t256\t256\t64\tx\n" % (("%d" % number) * 16))
+        # What it had made before that is in its file; the rest of its share is not.
+        script(os.path.join(self.tmp.name, "bin", "o2n_xlate"),
+               XLATE.replace('    path, off', '    made.flush()\n    if key.startswith("3"):\n'
+                             '        os.abort()\n    path, off'))
+        done = self.build()
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("all: 12, ok 10, failed 2 (failed.txt)", done.stdout)
+        self.assertIn("3" * 16 + "\tps\ttranslate_failed\tthe translator stopped", self.load("failed.txt"))
+        # One that is broken altogether is no matter of the shaders.
+        self.work += "-broken"
+        script(os.path.join(self.tmp.name, "bin", "o2n_xlate"),
+               "#!/usr/bin/env python3\nimport sys\nsys.exit('no such framework')\n")
+        done = self.build()
+        self.assertIn("the translator failed: no such framework", done.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.work, "xlate_fails.tsv")))
+
+    def test_a_failure_of_the_moment_is_tried_again(self):
+        """Out of time, or a module cut short by a full drive; a shader that
+        does not compile stays failed."""
+        d = self.tmp.name
+        failing = UAM + """
+import time
+data = open(sys.argv[-1], "rb").read()
+busy = os.path.exists(os.path.join(os.path.dirname(sys.argv[0]), "busy"))
+if b"// vs" in data and busy:
+    time.sleep(30)
+elif b"// ps" in data and busy:
+    open(sys.argv[-2], "wb").write(b"DKSH" + bytes([24, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0]))
+elif b"// gs" in data:
+    sys.exit("no good")
+"""
+        with open(os.path.join(self.extract, "shaders.tsv"), "a") as out:
+            out.write("%s\tgs\t0.bin\t256\t256\t64\tx\n" % ("c" * 16))
+        script(os.path.join(d, "uam"), failing)
+        open(os.path.join(d, "busy"), "w").close()
+        done = self.build(options=["--timeout", "1"])
+        self.assertIn("all: 4, ok 0, failed 4", done.stdout, done.stderr)
+        self.assertIn("could not be written whole", self.load("failed.txt"))
+        before = self.compiles()
+        os.unlink(os.path.join(d, "busy"))
+        done = self.build()
+        self.assertIn("all: 4, ok 2, failed 2", done.stdout, done.stderr)
+        self.assertEqual(self.compiles() - before, 2)
 
     def kept(self):
         with Store(self.work) as store:

@@ -36,6 +36,8 @@ class Helper:
         self.program = str(program)
         self.consoles = {}
         self.asked = []      # every command line, without the program
+        self.limits = {}     # operation: the seconds it was last given
+        self.stuck = set()   # operations that never end
         self.instead = {}    # operation: (exit status, stdout, stderr) to give once
 
     def __call__(self, command, **options):
@@ -45,6 +47,9 @@ class Helper:
         assert program == self.program and options["creationflags"] == NO_WINDOW
         assert options["stdin"] == subprocess.DEVNULL and options["encoding"] == "utf-8"
         self.asked.append((operation, *args))
+        self.limits[operation] = options["timeout"]
+        if operation in self.stuck:
+            raise subprocess.TimeoutExpired(command, options["timeout"])
         if operation in self.instead:
             return subprocess.CompletedProcess(command, *self.instead.pop(operation))
         try:
@@ -321,6 +326,19 @@ class Writing(WindowsUsb):
         with self.refuses("verification failed"):
             self.put(card, self.local(b"new"), ROOT_NEW + "/a.bin")
         self.assertEqual({p.name: p.read_bytes() for p in here.iterdir()}, {"a.bin": b"old one"})
+
+    def test_a_console_that_fell_asleep(self):
+        card, here = self.ready()
+        (here / "a.bin").write_bytes(b"old one")
+        big = self.local(b"")
+        os.truncate(big, 3_000_000_000)  # a sparse file: no byte of it is read
+        self.helper.stuck = {"put"}
+        with self.refuses("Windows MTP put: the console stopped answering"):
+            self.put(card, big, ROOT_NEW + "/a.bin")
+        self.assertEqual({p.name: p.read_bytes() for p in here.iterdir()}, {"a.bin": b"old one"})
+        # A big file may take its time, a question may not.
+        self.assertGreater(self.helper.limits["put"], 3000)
+        self.assertLess(self.helper.limits["stat"], 600)
 
     def test_an_empty_file(self):
         card, here = self.ready()

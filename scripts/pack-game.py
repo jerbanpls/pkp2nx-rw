@@ -485,6 +485,21 @@ def _write_text(path, text):
         f.write(text)
 
 
+@contextlib.contextmanager
+def _whole(path):
+    """The name to write under for a file that takes its own only when all of it
+    is there: a title cut short by a full drive would pass for a built one."""
+    part = path + ".part"
+    try:
+        yield part
+        os.replace(part, path)
+    except OSError as e:
+        with contextlib.suppress(OSError):
+            os.unlink(part)
+        die("cannot write %s (%s). Make room on that drive, then build the title again"
+            % (path, e.strerror or e))
+
+
 def _fresh_title_id(not_this):
     """A random application ID, but not the game's own."""
     while True:
@@ -626,11 +641,14 @@ def cmd_pack(profile):
         if icon:
             _place_icon(work, icon)
         print("pack-game: packing %(name)s (title %(title_id)016x)" % prof)
-        shutil.copyfile(_make_nsp(packer, keys, work, prof["title_id"]), title)
+        made = _make_nsp(packer, keys, work, prof["title_id"])
+        with _whole(title) as part:
+            shutil.copyfile(made, part)
         # Lets the desktop app tell when the title has to be built again, and
         # the console's receipt (sdftp_game.py) name the version.
-        _write_text(title + ".json", json.dumps({"icon": icon_stamp(icon), "runtime": runtime,
-                                                 "version": runtime_version()}))
+        with _whole(title + ".json") as part:
+            _write_text(part, json.dumps({"icon": icon_stamp(icon), "runtime": runtime,
+                                          "version": runtime_version()}))
     print("pack-game: " + title)
 
 
