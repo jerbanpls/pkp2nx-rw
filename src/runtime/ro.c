@@ -149,12 +149,7 @@ static uint64_t sys_room(uint64_t size)
 static void show_again(uint64_t src, uint64_t from, uint64_t size)
 {
     if (from != src) {
-        const uint32_t rc = o2n_heap_reshow(src, size);
-        if (rc) {
-            O2N_ERR("ldr:ro: 0x%lx bytes of the game's heap at 0x%lx cannot be shown to it again: "
-                    "0x%x; the game will crash when it uses them",
-                    LU(size), LU(src), rc);
-        }
+        (void)o2n_heap_reshow(src, size); /* logs and counts its own failure */
     }
 }
 

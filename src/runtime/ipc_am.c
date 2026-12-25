@@ -160,7 +160,7 @@ static void fix_keyboard(const O2nIpcCall *c)
     if (!ipc_can_write(c->buf_addr, c->buf_size)) {
         if (applet_line()) {
             O2N_ERR("applet 0x%x: the keyboard's settings cannot be written here and go out in the "
-                    "Switch 2 layout: the text it returns may be cut to one letter",
+                    "Switch 2 layout: the text comes back as UTF-16",
                     g_applet);
         }
         return;
@@ -193,7 +193,8 @@ static void creator_begin(uint32_t cmd, const uint8_t *arg, size_t n)
                     "unchanged, and the console will most likely refuse it",
                     id);
         }
-    } else if (cmd == 10 && n >= 8 && applet_line()) {
+    } else if ((cmd == 10 || cmd == 12) && n >= 8 && applet_line()) {
+        /* CreateStorage, CreateHandleStorage */
         O2N_INFO("applet 0x%x: a storage of 0x%lx bytes (ILibraryAppletCreator %u)", g_applet,
                  LU(o2n_rd64(arg)), cmd);
     } else if (cmd == 11 && n >= 16 && applet_line()) {
