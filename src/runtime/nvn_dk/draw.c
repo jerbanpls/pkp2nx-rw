@@ -151,7 +151,7 @@ static SELDOM struct MkSlot *mk_make(NvnQueueHost *q, bool compute)
     *mk_time(k) = 0; /* from a round of the ring ago */
     /* The barrier makes a passed mark mean that all draws before it are
        done and the one after it has not begun. */
-    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
+    dkCmdBufBarrier(q->cb, DkBarrier_Primitives, 0);
     dkCmdBufReportCounter(q->cb, DkCounter_Timestamp,
                           g_mk.times.gpu + (uint64_t)k * sizeof(ProgSlot));
     return m;
@@ -505,7 +505,7 @@ static bool draw_ready(NvnQueueHost *q)
     if (!draw_wanted(q)) {
         return false;
     }
-    if ((q->rs.dirty & NVN_DIRTY_GFX) || q->rs.prog.raw) { /* raw: there may be new tables */
+    if (q->rs.dirty & NVN_DIRTY_GFX) {
         bind_graphics(q);
     }
     if (q->rs.sbuf_missing & NVN_DIRTY_GFX) {
@@ -551,7 +551,7 @@ static void bind_program(NvnQueueHost *q, const RecProgram *r)
     }
     stages_point(rs, asked & DkStageFlag_GraphicsMask, r->prog);
     NvnProgHost *const p = nvn_prog_host(r->prog);
-    if (!p || p->state != 1) {
+    if (!p || !prog_load(p)) { /* loaded here, if nobody did before */
         return; /* the slots stay as named: draws with it are left out */
     }
     const DkShader *gfx[NVN_STAGES], *compute = NULL;
