@@ -11,7 +11,7 @@
 
 /* the interfaces followed */
 typedef enum {
-    O2N_IF_NONE = 0,
+    O2N_IF_NONE = 0, /* not one of them */
     O2N_IF_AM_SERVICE,
     O2N_IF_AM_PROXY,
     O2N_IF_AM_COMMON_STATE,
@@ -46,9 +46,9 @@ typedef enum {
 
 /* whose command it is */
 typedef enum {
-    O2N_CMD_UNCLASSIFIED = 0,
-    O2N_CMD_SWITCH1,
-    O2N_CMD_SWITCH2,
+    O2N_CMD_UNCLASSIFIED, /* in no table; it goes to the service */
+    O2N_CMD_SWITCH1,      /* this console has it */
+    O2N_CMD_SWITCH2,      /* only a Switch 2 has it */
     O2N_CMD_RUNTIME
 } O2nCmdClass;
 
