@@ -321,7 +321,7 @@ static void fp_read_marks(const FpFrame *b, FpGpu *g)
     const uint64_t *counters[O2N_PT_CTRS];
     /* The counters count if the GPU wrote them up to the last mark; frames
        without pass timestamps have none. */
-    bool counted = n != 0;
+    bool counted = n != 0 && g_fp.reports == FP_REPORTS;
     for (uint32_t c = 0; c < O2N_PT_CTRS; c++) {
         counters[c] = values[c];
         counted = counted && g_fp.marks.cpu[fp_marks_at(b->no, c + 1) + n - 1].ts != 0;
@@ -525,16 +525,18 @@ static void fp_totals(uint64_t t[TOT_COUNT])
 }
 
 /* The report's block, at the first present. Only the diagnostics setting has
-   enough marks to need the large one. */
+   enough marks to need the large one, and the counters (fp_detailed). */
 static bool fp_make(uint32_t qslot)
 {
     const uint32_t cap = g_o2n_gfx.diagnostics ? FP_MARKS_DIAG : FP_MARKS;
-    if (!marks_make(&g_fp.marks, FP_REPORTS * FP_RING * cap,
+    const uint32_t reports = g_o2n_gfx.diagnostics ? FP_REPORTS : 1;
+    if (!marks_make(&g_fp.marks, reports * FP_RING * cap,
                     "NVN: frame pacing: there is no report, as there is no memory block for the "
                     "GPU timestamps")) {
         return false;
     }
     g_fp.cap = cap; /* for the run: the block has that size */
+    g_fp.reports = reports;
     o2n_pt_init(&g_passes);
     O2N_INFO("NVN: frame pacing: measured on queue %u, with %s; every %u frames there is a "
              "summary, and a frame of %u ms or more has lines of its own (the first %u in each "
@@ -602,7 +604,7 @@ static void fp_next_frame(void)
     f->valid = false;
     f->no = g_now.frame;
     f->marks = f->others = 0;
-    for (uint32_t report = 0; report < FP_REPORTS; report++) {
+    for (uint32_t report = 0; report < g_fp.reports; report++) {
         marks_clear(&g_fp.marks, fp_marks_at(f->no, report), used);
     }
 }

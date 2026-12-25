@@ -250,7 +250,8 @@ typedef struct {
 /* The report. */
 static struct {
     const NvnQueueHost *queue; /* the one that presents, NULL before the first present */
-    MarkBlock marks;           /* FP_REPORTS x FP_RING x cap */
+    MarkBlock marks;           /* reports x FP_RING x cap */
+    uint32_t reports;          /* at a mark: FP_REPORTS, or the time alone */
     uint32_t cap;              /* a frame's marks: FP_MARKS or FP_MARKS_DIAG */
     FpFrame ring[FP_RING];
     uint64_t tpm; /* GPU ticks in a CPU millisecond, 0 before the first window's end */
