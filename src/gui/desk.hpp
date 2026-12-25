@@ -306,8 +306,8 @@ class Button : public Pressable
 {
   public:
     Button(const std::string& label, Kind kind, std::function<void()> action);
-    void setLabel(const std::string& label);
-    void setKind(Kind kind);
+    void setLabel(const std::string& words); // the width follows it
+    void setKind(Kind k);
 
   protected:
     // Its colours; without one that part is left out.
@@ -350,8 +350,8 @@ class ButtonRow : public DrawnBox
 class Check : public Pressable
 {
   public:
+    // Ticked at first if `on`; onChange is told after each click.
     Check(const std::string& label, bool on, std::function<void(bool)> onChange = {});
-    void setChecked(bool on); // without calling onChange
     bool isChecked() const
     {
         return checked;
@@ -384,7 +384,7 @@ class Segmented : public brls::Box
     Segmented(const std::vector<std::string>& labels, int chosen,
               std::function<void(int)> onChange);
     void setChosen(int i); // index into labels
-    void setEnabled(bool on);
+    void setEnabled(bool on); // all of them
 
   private:
     class Part;
@@ -556,7 +556,7 @@ class Columns : public DrawnBox
     void paintUnder(NVGcontext* vg, const Area& at) override;
 
   private:
-    void arrange(bool wide);
+    void arrange(bool isWide);
     float breakpoint, sideWidth, stackGap; // sideWidth 0: equal halves
     bool wide = false;                     // the present arrangement
 };
@@ -567,7 +567,7 @@ class Stack : public brls::Box
   public:
     // The first gives the size, so it is the tallest.
     explicit Stack(const std::vector<brls::View*>& pages);
-    void showPage(size_t i);
+    void showPage(size_t i); // by its place among them
 };
 
 // ---- dialogs ---------------------------------------------------------------

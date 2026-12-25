@@ -690,6 +690,12 @@ void drawBar(NVGcontext* vg, const Area& bar, float fraction, float opacity)
     nvgRestore(vg);
 }
 
+// How a control shows as a whole that it is switched off.
+void dimUnless(brls::View* v, bool on)
+{
+    v->setAlpha(on ? 1.0f : 0.4f);
+}
+
 // borealis' highlight, click animation and sounds are for a gamepad.
 void takeFocusQuietly(brls::View* v)
 {
@@ -1138,7 +1144,7 @@ void Pressable::setEnabled(bool on)
 
 void Pressable::enabledChanged()
 {
-    setAlpha(enabled ? 1.0f : 0.4f);
+    dimUnless(this, enabled);
 }
 
 void Pressable::settle()
@@ -1238,7 +1244,6 @@ void Button::paintUnder(NVGcontext* vg, const Area& at)
 
 ButtonRow::ButtonRow(int count) : DrawnBox(brls::Axis::ROW), places(count)
 {
-    setAlignItems(brls::AlignItems::FLEX_START);
     YGNodeStyleSetFlexWrap(ygNode, YGWrapWrap);
     YGNodeStyleSetGap(ygNode, YGGutterAll, gap::s);
     keepLines(places > 0 ? 1 : 0);
@@ -1285,11 +1290,6 @@ Check::Check(const std::string& label, bool on, std::function<void(bool)> onChan
     // The box is drawn in the left padding, the label stands after it.
     setPadding(0.0f, gap::s, 0.0f, TICK_BOX + gap::s + 2.0f);
     add(this, new Text(label))->setSingleLine(true);
-}
-
-void Check::setChecked(bool on)
-{
-    checked = on;
 }
 
 Area Check::ringed(const Area& at) const
@@ -1429,7 +1429,7 @@ void TextField::setEnabled(bool on)
     if (!on)
         keep();
     enabled = on;
-    setAlpha(on ? 1.0f : 0.4f);
+    dimUnless(this, enabled);
 }
 
 // What is drawn: a dot for each character of a secret.
@@ -1735,7 +1735,7 @@ Segmented::Segmented(const std::vector<std::string>& labels, int ch, std::functi
 {
     giveFrame(this, color::window(), color::line(), CONTROL_RADIUS + 2.0f);
     setPadding(3.0f, 3.0f, 3.0f, 3.0f);
-    setAlignItems(brls::AlignItems::CENTER);
+    // As wide as its parts, also in a column.
     setAlignSelf(brls::AlignSelf::FLEX_START);
 
     const float width = partWidth(labels);
@@ -1934,7 +1934,6 @@ void Columns::paintUnder(NVGcontext*, const Area& at)
 
 Stack::Stack(const std::vector<brls::View*>& pages) : brls::Box(brls::Axis::COLUMN)
 {
-    setAlignItems(brls::AlignItems::STRETCH);
     for (brls::View* page : pages)
     {
         addView(page);
