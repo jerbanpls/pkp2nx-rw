@@ -580,7 +580,7 @@ class GameTab : public Page
             [this] {
                 if (cfg.clock_date == 0)
                     return Remark{"The console's own date and time"};
-                return Remark{"The game's clock starts at noon of " +
+                return Remark{"The game's clock starts at noon on " +
                               formatYyyymmdd(cfg.clock_date) + " and runs on from there"};
             });
     }

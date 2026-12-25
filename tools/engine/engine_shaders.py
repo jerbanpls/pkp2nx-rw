@@ -26,7 +26,7 @@ LOG_KEEP = 20 << 20  # a longer job log becomes job.log.1 at the next build
 JOB_DUMP_ENV = "O2N_JOB_EXEFS"
 START_WAIT = 30
 LOCK_WAIT = 1.0
-COMPILE_EARLY = "largest shaders first, so the count starts slow and speeds up later"
+COMPILE_EARLY = "largest shaders first, so the count starts slowly and speeds up later"
 _ALREADY = "The shader pack is being built already."
 _ENDED = "The build ended at once."
 

@@ -279,7 +279,7 @@ def cmd_build_app(args):
     devkitPro, fetches borealis once and ends with make app."""
     core.usage(args, 0, "usage: build-app")
     if os.name == "nt":
-        raise core.Failure("not_supported", "The app builds Ounce2NX from source on Linux and "
+        raise core.Failure("not_supported", "The app builds PKP2NX from source on Linux and "
                            "macOS only.", "Build it by hand (docs/building.md).")
     checks = {c["id"]: c for c in doctor_checks()}
     missing = [checks[i]["title"] for i in ("devkitpro", "make", "cmake", "ninja")

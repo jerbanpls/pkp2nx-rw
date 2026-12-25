@@ -259,7 +259,7 @@ void warnVersions() {
   if (v.installed)
     confirm(versionNote(v, O2N_VERSION), "Check for update", [] { begin(false); });
   else
-    toast("The game may be another version than this app. See System, Updates.");
+    toast("The game and this app may be different versions. See System, Updates.");
 }
 
 brls::Box *controls() {
@@ -488,11 +488,11 @@ void tick() {
   refreshButtons();
   if (sending) {
     sending = false;
-    alert("Send logs", cancelled ? "Cancelled." : error.empty() ? "Report ID: " + reportId : error);
+    alert("Send logs", cancelled ? "Canceled." : error.empty() ? "Report ID: " + reportId : error);
     return;
   }
   if (cancelled) {
-    toast("Cancelled.");
+    toast("Canceled.");
     return;
   }
   if (!error.empty()) {
@@ -502,7 +502,7 @@ void tick() {
   if (installing) {
     confirm("Files verified. Close settings to install. Reopen Updates to "
             "check or undo. "
-            "If settings will not open afterwards, open PKP2NX Rescue.",
+            "If settings will not open afterward, open PKP2NX Rescue.",
             "Install and exit", [] {
               if (!busy()) {
                 exitInstall = true;

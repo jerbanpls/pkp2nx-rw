@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Host test: the title step warns when no icon is chosen (PKP2NX brings no
-cover art, so such a title shows a grey "?" on the home screen)."""
+cover art, so such a title shows a gray "?" on the home screen)."""
 from pathlib import Path
 import importlib.util
 import sys
@@ -22,7 +22,7 @@ class IconLineTests(unittest.TestCase):
     def test_no_icon_warns_about_the_grey_question_mark(self):
         line = eng.icon_line("")
         self.assertTrue(line.startswith("\nNo icon chosen"))
-        self.assertIn('grey "?"', line)
+        self.assertIn('gray "?"', line)
         self.assertNotIn("Icon:", line)
 
     def test_removed_icon_warns_even_with_a_dump_icon(self):

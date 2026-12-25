@@ -189,7 +189,7 @@ constexpr Work WORK[] = {
     {"card", "The connection test", true},
     {"setup-python", "Setting up the extractor's Python", false},
     {"bundled", "Setting up this app's version", false},
-    {"adopt-local", "Taking over the games' paths", false},
+    {"adopt-local", "Copying the games' paths", false},
 };
 
 // Which of them a task is: its index, or -1.

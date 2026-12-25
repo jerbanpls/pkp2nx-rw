@@ -1,4 +1,4 @@
-<!-- i18n source: 0298d36a462bae3e9364b117fd9c927e3aac5b0b2690e3c01af5ae2862b260e4 -->
+<!-- i18n source: d10fe98822cf792e7eaa156efac5bfe43a783e96d2667dcbc968a4a2d74a1349 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -71,7 +71,7 @@ a app de computador, para que o teu save possa crescer.
   nunca terminou ([#2](../../issues/2)).
 - **Separador Testing** ([#4](../../issues/4)): Learn all moves também
   desbloqueia Jump, Dive e os bónus de comida; linhas novas **Unlock emotes
-  and photo styles** e **Complete the catalogue** (receitas, Pokédex, habitats,
+  and photo styles** e **Complete the catalog** (receitas, Pokédex, habitats,
   culinária). Faz primeiro uma cópia de segurança do teu save.
 - **Ligação à comunidade** do servidor de Discord nas duas apps.
 
@@ -105,7 +105,7 @@ mantido. Mesmo assim, faz primeiro uma cópia de segurança com o **JKSV**.
 - **O separador Testing** no próprio **Settings** do jogo mantém-se,
   **desligado por predefinição**: ativa **Testing features** para o ver.
   Building time skip, Finish crafting now, Auto-stack, Weather, Text speed, Time of day, Faster walking, Complete item list, Learn
-  all moves, Max friendship, Unlock emotes and photo styles, Complete the catalogue, Longer days e Add an item. Faz uma cópia de
+  all moves, Max friendship, Unlock emotes and photo styles, Complete the catalog, Longer days e Add an item. Faz uma cópia de
   segurança com o JKSV antes de os usar e envia o teu registo
   (`/switch/pkp2nx/games/pokopia/logs/last.log`) com os relatórios.
 - **Editor de saves:** rodas de golpes e de reações, Dive e bónus de comida, e

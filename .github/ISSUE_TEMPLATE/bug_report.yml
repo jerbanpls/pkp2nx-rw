@@ -52,5 +52,5 @@ body:
       label: Logs
       description: |
         Desktop app: copy the error text from the app's log panel.
-        Switch: in the desktop app, Console, fetch logs, then attach `last.log`. Logs hold no game files.
+        Switch: in the desktop app, Console, Fetch logs, then attach `last.log`. Logs hold no game files.
       render: text

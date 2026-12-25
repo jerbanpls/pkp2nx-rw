@@ -170,7 +170,7 @@ std::string utf8(const std::wstring &text)
     };
     std::string bytes(text.empty() ? 0 : convert(nullptr, 0), '\0');
     if (!text.empty())
-        mustWin32(!bytes.empty() && convert(bytes.data(), static_cast<int>(bytes.size())), "convert a text");
+        mustWin32(!bytes.empty() && convert(bytes.data(), static_cast<int>(bytes.size())), "convert text");
     return bytes;
 }
 

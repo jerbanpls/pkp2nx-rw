@@ -1,4 +1,4 @@
-<!-- i18n source: 0298d36a462bae3e9364b117fd9c927e3aac5b0b2690e3c01af5ae2862b260e4 -->
+<!-- i18n source: d10fe98822cf792e7eaa156efac5bfe43a783e96d2667dcbc968a4a2d74a1349 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -72,7 +72,7 @@ app de escritorio, para que tu partida guardada pueda crecer.
   nunca terminó ([#2](../../issues/2)).
 - **Pestaña Testing** ([#4](../../issues/4)): Learn all moves también
   desbloquea Jump, Dive y los potenciadores de comida; filas nuevas **Unlock
-  emotes and photo styles** y **Complete the catalogue** (recetas, Pokédex,
+  emotes and photo styles** y **Complete the catalog** (recetas, Pokédex,
   hábitats, cocina). Haz antes una copia de seguridad de tu partida.
 - **Enlace a la comunidad** del servidor de Discord en ambas apps.
 
@@ -107,7 +107,7 @@ conserva. Aun así, haz primero una copia de seguridad con **JKSV**.
   **apagada por defecto**: activa **Testing features** para verla. Building
   time skip, Finish crafting now, Auto-stack, Weather,
   Text speed, Time of day, Faster walking, Complete item list, Learn all moves,
-  Max friendship, Unlock emotes and photo styles, Complete the catalogue, Longer days y Add an item. Haz una copia de seguridad con
+  Max friendship, Unlock emotes and photo styles, Complete the catalog, Longer days y Add an item. Haz una copia de seguridad con
   JKSV antes de usarlas y envía tu registro
   (`/switch/pkp2nx/games/pokopia/logs/last.log`) con tus reportes.
 - **Editor de partidas:** ruedas de movimientos y de reacciones, Dive y

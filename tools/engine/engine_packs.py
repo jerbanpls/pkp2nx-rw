@@ -10,7 +10,7 @@ import engine_core as core
 import engine_work as work
 
 PACK_CHECK_NAME = "pack-check.json"  # in the work folder: the check of a pack chosen by hand
-ON_CONSOLE = ("Not on this PC any more, but your Switch has the %s copied before, so the "
+ON_CONSOLE = ("Not on this PC anymore, but your Switch has the %s copied before, so the "
               "game runs. Build it again only for a new game version, or when this step "
               "asks for it.")
 

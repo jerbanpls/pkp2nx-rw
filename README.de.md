@@ -1,4 +1,4 @@
-<!-- i18n source: 0298d36a462bae3e9364b117fd9c927e3aac5b0b2690e3c01af5ae2862b260e4 -->
+<!-- i18n source: d10fe98822cf792e7eaa156efac5bfe43a783e96d2667dcbc968a4a2d74a1349 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -72,7 +72,7 @@ Desktop-App, damit dein Spielstand wachsen kann.
   Kopie nie fertig wurde ([#2](../../issues/2)).
 - **Testing-Tab** ([#4](../../issues/4)): Learn all moves schaltet auch Jump,
   Dive und die Essens-Boosts frei; neue Zeilen **Unlock emotes and photo
-  styles** und **Complete the catalogue** (Rezepte, Pokédex, Lebensräume,
+  styles** und **Complete the catalog** (Rezepte, Pokédex, Lebensräume,
   Kochen). Sichere vorher deinen Spielstand.
 - **Community-Link** zum Discord-Server in beiden Apps.
 
@@ -107,7 +107,7 @@ erneut**. Dein Spielstand bleibt erhalten. Sichere ihn trotzdem vorher mit
 - **Der Testing-Tab** in den eigenen **Settings** des Spiels bleibt,
   **standardmäßig aus**: schalte **Testing features** ein, um ihn zu sehen.
   Building time skip, Finish crafting now, Auto-stack, Weather, Text speed, Time of day, Faster walking, Complete item list, Learn
-  all moves, Max friendship, Unlock emotes and photo styles, Complete the catalogue, Longer days und Add an item. Sichere vor der
+  all moves, Max friendship, Unlock emotes and photo styles, Complete the catalog, Longer days und Add an item. Sichere vor der
   Nutzung mit JKSV und schick dein Log
   (`/switch/pkp2nx/games/pokopia/logs/last.log`) mit deinen Berichten.
 - **Spielstand-Editor:** Attacken- und Reaktionsräder, Dive und Essens-Boosts,

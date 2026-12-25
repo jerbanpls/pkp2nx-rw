@@ -6,7 +6,7 @@ Bug reports, ideas and pull requests are welcome.
 
 Open an issue with the **Bug report** form. It asks for your PKP2NX version,
 your computer and Switch, what happened, and the logs (in the desktop app:
-Console, fetch logs, then attach `last.log`).
+Console, Fetch logs, then attach `last.log`).
 
 Never attach or link game files, keys, saves, NSPs or dumps. PKP2NX is only
 for games you own and dump yourself; issues that ask how to get games or keys
@@ -28,10 +28,10 @@ request after the maintainer approves it.
 - No game data of any kind: no ROMs, dumps, saves, keys, extracted assets,
   text or memory dumps, and no code generated from the game, a decompilation
   or a leak. Facts about formats and hardware are fine.
-- Third-party code only under a licence compatible with GPL-3.0-or-later,
-  with its licence file and notices kept, listed in
+- Third-party code only under a license compatible with GPL-3.0-or-later,
+  with its license file and notices kept, listed in
   [docs/licences.md](docs/licences.md) and `scripts/licences.ini`.
 - Say what you tested and on what. Do not claim a test you did not run.
 
-By contributing you agree that your work is licensed under the project's
-licence, GPL-3.0-or-later.
+By contributing, you agree that your work is licensed under the project's
+license, GPL-3.0-or-later.

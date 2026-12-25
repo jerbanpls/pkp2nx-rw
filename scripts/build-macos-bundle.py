@@ -35,7 +35,7 @@ The first start puts the tools and Python that are in the app into
 Copying over USB (MTP) does not work from a Mac: copy over Wi-Fi (FTP), or put the
 SD card into the Mac.
 For portable mode, create an empty file portable.txt beside PKP2NX.app.
-The licences are in PKP2NX.app/Contents/Resources/resources/licenses.
+The licenses are in PKP2NX.app/Contents/Resources/resources/licenses.
 """
 
 

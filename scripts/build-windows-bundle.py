@@ -25,7 +25,7 @@ these tools later, open Setup and press Use it at this app's version.
 To keep settings and data next to the program instead (portable mode), create an
 empty file portable.txt beside pkp2nx-gui.exe: they go into the folder data there.
 O2N_DATA_DIR can name another place.
-The licences are in bin\resources\licenses.
+The licenses are in bin\resources\licenses.
 """
 
 

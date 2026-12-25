@@ -1,4 +1,4 @@
-<!-- i18n source: 0298d36a462bae3e9364b117fd9c927e3aac5b0b2690e3c01af5ae2862b260e4 -->
+<!-- i18n source: d10fe98822cf792e7eaa156efac5bfe43a783e96d2667dcbc968a4a2d74a1349 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -72,7 +72,7 @@ desktop, così il tuo salvataggio può crescere.
   copia non è mai finita ([#2](../../issues/2)).
 - **Scheda Testing** ([#4](../../issues/4)): Learn all moves sblocca anche
   Jump, Dive e i potenziamenti del cibo; nuove righe **Unlock emotes and photo
-  styles** e **Complete the catalogue** (ricette, Pokédex, habitat, cucina).
+  styles** e **Complete the catalog** (ricette, Pokédex, habitat, cucina).
   Fai prima un backup del salvataggio.
 - **Link alla community** del server Discord in entrambe le app.
 
@@ -107,7 +107,7 @@ Fai comunque prima un backup con **JKSV**.
   default**: attiva **Testing features** per vederla. Building time skip,
   Finish crafting now, Auto-stack, Weather, Text speed,
   Time of day, Faster walking, Complete item list, Learn all moves, Max
-  friendship, Unlock emotes and photo styles, Complete the catalogue, Longer days e Add an item. Fai un backup con JKSV prima di
+  friendship, Unlock emotes and photo styles, Complete the catalog, Longer days e Add an item. Fai un backup con JKSV prima di
   usarle e allega il tuo log (`/switch/pkp2nx/games/pokopia/logs/last.log`)
   alle segnalazioni.
 - **Editor di salvataggi:** ruote delle mosse e delle reazioni, Dive e bonus

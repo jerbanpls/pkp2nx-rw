@@ -180,7 +180,7 @@ def cmd_dump_root(args):
 def cmd_new_game(_args):
     """Still answered for older front ends."""
     raise core.Failure(
-        "gone", "Adding a game here is gone: every game needs its own patches, made by hand "
+        "gone", "You can no longer add a game here: every game needs its own patches, made by hand "
         "for it, so only games with a profile in the list can be made.",
         "Pick a game from the list (docs/profile.md has how a profile is made).")
 

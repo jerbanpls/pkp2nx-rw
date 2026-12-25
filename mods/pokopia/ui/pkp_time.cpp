@@ -35,11 +35,11 @@ char* put_num(char* o, char* end, int v) {
     return o;
 }
 char* day_text(char* o, char* end, int date, bool with_year) {
-    o = put_num(o, end, date % 100);
-    o = put(o, end, " ");
     o = put(o, end, kMonths[(date / 100) % 100 - 1]);
+    o = put(o, end, " ");
+    o = put_num(o, end, date % 100);
     if (with_year) {
-        o = put(o, end, " ");
+        o = put(o, end, ", ");
         o = put_num(o, end, date / 10000);
     }
     return o;

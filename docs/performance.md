@@ -29,7 +29,7 @@ All 55 sessions used these, except one session at 960x540 (marked in the table a
 | FPS limit | 30 |
 | Dynamic resolution | on, down to 704x396 |
 | Texture size | 512 |
-| Texture detail | 256 colour |
+| Texture detail | 256 color |
 | RAM compression | on |
 | Fourth core | service |
 
@@ -79,7 +79,7 @@ missed frames are mild (34-50 ms, a frame shown one refresh late).
 The GPU is busy 12-24 ms of each 33.3 ms frame, so at these settings the GPU has
 headroom. Missed frames come from elsewhere: CPU time, loading or waits.
 
-## What the logs do not tell
+## What the logs do not show
 
 - **Resolution during play.** The log records only the smallest and largest
   scene size of each 600 frames, and "smallest" also catches small passes (the

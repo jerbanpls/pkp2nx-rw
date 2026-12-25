@@ -26,7 +26,7 @@ GitHub releases (`.github/workflows/release.yml`); the website is pkp2nx.com.
 | `tools/shaders/`, `tools/lsfg/`, `tools/host/`, `tools/logdrop/` | Shader tools, frame generation, host helpers and tests, private log receiver | |
 | `scripts/` | Build, pack, release and check scripts (`build.sh`, `pack-game.py`, `sdftp.py`, `check-*`) | |
 | `tests/` | Host tests (Python `unittest`; some build C/C++ sources under sanitizers) | |
-| `third_party/` | Vendored code with licences (`third_party/licenses/`) | listed in `THIRD_PARTY.md`, `docs/licences.md` |
+| `third_party/` | Vendored code with licenses (`third_party/licenses/`) | listed in `THIRD_PARTY.md`, `docs/licences.md` |
 | `docs/` | Player and developer guides | public |
 | `build/`, `external/`, `.env`, `private/` | Build output, fetched tools, local settings, owner's private notes | git-ignored, never commit |
 
@@ -53,7 +53,7 @@ GitHub releases (`.github/workflows/release.yml`); the website is pkp2nx.com.
 4. **A new offset:** add it to `core/pkp_layout.h` with what it means; numbers only, never game code.
 5. **A new network connection:** update `PRIVACY.md` in the same change.
 6. **A README change:** update every `README.<lang>.md`; `scripts/check-readme-translations.py` checks them.
-7. **New third-party code:** licence file kept, listed in `THIRD_PARTY.md`, `docs/licences.md` and
+7. **New third-party code:** license file kept, listed in `THIRD_PARTY.md`, `docs/licences.md` and
    `scripts/licences.ini`.
 
 ## 5. Project-only rules
@@ -90,7 +90,7 @@ checks above pass, and a person has run the change on a real console through the
 | `CONTRIBUTING.md` | Bug reports and pull requests |
 | `CHANGELOG.md` | Release notes |
 | `PRIVACY.md` | Every network connection |
-| `THIRD_PARTY.md`, `docs/licences.md` | Third-party code and licences |
+| `THIRD_PARTY.md`, `docs/licences.md` | Third-party code and licenses |
 | `docs/building.md` | Prerequisites, build targets, release builds, troubleshooting |
 | `docs/modding.md` | Code mods, hooks, settings, file overlays |
 | `docs/settings.md` | What each setting does |

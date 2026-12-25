@@ -190,7 +190,7 @@ class SetupTab : public brls::Box
 
         auto* p = desk::panel();
         p->addView(desk::body("The picture Pokopia shows while it starts. The next start uses it. "
-                              "With Ditto your Switch first saves the game's own loading screen "
+                              "With Ditto, your Switch first saves the game's own loading screen "
                               "when you load a world, and shows it from the start after that. "
                               "Until then it shows Light. Ditto is the default."));
         auto* r = desk::hbox();
@@ -250,7 +250,7 @@ class SetupTab : public brls::Box
 
         auto* p = desk::panel();
         repoPf     = new desk::PathField(
-            "The folder of a PKP2NX clone",
+            "The folder of a PKP2NX checkout",
             [](desk::PathField::Take take) {
                 pick(Pick::Folder, "The PKP2NX folder", settings().repo, take);
             },

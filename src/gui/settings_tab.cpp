@@ -173,7 +173,7 @@ class SettingsTab : public brls::Box
                        ". The app can update itself: it asks before installing, and checks "
                        "that each download is signed by PKP2NX. It asks GitHub for a newer "
                        "version only when you press the button, or at each start if you "
-                       "switch that on."));
+                       "turn that on."));
         updPanel->addView(choiceRow(CHECK_AT_START, false));
         updPanel->addView(testBuildsRow());
 
@@ -265,7 +265,7 @@ class SettingsTab : public brls::Box
 
         if (t.running)
         {
-            updateStatus->setProgress(-1.0f, "Asking GitHub...");
+            updateStatus->setProgress(-1.0f, "Asking GitHub…");
         }
         else if (t.ran && !t.ok)
         {

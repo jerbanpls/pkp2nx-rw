@@ -422,7 +422,7 @@ static void consoleCompatible(const Paths &p, const Release &r,
                 8) != r.build,
             live[1] == r.app.hash
                 ? "This version is already installed."
-                : "The game is this version already, only this app is another. "
+                : "The game is already this version, but this app is not. "
                   "Copy PKP2NX.nro of " + r.version +
                       " to the console, or copy the game again with the "
                       "desktop app.");
@@ -759,7 +759,7 @@ void stage(const Paths &p, const Source &src, const Release &r) {
   tx.summary = fingerprint(p.root + "/games/pokopia/logs/last-summary.txt");
   tx.build = r.build;
   tx.seq = r.sequence;
-  require(!cancelled, "Cancelled.");
+  require(!cancelled, "Canceled.");
   save(p, tx, "ready");
 }
 
