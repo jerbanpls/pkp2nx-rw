@@ -124,7 +124,7 @@ UAM_KIND := o2n
 CFLAGS   += -DO2N_UAM_PATCHED=1
 else
 UAM_KIND := stock
-$(info Ounce2NX's uam is not built (make shader-tools): this runtime keeps its present upscalers off)
+$(info No external/bin/o2n-uam$(EXE) yet: the upscalers are left off in this build. Run make shader-tools, then make)
 endif
 
 # C++ here has no exceptions and no run-time types. Statics are not guarded: a guard needs
