@@ -36,8 +36,8 @@ void ipc_hex(char *out, const uint8_t *b, size_t n)
     *out = 0;
 }
 
-/* The three parts of a request, one after the other: each gives its stack back, as the
-   game's thread may have little left of its own. */
+/* Beginning and answering a request are not part of its frame: each gives its stack back, as
+   the game's thread may have little left of its own. */
 #define NOINLINE __attribute__((noinline))
 
 /* --- begin ----------------------------------------------------------------- */
@@ -118,7 +118,7 @@ static NOINLINE void begin(O2nIpcCall *c, const O2nIpcSender *by, uint32_t handl
 
 /* --- translate ------------------------------------------------------------- */
 
-static NOINLINE void translate(O2nIpcCall *c, void *msg, size_t cap)
+static void translate(O2nIpcCall *c, void *msg, size_t cap)
 {
     if (c->sm_get) {
         if (o2n_strcmp(c->sm_name, "aud:u") == 0) {
