@@ -202,7 +202,7 @@ class RemovePage : public Page
             brls::Application::popActivity(brls::TransitionAnimation::FADE, [job, tab, all] {
                 reloadTabs(tab);
                 if (all)
-                    toast("Removed");
+                    toast("Files removed");
                 else
                     alert("Couldn't remove everything",
                           std::string(job->problem) + "\n\nRemove again to go on.");

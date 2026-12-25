@@ -162,7 +162,7 @@ std::string buildDetailsText(const Game& game)
     }
 
     std::snprintf(line, sizeof(line),
-                  "\nMade for %s. Main thread: priority %u, core %u, stack 0x%x",
+                  "\nmain.npdm: made for %s, main thread priority %u, core %u, stack 0x%x bytes",
                   npdm.switch2 ? "Switch 2" : "Switch 1", npdm.main_priority, npdm.main_core,
                   npdm.main_stack_size);
     out += line;
@@ -200,6 +200,7 @@ class GameTab : public Page
     GameTab(const Game& of, GamePart part, int itsTab)
         : game(of), tab(itsTab), info(game.info.get()), file(game.settingsPath())
     {
+        refreshApp();
         const Game* const now = runningGame();
         const bool runs       = now && now->folder == game.folder;
 
@@ -369,7 +370,7 @@ class GameTab : public Page
         add({card({
             top,
             spaced(4.0f, note(info ? "Title ID " + hex16(info->title_id)
-                                   : "game.ini missing. Upload again with sdftp.py push-game",
+                                   : "game.ini is missing or can't be read. Copy the game to the Switch again.",
                               17.0f)),
             spaced(4.0f, size),
         })});
@@ -651,7 +652,7 @@ class GameTab : public Page
             return;
         }
         showAll();
-        toast("Settings reset");
+        toast("All settings are back to their defaults");
     }
 };
 

@@ -119,6 +119,7 @@ class Page : public brls::ScrollingFrame
     Page();
     void add(Views views);
 
+    // The first view that can be selected; the page itself when it has none and is worth scrolling.
     brls::View* getDefaultFocus() override;
     brls::View* getNextFocus(brls::FocusDirection towards, brls::View* from) override;
 
@@ -151,5 +152,6 @@ void confirm(const std::string& message, const std::string& yes, std::function<v
 // Two ways to go on. Closing it with B is neither.
 void decide(const std::string& message, const std::string& no, std::function<void()> onNo,
             const std::string& yes, std::function<void()> onYes);
+// A short message at the edge of the screen that goes away by itself.
 void toast(const std::string& message);
 } // namespace o2n::ui

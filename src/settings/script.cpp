@@ -186,7 +186,7 @@ void sayFocus()
     std::string what           = selected ? selected->describe() : "(none)";
     if (auto* cell = dynamic_cast<brls::DetailCell*>(selected))
         what += " \"" + cell->title->getFullText() + "\" = \"" + cell->detail->getFullText() + "\"";
-    brls::Logger::info("script: focus {}", what);
+    brls::Logger::info("script: selected {}", what);
 }
 
 const std::pair<const char*, void (*)(const std::string& rest)> COMMANDS[] = {
