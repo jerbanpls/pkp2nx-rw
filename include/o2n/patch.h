@@ -46,12 +46,12 @@ typedef struct {
     uint8_t set[O2N_CODE_WORDS / 8u]; /* words that were given */
     uint32_t bytes;                  /* end of the last */
     uint32_t count;
+    uint32_t branch_count;           /* those of the words that are branches */
     O2nPatch branch[O2N_CODE_BRANCH_MAX];
-    uint32_t branch_count;
 } O2nCode;
 
 /* where a module's code is, and its size */
-typedef uint64_t (*O2nPatchTextFn)(void *ctx, const char *module, uint32_t *size);
+typedef uint64_t (*O2nPatchTextFn)(void *ctx, const char *name, uint32_t *size); /* 0: unknown */
 
 /* ---- patches for modules loaded later ---- */
 bool o2n_patch_is_nro(const char *module);
@@ -78,6 +78,7 @@ typedef struct {
 int o2n_patch_apply(const O2nPatchImage *image, const O2nPatch *patches, uint32_t count,
                     bool *applied, char *err, size_t errsz);
 /* ---- the cave ---- */
+/* The bytes of cave that the code lines and patches write to or jump to; 0: none is needed. */
 uint32_t o2n_cave_need(const O2nCode *code, const O2nPatch *patches, uint32_t count);
 /* Puts the code lines' words into the cave, then writes the patches that are in it, as
    o2n_patch_apply() does. Below 0 with err. */
