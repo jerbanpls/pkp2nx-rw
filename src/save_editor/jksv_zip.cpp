@@ -496,7 +496,7 @@ std::string next_copy_path(const std::string& source)
     }
     for (int n = 1; n <= 999; n++) {
         std::string dest = stem + "-pokohexnx-" + std::to_string(n) + ".zip";
-        if (!exists(dest) && !exists(dest + ".tmp")) {
+        if (!exists(dest)) {
             return dest;
         }
     }
@@ -518,6 +518,7 @@ std::string write_edited_copy(const std::string& source,
     }
 
     std::string dest = next_copy_path(source), temp = dest + ".tmp";
+    std::remove(temp.c_str()); // the half of a copy that was cut off
 
     std::vector<ZipEntry> placed;
     bool made = false;
