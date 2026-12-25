@@ -186,6 +186,7 @@ static void status(void)
                  LU(dropped));
     }
     status_memory(false);
+    o2n_nvn_lsfg_status(false);
 }
 
 /* --- the rounds -------------------------------------------------------------- */
@@ -303,7 +304,8 @@ static void report_svcs(void)
 static void report(void)
 {
     const O2nStopInfo *s = &g_o2n_stop;
-    const char *why = stop_name(__atomic_load_n(&s->reason, __ATOMIC_ACQUIRE));
+    const int reason = __atomic_load_n(&s->reason, __ATOMIC_ACQUIRE);
+    const char *why = stop_name(reason);
     char site[48], lazy[64] = "", times[96], lows[112] = "", summary[400];
     o2n_gate_describe(s->site, site, sizeof(site));
     O2N_INFO("game stopped: %s%s%s (code 0x%lx, 0x%lx, 0x%lx) at %s on thread %lu", why,
@@ -317,6 +319,9 @@ static void report(void)
              "was in flight",
              LU(ipc.fs_sent), LU(ipc.fs_queued));
     status_memory(true);
+    if (reason == O2N_STOP_EXIT || reason == O2N_STOP_RETURNED) {
+        o2n_nvn_lsfg_status(true);
+    }
     o2n_logfile_pump();
 
     if (g_o2n_gate.lazy) {

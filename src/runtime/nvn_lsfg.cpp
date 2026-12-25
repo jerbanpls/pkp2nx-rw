@@ -57,6 +57,7 @@ constexpr uint32_t kJobCmdBytes = 1024;     /* queue ring bytes a compute dispat
 constexpr uint32_t kMaxQueueJobs = 1024;    /* cap on the queue's compute job slots */
 constexpr uint32_t kScratch = 0x10000;      /* per-warp scratch deko3d gives */
 constexpr uint32_t kLogEvery = 600;
+constexpr uint32_t kRecordEvery = 1800;     /* game frames: how old the status record may get */
 constexpr float kMidpoint = 0.5f;           /* the generated frame's time */
 
 uint32_t align_up(uint64_t v, uint32_t a)
@@ -94,10 +95,13 @@ struct Session {
     uint32_t timed_n = 0, diag_miss_ts = 0;
     /* The status record (o2n/lsfg_status.h) for the game's log folder: what
        the run reached. Written at setup and off, and by o2n_lsfg_flush_status
-       outside the guarded per-frame call; never from inside it. */
+       outside the guarded per-frame call; never from inside it. The status
+       thread keeps its counts up to date (o2n_nvn_lsfg_status), so all of it
+       is under g_st_lock. */
     o2n_lsfg_state_t st_state = O2N_LSFG_STATE_OFF;
     char st_reason[64] = {};
     bool st_partial = false, st_dirty = false;
+    uint64_t st_runs = 0; /* the game frames in the record as it was written last */
     char cache_key[40] = {};
 };
 
@@ -105,6 +109,12 @@ struct Session {
    would need static initialisation, which the runtime does not run. */
 Session *gp = nullptr;
 #define g (*gp)
+Mutex g_st_lock;
+
+struct StatusLock {
+    StatusLock() { mutexLock(&g_st_lock); }
+    ~StatusLock() { mutexUnlock(&g_st_lock); }
+};
 
 DkMemBlock make_block(uint32_t size, uint32_t flags)
 {
@@ -156,6 +166,7 @@ void release()
 /* Records the status; the file is written by write_status_now. */
 void note_status(o2n_lsfg_state_t state, const char *reason, bool partial)
 {
+    const StatusLock lock;
     g.st_state = state;
     /* The reason without the log line's advice in brackets: what Settings
        shows, cut to the record's size. */
@@ -175,10 +186,12 @@ void note_status(o2n_lsfg_state_t state, const char *reason, bool partial)
    o2n_lsfg_run (its caller guards it against faults). */
 void write_status_now()
 {
+    const StatusLock lock;
     if (!g.st_dirty) {
         return;
     }
     g.st_dirty = false;
+    g.st_runs = g.runs;
     const char *build = "", *attempt = "";
     o2n_summary_ids(&build, &attempt);
     o2n_lsfg_status_t st;
@@ -189,6 +202,15 @@ void write_status_now()
     if (!o2n_lsfg_status_write(path, &st)) {
         O2N_ERR("NVN: frame gen: cannot write %s", path);
     }
+}
+
+/* The state and a stop's reason stay; the run ended, so the record is
+   complete. */
+void status_complete()
+{
+    const StatusLock lock;
+    g.st_partial = false;
+    g.st_dirty = true;
 }
 
 bool fail(const char *what, lsfg::ErrorCode code = lsfg::ErrorCode::ok)
@@ -686,18 +708,27 @@ extern "C" void o2n_lsfg_off(void)
     if (g.q || g.ready) {
         O2N_INFO("NVN: frame gen: off (%llu generated frames)",
                  (unsigned long long)g.generated_frames);
-        if (g.st_state == O2N_LSFG_STATE_FALLBACK) {
-            /* A stop's reason stays; the run ended, so it is complete. */
-            g.st_partial = false;
-            g.st_dirty = true;
-        } else {
-            note_status(g.generated_frames > 0 ? O2N_LSFG_STATE_GENERATING
-                                               : O2N_LSFG_STATE_WAITING,
-                        nullptr, false);
-        }
+        status_complete();
     }
     release();
     g.tried = true;
+    write_status_now();
+}
+
+/* The status thread (boot_run.c), so that the file is not written on the
+   thread that presents: counts that are a minute old are written again, for a
+   run whose end nothing sees. ended: the game has ended by itself. */
+extern "C" void o2n_nvn_lsfg_status(bool ended)
+{
+    if (!gp || !g.ready) {
+        return; /* never used, or its last record is written */
+    }
+    if (ended) {
+        status_complete();
+    } else {
+        const StatusLock lock;
+        g.st_dirty |= g.runs - g.st_runs >= kRecordEvery;
+    }
     write_status_now();
 }
 
