@@ -3,16 +3,11 @@
 #include <o2n/clearskip.h>
 #include <string.h>
 
-void o2n_cs_reset(O2nClearSkip *state)
-{
-    state->armed = false;
-}
-
 void o2n_cs_bind(O2nClearSkip *state, const void *targets, uint32_t size)
 {
     if (state->armed && (size != state->targets_size ||
                          (size && memcmp(targets,state->targets,size))))
-        o2n_cs_reset(state);
+        state->armed = false;
 }
 
 /* Sums in 64 bits: games ask for sizes up to 0xffffffff. */
@@ -26,7 +21,7 @@ bool o2n_cs_clear(O2nClearSkip *state, const void *targets, uint32_t targets_siz
                   const void *values, uint32_t values_size, O2nClearArea area)
 {
     if (targets_size > sizeof state->targets || values_size > sizeof state->values) {
-        o2n_cs_reset(state); /* no room to remember it */
+        state->armed = false; /* no room to remember it */
         return false;
     }
     o2n_cs_bind(state,targets,targets_size);

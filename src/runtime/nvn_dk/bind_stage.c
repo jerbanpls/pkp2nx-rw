@@ -400,17 +400,10 @@ static SELDOM void unbound_cbuf_log(const NvnShader *s, uint32_t bank)
 static inline DkBufExtents stage_bank(DkCmdBuf cb, NvnReplayState *rs, const NvnShader *s,
                                       DkStage st, uint32_t ns, uint32_t bank)
 {
-    switch (bank) {
-    case 0:
-        return c0_stage(cb, rs, st, ns);
-    case O2N_PACK_CBUF_OWN:
+    if (bank == O2N_PACK_CBUF_OWN) {
         return (DkBufExtents){s->c1_gpu, s->c1_size};
-    case O2N_PACK_CBUF_C2:
-        return c2_stage(cb, rs, st, ns);
-    case O2N_PACK_CBUF_PUSH:
-        return push_stage(cb, rs, st);
     }
-    return (DkBufExtents){0, 0};
+    return driver_bank(cb, rs, st, ns, bank);
 }
 
 /* A shader's bindings on their way to deko3d. */
@@ -533,7 +526,7 @@ static inline bool emit_sbufs(const StageJob *j)
         }
         /* The address goes out as the game gave it, aligned or not: the
            translated code counts its offsets from there, those it knows and
-           those it finds in bank 0's table (c0_stage). (Packs from before
+           those it finds in bank 0's table (driver_bank). (Packs from before
            the latter rule round such an access down to 16 bytes:
            third_party/ryujinx-shader/README.md.) */
         const int pool = g_o2n_gfx.diagnostics ? note_pool(e.addr) : 0;

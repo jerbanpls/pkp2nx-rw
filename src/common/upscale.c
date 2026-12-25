@@ -109,28 +109,27 @@ static bool close_pixel(uint32_t a,uint32_t b)
     for(unsigned c=0;c<4;c++)if(diff(channel(a,c),channel(b,c))>O2N_UP_TEST_TOL)return false;
     return true;
 }
-static void error_at(uint32_t *bad,uint32_t *first,unsigned p)
+static void error_at(O2nUpCheck *found,unsigned p)
 {
-    if(!(*bad)++ && first)*first=p;
+    if(!found->wrong++)found->first=p;
 }
-uint32_t o2n_up_test_check(const uint32_t *a,uint32_t *first)
+O2nUpCheck o2n_up_test_check(const uint32_t *a)
 {
-    uint32_t bad=0;
-    if(first)*first=0;
+    O2nUpCheck found={0};
     for(unsigned p=0;p<256;p++){
         unsigned region=target_region(p%16,p/16);
-        if(region==5){if(a[p]==O2N_UP_TEST_MARKER)error_at(&bad,first,p);continue;}
-        if(region==4?a[p]!=O2N_UP_TEST_MARKER:!close_pixel(a[p],quadrants[region]))error_at(&bad,first,p);
+        if(region==5){if(a[p]==O2N_UP_TEST_MARKER)error_at(&found,p);continue;}
+        if(region==4?a[p]!=O2N_UP_TEST_MARKER:!close_pixel(a[p],quadrants[region]))error_at(&found,p);
     }
-    return bad;
+    return found;
 }
 static float fabs_value(float x){return x<0?-x:x;}
 static float maxf(float a,float b){return a>b?a:b;}
 static float minf(float a,float b){return a<b?a:b;}
 static float clampf(float a,float lo,float hi){return minf(maxf(a,lo),hi);}
-uint32_t o2n_up_hdr_check(const uint16_t *a,uint32_t *first)
+O2nUpCheck o2n_up_hdr_check(const uint16_t *a)
 {
-    uint32_t bad=0;if(first)*first=0;
+    O2nUpCheck found={0};
     for(unsigned p=0;p<256;p++){
         unsigned region=target_region(p%16,p/16);
         bool ok=true;
@@ -140,9 +139,9 @@ uint32_t o2n_up_hdr_check(const uint16_t *a,uint32_t *first)
             else if(region==5)ok &= a[4*p+c]!=O2N_UP_HDR_MARKER;
             else ok &= fabs_value(v-hdr[region][c]) <= .01f+hdr[region][c]*.03f;
         }
-        if(!ok)error_at(&bad,first,p);
+        if(!ok)error_at(&found,p);
     }
-    return bad;
+    return found;
 }
 static bool light(int x,int y){return y<4+(x+2)/3;}
 void o2n_up_fxaa_source(uint32_t *a)
@@ -162,9 +161,9 @@ static bool flat(int x,int y,int radius)
         if(light(clip(x+dx,0,15),clip(y+dy,0,15))!=v)return false;
     return true;
 }
-uint32_t o2n_up_fxaa_check(const uint32_t *a,uint32_t *blended,uint32_t *first)
+O2nUpCheck o2n_up_fxaa_check(const uint32_t *a)
 {
-    uint32_t bad=0,mixed=0;if(first)*first=0;
+    O2nUpCheck found={0};
     for(int p=0;p<256;p++){
         bool ok=true,v=light(p%16,p/16),same=flat(p%16,p/16,1);
         const float levels[2][4]={{.1f,.15f,.2f,1},{.9f,.8f,.7f,1}};
@@ -175,15 +174,14 @@ uint32_t o2n_up_fxaa_check(const uint32_t *a,uint32_t *blended,uint32_t *first)
             if(n<lo-1.5f || n>hi+1.5f)ok=false;
         }
         if(a[p]==O2N_UP_TEST_MARKER)ok=false;
-        if(ok && channel(a[p],0)>33 && channel(a[p],0)<222)++mixed;
-        if(!ok)error_at(&bad,first,p);
+        if(ok && channel(a[p],0)>33 && channel(a[p],0)<222)++found.blended;
+        if(!ok)error_at(&found,p);
     }
-    if(blended)*blended=mixed;
-    return bad;
+    return found;
 }
-uint32_t o2n_up_fxaa_hdr_check(const uint16_t *a,uint32_t *blended,uint32_t *first)
+O2nUpCheck o2n_up_fxaa_hdr_check(const uint16_t *a)
 {
-    uint32_t bad=0,mixed=0;if(first)*first=0;
+    O2nUpCheck found={0};
     for(int p=0;p<256;p++){
         bool v=light(p%16,p/16),same=flat(p%16,p/16,1),ok=true;
         for(unsigned c=0;c<4;c++){
@@ -193,11 +191,10 @@ uint32_t o2n_up_fxaa_hdr_check(const uint16_t *a,uint32_t *blended,uint32_t *fir
             if(!(val>=lo-(.002f+lo*.01f)&&val<=hi+(.002f+hi*.01f)))ok=false;
         }
         float r=o2n_up_float(a[4*p]);
-        if(ok&&r>.09f&&r<5.76f)++mixed;
-        if(!ok)error_at(&bad,first,p);
+        if(ok&&r>.09f&&r<5.76f)++found.blended;
+        if(!ok)error_at(&found,p);
     }
-    if(blended)*blended=mixed;
-    return bad;
+    return found;
 }
 
 /* Synthetic stripes and off-centre disc exercise edge directions. The

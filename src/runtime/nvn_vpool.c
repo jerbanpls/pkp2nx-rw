@@ -363,15 +363,14 @@ static void run_cut(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, uint32_t
                     uint64_t hi, bool *idle)
 {
     const bool waits = !vp->run[i].views;
-    O2nVmapRun left[2];
-    const uint32_t n = o2n_vmap_cut(&vp->run[i].r, lo, hi, left);
+    const O2nVmapRest left = o2n_vmap_cut(&vp->run[i].r, lo, hi);
     /* The GPU may be using what is left, and that is unmapped for a moment. */
-    if (n && !waits && !*idle) {
+    if (left.n && !waits && !*idle) {
         queues_wait();
         *idle = true;
     }
     run_drop(v, vp, i);
-    for (const O2nVmapRun *r = left; r < left + n; r++) {
+    for (const O2nVmapRun *r = left.run; r < left.run + left.n; r++) {
         if (waits) {
             (void)run_wait(v, vp, r);
         } else if (run_map(slot, v, vp, r)) {
@@ -552,11 +551,7 @@ static uint32_t vmap_one(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, con
              slot, UL(q->size), UL(q->voff), q->pslot, UL(q->poff), why);
         return REFUSED;
     }
-    bool known = true;
-    if (p) {
-        (void)o2n_vmap_kind(q->storage_class, &known);
-    }
-    if (!known) {
+    if (p && !o2n_nvn_class_known(q->storage_class)) {
         ONCE_INFO("NVN: MapVirtual storage class 0x%x is not one the Switch 2 driver gives out; "
                   "its pages are mapped like any others, as textures need them",
                   (unsigned)q->storage_class);

@@ -20,11 +20,13 @@ static void ranges(void)
     CHECK(strstr(o2n_vmap_refusal(1,1,P,false,0,0),"64 KiB"));
     CHECK(strstr(o2n_vmap_refusal(0,P,P,true,1,2*P),"64 KiB"));
     CHECK(strstr(o2n_vmap_refusal(P,UINT64_MAX,UINT64_MAX,false,0,0),"outside"));
-    O2nVmapRun r={P,4*P,8*P,5,7}, out[2];
+    O2nVmapRun r={P,4*P,8*P,5,7};
     for (unsigned lo=0;lo<7;++lo) for(unsigned hi=lo;hi<7;++hi) {
         bool overlap=lo<hi && lo<5 && hi>1;
         CHECK(o2n_vmap_overlaps(&r,lo*P,hi*P)==overlap);
-        unsigned count=o2n_vmap_cut(&r,lo*P,hi*P,out);
+        const O2nVmapRest rest=o2n_vmap_cut(&r,lo*P,hi*P);
+        const O2nVmapRun *out=rest.run;
+        unsigned count=rest.n;
         CHECK(count<=2);
         unsigned pages=0;
         for(unsigned n=0;n<count;++n) {
@@ -48,29 +50,21 @@ static void kinds(void)
        measured against the original object to preserve the driver's ABI. */
     const unsigned classes[]={0x102,0x101,0x105,0x100,0x105,0x104};
     const unsigned raw[]={3,3,4,2,4,5};
-    const unsigned dk[]={0x2a,1,0x46,0x7b,0x46,0xc3};
     for(unsigned i=0;i<6;++i) {
         unsigned f=0x31+i;
         CHECK(o2n_nvn_storage_class(f,0,0)==classes[i]);
         CHECK(o2n_nvn_raw_storage_class(f,0)==raw[i]);
-        CHECK(o2n_nvn_dk_kind(f,0,0)==dk[i]);
         CHECK(o2n_nvn_storage_class(f,NVN_TEX_LINEAR,0)==0x100);
         CHECK(o2n_nvn_raw_storage_class(f,NVN_TEX_LINEAR_RENDER_TARGET)==1);
-        CHECK(o2n_nvn_dk_kind(f,0,NVN_TARGET_BUFFER)==0);
     }
     CHECK(o2n_nvn_raw_storage_class(0,0)==0);
     CHECK(o2n_nvn_raw_storage_class(1,0)==2);
-    const int map[]={0xfe,1,0x2a,0x46,0xc3,0x46,0xfe,-1,0xfe,0xfe,0x2a,1,0x46,0xc3,0x46};
-    for(unsigned base=0x100;base<=0x300;base+=0x200) for(unsigned k=0;k<16;++k) {
-        bool known=true;
-        unsigned kind=o2n_vmap_kind(base+k,&known);
-        int want=k<15?map[k]:-1;
-        CHECK(known==(want>=0));
-        CHECK(kind==(want<0?0xfeu:(unsigned)want));
+    for(int cls=0;cls<0x500;++cls) {
+        const int page=cls&0xff;
+        const bool family=(cls&0xf00)==0x100 || (cls&0xf00)==0x300;
+        CHECK(o2n_nvn_class_known(cls)==(family && page<=14 && page!=7));
     }
-    bool known=true;
-    CHECK(o2n_vmap_kind(-1,&known)==0xfe && !known);
-    CHECK(o2n_nvn_dk_kind(1,0,0)==0xfe);
+    CHECK(!o2n_nvn_class_known(-1));
 }
 static void extents(void)
 {

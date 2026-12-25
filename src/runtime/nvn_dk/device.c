@@ -297,9 +297,9 @@ static inline void c2_changed(NvnReplayState *rs, uint32_t ns, uint32_t table, u
     }
 }
 
-/* c2_stage, push_stage and c0_stage: a bank for a deko3d stage (ns: the same
-   as NVN's), brought up to date first. */
-static const DkBufExtents k_no_bank = {0, 0}; /* there is no memory for it */
+/* The driver's banks, each brought up to date before it is bound. The compute
+   stage has them in slots of the ring, the graphics stages (st, and ns as NVN
+   counts them) in the queue's own block. */
 
 static inline DkBufExtents c2_compute(DkCmdBuf cb, const NvnReplayState *rs, uint32_t ns)
 {
@@ -315,14 +315,8 @@ static inline DkBufExtents c2_compute(DkCmdBuf cb, const NvnReplayState *rs, uin
     return cs_bank(CS_BANK2);
 }
 
-static DkBufExtents c2_stage(DkCmdBuf cb, NvnReplayState *rs, uint32_t st, uint32_t ns)
+static inline DkBufExtents c2_graphics(DkCmdBuf cb, NvnReplayState *rs, uint32_t st, uint32_t ns)
 {
-    if (st == DkStage_Compute) {
-        return g_ring.mem ? c2_compute(cb, rs, ns) : k_no_bank;
-    }
-    if (!rs->own.gpu || st >= DkStage_MaxGraphics || ns >= NVN_STAGES) {
-        return k_no_bank;
-    }
     const DkGpuAddr bank = rs->own.gpu + C2_GFX_BASE + st * C2_SIZE;
     const uint32_t lo = rs->bound.c2_lo[ns], hi = rs->bound.c2_hi[ns], n = hi > lo ? hi - lo : 0;
     if (n) {
@@ -346,18 +340,6 @@ static inline DkBufExtents push_compute(DkCmdBuf cb, const NvnReplayState *rs)
         memcpy(g_cs_banks.push, rs->own.push_cs, sizeof(g_cs_banks.push));
     }
     return cs_bank(CS_PUSH);
-}
-
-/* The graphics stages share theirs, which op_push_const keeps up to date. */
-static DkBufExtents push_stage(DkCmdBuf cb, const NvnReplayState *rs, uint32_t st)
-{
-    if (st == DkStage_Compute && g_ring.mem) {
-        return push_compute(cb, rs);
-    }
-    if (st == DkStage_Compute || !rs->own.gpu) {
-        return k_no_bank;
-    }
-    return (DkBufExtents){rs->own.gpu + PUSH_GFX_BASE, O2N_PUSH_GROUP};
 }
 
 /* Brings rows up to date with a stage's storage buffers. True: something
@@ -390,14 +372,8 @@ static inline DkBufExtents c0_compute(DkCmdBuf cb, NvnReplayState *rs, uint32_t 
     return cs_bank(CS_BANK0);
 }
 
-static DkBufExtents c0_stage(DkCmdBuf cb, NvnReplayState *rs, uint32_t st, uint32_t ns)
+static inline DkBufExtents c0_graphics(DkCmdBuf cb, NvnReplayState *rs, uint32_t st, uint32_t ns)
 {
-    if (st == DkStage_Compute) {
-        return g_ring.mem ? c0_compute(cb, rs, ns) : k_no_bank;
-    }
-    if (!rs->own.gpu || st >= DkStage_MaxGraphics) {
-        return k_no_bank;
-    }
     const DkGpuAddr bank = rs->own.gpu + st * C0_GFX_SIZE;
     const uint32_t table = c0_table(st);
     if (table) {
@@ -409,6 +385,29 @@ static DkBufExtents c0_stage(DkCmdBuf cb, NvnReplayState *rs, uint32_t st, uint3
         }
     }
     return (DkBufExtents){bank, C0_GFX_SIZE};
+}
+
+/* Bank `bank` of the driver's for a stage. {0, 0}: it has no such bank, or there
+   is no memory for them. */
+static DkBufExtents driver_bank(DkCmdBuf cb, NvnReplayState *rs, uint32_t st, uint32_t ns,
+                                uint32_t bank)
+{
+    const bool compute = st == DkStage_Compute;
+    if (compute ? !g_ring.mem : !rs->own.gpu) {
+        return (DkBufExtents){0, 0};
+    }
+    switch (bank) {
+    case 0:
+        return compute ? c0_compute(cb, rs, ns) : c0_graphics(cb, rs, st, ns);
+    case O2N_PACK_CBUF_C2:
+        return compute ? c2_compute(cb, rs, ns) : c2_graphics(cb, rs, st, ns);
+    case O2N_PACK_CBUF_PUSH:
+        /* The graphics stages share theirs, which op_push_const keeps up to date. */
+        return compute ? push_compute(cb, rs)
+                       : (DkBufExtents){rs->own.gpu + PUSH_GFX_BASE, O2N_PUSH_GROUP};
+    default:
+        return (DkBufExtents){0, 0};
+    }
 }
 
 /* Before a draw: its base instance, for the vertex stage's bank 0. */

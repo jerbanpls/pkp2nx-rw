@@ -3,8 +3,6 @@
 
 #include <o2n/nvn_vmap.h>
 #include <o2n/nvn_abi.h>
-#include <o2n/nvn_fmt.h>
-#include <deko3d.h>
 
 static bool fits(int64_t offset, uint64_t bytes, uint64_t capacity)
 {
@@ -44,29 +42,21 @@ static O2nVmapRun behind(O2nVmapRun r, uint64_t bytes)
     return r;
 }
 
-uint32_t o2n_vmap_cut(const O2nVmapRun *r, uint64_t lo, uint64_t hi, O2nVmapRun out[2])
+O2nVmapRest o2n_vmap_cut(const O2nVmapRun *r, uint64_t lo, uint64_t hi)
 {
-    const O2nVmapRun whole=*r; /* out may be where r is */
     const uint64_t front=bytes_before(r,lo), upto=bytes_before(r,hi);
-    uint32_t n=0;
+    O2nVmapRest rest={0};
     if (front>=upto) { /* not met */
-        out[n++]=whole;
-        return n;
+        rest.run[rest.n++]=*r;
+        return rest;
     }
     if (front) {
-        out[n]=whole;
-        out[n++].size=front;
+        rest.run[rest.n]=*r;
+        rest.run[rest.n++].size=front;
     }
-    if (upto<whole.size) out[n++]=behind(whole,upto);
-    return n;
+    if (upto<r->size) rest.run[rest.n++]=behind(*r,upto);
+    return rest;
 }
-
-/* GPU memory kind identifiers are hardware ABI values, returned by the
- * published NVN format interface and used for the Maxwell page tables. */
-enum {
-    PITCH=0x00, Z16=0x01, S8=0x2a, Z24=0x46,
-    ZF32=0x7b, ZF32S8=0xc3, GENERIC=0xfe
-};
 
 static bool linear(uint32_t flags)
 {
@@ -91,34 +81,11 @@ uint32_t o2n_nvn_raw_storage_class(uint32_t f, uint32_t flags)
     return index<sizeof raw ? raw[index] : 2;
 }
 
-uint32_t o2n_vmap_kind(int32_t storage_class, bool *known)
+/* A class is a family, 100 or 300 hex, and the number of a page kind in it. */
+bool o2n_nvn_class_known(int32_t storage_class)
 {
-    uint32_t cls=(uint32_t)storage_class;
-    /* 100 and 300 are the accepted class families. Only the listed
-       page kinds occur in those families on the compatibility path. */
-    static const short kinds[]={GENERIC,Z16,S8,Z24,ZF32S8,Z24,GENERIC,-1,
-                                GENERIC,GENERIC,S8,Z16,Z24,ZF32S8,Z24};
-    unsigned page=cls&0xff;
-    bool valid=(cls>>8==1 || cls>>8==3) &&
-               page<sizeof kinds/sizeof kinds[0] && kinds[page]>=0;
-    if (known) *known=valid;
-    return valid?(uint32_t)kinds[page]:GENERIC;
-}
-
-uint32_t o2n_nvn_dk_kind(uint32_t f, uint32_t flags, uint32_t target)
-{
-    if (linear(flags) || target==NVN_TARGET_BUFFER) return PITCH;
-    const O2nNvnFormat *format=o2n_nvn_format(f);
-    if (!format) return GENERIC;
-    switch (format->image) {
-    case DkImageFormat_S8: return S8;
-    case DkImageFormat_Z16: return Z16;
-    case DkImageFormat_Z24X8:
-    case DkImageFormat_Z24S8: return Z24;
-    case DkImageFormat_ZF32: return ZF32;
-    case DkImageFormat_ZF32_X24S8: return ZF32S8;
-    default: return GENERIC;
-    }
+    const uint32_t cls=(uint32_t)storage_class, family=cls>>8, page=cls&0xff;
+    return (family==1 || family==3) && page<15 && page!=7;
 }
 
 uint32_t o2n_cpuaddr_in_pool(uint64_t a, uint64_t n, uint64_t cpu, uint64_t size,

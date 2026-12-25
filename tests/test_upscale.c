@@ -26,7 +26,8 @@ int main(void)
         float f=o2n_up_float(i);
         if(!isnan(f))CHECK(o2n_up_half(f)==i);
     }
-    uint32_t a[1024],first=99,blended=99;
+    uint32_t a[1024];
+    O2nUpCheck c;
     uint16_t h[1024],src[576];
     o2n_up_test_source(a);
     CHECK(a[0]==0xffff00ff && a[26]==0xff0000ff && a[30]==0xff00ff00 && a[74]==0xffff0000 && a[78]==0xffffffff);
@@ -36,18 +37,18 @@ int main(void)
         a[p]=(x>=12||y>=12)?O2N_UP_TEST_MARKER:(x<6?(y<6?0xff0000ff:0xffff0000):(y<6?0xff00ff00:0xffffffff));
         for(unsigned c=0;c<4;c++)h[4*p+c]=(x>=12||y>=12)?O2N_UP_HDR_MARKER:src[4*((y<6?3:8)*12+(x<6?3:8))+c];
     }
-    CHECK(!o2n_up_test_check(a,&first) && !first);
-    CHECK(!o2n_up_hdr_check(h,&first));
-    a[0]^=0x09000000;CHECK(o2n_up_test_check(a,&first)==1 && !first);
+    c=o2n_up_test_check(a);CHECK(!c.wrong && !c.first);
+    CHECK(!o2n_up_hdr_check(h).wrong);
+    a[0]^=0x09000000;c=o2n_up_test_check(a);CHECK(c.wrong==1 && !c.first);
     a[0]^=0x09000000;
-    a[102]=O2N_UP_TEST_MARKER;CHECK(o2n_up_test_check(a,&first)==1&&first==102);
-    h[408]=O2N_UP_HDR_MARKER;CHECK(o2n_up_hdr_check(h,&first)==1&&first==102);
-    h[408]=0;h[0]=0; CHECK(o2n_up_hdr_check(h,&first)==1);
+    a[102]=O2N_UP_TEST_MARKER;c=o2n_up_test_check(a);CHECK(c.wrong==1 && c.first==102);
+    h[408]=O2N_UP_HDR_MARKER;c=o2n_up_hdr_check(h);CHECK(c.wrong==1 && c.first==102);
+    h[408]=0;h[0]=0; CHECK(o2n_up_hdr_check(h).wrong==1);
     o2n_up_fxaa_source(a);CHECK(a[0]==0xffb3cce6 && a[255]==0xff33261a);
-    CHECK(!o2n_up_fxaa_check(a,&blended,&first)&&!blended);
-    a[50]=(a[50]&~255u)|80; CHECK(o2n_up_fxaa_check(a,&blended,&first)==1 && first==50);
-    o2n_up_fxaa_source(a); a[48]=(a[48]&~255u)|80; CHECK(!o2n_up_fxaa_check(a,&blended,&first) && blended==1);
-    o2n_up_fxaa_hdr_source(h);CHECK(!o2n_up_fxaa_hdr_check(h,&blended,&first)&&!blended);
+    c=o2n_up_fxaa_check(a);CHECK(!c.wrong && !c.blended);
+    a[50]=(a[50]&~255u)|80; c=o2n_up_fxaa_check(a);CHECK(c.wrong==1 && c.first==50);
+    o2n_up_fxaa_source(a); a[48]=(a[48]&~255u)|80; c=o2n_up_fxaa_check(a);CHECK(!c.wrong && c.blended==1);
+    o2n_up_fxaa_hdr_source(h);c=o2n_up_fxaa_hdr_check(h);CHECK(!c.wrong && !c.blended);
     o2n_up_edge_picture(a,false);CHECK(a[0]==0xffff00ff && a[42]==0xffc814e6);
     o2n_up_edge_picture(a,true);CHECK(!o2n_up_edge_check(a).wrong&&!o2n_up_edge_check(a).worst);
     a[0]^=0xff;CHECK(o2n_up_edge_check(a).wrong==1&&o2n_up_edge_check(a).worst>16);

@@ -86,7 +86,7 @@ typedef struct {
 
 typedef struct QueueRing QueueRing;
 static struct QueueRing {
-    DkMemBlock ring, c0;       /* command memory; graphics bank 0 (c0_stage) */
+    DkMemBlock ring, c0;       /* command memory; graphics bank 0 (driver_bank) */
     uint32_t nslices, slice;   /* slices in the ring; the next one to hand out */
     uint32_t first, ntouched;  /* the open list has this many, from `first` on */
     RingSlice slices[RING_MAIN];
