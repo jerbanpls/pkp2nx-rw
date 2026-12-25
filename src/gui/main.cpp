@@ -5,6 +5,7 @@
 #include "desk.hpp"
 #include "engine.hpp"
 #include "kit.hpp"
+#include "onlyone.hpp"
 #include "screens.hpp"
 #include "script.hpp"
 #include "tasks.hpp"
@@ -125,6 +126,8 @@ void extendMacPath()
 int main(int argc, char* argv[])
 {
     ui::readArguments(argc, argv);
+    if (!onlyOneOpen())
+        return EXIT_SUCCESS;
     settings() = readSettings();
 #ifdef __APPLE__
     extendMacPath();
