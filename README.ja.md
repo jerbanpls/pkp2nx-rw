@@ -1,4 +1,4 @@
-<!-- i18n source: 91e0d5bf48a39d1791d504c099aa34fc0e17dcdb20ee54c7445046cdb4d062d9 -->
+<!-- i18n source: 3ad0a0e883eeca9bff7334d652aeec227331785895409fccfb1410a126e381b8 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -15,9 +15,9 @@
 PKP2NX は、あなた自身のゲームのダンプから **Pokopia** を Switch 1 で
 ネイティブに動かします。traumzip 氏の [Ounce2NX](https://github.com/traumzip/Ounce2NX) を
 土台に始まったもので、Pokopia 専用（3.0.0 と 2.0.1a）です。Switch 1 での Link Play
-（`ldn_mitm`）、自分で立てるローカルネットワークの Cloud Islands、Mod、
+（`ldn_mitm`）、自分で立てるローカルネットワークの Cloud Islands、Mod（3.0.0）、
 セーブエディター、本体上でのアップデートを追加します。ゲーム内イベントも
-動き、ゲーム自身の Settings メニューのタイムトラベルで過去のイベントに行くことも
+動き、ゲーム自身の Settings メニューのタイムトラベル（3.0.0）で過去のイベントに行くことも
 できます。ゲームを所有し、自分のダンプを用意する必要があります。ゲームの
 データは一切含まれていません。
 
@@ -120,7 +120,8 @@ PKP1.3 では、セーブデータが 64 MiB で止まらず、ゲームが必�
 - ファームウェア：PKP2NX は 22.5.0 で動作確認しています。19.0.1 で試した 1 台では
   ゲームが起動しませんでした
 - 自分で用意したゲームのダンプ：`exefs` と `romfs` フォルダー、または `.nup`
-  ファイル
+  ファイル。できればバージョン 3.0.0 を使ってください。2.0.1a では、Mod、ゲームの
+  Settings に追加されるタブ、本体上でのアップデートは使えません
 - 本体のキー（`prod.keys`）
 - PC：Windows x64（代わりの方法として WSL2 上の Linux）、Linux、または Apple シリコンの Mac
 - SD カードにファイルをコピーする方法：Switch の FTP アプリ、USB、または
@@ -264,7 +265,7 @@ PKP1.2.1 以降は、SD カードにゲームのファイルが足りないと S
 
 **ゲームの時計やイベントが何時間もずれて始まります。**
 Mods メニューの Time タブにある **Time zone** の行を、本体のタイムゾーンに
-合わせてください（PKP1.2 以降）。
+合わせてください（PKP1.2 以降、ゲームのバージョン 3.0.0）。
 
 **TV モードで動きますか？ 有機 EL モデルでは？**
 どちらもテストしていません。Switch V1 と Switch Lite の携帯モードで

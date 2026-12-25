@@ -1,4 +1,4 @@
-<!-- i18n source: 91e0d5bf48a39d1791d504c099aa34fc0e17dcdb20ee54c7445046cdb4d062d9 -->
+<!-- i18n source: 3ad0a0e883eeca9bff7334d652aeec227331785895409fccfb1410a126e381b8 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -16,9 +16,9 @@ PKP2NX lässt **Pokopia** nativ auf einer Switch 1 laufen, aus deinem
 eigenen Dump des Spiels. Es ist auf der Grundlage von
 [Ounce2NX](https://github.com/traumzip/Ounce2NX) von traumzip entstanden,
 nur für Pokopia gemacht (3.0.0 und 2.0.1a), und bringt Link Play auf der
-Switch 1 (`ldn_mitm`), selbst gehostete Cloud Islands im lokalen Netz, Mods,
+Switch 1 (`ldn_mitm`), selbst gehostete Cloud Islands im lokalen Netz, Mods (3.0.0),
 einen Spielstand-Editor und Updates direkt auf der Konsole. Auch die Events im
-Spiel funktionieren, und die Zeitreise im eigenen Settings-Menü des Spiels bringt dich
+Spiel funktionieren, und die Zeitreise im eigenen Settings-Menü des Spiels (3.0.0) bringt dich
 sogar zu vergangenen Events. Du musst das Spiel besitzen und deinen eigenen
 Dump mitbringen; es sind keine Spieldaten enthalten.
 
@@ -126,7 +126,9 @@ Vollständige Liste (auf Englisch): [CHANGELOG.md](CHANGELOG.md#pkp13).
 - Firmware: PKP2NX ist auf 22.5.0 getestet. Auf der einen Konsole, die wir
   mit 19.0.1 ausprobiert haben, startete das Spiel nicht
 - Deinen eigenen Dump des Spiels: die Ordner `exefs` und `romfs`, oder eine
-  `.nup`-Datei
+  `.nup`-Datei. Nimm wenn möglich Version 3.0.0: Mit 2.0.1a gibt es keine Mods,
+  keine zusätzlichen Tabs in den Settings des Spiels und keine Updates auf der
+  Konsole
 - Die Schlüssel deiner Konsole (`prod.keys`)
 - Einen PC mit Windows x64 (Linux unter WSL2 als Ausweichlösung), Linux, oder einen Mac mit Apple-Chip
 - Einen Weg, Dateien auf die SD-Karte zu kopieren: eine FTP-App auf der
@@ -269,7 +271,7 @@ kopiere es.
 
 **Die Uhr des Spiels oder ein Event geht um Stunden falsch.**
 Stelle die Zeile **Time zone** im Time-Tab des Mods-Menüs auf die Zeitzone
-deiner Konsole (PKP1.2 und neuer).
+deiner Konsole (PKP1.2 und neuer, Spielversion 3.0.0).
 
 **Läuft es im Dock? Auf einer OLED?**
 Beides ist ungetestet. Getestet ist der Handheld-Modus auf einer Switch V1 und

@@ -1,4 +1,4 @@
-<!-- i18n source: 91e0d5bf48a39d1791d504c099aa34fc0e17dcdb20ee54c7445046cdb4d062d9 -->
+<!-- i18n source: 3ad0a0e883eeca9bff7334d652aeec227331785895409fccfb1410a126e381b8 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -15,9 +15,9 @@
 O PKP2NX corre o **Pokopia** de forma nativa numa Switch 1, a partir
 do teu próprio dump do jogo. Nasceu a partir do [Ounce2NX](https://github.com/traumzip/Ounce2NX),
 de traumzip, é feito apenas para o Pokopia (3.0.0 e 2.0.1a) e acrescenta Link Play na Switch 1
-(`ldn_mitm`), Cloud Islands na rede local alojadas por ti, mods, um editor de
+(`ldn_mitm`), Cloud Islands na rede local alojadas por ti, mods (3.0.0), um editor de
 saves e atualizações na consola. Os eventos do jogo também funcionam, e a viagem no
-tempo no próprio menu Settings do jogo pode até levar-te a eventos passados.
+tempo no próprio menu Settings do jogo (3.0.0) pode até levar-te a eventos passados.
 Tens de ter o jogo e fornecer o teu próprio dump; não inclui dados do jogo.
 
 **Versão mais recente: [PKP1.3.2](../../releases/latest)** ·
@@ -122,7 +122,9 @@ Lista completa (em inglês): [CHANGELOG.md](CHANGELOG.md#pkp13).
 - Uma Switch 1 com Atmosphère, patches de assinatura e um instalador de NSP
 - Firmware: o PKP2NX é testado na versão 22.5.0. Na única consola que
   experimentámos com a 19.0.1, o jogo não arrancou
-- O teu próprio dump do jogo: as pastas `exefs` e `romfs`, ou um ficheiro `.nup`
+- O teu próprio dump do jogo: as pastas `exefs` e `romfs`, ou um ficheiro `.nup`.
+  Se puderes, usa a versão 3.0.0: na 2.0.1a não há mods, nem separadores extra no
+  menu Settings do jogo, nem atualizações na consola
 - As chaves da tua consola (`prod.keys`)
 - Um PC com Windows x64 (Linux no WSL2 é a alternativa), Linux, ou um Mac com Apple silicon
 - Uma forma de copiar ficheiros para o cartão SD: uma aplicação de FTP na
@@ -263,7 +265,7 @@ apenas preto, a consola ainda não tem pacote de shaders: gera-o e copia-o.
 
 **O relógio do jogo ou um evento começa com horas de diferença.**
 Define a linha **Time zone** no separador Time do menu Mods para o fuso
-horário da tua consola (PKP1.2 e mais recentes).
+horário da tua consola (PKP1.2 e mais recentes, versão 3.0.0 do jogo).
 
 **Funciona na base? Numa OLED?**
 Nenhum dos dois foi testado. Foi testado em modo portátil numa Switch V1 e

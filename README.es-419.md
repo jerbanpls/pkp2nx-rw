@@ -1,4 +1,4 @@
-<!-- i18n source: 91e0d5bf48a39d1791d504c099aa34fc0e17dcdb20ee54c7445046cdb4d062d9 -->
+<!-- i18n source: 3ad0a0e883eeca9bff7334d652aeec227331785895409fccfb1410a126e381b8 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -15,9 +15,9 @@
 PKP2NX ejecuta **Pokopia** de forma nativa en una Switch 1, a partir de
 tu propio dump del juego. Nació a partir de [Ounce2NX](https://github.com/traumzip/Ounce2NX),
 de traumzip, está hecho solo para Pokopia (3.0.0 y 2.0.1a) y agrega Link Play en Switch 1
-(`ldn_mitm`), Cloud Islands en red local alojadas por ti, mods, un editor de
+(`ldn_mitm`), Cloud Islands en red local alojadas por ti, mods (3.0.0), un editor de
 partidas y actualizaciones desde la consola. Los eventos del juego también
-funcionan, y el viaje en el tiempo del propio menú Settings del juego hasta puede llevarte a
+funcionan, y el viaje en el tiempo del propio menú Settings del juego (3.0.0) hasta puede llevarte a
 eventos pasados. Debes tener el juego y aportar tu propio dump; no se incluyen
 datos del juego.
 
@@ -124,7 +124,9 @@ Lista completa (en inglés): [CHANGELOG.md](CHANGELOG.md#pkp13).
 - Una Switch 1 con Atmosphère, parches de firma y un instalador de NSP
 - Firmware: PKP2NX está probado en la versión 22.5.0. En la única consola que
   probamos con 19.0.1, el juego no arrancó
-- Tu propio dump del juego: sus carpetas `exefs` y `romfs`, o un archivo `.nup`
+- Tu propio dump del juego: sus carpetas `exefs` y `romfs`, o un archivo `.nup`.
+  Si puedes, usa la versión 3.0.0: con la 2.0.1a no hay mods, ni pestañas extra
+  en el menú Settings del juego, ni actualizaciones desde la consola
 - Las claves de tu consola (`prod.keys`)
 - Una PC con Windows x64 (Linux en WSL2 es la alternativa), Linux, o una Mac con Apple silicon
 - Una forma de copiar archivos a la tarjeta SD: una app de FTP en la Switch,
@@ -267,7 +269,7 @@ cópialo.
 
 **El reloj del juego o un evento empieza con horas de diferencia.**
 Ajusta la fila **Time zone** en la pestaña Time del menú Mods a la zona
-horaria de tu consola (PKP1.2 y posteriores).
+horaria de tu consola (PKP1.2 y posteriores, versión 3.0.0 del juego).
 
 **¿Funciona en el dock? ¿En una OLED?**
 Ninguno de los dos está probado. Está probado en modo portátil en una Switch

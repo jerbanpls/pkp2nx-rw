@@ -1,4 +1,4 @@
-<!-- i18n source: 91e0d5bf48a39d1791d504c099aa34fc0e17dcdb20ee54c7445046cdb4d062d9 -->
+<!-- i18n source: 3ad0a0e883eeca9bff7334d652aeec227331785895409fccfb1410a126e381b8 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -16,9 +16,9 @@ PKP2NX fait tourner **Pokopia** en natif sur une Switch 1, à partir de
 votre propre dump du jeu. Il est né à partir d'[Ounce2NX](https://github.com/traumzip/Ounce2NX)
 de traumzip, est conçu uniquement pour Pokopia (3.0.0 et 2.0.1a) et ajoute le Link Play sur
 Switch 1 (`ldn_mitm`), des Cloud Islands en réseau local hébergées par vous,
-des mods, un éditeur de sauvegarde et des mises à jour depuis la console. Les
+des mods (3.0.0), un éditeur de sauvegarde et des mises à jour depuis la console. Les
 événements du jeu fonctionnent aussi, et le voyage dans le temps du menu Settings du
-jeu peut même vous ramener à des événements passés. Vous devez posséder le jeu
+jeu (3.0.0) peut même vous ramener à des événements passés. Vous devez posséder le jeu
 et fournir votre propre dump ; aucune donnée du jeu n'est incluse.
 
 **Dernière version : [PKP1.3.2](../../releases/latest)** ·
@@ -125,7 +125,10 @@ Liste complète (en anglais) : [CHANGELOG.md](CHANGELOG.md#pkp13).
 - Une Switch 1 avec Atmosphère, les patchs de signature et un installateur NSP
 - Firmware : PKP2NX est testé sur la version 22.5.0. Sur la seule console
   essayée avec la 19.0.1, le jeu n'a pas démarré
-- Votre propre dump du jeu : ses dossiers `exefs` et `romfs`, ou un fichier `.nup`
+- Votre propre dump du jeu : ses dossiers `exefs` et `romfs`, ou un fichier `.nup`.
+  Prenez si possible la version 3.0.0 : avec la 2.0.1a, il n'y a ni mods, ni
+  onglets supplémentaires dans le menu Settings du jeu, ni mises à jour depuis la
+  console
 - Les clés de votre console (`prod.keys`)
 - Un PC sous Windows x64 (Linux sous WSL2 en solution de repli), Linux, ou un Mac avec puce Apple
 - Un moyen de copier des fichiers sur la carte SD : une application FTP sur la
@@ -270,7 +273,7 @@ construisez-le et copiez-le.
 
 **L'horloge du jeu ou un événement commence avec des heures de décalage.**
 Réglez la ligne **Time zone** de l'onglet Time du menu Mods sur le fuseau
-horaire de votre console (PKP1.2 et plus récents).
+horaire de votre console (PKP1.2 et plus récents, version 3.0.0 du jeu).
 
 **Ça marche sur la station d'accueil ? Sur une OLED ?**
 Ni l'un ni l'autre n'est testé. C'est testé en mode portable sur une Switch V1

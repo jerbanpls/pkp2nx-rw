@@ -12,9 +12,9 @@
 PKP2NX runs **Pokopia** natively on a Switch 1, from your own game
 dump. It is made for Pokopia only (3.0.0 and 2.0.1a). It began on
 [Ounce2NX](https://github.com/traumzip/Ounce2NX) by traumzip and adds Switch 1 Link Play
-(`ldn_mitm`), self-hosted LAN Cloud Islands, mods, a save editor and updates
+(`ldn_mitm`), self-hosted LAN Cloud Islands, mods (3.0.0), a save editor and updates
 on the console. In-game events work too, and time travel in the game's own
-Settings menu can even take you to past events. You must own the game and
+Settings menu (3.0.0) can even take you to past events. You must own the game and
 supply your own dump; no game data is included.
 
 **Latest release: [PKP1.3.2](../../releases/latest)** ·
@@ -225,7 +225,8 @@ The full list is in [CHANGELOG.md](CHANGELOG.md).
 - Firmware: PKP2NX is tested on 22.5.0. On the one console we tried with
   19.0.1, the game did not start
 - Your own dump of the game: its `exefs` and `romfs` folders, or a `.nup`
-  file
+  file. Use version 3.0.0 if you can: with 2.0.1a there are no mods, no extra
+  tabs in the game's Settings and no updates on the console
 - Your console's keys (`prod.keys`)
 - A PC with Windows x64 (Linux under WSL2 is the fallback), Linux, or a Mac with Apple silicon
 - A way to copy files to the SD card: an FTP app on the Switch, USB, or a
@@ -437,6 +438,9 @@ so it is not shown here.
 ## Known limits
 
 - **Pokopia only**, updates 3.0.0 and 2.0.1a. No other game is supported; for other games, use [Ounce2NX](https://github.com/traumzip/Ounce2NX).
+- **Game version 2.0.1a** has the game, Link Play, the picture settings and the
+  save editor. It has no mods, no extra tabs in the game's Settings and no
+  updates on the console: those need 3.0.0.
 - **Tested on firmware 22.5.0**, on three consoles: a Switch V1 (Erista), a
   Switch V2 and a Switch Lite (both Mariko), all with Atmosphère 1.12.3 on
   emuMMC. OLED, other firmware and docked play are untested.
@@ -492,7 +496,7 @@ just stays black, the console has no shader pack yet: build it and copy it.
 
 **The game's clock or an event starts hours off.**
 Set the **Time zone** row in the Mods menu's Time tab to your console's time
-zone (PKP1.2 and later).
+zone (PKP1.2 and later, game version 3.0.0).
 
 **Does it run docked? On an OLED?**
 Both are untested. It is tested handheld on a Switch V1 and a Switch Lite.

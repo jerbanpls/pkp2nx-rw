@@ -1,4 +1,4 @@
-<!-- i18n source: 91e0d5bf48a39d1791d504c099aa34fc0e17dcdb20ee54c7445046cdb4d062d9 -->
+<!-- i18n source: 3ad0a0e883eeca9bff7334d652aeec227331785895409fccfb1410a126e381b8 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -15,8 +15,8 @@
 PKP2NX는 직접 만든 게임 덤프로 **Pokopia**를 Switch 1에서 네이티브로
 실행합니다. traumzip의 [Ounce2NX](https://github.com/traumzip/Ounce2NX)에서 시작했으며
 Pokopia 전용(3.0.0과 2.0.1a)으로 만들어졌고, Switch 1 Link Play(`ldn_mitm`),
-직접 여는 로컬 네트워크 Cloud Islands, 모드, 세이브 에디터, 본체에서 하는
-업데이트를 추가합니다. 게임 내 이벤트도 작동하며, 게임 자체의 Settings 메뉴에 있는 시간 여행으로
+직접 여는 로컬 네트워크 Cloud Islands, 모드(3.0.0), 세이브 에디터, 본체에서 하는
+업데이트를 추가합니다. 게임 내 이벤트도 작동하며, 게임 자체의 Settings 메뉴에 있는 시간 여행(3.0.0)으로
 지난 이벤트에 갈 수도 있습니다. 게임을 소유하고 직접 덤프를 준비해야 하며,
 게임 데이터는 포함되어 있지 않습니다.
 
@@ -119,7 +119,9 @@ PKP1.3에서는 세이브가 64 MiB에서 멈추지 않고 게임이 필요한 �
 - Atmosphère, 서명 패치, NSP 설치 프로그램이 있는 Switch 1
 - 펌웨어: PKP2NX는 22.5.0에서 테스트했습니다. 19.0.1로 시험해 본 한 대에서는
   게임이 시작되지 않았습니다
-- 직접 만든 게임 덤프: `exefs`와 `romfs` 폴더, 또는 `.nup` 파일
+- 직접 만든 게임 덤프: `exefs`와 `romfs` 폴더, 또는 `.nup` 파일. 가능하면
+  3.0.0 버전을 사용하세요. 2.0.1a에서는 모드, 게임 Settings의 추가 탭, 본체에서
+  하는 업데이트를 쓸 수 없습니다
 - 본체의 키(`prod.keys`)
 - PC: Windows x64(대안은 WSL2의 Linux), Linux, 또는 Apple 실리콘 Mac
 - SD 카드에 파일을 복사할 방법: Switch의 FTP 앱, USB, 또는 카드 리더기
@@ -252,7 +254,7 @@ PKP1.2.1부터는 SD 카드에 게임 파일이 빠져 있으면 Switch가 알�
 
 **게임 시계나 이벤트가 몇 시간 어긋나서 시작돼요.**
 Mods 메뉴 Time 탭의 **Time zone** 줄을 본체의 시간대로 맞추세요(PKP1.2
-이상).
+이상, 게임 버전 3.0.0).
 
 **독 모드에서 되나요? OLED 모델에서는요?**
 둘 다 테스트하지 않았습니다. Switch V1과 Switch Lite의 휴대 모드에서

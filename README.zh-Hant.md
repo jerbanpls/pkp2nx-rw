@@ -1,4 +1,4 @@
-<!-- i18n source: 91e0d5bf48a39d1791d504c099aa34fc0e17dcdb20ee54c7445046cdb4d062d9 -->
+<!-- i18n source: 3ad0a0e883eeca9bff7334d652aeec227331785895409fccfb1410a126e381b8 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -15,8 +15,8 @@
 PKP2NX 使用你自己的遊戲 dump，讓 **Pokopia** 在 Switch 1 上原生執行。
 它以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基礎起步，只為 Pokopia
 （3.0.0 和 2.0.1a）製作，並加入了 Switch 1 的 Link Play（`ldn_mitm`）、
-自行架設的區域網路 Cloud Islands、模組、存檔編輯器，以及在主機上直接更新。
-遊戲內活動也能用，用遊戲內建 Settings 選單裡的時光旅行甚至可以回到過去的活動。你必須擁有這款
+自行架設的區域網路 Cloud Islands、模組（3.0.0）、存檔編輯器，以及在主機上直接更新。
+遊戲內活動也能用，用遊戲內建 Settings 選單裡的時光旅行（3.0.0）甚至可以回到過去的活動。你必須擁有這款
 遊戲並提供自己的 dump；本專案不包含任何遊戲資料。
 
 **最新版本：[PKP1.3.2](../../releases/latest)** ·
@@ -110,7 +110,8 @@ PKP1.3 讓你的存檔可以依遊戲需要變大，而不是停在 64 MiB——
 - 一台裝有 Atmosphère、簽章修補和 NSP 安裝器的 Switch 1
 - 韌體：PKP2NX 在 22.5.0 上測試。我們用 19.0.1 試過的那一台主機上，
   遊戲無法啟動
-- 你自己的遊戲 dump：`exefs` 和 `romfs` 資料夾，或一個 `.nup` 檔案
+- 你自己的遊戲 dump：`exefs` 和 `romfs` 資料夾，或一個 `.nup` 檔案。
+  盡量使用 3.0.0 版本：2.0.1a 沒有模組、遊戲 Settings 裡的額外分頁，也不能在主機上直接更新
 - 你主機的金鑰（`prod.keys`）
 - 一台電腦：Windows x64（備用方案是 WSL2 下的 Linux）、Linux，或 Apple 晶片的 Mac
 - 把檔案複製到 SD 卡的方法：Switch 上的 FTP 應用程式、USB 或讀卡機
@@ -237,7 +238,7 @@ PKP1.2。**PKP1.3 是例外**：它需要用電腦應用程式重新建置一次
 
 **遊戲時鐘或活動差了幾個小時。**
 把 Mods 選單 Time 分頁中的 **Time zone** 一列設為你主機的時區
-（PKP1.2 及之後版本）。
+（PKP1.2 及之後版本，遊戲版本 3.0.0）。
 
 **能在底座模式下執行嗎？OLED 版呢？**
 兩者都未測試。已在 Switch V1 和 Switch Lite 的掌機模式下測試。

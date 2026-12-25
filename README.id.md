@@ -1,4 +1,4 @@
-<!-- i18n source: 91e0d5bf48a39d1791d504c099aa34fc0e17dcdb20ee54c7445046cdb4d062d9 -->
+<!-- i18n source: 3ad0a0e883eeca9bff7334d652aeec227331785895409fccfb1410a126e381b8 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -16,8 +16,8 @@ PKP2NX menjalankan **Pokopia** secara native di Switch 1, dari dump
 game milikmu sendiri. Proyek ini berawal dari [Ounce2NX](https://github.com/traumzip/Ounce2NX)
 karya traumzip, dibuat khusus untuk Pokopia (3.0.0 dan 2.0.1a), dan menambahkan Link Play
 di Switch 1 (`ldn_mitm`), Cloud Islands di jaringan lokal yang kamu host
-sendiri, mod, editor save, dan pembaruan langsung dari konsol. Event di dalam
-game juga berjalan, dan perjalanan waktu di menu Settings milik game bahkan bisa
+sendiri, mod (3.0.0), editor save, dan pembaruan langsung dari konsol. Event di dalam
+game juga berjalan, dan perjalanan waktu di menu Settings milik game (3.0.0) bahkan bisa
 membawamu ke event yang sudah lewat. Kamu harus memiliki game ini dan
 menyediakan dump sendiri; tidak ada data game yang disertakan.
 
@@ -124,7 +124,9 @@ Daftar lengkap (bahasa Inggris): [CHANGELOG.md](CHANGELOG.md#pkp13).
 - Switch 1 dengan Atmosphère, patch tanda tangan, dan installer NSP
 - Firmware: PKP2NX diuji pada versi 22.5.0. Pada satu-satunya konsol yang kami
   coba dengan 19.0.1, gamenya tidak mau mulai
-- Dump game milikmu sendiri: folder `exefs` dan `romfs`, atau file `.nup`
+- Dump game milikmu sendiri: folder `exefs` dan `romfs`, atau file `.nup`.
+  Gunakan versi 3.0.0 jika bisa: pada 2.0.1a tidak ada mod, tab tambahan di menu
+  Settings milik game, maupun pembaruan langsung dari konsol
 - Kunci konsolmu (`prod.keys`)
 - PC dengan Windows x64 (Linux di WSL2 sebagai cadangan), Linux, atau Mac dengan Apple silicon
 - Cara menyalin file ke kartu SD: aplikasi FTP di Switch, USB, atau pembaca
@@ -263,7 +265,7 @@ tetap hitam, konsol belum punya paket shader: build lalu salin.
 
 **Jam game atau sebuah event mulai dengan selisih beberapa jam.**
 Atur baris **Time zone** di tab Time pada menu Mods ke zona waktu konsolmu
-(PKP1.2 dan yang lebih baru).
+(PKP1.2 dan yang lebih baru, versi game 3.0.0).
 
 **Apakah jalan saat di-dock? Di OLED?**
 Keduanya belum diuji. Sudah diuji dalam mode genggam di Switch V1 dan Switch
