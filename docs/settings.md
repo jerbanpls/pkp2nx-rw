@@ -8,46 +8,64 @@ file keys).
 
 | Tile | What is there |
 |---|---|
-| **Picture** | How the game should run: **Steady speed**, **Always sharp**, or **Custom**, which opens **Graphics**. |
+| **Picture** | How the game should run: **Steady speed**, **Always sharp**, or **Custom**, which opens **Graphics** and **More picture and speed**. |
 | **Saves** | Back up, restore and edit your save |
-| **Extras** | **Events**, **Extras**, **Game options**, **Memory and CPU**, **Experimental** |
+| **Extras** | **Events**, **Extras**, **Memory and CPU**, **Experimental** |
 | **Something wrong?** | The last run, logs, the HOME menu icons, repair of the title, recommended clocks; and on a page of their own **Reset**, **Troubleshooting**, **Details**, **Remove** |
 | **This app** | Colors, updates, about |
 
 Screenshots below are of the app's desktop build, not photos of a console. Some
 still show the app before its new look: the rows are the same.
 
-![The top of a game's page (placeholder title ID)](img/settings-top.png)
+![The first page (placeholder title ID)](img/settings-top.png)
 
 ![Graphics rows](img/settings-graphics.png)
 
-## Graphics
+## Picture: Graphics
 
 | Setting | Does | Does not |
 |---|---|---|
-| Render resolution | Sets the size the game draws at (1280x720 at most). Smaller is lighter for the GPU. | Make the picture sharper than 720p. |
-| Upscaling | Chooses how a picture smaller than 1280x720 is brought up to 720p. | Do anything at 1280x720: it only matters below 720p. |
-| FPS limit | Sets the highest frame rate (default 30). | Make a slow scene faster: it is a ceiling, not a boost. |
-| Dynamic resolution | Lets PKP2NX lower the resolution when the game cannot hold the limit. | Go below **Lowest resolution**. Pokopia also has its own resolution control, so the effect may be small. |
-| Lowest resolution | Sets how far dynamic resolution may drop. | Do anything while dynamic resolution is off. |
-| Texture size | Sets the largest texture size. Smaller leaves more free memory. | Change models or lighting. Low sizes look blurrier. |
+| 3D resolution | Sets how many pixels the 3D world is drawn with, 1280x720 at most. Lower is faster and blurrier. **The biggest effect on speed.** | Blur the text: menus are always drawn in full. |
+| Upscaling | Chooses how a smaller picture is brought up to 1280x720: FSR 1 (the game's own), Bilinear, or Bilinear + sharpening. | Do anything at 1280x720. |
+| FPS limit | Sets the most frames a second the game shows (default 30). | Make a slow scene faster: it is a limit, not a boost. |
+| Dynamic resolution | Draws smaller in busy places and at full size again after, to stay near the FPS limit. | Go below **Lowest resolution**. |
+| Lowest resolution | Sets how far dynamic resolution may go down. | Do anything while dynamic resolution is off. |
+| Largest texture size | Cuts larger textures to this size. | Change much in Pokopia: use **Texture detail** there. |
 
 Rows that do nothing under your current choices show their note in orange.
 
-## Memory and CPU
+## Picture: More picture and speed (Pokopia)
+
+| Setting | Does | Does not |
+|---|---|---|
+| Shadows | Off, Low, Medium or High (the game's). Any shadows cost speed in busy places. | Remove the shadows of clouds. |
+| Shadow distance | Sets how far away things still have a shadow. Nearer also makes them sharper. | Do anything while Shadows is Off. |
+| Ambient occlusion | Darkens corners and creases a little. | Cost much speed. |
+| Texture detail | Sets how sharp surfaces are. Higher takes more memory. *Full* is as sharp as memory allows and gets blurrier when it runs low. | Speed up the game when lowered: it saves memory. |
+| Shorter pause when saving | The game stands still for less time while it saves. | Change the save itself. |
+| Sound effects code | *Faster* does the same work with less load on the processor. | Change the sound. |
+
+### What they cost, measured
+
+SPEEDTABLE
+## Extras: Memory and CPU
 
 | Setting | Does | Does not |
 |---|---|---|
 | RAM compression | When memory runs short, packs away memory the game is not using, with short pauses. | Add memory, or change anything while memory is not short. |
-| 4th CPU core | Lets part of the game use the console's 4th core, which a Switch 1 game normally cannot. *Runtime*: the graphics helper only. *Runtime + game*: also game threads that ask for it. | Change clock speeds. |
+| 4th CPU core | Lets part of the work run on the console's 4th core, which a Switch 1 game normally cannot use. *PKP2NX only*: our graphics work. *PKP2NX and the game*: also threads of the game that ask for it. | Change clock speeds. |
 
-## Game options, Events, Extras
+## Extras: Events and Extras
 
-- **Game options:** the game's own swaps, listed by the game's profile. Each
-  row's note says what it changes.
-- **Events:** **Online events** tells the game a network and a checked clock
-  exist so dated events unlock. It does not send anything over the network
+- **Online events** tells the game that it is online and its clock is right, so
+  events with a date open. It does not send anything over the network
   unless you set up a self-hosted Cloud server ([guide](cloud-islands.md)).
+- **Event** starts the game's clock on the day of an event, each time the game
+  starts. The console's own clock stays as it is.
+- **Status overlay** shows frames a second and memory in a strip on the screen.
+- **Video recording** lets you hold Capture to save the last seconds of play. It
+  sets 96 MB of memory aside, so leave it off if memory is short.
+- **Console language** starts the game in your console's language, if it has it.
 - **Loading screen** shows a picture while the game starts, in place of its
   black screen. *Ditto*, the default, is the game's own loading screen: your
   Switch saves it from the game's screen the first time you load a world, and
@@ -57,10 +75,6 @@ Rows that do nothing under your current choices show their note in orange.
   delete it to have it saved again. *Off* leaves the game's own black screen. It
   does not make the start shorter. The desktop app has the same choice under
   **Settings**, **Open Setup**.
-- **Status overlay** shows FPS, memory and log lines on the screen. It does
-  not change how the game runs, apart from the small cost of drawing it.
-- **Video recording** lets you hold Capture to record. It sets 96 MiB of
-  memory aside, so it can leave less for the game.
 
 ## Saves
 
@@ -90,16 +104,16 @@ size.
 
 ## Experimental (off by default)
 
-Read ahead and Prepare small GPU pools early come from P4rfa1t/Ounce2NX
-(MIT). Neither has a measured speed gain. Disable experimental options if
-loading, picture quality or stability gets worse.
+Turn these off if loading, the picture or stability gets worse. **Read ahead** and
+**Prepare graphics memory early** come from P4rfa1t/Ounce2NX (MIT); neither has a
+measured speed gain.
 
 | Setting | Does | Does not |
 |---|---|---|
 | Read ahead | Serves small game file reads from a 256 KiB buffer while loading. | Make loading measurably faster in our tests so far. |
-| Prepare small GPU pools early | Sets up small graphics memory pools before the game asks for them. Uses a little more memory. | Change the picture, or show a measurable gain yet. |
-| Extra memory (8 GB consoles) | Only for a Switch that was fitted with 8 GB: lets the game use the added memory, until the system refuses more. Off, the game keeps to what a normal Switch has: near that, newly loaded textures get smaller. | Change anything on a normal Switch. It has not been tested on a console with 8 GB. |
-| Frame generation (LSFG, experimental) | Inserts intermediate images when the game is limited to 30 fps. | Speed up game logic or guarantee a steady 60 fps. |
+| Prepare graphics memory early | Sets up small blocks of graphics memory before they are first used. Uses a little more memory. | Change the picture, or show a measurable gain yet. |
+| Extra memory (8 GB consoles) | Only for a Switch that was fitted with 8 GB: lets the game use the added memory, until the system refuses more. Off, the game keeps to what a normal Switch has. | Change anything on a normal Switch. It has not been tested on a console with 8 GB. |
+| Frame generation (LSFG) | Shows one computed picture between two real ones, with the FPS limit at 30. | Make the game itself faster; buttons react a little later. |
 
 ### Experimental frame generation (LSFG)
 
@@ -116,8 +130,9 @@ Scaling. No DLL or generated shaders are included.
    and `manifest.bin`) directly into `/switch/pkp2nx/lsfg/cache/`.
    Check that `/switch/pkp2nx/lsfg/cache/manifest.bin` exists.
    An extra folder level or a lone `key.txt` prevents loading.
-4. In the settings app, select the game, set the frame limit to 30,
-   then enable **Experimental → Frame generation** and restart the game.
+4. In the PKP2NX app on the Switch, set **FPS limit** to 30 under **Picture**,
+   then turn on **Extras → Experimental → Frame generation (LSFG)** and restart
+   the game.
    If the cache fails to load, generation switches off for that run.
    To stop testing, turn the option off and restart.
 

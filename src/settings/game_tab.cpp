@@ -99,8 +99,8 @@ std::vector<uint8_t> readBinaryPrefix(const std::string& path, size_t maxBytes)
 // true or 1; the last line wins.
 bool testingOn(const std::string& dir)
 {
-    const save::Layout* const version =
-        save::layout_of_game(swupd::installedGame({o2n_ui_root(), "", 0}).module);
+    const o2n::save::Layout* const version =
+        o2n::save::layout_of_game(swupd::installedGame({o2n_ui_root(), "", 0}).module);
     if (version && std::string(version->label) != "3.0.0") {
         return false;
     }
