@@ -152,7 +152,7 @@ which choice:
 
 ```
 option = aa:none off Anti-aliasing: None
-option = aa:fxaa on Anti-aliasing: Forced FXAA
+option = aa:fxaa on Anti-aliasing: FXAA
 scene_fxaa = @aa:fxaa on
 ```
 
