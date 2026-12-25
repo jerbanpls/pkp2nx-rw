@@ -240,15 +240,6 @@ std::string buildDetailsText(const Game& game)
     return out;
 }
 
-// What one of the C functions writes into a buffer of this size.
-template <size_t SIZE = 256, class Write>
-std::string written(Write write)
-{
-    char out[SIZE] = {};
-    write(out, sizeof(out));
-    return out;
-}
-
 // The words of a choice, one for each number from 0 on.
 template <class Word>
 std::vector<std::string> wordsFor(uint32_t count, Word word)
@@ -317,7 +308,7 @@ class GameTab : public Page
     const O2nGameInfo* const info; // of `game`; null when it is not set up
     const std::string file;        // the settings
     O2nConfig cfg{};
-    std::vector<O2nOptionRow> options; // the actions of the cells point into it
+    std::vector<O2nRow> options; // the actions of the cells point into it
     std::vector<std::function<void()>> shown;
     // For work on the background thread that is done when the page may be gone.
     const std::shared_ptr<bool> alive = std::make_shared<bool>(true);
@@ -375,6 +366,32 @@ class GameTab : public Page
                 cell->setDetailTextColor(idle ? color.warn : color.accent);
             },
             remarks);
+    }
+
+    // ---- The rows of the settings model ----
+
+    std::vector<std::string> valuesOf(const O2nRow& row, uint32_t count) const
+    {
+        return wordsFor(count, [this, &row](uint32_t i) {
+            return std::string(o2n_row_value(info, &row, i).s);
+        });
+    }
+
+    Remarks remarksOf(const O2nRow& row)
+    {
+        return [this, row] {
+            const O2nRowState state = o2n_row_state(info, &cfg, &row);
+            return Remark{state.note.s, state.idle};
+        };
+    }
+
+    void addRow(const std::string& title, const O2nRow& row)
+    {
+        addChoice(
+            title, valuesOf(row, o2n_row_state(info, &cfg, &row).choices),
+            [this, row] { return o2n_row_state(info, &cfg, &row).chosen; },
+            [this, row](uint32_t chosen) { o2n_row_choose(info, &cfg, &row, chosen); },
+            remarksOf(row));
     }
 
     void showAll()
@@ -437,145 +454,50 @@ class GameTab : public Page
     void addGraphics()
     {
         add({section("Graphics")});
-        const bool sized = info && o2n_graphics_rows(info);
-        std::vector<std::string> sizes; // of the picture, from the largest
+        const O2nRow render{O2N_ROW_RENDER}, floor{O2N_ROW_FLOOR};
+        const bool sized = info && o2n_row_state(info, &cfg, &render).shown;
         if (sized)
         {
-            sizes = wordsFor(o2n_sizes_offered(info).count, [this](uint32_t i) {
-                return written([&](char* out, size_t room) { o2n_size_text(info, i, out, room); });
-            });
-            addRenderSize(sizes);
-            addUpscaling();
+            addRow("Render resolution", render);
+            addRow("Upscaling", {O2N_ROW_UPSCALING});
         }
-        addFpsLimit();
-        if (sized && o2n_dynamic_rows(info))
+        addRow("FPS limit", {O2N_ROW_FPS});
+        if (sized && o2n_row_state(info, &cfg, &floor).shown)
         {
-            if (!sizes.empty())
-                sizes.erase(sizes.begin()); // the lowest size is below the largest
-            addDynamicResolution(sizes);
+            const O2nRow dynamic{O2N_ROW_DYNAMIC};
+            addSwitch("Dynamic resolution", &O2nConfig::dynamic, remarksOf(dynamic));
+            addRow("Lowest resolution", floor);
         }
-        addTextureSize();
-        for (const O2nOptionRow& row : options)
+        addRow("Texture size", {O2N_ROW_TEXTURE});
+        for (const O2nRow& row : options)
             if (row.swaps)
                 addOption(row);
     }
 
-    void addRenderSize(const std::vector<std::string>& sizes)
-    {
-        addChoice(
-            "Render resolution", sizes, [this] { return o2n_render_choice(info, &cfg); },
-            [this](uint32_t chosen) { o2n_render_set(info, &cfg, chosen); },
-            [this] {
-                return Remark{written(
-                    [&](char* out, size_t room) { o2n_render_note(info, &cfg, out, room); })};
-            });
-    }
-
-    void addUpscaling()
-    {
-        const auto word = [this](uint32_t i) {
-            return written<64>(
-                [&](char* out, size_t room) { o2n_upscale_value(info, i, out, room); });
-        };
-        addChoice(
-            "Upscaling", wordsFor(o2n_upscale_choices(info), word),
-            [this] { return o2n_upscale_choice(info, &cfg); },
-            [this](uint32_t chosen) { o2n_upscale_set(info, &cfg, chosen); },
-            [this] {
-                return Remark{written([&](char* out, size_t room) {
-                                  o2n_upscale_note(info, &cfg, out, room);
-                              }),
-                              o2n_upscale_inactive(info, &cfg)};
-            });
-    }
-
-    void addFpsLimit()
-    {
-        const auto word = [this](uint32_t i) {
-            const uint32_t fps = o2n_fps_choice_value(info, i);
-            return fps ? std::to_string(fps) + " fps" : "Off";
-        };
-        addChoice(
-            "FPS limit", wordsFor(o2n_fps_choice_count(info), word),
-            [this] { return o2n_fps_choice_index(info, cfg.fps_limit); },
-            [this](uint32_t chosen) { cfg.fps_limit = o2n_fps_choice_value(info, chosen); },
-            [this] {
-                const char* words = o2n_fps_note(info, &cfg);
-                return Remark{words ? words : ""};
-            });
-    }
-
-    // `floors`: every size but the largest.
-    void addDynamicResolution(const std::vector<std::string>& floors)
-    {
-        addSwitch("Dynamic resolution", &O2nConfig::dynamic, [this] {
-            return Remark{written([&](char* out, size_t room) {
-                              o2n_dynamic_note(info, &cfg, out, room);
-                          }),
-                          o2n_dynamic_inactive(info, &cfg)};
-        });
-        addChoice(
-            "Lowest resolution", floors, [this] { return o2n_floor_choice(info, &cfg); },
-            [this](uint32_t chosen) { o2n_floor_set(info, &cfg, chosen); },
-            [this] {
-                return Remark{written([&](char* out, size_t room) {
-                                  o2n_floor_note(info, &cfg, out, room);
-                              }),
-                              o2n_floor_inactive(info, &cfg)};
-            });
-    }
-
-    void addTextureSize()
-    {
-        const auto word = [](uint32_t i) {
-            return written([&](char* out, size_t room) { o2n_texture_value(i, out, room); });
-        };
-        addChoice(
-            "Texture size", wordsFor(o2n_texture_choices(), word),
-            [this] { return o2n_texture_choice(&cfg); },
-            [this](uint32_t chosen) { o2n_texture_set(&cfg, chosen); },
-            [this] {
-                return Remark{written(
-                    [&](char* out, size_t room) { o2n_texture_note(&cfg, out, room); })};
-            });
-    }
-
     // An option of the game's own, or a group of which one is on. `row` is one of `options`.
-    void addOption(const O2nOptionRow& row)
+    void addOption(const O2nRow& row)
     {
-        const std::string title = written<96>(
-            [&](char* out, size_t room) { o2n_option_row_title(info, &row, out, room); });
-        const auto read = [this, &row] {
-            return static_cast<uint32_t>(o2n_option_row_choice(info, &cfg, &row));
-        };
+        const std::string title = o2n_option_title(info, &row).s;
+        const auto read = [this, &row] { return o2n_row_state(info, &cfg, &row).chosen; };
         const auto write = [this, &row](uint32_t chosen) {
-            if (!o2n_option_row_set(info, &cfg, &row, static_cast<int>(chosen)))
+            if (!o2n_row_choose(info, &cfg, &row, chosen))
                 alert("Too many options", "settings.ini holds at most " +
                                               std::to_string(O2N_OPTION_MAX) + " option choices.");
         };
-        const auto remarks = [this, &row] {
-            return Remark{written([&](char* out, size_t room) {
-                o2n_option_row_note(info, &cfg, &row, out, room);
-            })};
-        };
         if (!row.group)
         {
-            addSwitch(title, [read] { return read() != 0; }, write, remarks);
+            addSwitch(title, [read] { return read() != 0; }, write, remarksOf(row));
             return;
         }
-        const auto word = [this, &row](uint32_t i) {
-            return written<64>([&](char* out, size_t room) {
-                o2n_option_row_value(info, &row, static_cast<int>(i), out, room);
-            });
-        };
-        addChoice(title, wordsFor(o2n_option_row_choices(&row), word), read, write, remarks);
+        addChoice(title, valuesOf(row, o2n_row_state(info, &cfg, &row).choices), read, write,
+                  remarksOf(row));
     }
 
     // Those that swap shaders stand under Graphics.
     void addGameOptions()
     {
         bool titled = false;
-        for (const O2nOptionRow& row : options)
+        for (const O2nRow& row : options)
         {
             if (row.swaps)
                 continue;
@@ -738,18 +660,7 @@ class GameTab : public Page
             [this](uint32_t chosen) { cfg.boot_stop = static_cast<O2nBootStop>(chosen); },
             always(""));
 
-        const auto word = [](uint32_t i) {
-            const uint32_t failures = o2n_retry_choice_value(i);
-            return failures ? "After " + std::to_string(failures) : "Off";
-        };
-        addChoice(
-            "Stop on repeated errors", wordsFor(o2n_retry_choice_count(), word),
-            [this] { return o2n_retry_choice_index(cfg.retry_stop); },
-            [this](uint32_t chosen) { cfg.retry_stop = o2n_retry_choice_value(chosen); },
-            [this] {
-                return Remark{cfg.retry_stop ? "Ends the game after this many failures in a row"
-                                             : ""};
-            });
+        addRow("Stop on repeated errors", {O2N_ROW_RETRY});
     }
 
     void addTrace(const std::string& title, O2nTraceMode O2nConfig::*mode)

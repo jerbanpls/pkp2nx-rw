@@ -25,14 +25,23 @@ static const char *name_value(const char *name) {
     return colon ? colon + 1 : name;
 }
 
-static void put(char *out, size_t size, const char *s) {
-    if (size) o2n_strlcpy(out, s, size);
+static void put(O2nText *out, const char *text) {
+    o2n_strlcpy(out->s, text, sizeof out->s);
+}
+
+// The first n characters of text.
+static void put_part(O2nText *out, const char *text, size_t n) {
+    o2n_strlcpy(out->s, text, n < sizeof out->s ? n + 1 : sizeof out->s);
+}
+
+static void put_number(O2nText *out, const char *format, uint32_t a, uint32_t b) {
+    o2n_snprintf(out->s, sizeof out->s, format, (unsigned)a, (unsigned)b);
 }
 
 // The text that names an option as one choice of its row.
-static void choice_text(const O2nOption *o, char *out, size_t size) {
+static const char *choice_text(const O2nOption *o) {
     const char *sep = label_split(o->label);
-    put(out, size, sep ? sep + 2 : name_value(o->name));
+    return sep ? sep + 2 : name_value(o->name);
 }
 
 // ------------------------------------------------------------------ option rows
@@ -59,7 +68,7 @@ static bool has_swap(const O2nGameInfo *gi, uint32_t k) {
 // Option k takes its place in the row. The first member of a group that changes
 // nothing itself is no choice of its own, but what "none of them" stands for,
 // unless the group has no other member.
-static void row_take(const O2nGameInfo *gi, O2nOptionRow *row, uint32_t k, bool alone) {
+static void row_take(const O2nGameInfo *gi, O2nRow *row, uint32_t k, bool alone) {
     if (row->group && !alone && !row->none_option && !has_own_changes(gi, k)) {
         row->none_option = k + 1;
         return;
@@ -69,7 +78,7 @@ static void row_take(const O2nGameInfo *gi, O2nOptionRow *row, uint32_t k, bool 
 }
 
 // A group's row stands where its first member does in the profile.
-uint32_t o2n_option_rows(const O2nGameInfo *gi, O2nOptionRow *rows, uint32_t cap) {
+uint32_t o2n_option_rows(const O2nGameInfo *gi, O2nRow *rows, uint32_t cap) {
     uint32_t n = 0;
     for (uint32_t k = 0; k < gi->option_count && n < cap; ++k) {
         if (in_upscale_group(gi, gi->option[k].name)) continue;
@@ -77,82 +86,73 @@ uint32_t o2n_option_rows(const O2nGameInfo *gi, O2nOptionRow *rows, uint32_t cap
         while (!o2n_option_same_choice(gi, first, k)) ++first;
         if (first < k) continue;
         for (uint32_t j = k; j < gi->option_count; ++j) size += o2n_option_same_choice(gi, j, k);
-        O2nOptionRow *row = &rows[n++];
-        *row = (O2nOptionRow){.group = strchr(gi->option[k].name, ':') != NULL};
+        O2nRow *row = &rows[n++];
+        *row = (O2nRow){.kind = O2N_ROW_OPTION, .group = strchr(gi->option[k].name, ':') != NULL};
         for (uint32_t j = k; j < gi->option_count; ++j)
             if (o2n_option_same_choice(gi, j, k)) row_take(gi, row, j, size == 1);
     }
     return n;
 }
 
-uint32_t o2n_option_row_choices(const O2nOptionRow *row) {
+static uint32_t option_choices(const O2nRow *row) {
     return row->group ? 1 + row->count : 2;
 }
 
-int o2n_option_row_choice(const O2nGameInfo *gi, const O2nConfig *cfg, const O2nOptionRow *row) {
+static uint32_t option_chosen(const O2nGameInfo *gi, const O2nConfig *cfg, const O2nRow *row) {
     if (!row->group) return o2n_option_on(gi, cfg, row->member[0]) ? 1 : 0;
     for (uint32_t i = 0; i < row->count; ++i)
-        if (o2n_option_on(gi, cfg, row->member[i])) return (int)i + 1;
+        if (o2n_option_on(gi, cfg, row->member[i])) return i + 1;
     return 0;
 }
 
-bool o2n_option_row_set(const O2nGameInfo *gi, O2nConfig *cfg, const O2nOptionRow *row, int choice) {
+static bool option_choose(const O2nGameInfo *gi, O2nConfig *cfg, const O2nRow *row, uint32_t choice) {
     if (!row->group) return o2n_config_set_option(cfg, gi->option[row->member[0]].name, choice != 0);
     bool ok = true;
     for (uint32_t i = 0; i < row->count; ++i)
-        ok &= o2n_config_set_option(cfg, gi->option[row->member[i]].name, choice == (int)i + 1);
+        ok &= o2n_config_set_option(cfg, gi->option[row->member[i]].name, choice == i + 1);
     if (row->none_option)
         ok &= o2n_config_set_option(cfg, gi->option[row->none_option - 1].name, choice == 0);
     return ok;
 }
 
-// The first n characters of s.
-static void put_part(char *out, size_t size, const char *s, size_t n) {
-    if (n < size) size = n + 1;
-    put(out, size, s);
-}
-
 // A group is called what stands before the ": " of its first member's label, or
 // before the ':' of its name.
-void o2n_option_row_title(const O2nGameInfo *gi, const O2nOptionRow *row, char *out, size_t outsz) {
+O2nText o2n_option_title(const O2nGameInfo *gi, const O2nRow *row) {
+    O2nText title;
     const O2nOption *head = &gi->option[row->member[0]];
     const char *value = label_split(head->label);
-    if (row->group && value) put_part(out, outsz, head->label, (size_t)(value - head->label));
-    else if (row->group) put_part(out, outsz, head->name, strcspn(head->name, ":"));
-    else put(out, outsz, head->label[0] ? head->label : head->name);
+    if (row->group && value) put_part(&title, head->label, (size_t)(value - head->label));
+    else if (row->group) put_part(&title, head->name, strcspn(head->name, ":"));
+    else put(&title, head->label[0] ? head->label : head->name);
+    return title;
 }
 
 // The option that is on with a choice of a group, or NULL: a member, else the
 // one that stands for none of them.
-static const O2nOption *group_choice(const O2nGameInfo *gi, const O2nOptionRow *row, int choice) {
-    const uint32_t i = (uint32_t)choice - 1u;
+static const O2nOption *group_choice(const O2nGameInfo *gi, const O2nRow *row, uint32_t choice) {
+    const uint32_t i = choice - 1u;
     if (i < row->count) return &gi->option[row->member[i]];
     return row->none_option ? &gi->option[row->none_option - 1] : NULL;
 }
 
-void o2n_option_row_value(const O2nGameInfo *gi, const O2nOptionRow *row, int choice,
-                          char *out, size_t outsz) {
+static void option_value(const O2nGameInfo *gi, const O2nRow *row, uint32_t choice, O2nText *out) {
     const O2nOption *o = row->group ? group_choice(gi, row, choice) : NULL;
-    if (o) choice_text(o, out, outsz);
-    else if (row->group) put(out, outsz, "Default");
-    else put(out, outsz, choice ? "On" : "Off");
+    if (o) put(out, choice_text(o));
+    else if (row->group) put(out, "Default");
+    else put(out, choice ? "On" : "Off");
 }
 
 // The label of a group's member, unless it only says what title and value do.
 static const char *label_note(const O2nOption *o) {
-    char value[O2N_OPTION_LABEL_MAX];
-    if (label_split(o->label)) return "";
-    choice_text(o, value, sizeof value);
-    return strcmp(o->label, value) ? o->label : "";
+    return label_split(o->label) || !strcmp(o->label, choice_text(o)) ? "" : o->label;
 }
 
-void o2n_option_row_note(const O2nGameInfo *gi, const O2nConfig *cfg, const O2nOptionRow *row,
-                         char *out, size_t outsz) {
+static void option_note(const O2nGameInfo *gi, const O2nConfig *cfg, const O2nRow *row, O2nText *out) {
     const O2nOption *o = &gi->option[row->member[0]];
-    if (row->group) o = group_choice(gi, row, o2n_option_row_choice(gi, cfg, row));
+    if (row->group) o = group_choice(gi, row, option_chosen(gi, cfg, row));
     const char *note = o ? o->note : "";
     if (o && !note[0] && row->group) note = label_note(o);
-    put(out, outsz, note);
+    put(out, note);
 }
 
 void o2n_config_prune_options(O2nConfig *cfg, const O2nGameInfo *gi) {
@@ -173,48 +173,37 @@ void o2n_config_prune_options(O2nConfig *cfg, const O2nGameInfo *gi) {
 
 // ------------------------------------------------------------------ graphics
 
-bool o2n_graphics_rows(const O2nGameInfo *gi) {
+static bool graphics_rows(const O2nGameInfo *gi) {
     return gi->scene_word_count > 0;
 }
 
-static uint32_t sizes_of(const O2nGameInfo *gi, O2nSize *sz) {
+// The size of the list at an index, the smallest past its end.
+static void size_text(const O2nGameInfo *gi, uint32_t index, O2nText *out) {
     const O2nSizeList offered = o2n_sizes_offered(gi);
-    memcpy(sz, offered.size, sizeof offered.size);
-    return offered.count;
+    const O2nSize size = offered.size[index < offered.count ? index : offered.count - 1];
+    put_number(out, "%ux%u", size.w, size.h);
 }
 
-static void put_size(char *out, size_t size, O2nSize s) {
-    if (size) o2n_snprintf(out, size, "%ux%u", (unsigned)s.w, (unsigned)s.h);
-}
-
-uint32_t o2n_render_choice(const O2nGameInfo *gi, const O2nConfig *cfg) {
+static uint32_t render_chosen(const O2nGameInfo *gi, const O2nConfig *cfg) {
     const O2nSizeList offered = o2n_sizes_offered(gi);
     return o2n_size_within(&offered, cfg->render);
 }
 
-void o2n_render_set(const O2nGameInfo *gi, O2nConfig *cfg, uint32_t choice) {
-    O2nSize sz[O2N_RENDER_SIZE_MAX];
-    uint32_t n = sizes_of(gi, sz);
-    if (choice >= n) choice = n - 1;
-    cfg->render = sz[choice];
+static void render_choose(const O2nGameInfo *gi, O2nConfig *cfg, uint32_t choice) {
+    const O2nSizeList offered = o2n_sizes_offered(gi);
+    cfg->render = offered.size[choice < offered.count ? choice : offered.count - 1];
     cfg->chosen |= O2N_CHOSE_RENDER;
-}
-
-void o2n_size_text(const O2nGameInfo *gi, uint32_t index, char *out, size_t outsz) {
-    O2nSize sz[O2N_RENDER_SIZE_MAX];
-    uint32_t n = sizes_of(gi, sz);
-    put_size(out, outsz, sz[index < n ? index : n - 1]);
 }
 
 static bool full_size(O2nSize s) {
     return s.w == O2N_OUTPUT_WIDTH && s.h == O2N_OUTPUT_HEIGHT;
 }
 
-void o2n_render_note(const O2nGameInfo *gi, const O2nConfig *cfg, char *out, size_t outsz) {
+static void render_note(const O2nGameInfo *gi, const O2nConfig *cfg, O2nText *out) {
     const O2nScene ch = o2n_scene(gi, cfg);
     const char *s = "Text gets stretched too";
     if (ch.on && full_size(ch.picture)) s = full_size(ch.scene) ? "Lower: lighter, blurrier" : "3D only, text stays sharp";
-    put(out, outsz, s);
+    put(out, s);
 }
 
 // The members of the upscale group, in game.ini order.
@@ -229,13 +218,13 @@ static bool own_upscalers(const O2nGameInfo *gi) {
     return gi->upscale_group[0] != 0;
 }
 
-uint32_t o2n_upscale_choices(const O2nGameInfo *gi) {
+static uint32_t upscale_choices(const O2nGameInfo *gi) {
     if (!own_upscalers(gi)) return O2N_UP_COUNT;
     uint32_t idx[O2N_OPTION_MAX];
     return upscale_members(gi, idx, O2N_OPTION_MAX) + 1;
 }
 
-uint32_t o2n_upscale_choice(const O2nGameInfo *gi, const O2nConfig *cfg) {
+static uint32_t upscale_chosen(const O2nGameInfo *gi, const O2nConfig *cfg) {
     if (!own_upscalers(gi)) return o2n_up_from_name(cfg->upscaling);
     int m = o2n_smoothing(gi, cfg).member;
     if (m < 0) return 0;
@@ -246,7 +235,7 @@ uint32_t o2n_upscale_choice(const O2nGameInfo *gi, const O2nConfig *cfg) {
     return 0;
 }
 
-void o2n_upscale_set(const O2nGameInfo *gi, O2nConfig *cfg, uint32_t choice) {
+static void upscale_choose(const O2nGameInfo *gi, O2nConfig *cfg, uint32_t choice) {
     const char *name = "";
     if (!own_upscalers(gi)) {
         if (choice < O2N_UP_COUNT) name = o2n_up_name(choice);
@@ -259,15 +248,14 @@ void o2n_upscale_set(const O2nGameInfo *gi, O2nConfig *cfg, uint32_t choice) {
     cfg->chosen |= O2N_CHOSE_UPSCALING;
 }
 
-void o2n_upscale_value(const O2nGameInfo *gi, uint32_t choice, char *out, size_t outsz) {
+static void upscale_value(const O2nGameInfo *gi, uint32_t choice, O2nText *out) {
     if (!own_upscalers(gi)) {
-        put(out, outsz, choice > 0 && choice < O2N_UP_COUNT ? o2n_up_label(choice) : "None");
+        put(out, choice > 0 && choice < O2N_UP_COUNT ? o2n_up_label(choice) : "None");
         return;
     }
     uint32_t idx[O2N_OPTION_MAX];
     uint32_t n = upscale_members(gi, idx, O2N_OPTION_MAX);
-    if (choice >= 1 && choice <= n) choice_text(&gi->option[idx[choice - 1]], out, outsz);
-    else put(out, outsz, "None");
+    put(out, choice >= 1 && choice <= n ? choice_text(&gi->option[idx[choice - 1]]) : "None");
 }
 
 // Whether an upscaler is chosen: the game's own member, or one of the runtime's.
@@ -276,7 +264,7 @@ static bool upscaler_chosen(const O2nGameInfo *gi, const O2nConfig *cfg) {
     return s.member >= 0 || s.picture != O2N_UP_NONE;
 }
 
-void o2n_upscale_note(const O2nGameInfo *gi, const O2nConfig *cfg, char *out, size_t outsz) {
+static void upscale_note(const O2nGameInfo *gi, const O2nConfig *cfg, O2nText *out) {
     const O2nScene ch = o2n_scene(gi, cfg);
     bool full = ch.on && full_size(ch.scene);
     bool own = own_upscalers(gi);
@@ -298,10 +286,10 @@ void o2n_upscale_note(const O2nGameInfo *gi, const O2nConfig *cfg, char *out, si
         else if (mode == O2N_UP_FSR1) s = "Sharpest, heaviest";
         else s = "Plain stretch, text too";
     }
-    put(out, outsz, s);
+    put(out, s);
 }
 
-bool o2n_upscale_inactive(const O2nGameInfo *gi, const O2nConfig *cfg) {
+static bool upscale_idle(const O2nGameInfo *gi, const O2nConfig *cfg) {
     const O2nScene ch = o2n_scene(gi, cfg);
     if (!ch.on || !upscaler_chosen(gi, cfg) || !full_size(ch.scene)) return false;
     // A game's own upscaler still has something to upscale under dynamic
@@ -311,18 +299,16 @@ bool o2n_upscale_inactive(const O2nGameInfo *gi, const O2nConfig *cfg) {
 
 // Dynamic resolution and the lowest resolution.
 
-bool o2n_dynamic_rows(const O2nGameInfo *gi) {
-    O2nSize sz[O2N_RENDER_SIZE_MAX];
-    return o2n_graphics_rows(gi) && sizes_of(gi, sz) > 1 && o2n_scene(gi, NULL).can_change;
+static bool dynamic_rows(const O2nGameInfo *gi) {
+    return graphics_rows(gi) && o2n_sizes_offered(gi).count > 1 && o2n_scene(gi, NULL).can_change;
 }
 
 static bool at_lowest(const O2nGameInfo *gi, const O2nConfig *cfg) {
-    O2nSize sz[O2N_RENDER_SIZE_MAX];
-    return o2n_render_choice(gi, cfg) + 1 >= sizes_of(gi, sz);
+    return render_chosen(gi, cfg) + 1 >= o2n_sizes_offered(gi).count;
 }
 
 // What it does, or what keeps it from doing it.
-void o2n_dynamic_note(const O2nGameInfo *gi, const O2nConfig *cfg, char *out, size_t outsz) {
+static void dynamic_note(const O2nGameInfo *gi, const O2nConfig *cfg, O2nText *out) {
     const O2nScene ch = o2n_scene(gi, cfg);
     const char *s = "Lowers 3D resolution to hold the FPS limit";
     if (cfg->dynamic && cfg->fps_limit == 0) s = "Needs an FPS limit";
@@ -330,90 +316,66 @@ void o2n_dynamic_note(const O2nGameInfo *gi, const O2nConfig *cfg, char *out, si
     else if (cfg->dynamic) s = NULL;
 
     if (s) {
-        put(out, outsz, s);
-    } else if (outsz && ch.dynamic) {
-        o2n_snprintf(out, outsz, "Down to %ux%u to hold %u fps", (unsigned)ch.floor.w, (unsigned)ch.floor.h,
-                     (unsigned)cfg->fps_limit);
-    } else if (outsz) {
-        char size[16];
-        o2n_size_text(gi, o2n_render_choice(gi, cfg), size, sizeof size);
-        o2n_snprintf(out, outsz, "Lowest resolution must be below %s", size);
+        put(out, s);
+    } else if (ch.dynamic) {
+        o2n_snprintf(out->s, sizeof out->s, "Down to %ux%u to hold %u fps", (unsigned)ch.floor.w,
+                     (unsigned)ch.floor.h, (unsigned)cfg->fps_limit);
+    } else {
+        O2nText size;
+        size_text(gi, render_chosen(gi, cfg), &size);
+        o2n_snprintf(out->s, sizeof out->s, "Lowest resolution must be below %s", size.s);
     }
 }
 
-bool o2n_dynamic_inactive(const O2nGameInfo *gi, const O2nConfig *cfg) {
+static bool dynamic_idle(const O2nGameInfo *gi, const O2nConfig *cfg) {
     return cfg->dynamic && !o2n_scene(gi, cfg).dynamic;
 }
 
-uint32_t o2n_floor_choices(const O2nGameInfo *gi) {
-    O2nSize sz[O2N_RENDER_SIZE_MAX];
-    uint32_t n = sizes_of(gi, sz);
-    return n ? n - 1 : 0;
+static uint32_t floor_choices(const O2nGameInfo *gi) {
+    return o2n_sizes_offered(gi).count - 1;
 }
 
-uint32_t o2n_floor_choice(const O2nGameInfo *gi, const O2nConfig *cfg) {
+static uint32_t floor_chosen(const O2nGameInfo *gi, const O2nConfig *cfg) {
     const O2nSizeList offered = o2n_sizes_offered(gi);
-    uint32_t at = o2n_size_within(&offered, cfg->floor);
+    const uint32_t at = o2n_size_within(&offered, cfg->floor);
     return at ? at - 1 : 0;
 }
 
-void o2n_floor_set(const O2nGameInfo *gi, O2nConfig *cfg, uint32_t choice) {
-    O2nSize sz[O2N_RENDER_SIZE_MAX];
-    uint32_t n = sizes_of(gi, sz);
-    uint32_t at = choice < n - 1 ? choice + 1 : n - 1;
-    cfg->floor = sz[at];
+static void floor_choose(const O2nGameInfo *gi, O2nConfig *cfg, uint32_t choice) {
+    const O2nSizeList offered = o2n_sizes_offered(gi);
+    cfg->floor = offered.size[choice < offered.count - 1 ? choice + 1 : offered.count - 1];
     cfg->chosen |= O2N_CHOSE_FLOOR;
 }
 
-void o2n_floor_note(const O2nGameInfo *gi, const O2nConfig *cfg, char *out, size_t outsz) {
+static void floor_note(const O2nGameInfo *gi, const O2nConfig *cfg, O2nText *out) {
     const O2nScene ch = o2n_scene(gi, cfg);
     const char *s = "";
     if (!cfg->dynamic) s = "Dynamic resolution is off";
     else if (cfg->fps_limit == 0) s = "Dynamic resolution needs an FPS limit";
     else if (at_lowest(gi, cfg)) s = "Render resolution is already the lowest";
     else if (!ch.dynamic) s = "Must be below the render resolution";
-    put(out, outsz, s);
-}
-
-bool o2n_floor_inactive(const O2nGameInfo *gi, const O2nConfig *cfg) {
-    return !o2n_scene(gi, cfg).dynamic;
+    put(out, s);
 }
 
 // ------------------------------------------------------------------ texture size
 
-uint32_t o2n_texture_choices(void) {
-    return O2N_TEXTURE_CHOICES;
-}
-
-uint32_t o2n_texture_choice(const O2nConfig *cfg) {
+// The largest step that is not above the size set (the smallest when all are).
+static uint32_t texture_chosen(const O2nConfig *cfg) {
     if (cfg->texture_size == 0) return 0;
-    // the largest step not above the size (the smallest when it is below all)
     for (uint32_t c = 1; c < O2N_TEXTURE_CHOICES; ++c)
         if (o2n_texture_size(c) <= cfg->texture_size) return c;
     return O2N_TEXTURE_CHOICES - 1;
 }
 
-void o2n_texture_set(O2nConfig *cfg, uint32_t choice) {
-    cfg->texture_size = o2n_texture_size(choice);
-    cfg->chosen |= O2N_CHOSE_TEXTURE_SIZE;
-}
-
-void o2n_texture_value(uint32_t choice, char *out, size_t outsz) {
-    if (o2n_texture_size(choice)) {
-        if (outsz) o2n_snprintf(out, outsz, "%u", (unsigned)o2n_texture_size(choice));
-    } else {
-        put(out, outsz, "Full");
-    }
-}
-
-void o2n_texture_note(const O2nConfig *cfg, char *out, size_t outsz) {
-    put(out, outsz, cfg->texture_size ? "Less memory, blurrier textures" : "");
+static void texture_value(uint32_t choice, O2nText *out) {
+    if (o2n_texture_size(choice)) put_number(out, "%u", o2n_texture_size(choice), 0);
+    else put(out, "Full");
 }
 
 // ------------------------------------------------------------------ fps limit
 
-const char *o2n_fps_note(const O2nGameInfo *gi, const O2nConfig *cfg) {
-    if (!gi || !o2n_dynamic_rows(gi)) return "";
+static const char *fps_note(const O2nGameInfo *gi, const O2nConfig *cfg) {
+    if (!gi || !dynamic_rows(gi)) return "";
     return cfg->fps_limit ? "Dynamic resolution aims for this" : "Dynamic resolution needs a limit";
 }
 
@@ -433,15 +395,15 @@ static uint32_t rate_list(uint32_t kmax, uint32_t *rates) {
     return n;
 }
 
-uint32_t o2n_fps_choice_count(const O2nGameInfo *gi) {
+static uint32_t fps_choices(const O2nGameInfo *gi) {
     int km = rate_steps(gi);
     if (km < 0) return 1 + (O2N_FPS_LIMIT_MAX - O2N_FPS_LIMIT_MIN + 1);
     uint32_t rates[8];
     return 1 + rate_list((uint32_t)km, rates);
 }
 
-uint32_t o2n_fps_choice_value(const O2nGameInfo *gi, uint32_t index) {
-    if (index == 0 || index >= o2n_fps_choice_count(gi)) return 0;
+static uint32_t fps_of_choice(const O2nGameInfo *gi, uint32_t index) {
+    if (index == 0 || index >= fps_choices(gi)) return 0;
     int km = rate_steps(gi);
     if (km < 0) return O2N_FPS_LIMIT_MIN + index - 1;
     uint32_t rates[8];
@@ -449,14 +411,14 @@ uint32_t o2n_fps_choice_value(const O2nGameInfo *gi, uint32_t index) {
     return rates[index - 1];
 }
 
-uint32_t o2n_fps_choice_index(const O2nGameInfo *gi, uint32_t fps_limit) {
+static uint32_t fps_chosen(const O2nGameInfo *gi, uint32_t fps_limit) {
     if (fps_limit < O2N_FPS_LIMIT_MIN || fps_limit > O2N_FPS_LIMIT_MAX) return 0;
     int km = rate_steps(gi);
     if (km < 0) return fps_limit - O2N_FPS_LIMIT_MIN + 1;
     uint32_t want = 60 / o2n_pgate_k_min(fps_limit, (uint32_t)km);
-    uint32_t n = o2n_fps_choice_count(gi);
+    uint32_t n = fps_choices(gi);
     for (uint32_t i = 1; i < n; ++i)
-        if (o2n_fps_choice_value(gi, i) == want) return i;
+        if (fps_of_choice(gi, i) == want) return i;
     return 0;
 }
 
@@ -464,17 +426,116 @@ uint32_t o2n_fps_choice_index(const O2nGameInfo *gi, uint32_t fps_limit) {
 
 static const uint32_t kRetrySteps[] = {0, 20, 50, 100, 300, 1000};
 
-uint32_t o2n_retry_choice_count(void) {
-    return sizeof kRetrySteps / sizeof kRetrySteps[0];
+static const uint32_t kRetryChoices = sizeof kRetrySteps / sizeof kRetrySteps[0];
+
+static uint32_t retry_of_choice(uint32_t choice) {
+    return choice < kRetryChoices ? kRetrySteps[choice] : 0;
 }
 
-uint32_t o2n_retry_choice_value(uint32_t index) {
-    return index < o2n_retry_choice_count() ? kRetrySteps[index] : 0;
+// The first step that is not below the setting, else the last.
+static uint32_t retry_chosen(uint32_t retry_stop) {
+    uint32_t i = 0;
+    while (i + 1 < kRetryChoices && kRetrySteps[i] < retry_stop) ++i;
+    return i;
 }
 
-uint32_t o2n_retry_choice_index(uint32_t retry_stop) {
-    uint32_t n = o2n_retry_choice_count();
-    for (uint32_t i = 0; i < n; ++i)
-        if (kRetrySteps[i] >= retry_stop) return i;
-    return n - 1;
+// ------------------------------------------------------------------ rows
+
+O2nRowState o2n_row_state(const O2nGameInfo *gi, const O2nConfig *cfg, const O2nRow *row) {
+    O2nRowState st = {.shown = true};
+    switch (row->kind) {
+    case O2N_ROW_OPTION:
+        st.choices = option_choices(row);
+        st.chosen = option_chosen(gi, cfg, row);
+        option_note(gi, cfg, row, &st.note);
+        break;
+    case O2N_ROW_RENDER:
+        st.shown = graphics_rows(gi);
+        st.choices = o2n_sizes_offered(gi).count;
+        st.chosen = render_chosen(gi, cfg);
+        render_note(gi, cfg, &st.note);
+        break;
+    case O2N_ROW_UPSCALING:
+        st.shown = graphics_rows(gi);
+        st.choices = upscale_choices(gi);
+        st.chosen = upscale_chosen(gi, cfg);
+        st.idle = upscale_idle(gi, cfg);
+        upscale_note(gi, cfg, &st.note);
+        break;
+    case O2N_ROW_DYNAMIC:
+        st.shown = dynamic_rows(gi);
+        st.choices = 2;
+        st.chosen = cfg->dynamic;
+        st.idle = dynamic_idle(gi, cfg);
+        dynamic_note(gi, cfg, &st.note);
+        break;
+    case O2N_ROW_FLOOR:
+        st.shown = dynamic_rows(gi);
+        st.choices = floor_choices(gi);
+        st.chosen = floor_chosen(gi, cfg);
+        st.idle = !o2n_scene(gi, cfg).dynamic;
+        floor_note(gi, cfg, &st.note);
+        break;
+    case O2N_ROW_TEXTURE:
+        st.choices = O2N_TEXTURE_CHOICES;
+        st.chosen = texture_chosen(cfg);
+        put(&st.note, cfg->texture_size ? "Less memory, blurrier textures" : "");
+        break;
+    case O2N_ROW_FPS:
+        st.choices = fps_choices(gi);
+        st.chosen = fps_chosen(gi, cfg->fps_limit);
+        put(&st.note, fps_note(gi, cfg));
+        break;
+    case O2N_ROW_RETRY:
+        st.choices = kRetryChoices;
+        st.chosen = retry_chosen(cfg->retry_stop);
+        put(&st.note, cfg->retry_stop ? "Ends the game after this many failures in a row" : "");
+        break;
+    }
+    return st;
+}
+
+O2nText o2n_row_value(const O2nGameInfo *gi, const O2nRow *row, uint32_t choice) {
+    O2nText text = {""};
+    switch (row->kind) {
+    case O2N_ROW_OPTION: option_value(gi, row, choice, &text); break;
+    case O2N_ROW_RENDER: size_text(gi, choice, &text); break;
+    case O2N_ROW_UPSCALING: upscale_value(gi, choice, &text); break;
+    case O2N_ROW_DYNAMIC: put(&text, choice ? "On" : "Off"); break;
+    case O2N_ROW_FLOOR: size_text(gi, choice + 1, &text); break;
+    case O2N_ROW_TEXTURE: texture_value(choice, &text); break;
+    case O2N_ROW_FPS: {
+        const uint32_t fps = fps_of_choice(gi, choice);
+        if (fps) put_number(&text, "%u fps", fps, 0);
+        else put(&text, "Off");
+        break;
+    }
+    case O2N_ROW_RETRY: {
+        const uint32_t failures = retry_of_choice(choice);
+        if (failures) put_number(&text, "After %u", failures, 0);
+        else put(&text, "Off");
+        break;
+    }
+    }
+    return text;
+}
+
+bool o2n_row_choose(const O2nGameInfo *gi, O2nConfig *cfg, const O2nRow *row, uint32_t choice) {
+    switch (row->kind) {
+    case O2N_ROW_OPTION: return option_choose(gi, cfg, row, choice);
+    case O2N_ROW_RENDER: render_choose(gi, cfg, choice); break;
+    case O2N_ROW_UPSCALING: upscale_choose(gi, cfg, choice); break;
+    case O2N_ROW_DYNAMIC:
+        cfg->dynamic = choice != 0;
+        cfg->chosen |= O2N_CHOSE_DYNAMIC;
+        break;
+    case O2N_ROW_FLOOR: floor_choose(gi, cfg, choice); break;
+    case O2N_ROW_TEXTURE:
+        cfg->texture_size = o2n_texture_size(choice);
+        cfg->chosen |= O2N_CHOSE_TEXTURE_SIZE;
+        break;
+    case O2N_ROW_FPS: cfg->fps_limit = fps_of_choice(gi, choice); break;
+    case O2N_ROW_RETRY: cfg->retry_stop = retry_of_choice(choice); break;
+    }
+    return true;
 }
