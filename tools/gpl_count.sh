@@ -6,7 +6,8 @@
 # [-f <git folder>] [folder or file ...], default: the whole project without
 # other people's code. Prints "upstream blocks total path" per file and a sum;
 # blocks: how many of the lines stand in pieces of 3 or more. -v also prints the
-# lines, -b only those pieces with their line numbers.
+# lines, -b only those pieces with their line numbers. -n prints nothing but
+# "path:line:kind:text" for each line.
 # -w counts machine code instead: the words our patch files write that upstream's
 # patch files for the same game write too, in runs of 4 or more.
 # -f counts, instead, pieces of 3 or more lines that stand anywhere in another
@@ -17,6 +18,8 @@
 # rewrite is blamed on the commit that put it back. So each file is compared
 # with its text before the rewrite rounds: a line counts when upstream wrote it
 # there and it is still in place. Files without such a text use blame at HEAD.
+# A file cut into parts (x.c that includes "x/part.c") is compared as one text, or
+# a line would leave the count by being moved; each part has its own row.
 # Lines of 12 characters or fewer are left out (braces and short statements
 # match by chance), and of a patch all but the lines it adds: the others are the
 # text of the project that it changes.
@@ -35,7 +38,7 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 exec python3 -I - "$@" <<'PY'
-import concurrent.futures, re, subprocess, sys
+import collections, concurrent.futures, re, subprocess, sys
 
 BEFORE = [("src/common/", "9b3df82"), ("src/settings/", "c8f56f5"), ("src/gui/", "c8f56f5"),
           ("src/", "1827c75"), ("include/", "1827c75"), ("", "c000651")]
@@ -145,7 +148,9 @@ def pieces(marks, now):
     return out
 
 def count(path):
-    now = (git("show", "HEAD:" + path) or "").splitlines()
+    """[(file, its number of lines, [(kind, line, text)], its pieces)]: one row, or one for each part."""
+    rows = whole(path)
+    now = [t for _, _, t in rows]
     rev = next((r for p, r in BEFORE if path.startswith(p)), None)
     old = blame(rev, path) if rev else None
     if old:
@@ -153,8 +158,26 @@ def count(path):
     else:
         marks = {j: up for j, (_, up) in enumerate(blame("HEAD", path) or [])}
     marks = {j: up for j, up in marks.items() if up and j < len(now) and added(path, now[j])}
-    said = comments(path, now)
-    return path, now, [(kind(path, now[j], j in said), now[j]) for j in sorted(marks) if long(now[j])], pieces(marks, now)
+    said, out = comments(path, now), {f: (f, [], []) for f, _, _ in rows}
+    for j in sorted(marks):
+        if long(now[j]):
+            out[rows[j][0]][1].append((kind(path, now[j], j in said), rows[j][1], now[j]))
+    for first, last, n in pieces(marks, now):
+        file, line, text = rows[first - 1]
+        out[file][2].append((line, line + last - first, n, text))
+    size = collections.Counter(f for f, _, _ in rows)
+    return [(f, size[f], found, runs) for f, found, runs in out.values()]
+
+def whole(path):
+    """[(file, line number, text)] of a file with its parts in place."""
+    rows = []
+    for n, text in enumerate((git("show", "HEAD:" + path) or "").splitlines(), 1):
+        part = re.match(r'#include "(\w+/\w+\.c)"$', text)
+        if part and part[1].startswith(path.rsplit("/", 1)[-1][:-2] + "/"):
+            rows += whole(path.rsplit("/", 1)[0] + "/" + part[1])
+        else:
+            rows.append((path, n, text))
+    return rows
 
 def words(text):
     """The machine words a patch file writes, in its order: new code, and changes to the game's."""
@@ -223,12 +246,12 @@ def count_fork(folder, files):
     print("lines in pieces of 3 or more that the other repository has too: %d" % lines)
 
 args = sys.argv[1:]
-verbose, blocks = "-v" in args, "-b" in args
+verbose, blocks, plain = "-v" in args, "-b" in args, "-n" in args
 if "-w" in args:
     count_words()
     sys.exit()
 fork = args.pop(args.index("-f") + 1) if "-f" in args[:-1] else None
-where = [a for a in args if a not in ("-v", "-b", "-f")]
+where = [a for a in args if a not in ("-v", "-b", "-f", "-n")]
 files = [f for f in (git("ls-files", "--", *where) or "").split("\n")
          if KINDS.search(f) and (ADDED.match(f) or not f.startswith(OTHERS))]
 if fork:
@@ -236,20 +259,30 @@ if fork:
     sys.exit()
 upstream = total = in_blocks = 0
 kinds = dict.fromkeys("whcdsf", 0)
+# A part is counted with the file that includes it.
+owner = lambda f: re.sub(r"/(\w+)/\w+\.c$", r"/\1.c", f)
+tracked = set((git("ls-files") or "").split("\n"))
+units = list(dict.fromkeys(owner(f) if owner(f) in tracked else f for f in files))
 with concurrent.futures.ThreadPoolExecutor(3) as pool:
-    for path, now, found, runs in pool.map(count, files):
+    for path, size, found, runs in (row for rows in pool.map(count, units) for row in rows):
+        if path not in files and not any(path.startswith(f[:-2] + "/") for f in files if f.endswith(".c")):
+            continue
         n = sum(r[2] for r in runs)
-        if found and (n or not blocks):
-            print("%6d %6d %6d %s" % (len(found), n, len(now), path))
-            for letter, text in found if verbose else ():
+        for letter, line, text in found if plain else ():
+            print("%s:%d:%s:%s" % (path, line, letter, text))
+        if found and (n or not blocks) and not plain:
+            print("%6d %6d %6d %s" % (len(found), n, size, path))
+            for letter, _, text in found if verbose else ():
                 print("       %s | %s" % (letter, text))
-            for first, last, _ in runs if blocks else ():
-                print("         %d-%d: %s" % (first, last, now[first - 1].strip()[:90]))
+            for first, last, _, text in runs if blocks else ():
+                print("         %d-%d: %s" % (first, last, text.strip()[:90]))
         upstream += len(found)
-        for letter, _ in found:
+        for letter, _, _ in found:
             kinds[letter] += 1
         in_blocks += n
-        total += len(now)
+        total += size
+if plain:
+    sys.exit()
 print("upstream lines: %d of %d, %d of them in pieces of 3 or more" % (upstream, total, in_blocks))
 print("to rewrite: %d (work %d, heads %d, comments %d); declarations in headers %d; settings and documents %d; fixed %d" % (
     sum(kinds[k] for k in "whc"), *(kinds[k] for k in "whcdsf")))
