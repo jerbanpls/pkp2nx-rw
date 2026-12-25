@@ -6,7 +6,7 @@
    The GPU reads a pool only through deko3d memory blocks: one over the whole
    pool (h->mb) or one for each window (h->win). RAM compression keeps its
    hands off all pool memory, or, with zram_pools, off the parts the GPU may
-   read (gpu_pool_parts). The service thread makes the blocks: gpu_commit maps
+   read (gpu_part). The service thread makes the blocks: gpu_commit maps
    the memory, then the block is made, then it is put into its pool. */
 
 static uint64_t pool_addr(const NvnPoolHost *h)
