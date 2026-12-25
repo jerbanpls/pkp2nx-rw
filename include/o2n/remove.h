@@ -12,7 +12,7 @@
 
 /* a set of parts is a bit mask */
 #define O2N_RM_BIT(part) (1u << (part))
-#define O2N_RM_TARGET_MAX 256u /* files and folders of one plan */
+#define O2N_RM_TARGET_MAX 160u /* files and folders of one plan */
 
 /* the parts */
 enum {

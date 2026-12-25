@@ -31,7 +31,7 @@ enum {
 #define O2N_ROVL_ENTRY 320u              /* a row: path, five numbers, 24 bytes of zeros */
 #define O2N_ROVL_PATH 256u               /* the path's place in it, with a 0 */
 #define O2N_ROVL_CHECK 4096u             /* so many of the old bytes are in the checksum */
-#define O2N_ROVL_MAX 4096u               /* ranges */
+#define O2N_ROVL_MAX 256u                /* ranges */
 
 /* A file or an empty folder that goes into an image. */
 typedef struct {
