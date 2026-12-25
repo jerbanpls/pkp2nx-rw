@@ -67,7 +67,7 @@ void emptyIconCache()
     if (uint32_t rc = o2n_ui_icon_cache_clear())
         alert("Couldn't empty the cache", "ns answered " + hexCode(rc) + ".");
     else
-        alert("Cache emptied", "Restart the console to see the new icons.");
+        toast("Icon cache emptied. Restart the Switch to load the icons again.");
 }
 
 void checkIcons()
@@ -209,9 +209,9 @@ class SystemPage : public Page
         const int left = deleteLogs();
         showLastRun();
         if (left > 0)
-            alert("Couldn't delete every log",
-                  std::to_string(left) + (left == 1 ? " file" : " files") +
-                      " could not be deleted.");
+            alert("Some logs are still there",
+                  "Files that could not be deleted: " + std::to_string(left) +
+                      ".\n\nClose the game if it is running, then try again.");
         else
             toast("Logs deleted");
     }
@@ -485,6 +485,7 @@ class Shell : public brls::Box
     }
 };
 
+// The one on the screen, for reloadTabs. borealis owns it.
 Shell* g_shell = nullptr;
 
 } // namespace
