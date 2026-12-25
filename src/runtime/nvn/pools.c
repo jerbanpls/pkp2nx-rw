@@ -556,7 +556,7 @@ static void game_callers(const FrameRecord *fp, uint64_t *out, uint32_t n)
 /* The game made a smaller texture of the same format in an object it used
    before (old), over the same memory: a scene target it lowers in place. The
    first size goes along in rec, for the scene upscaler (nvn_dk.c
-   scene_stretch). old may be finalized: only its magic is cleared then. */
+   scene_stretch_begin). old may be finalized: only its magic is cleared then. */
 static void tex_keep_full_size(NvnTex *rec, const NvnTex *old)
 {
     if ((old->magic != NVN_TEX_MAGIC && old->magic != 0) || !old->slot || !rec->pool ||

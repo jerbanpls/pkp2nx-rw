@@ -11,39 +11,53 @@
  * (nvn_dk.c). What the gate's thread submits in the other frames carries
  * NVN_SUBMIT_UNSHOWN, and the replay leaves out its drawing (unshown_drops). */
 NvnGate g_nvn_gate = {.k = 1, .k_max = O2N_PGATE_KMAX};
-static bool g_pg_on;               /* there is a gate (both from the boot) */
-static uint64_t g_pg_thread;       /* the gate's thread (TLS address), 0: no frame yet */
-static O2nPgateFrames g_pg_frames; /* belongs to that thread */
-static uint64_t g_pg_show_t0;      /* its CPU ticks at the start of the shown frame it is in, or 0 */
-static uint32_t g_pg_skip;         /* it is in a frame that is not shown */
-static uint32_t g_pg_group;        /* how many frames the next present stands for */
-static uint32_t g_pg_seen;         /* some frame began here since the last present */
+static struct {
+    bool on;         /* there is one: known from the boot on */
+    uint64_t thread; /* the gate's (TLS address), 0: no frame yet */
+    /* That thread's own. */
+    O2nPgateFrames frames;
+    uint64_t show_t0; /* its CPU ticks at the start of the shown frame it is in, or 0 */
+    uint32_t skip;    /* it is in a frame that is not shown */
+    /* Notes for the next present, which takes them. */
+    uint32_t group; /* how many frames it stands for */
+    uint32_t seen;  /* some frame began here since the last one */
+} g_gate;
+
+/* A note that one call leaves for the next one that looks: 0, or what it says,
+   once. */
+static uint32_t note_take(uint32_t *note)
+{
+    return __atomic_exchange_n(note, 0u, __ATOMIC_ACQ_REL);
+}
+
+static void note_leave(uint32_t *note, uint32_t what)
+{
+    __atomic_store_n(note, what, __ATOMIC_RELEASE);
+}
 
 void o2n_nvn_pgate_setup(uint32_t fps_limit, uint32_t k_max, const uint64_t *keep, uint32_t n)
 {
+    NvnGate *const to = &g_nvn_gate;
     /* The frame rates the game asks for that are left to it: what fits. */
-    uint32_t kept = 0;
-    while (kept < n && kept < O2N_PGATE_KEEP_MAX) {
-        g_nvn_gate.keep[kept] = keep[kept];
-        kept++;
+    to->nkeep = n < O2N_PGATE_KEEP_MAX ? n : O2N_PGATE_KEEP_MAX;
+    for (uint32_t i = 0; i < to->nkeep; i++) {
+        to->keep[i] = keep[i];
     }
-    g_nvn_gate.nkeep = kept;
-    const uint32_t most = o2n_pgate_k_max(k_max);
-    g_nvn_gate.k_max = most;
-    g_pg_on = true;
-    __atomic_store_n(&g_nvn_gate.k, o2n_pgate_k_min(fps_limit, most), __ATOMIC_RELEASE);
+    to->k_max = o2n_pgate_k_max(k_max);
+    g_gate.on = true;
+    __atomic_store_n(&to->k, o2n_pgate_k_min(fps_limit, to->k_max), __ATOMIC_RELEASE);
 }
 
 /* For the frame pacing report. */
 NvnGateCounts nvn_pgate_counts(void)
 {
-    return (NvnGateCounts){.waited = COUNTED(g_pg_frames.waited),
-                           .forced = COUNTED(g_pg_frames.forced)};
+    return (NvnGateCounts){.waited = COUNTED(g_gate.frames.waited),
+                           .forced = COUNTED(g_gate.frames.forced)};
 }
 
 bool nvn_pgate_on(void)
 {
-    return g_pg_on;
+    return g_gate.on;
 }
 
 /* The frames a present stands for. Only the first present after a gated
@@ -51,20 +65,20 @@ bool nvn_pgate_on(void)
    gate stands for none. */
 uint32_t nvn_pgate_group(void)
 {
-    return g_pg_on ? __atomic_exchange_n(&g_pg_group, 0u, __ATOMIC_ACQ_REL) : 0;
+    return g_gate.on ? note_take(&g_gate.group) : 0;
 }
 
 /* Whether the calling thread is the gate's. */
 static bool pgate_mine(void)
 {
-    return g_pg_on && tls_self() == __atomic_load_n(&g_pg_thread, __ATOMIC_ACQUIRE);
+    return g_gate.on && tls_self() == __atomic_load_n(&g_gate.thread, __ATOMIC_ACQUIRE);
 }
 
 /* The frame the calling thread is in (gpu_sync_ahead): 0 not the gate's
    thread, 1 a shown one or none yet, 2 one that is not shown. */
 static uint32_t pgate_frame(void)
 {
-    return !pgate_mine() ? 0 : __atomic_load_n(&g_pg_skip, __ATOMIC_ACQUIRE) ? 2 : 1;
+    return !pgate_mine() ? 0 : __atomic_load_n(&g_gate.skip, __ATOMIC_ACQUIRE) ? 2 : 1;
 }
 
 static uint64_t pgate_submit_flags(void)
@@ -77,57 +91,6 @@ static bool thread_ticks(uint64_t *ticks)
 {
     return R_SUCCEEDED(
         svcGetInfo(ticks, InfoType_ThreadTickCount, CUR_THREAD_HANDLE, UINT64_MAX));
-}
-
-static bool steps_shows_next(void);
-
-/* The calling thread is the gate's from now on. */
-static void gate_thread_note(void)
-{
-    static uint32_t changes;
-    const uint64_t me = tls_self(), was = __atomic_load_n(&g_pg_thread, __ATOMIC_ACQUIRE);
-    if (was == me) {
-        return;
-    }
-    __atomic_store_n(&g_pg_thread, me, __ATOMIC_RELEASE);
-    if (changes++ < 4) {
-        O2N_INFO("NVN: present gate: %s thread begins frame %lu (k %u)", was ? "another" : "its",
-                 (unsigned long)g_pg_frames.frames + 1, COUNTED(g_nvn_gate.k));
-    }
-}
-
-/* Whether the frame that begins is shown, by the gate's own count. own_choice:
-   the game would show it. */
-static bool gate_shows(bool own_choice)
-{
-    __atomic_store_n(&g_pg_seen, 1u, __ATOMIC_RELEASE);
-    const uint32_t k = __atomic_load_n(&g_nvn_gate.k, __ATOMIC_ACQUIRE);
-    if (!o2n_pgate_frame(&g_pg_frames, k, own_choice)) {
-        return false;
-    }
-    __atomic_store_n(&g_pg_group, g_pg_frames.last_group, __ATOMIC_RELEASE);
-    return true;
-}
-
-/* The hook. *reg: the byte with the game's own choice, replaced by ours. */
-void o2n_nvn_present_gate(uint64_t *reg)
-{
-    gate_thread_note();
-    /* The last frame may have been one of several steps (below). Those are all
-       shown, and so is the one after, whether it is another of them or the
-       game has left play: that one is paced by the fps limit. It ends no
-       group. */
-    const bool after_steps = steps_shows_next();
-    if (after_steps) {
-        o2n_pgate_restart(&g_pg_frames);
-    }
-    const bool show = after_steps || gate_shows((uint8_t)*reg);
-    *reg = (*reg & ~0xFFull) | show;
-    if (show && !thread_ticks(&g_pg_show_t0)) { /* up to its present: present_show_cpu */
-        g_pg_show_t0 = 0;
-    }
-    __atomic_store_n(&g_pg_skip, !show, __ATOMIC_RELEASE);
-    ft_gate(show, after_steps);
 }
 
 /* --- frames of several steps (o2n/pgate.h) -----------------------------------------------------
@@ -148,26 +111,28 @@ void o2n_nvn_present_gate(uint64_t *reg)
  * Only the time between two such frames in a row counts. After a frame of
  * another kind (the code said one step, O2N_STEPS_ASK_ONE, or there was more
  * than one present since the last time) it starts again with the fewest. */
-static bool g_fs_on;           /* game.ini has a frame_steps line */
-static O2nSteps g_fs;          /* of the hook's thread; nvn_steps_counts reads it */
-static uint64_t g_fs_last;     /* tick the last such frame began at, 0: the next is the first */
-static uint32_t g_fs_cur;      /* steps of the frame in progress, 0: another kind */
-static uint32_t g_fs_frame;    /* the same for the next present to take */
-static uint32_t g_fs_next;     /* for the gate: show the next frame */
-static uint32_t g_fs_presents; /* since the hook ran last */
-
-static NvnOneStep g_fs_one; /* a place is entered by the hook's thread only */
+static struct {
+    bool on;           /* game.ini has a frame_steps line */
+    O2nSteps sums;     /* of the hook's thread; nvn_steps_counts reads it */
+    uint64_t last;     /* tick the last such frame began at, 0: the next is the first */
+    uint32_t now;      /* steps of the frame in progress, 0: another kind */
+    uint32_t presents; /* since the hook ran last */
+    NvnOneStep one;    /* a place is entered by the hook's thread only */
+    /* Notes: */
+    uint32_t to_present; /* `now` for the next present */
+    uint32_t ended;      /* for the gate: such a frame was the last one */
+} g_steps;
 
 static void steps_place_note(uint32_t place)
 {
-    uint32_t *count = place ? &g_fs_one.other : &g_fs_one.none;
+    uint32_t *count = place ? &g_steps.one.other : &g_steps.one.none;
     for (uint32_t i = 0; place && i < NVN_STEP_PLACES; i++) {
-        uint32_t have = __atomic_load_n(&g_fs_one.place[i], __ATOMIC_ACQUIRE);
+        uint32_t have = __atomic_load_n(&g_steps.one.place[i], __ATOMIC_ACQUIRE);
         if (!have) {
-            __atomic_store_n(&g_fs_one.place[i], place, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_steps.one.place[i], place, __ATOMIC_RELEASE);
         }
         if (!have || have == place) {
-            count = &g_fs_one.count[i];
+            count = &g_steps.one.count[i];
             break;
         }
     }
@@ -183,37 +148,45 @@ static uint32_t take_count(uint32_t *count)
 void nvn_steps_one_take(NvnOneStep *out)
 {
     for (uint32_t i = 0; i < NVN_STEP_PLACES; i++) {
-        out->place[i] = __atomic_load_n(&g_fs_one.place[i], __ATOMIC_ACQUIRE);
-        out->count[i] = out->place[i] ? take_count(&g_fs_one.count[i]) : 0;
+        out->place[i] = __atomic_load_n(&g_steps.one.place[i], __ATOMIC_ACQUIRE);
+        out->count[i] = out->place[i] ? take_count(&g_steps.one.count[i]) : 0;
     }
-    out->none = take_count(&g_fs_one.none);
-    out->other = take_count(&g_fs_one.other);
-    out->hidden = take_count(&g_fs_one.hidden);
+    out->none = take_count(&g_steps.one.none);
+    out->other = take_count(&g_steps.one.other);
+    out->hidden = take_count(&g_steps.one.hidden);
 }
 
-static bool steps_shows_next(void)
+/* For the gate: whether the last frame was one of several steps. */
+static bool steps_ended(void)
 {
-    return g_fs_on && __atomic_exchange_n(&g_fs_next, 0u, __ATOMIC_ACQ_REL);
+    return g_steps.on && note_take(&g_steps.ended);
+}
+
+/* The steps of the frame a present ends, for the first present after it; 0: it
+   was of another kind. */
+static uint32_t steps_take(void)
+{
+    return g_steps.on ? note_take(&g_steps.to_present) : 0;
 }
 
 void o2n_nvn_frame_steps_setup(uint32_t fps_limit, uint32_t k_most)
 {
-    o2n_steps_init(&g_fs, fps_limit, k_most);
-    g_fs_on = true;
+    o2n_steps_init(&g_steps.sums, fps_limit, k_most);
+    g_steps.on = true;
 }
 
 /* A frame of several steps begins: how many it gets. presents: since the
    last such frame. */
 static uint32_t steps_several(uint32_t presents)
 {
-    const uint64_t now = armGetSystemTick(), before = g_fs_last;
-    g_fs_last = now ? now : 1; /* 0 has a meaning of its own, here and in us */
+    const uint64_t now = armGetSystemTick(), before = g_steps.last;
+    g_steps.last = now ? now : 1; /* 0 has a meaning of its own, here and in us */
     uint64_t us = 0;
     if (before && presents < 2) {
         us = armTicksToNs(now - before) / 1000u;
         us = us ? us : 1;
     }
-    const uint32_t steps = o2n_steps_next(&g_fs, us);
+    const uint32_t steps = o2n_steps_next(&g_steps.sums, us);
     ft_ev(FT_STEPS, steps, us > UINT32_MAX ? UINT32_MAX : (uint32_t)us);
     return steps;
 }
@@ -222,21 +195,22 @@ static uint32_t steps_several(uint32_t presents)
    another kind. one: the profile's code wants one step, at `place`. */
 static uint32_t steps_begin(bool one, uint32_t place)
 {
-    const uint32_t presents = __atomic_exchange_n(&g_fs_presents, 0u, __ATOMIC_ACQ_REL);
+    const uint32_t presents = note_take(&g_steps.presents);
     if (one) {
         steps_place_note(place);
-    } else if (__atomic_load_n(&g_pg_skip, __ATOMIC_ACQUIRE)) {
-        COUNT(g_fs_one.hidden, 1u); /* the gate has begun it as not shown */
+    } else if (__atomic_load_n(&g_gate.skip, __ATOMIC_ACQUIRE)) {
+        COUNT(g_steps.one.hidden, 1u); /* the gate has begun it as not shown */
     } else {
         const uint32_t steps = steps_several(presents);
-        __atomic_store_n(&g_fs_frame, steps, __ATOMIC_RELEASE);
-        __atomic_store_n(&g_fs_cur, steps, __ATOMIC_RELEASE);
-        __atomic_store_n(&g_fs_next, 1u, __ATOMIC_RELEASE);
-        __atomic_store_n(&g_pg_seen, 1u, __ATOMIC_RELEASE); /* no sleep in present_limit */
+        note_leave(&g_steps.to_present, steps);
+        note_leave(&g_steps.now, steps);
+        note_leave(&g_steps.ended, 1);
+        note_leave(&g_gate.seen, 1); /* no sleep in present_limit */
         return steps;
     }
-    __atomic_store_n(&g_fs_cur, 0u, __ATOMIC_RELEASE);
-    g_fs_last = 0; /* the row ends here */
+    /* Any thread may ask what the frame is; the row of them ends here. */
+    note_leave(&g_steps.now, 0);
+    g_steps.last = 0;
     return 0;
 }
 
@@ -246,31 +220,77 @@ void o2n_nvn_frame_steps(uint64_t *reg)
 {
     const uint32_t ask = (uint32_t)(*reg >> 32), place = (uint32_t)*reg;
     if (ask == O2N_STEPS_ASK_NOW) { /* from any thread: what is the frame now? */
-        *reg = __atomic_load_n(&g_fs_cur, __ATOMIC_ACQUIRE);
+        *reg = __atomic_load_n(&g_steps.now, __ATOMIC_ACQUIRE);
     } else {
-        *reg = g_fs_on ? steps_begin(ask == O2N_STEPS_ASK_ONE, place) : 1;
+        *reg = g_steps.on ? steps_begin(ask == O2N_STEPS_ASK_ONE, place) : 1;
     }
 }
 
 /* For the frame pacing report. */
 NvnStepCounts nvn_steps_counts(void)
 {
-    NvnStepCounts c = {.gaps = COUNTED(g_fs.gaps), .k_min = g_fs.k_min, .k_max = g_fs.k_max};
+    NvnStepCounts c = {.gaps = COUNTED(g_steps.sums.gaps), .k_min = g_steps.sums.k_min, .k_max = g_steps.sums.k_max};
     for (uint32_t k = 0; k <= O2N_PGATE_KMAX; k++) {
-        c.by_k[k] = COUNTED(g_fs.by_k[k]);
+        c.by_k[k] = COUNTED(g_steps.sums.by_k[k]);
     }
     return c;
 }
 
 bool nvn_steps_on(void)
 {
-    return g_fs_on;
+    return g_steps.on;
 }
 
-/* The steps of the frame a present ends, for the first present after it. */
-static uint32_t steps_take(void)
+/* --- the gate's hook -------------------------------------------------------------------------- */
+
+/* The calling thread is the gate's from now on. */
+static void gate_thread_note(void)
 {
-    return g_fs_on ? __atomic_exchange_n(&g_fs_frame, 0u, __ATOMIC_ACQ_REL) : 0;
+    static uint32_t changes;
+    const uint64_t me = tls_self(), was = __atomic_load_n(&g_gate.thread, __ATOMIC_ACQUIRE);
+    if (was == me) {
+        return;
+    }
+    __atomic_store_n(&g_gate.thread, me, __ATOMIC_RELEASE);
+    if (changes++ < 4) {
+        O2N_INFO("NVN: present gate: %s thread begins frame %lu (k %u)", was ? "another" : "its",
+                 (unsigned long)g_gate.frames.frames + 1, COUNTED(g_nvn_gate.k));
+    }
+}
+
+/* Whether the frame that begins is shown, by the gate's own count, which also
+   says how many frames the present of a shown one stands for. own_choice: the
+   game would show it. */
+static bool gate_shows(bool own_choice)
+{
+    note_leave(&g_gate.seen, 1);
+    const uint32_t k = __atomic_load_n(&g_nvn_gate.k, __ATOMIC_ACQUIRE);
+    const bool show = o2n_pgate_frame(&g_gate.frames, k, own_choice);
+    if (show) {
+        note_leave(&g_gate.group, g_gate.frames.last_group);
+    }
+    return show;
+}
+
+/* The hook. *reg: the byte with the game's own choice, replaced by ours. */
+void o2n_nvn_present_gate(uint64_t *reg)
+{
+    gate_thread_note();
+    /* The last frame may have been one of several steps. Those are all
+       shown, and so is the one after, whether it is another of them or the
+       game has left play: that one is paced by the fps limit. It ends no
+       group. */
+    const bool after_steps = steps_ended();
+    if (after_steps) {
+        o2n_pgate_restart(&g_gate.frames);
+    }
+    const bool show = after_steps || gate_shows((uint8_t)*reg);
+    *reg = (*reg & ~0xFFull) | show;
+    if (show && !thread_ticks(&g_gate.show_t0)) { /* up to its present: present_show_cpu */
+        g_gate.show_t0 = 0;
+    }
+    __atomic_store_n(&g_gate.skip, !show, __ATOMIC_RELEASE);
+    ft_gate(show, after_steps);
 }
 
 /* --- the GPU time a game sees (game.ini scene_gpu_time) -------------------------------------
@@ -290,55 +310,69 @@ static uint32_t steps_take(void)
  * it a harmless number until frames made after that are timed. Light frames
  * are held only after the first heavy ones, since before that the scene is
  * at full size. All on the game's frame thread. */
-#define SGT_REFRESH_NS 16666667ull
 NvnGpuTime g_nvn_gpu_time = {.aim = 100};
-/* The line's hold, times in ns. ns 0: none. */
+
+/* What the game's controller does, as the line describes it, and what it was
+   told so far. */
 static struct {
-    uint64_t over, under, ns;
+    uint64_t over, under; /* ns: it acts on frames above, below */
     uint32_t over_n, under_n;
-} g_sgt_line;
-static O2nSgtCount g_sgt_count;
-static uint64_t g_sgt_hold_to; /* hold until a frame from this present on is timed */
+    uint64_t harmless; /* ns that it does nothing for; 0: there is no line */
+    O2nSgtCount count;
+    uint64_t hold_to; /* until a frame from this present on is timed */
+} g_control;
+
+/* So many thousandths of a refresh of the display, in ns. Always of a 60 Hz one:
+   controllers and profiles are written for that. */
+static uint64_t refresh_ns(uint32_t thousandths)
+{
+    const uint64_t whole = (1000000000u + 59u) / 60u;
+    return whole * thousandths / 1000u;
+}
 
 void o2n_nvn_scene_gpu_time_setup(uint32_t fps_limit, uint32_t aim, const O2nSceneGpuHold *hold)
 {
-    g_nvn_gpu_time.aim = aim >= 50 && aim <= 100 ? aim : 100;
-    if (hold && hold->over_n && hold->under_n) { /* times in 1/1000 of a refresh */
-        g_sgt_line.over = SGT_REFRESH_NS * hold->over / 1000u;
-        g_sgt_line.under = SGT_REFRESH_NS * hold->under / 1000u;
-        g_sgt_line.ns = SGT_REFRESH_NS * hold->hold / 1000u;
-        g_sgt_line.over_n = hold->over_n;
-        g_sgt_line.under_n = hold->under_n;
+    if (hold && hold->over_n && hold->under_n) {
+        g_control.over = refresh_ns(hold->over);
+        g_control.under = refresh_ns(hold->under);
+        g_control.over_n = hold->over_n;
+        g_control.under_n = hold->under_n;
+        g_control.harmless = refresh_ns(hold->hold);
     }
-    __atomic_store_n(&g_nvn_gpu_time.fps, fps_limit, __ATOMIC_RELEASE); /* on, with the line set */
+    g_nvn_gpu_time.aim = aim >= 50 && aim <= 100 ? aim : 100;
+    __atomic_store_n(&g_nvn_gpu_time.fps, fps_limit, __ATOMIC_RELEASE); /* on: all of it is set */
+}
+
+/* The controller sees a frame of `of` that took ns. What it is told. */
+static uint64_t control_told(uint64_t of, uint64_t ns)
+{
+    if (!g_control.harmless) {
+        return ns;
+    }
+    const uint64_t told = of < g_control.hold_to ? g_control.harmless : ns;
+    const int acts = o2n_sgt_step(&g_control.count, told, g_control.over, g_control.under,
+                                  g_control.over_n, g_control.under_n);
+    if (acts >= 0) {
+        /* The frame in the making may still have the old size: so from the
+           present after the next one. */
+        g_control.hold_to = __atomic_load_n(&g_nvn_gpu_time.next, __ATOMIC_ACQUIRE) + 1;
+        COUNT(g_nvn_gpu_time.holds[acts], 1);
+    }
+    return told;
 }
 
 /* The hook. *reg: the GPU time the game measured, replaced by the presenter's
    once that has one. */
 void o2n_nvn_scene_gpu_time(uint64_t *reg)
 {
-    const bool on = __atomic_load_n(&g_nvn_gpu_time.fps, __ATOMIC_ACQUIRE) != 0;
-    const uint64_t of = on ? __atomic_load_n(&g_nvn_gpu_time.of, __ATOMIC_ACQUIRE) : 0;
-    uint64_t ns = on ? __atomic_load_n(&g_nvn_gpu_time.ns, __ATOMIC_ACQUIRE) : 0;
-    if (ns == 0) {
+    if (!__atomic_load_n(&g_nvn_gpu_time.fps, __ATOMIC_ACQUIRE)) {
         return;
     }
-    COUNT(g_nvn_gpu_time.reads, 1);
-    const bool line = g_sgt_line.ns != 0;
-    if (line && of < g_sgt_hold_to) {
-        ns = g_sgt_line.ns;
-    }
-    *reg = ns;
-    if (!line) {
-        return;
-    }
-    int acts = o2n_sgt_step(&g_sgt_count, ns, g_sgt_line.over, g_sgt_line.under,
-                            g_sgt_line.over_n, g_sgt_line.under_n);
-    if (acts >= 0) {
-        /* The frame in the making may still have the old size: so from the
-           present after the next one. */
-        g_sgt_hold_to = __atomic_load_n(&g_nvn_gpu_time.next, __ATOMIC_ACQUIRE) + 1;
-        COUNT(g_nvn_gpu_time.holds[acts], 1);
+    const uint64_t of = __atomic_load_n(&g_nvn_gpu_time.of, __ATOMIC_ACQUIRE);
+    const uint64_t ns = __atomic_load_n(&g_nvn_gpu_time.ns, __ATOMIC_ACQUIRE);
+    if (ns) {
+        COUNT(g_nvn_gpu_time.reads, 1);
+        *reg = control_told(of, ns);
     }
 }
 
@@ -350,8 +384,8 @@ void o2n_nvn_scene_gpu_time(uint64_t *reg)
  * that no read gets half a change. It starts as the render size; with dynamic
  * resolution the presenting game thread steps it at each present, by the
  * same GPU time figure as above. */
-static O2nLiveSize g_live;
 NvnLive g_nvn_live;
+static O2nLiveSize g_live_ctl; /* the presenting thread's */
 
 /* Where the profile's code finds the size. */
 uint64_t o2n_nvn_live_addr(void)
@@ -359,21 +393,35 @@ uint64_t o2n_nvn_live_addr(void)
     return (uint64_t)(uintptr_t)&g_nvn_live.size;
 }
 
-/* Render size, floor (used if dynamic) and step. */
-void o2n_nvn_live_setup(uint32_t rw, uint32_t rh, uint32_t fw, uint32_t fh, uint32_t sw,
-                        uint32_t sh, bool dynamic)
+void o2n_nvn_live_setup(const O2nLiveRange *r)
 {
-    const O2nLiveDim largest = {rw, rh}, floor = {fw, fh}, step = {sw, sh};
-    o2n_live_init(&g_live, largest, dynamic ? floor : largest, step);
-    __atomic_store_n(&g_nvn_live.size, o2n_live_size(&g_live), __ATOMIC_RELEASE);
-    __atomic_store_n(&g_nvn_live.on, g_live.steps != 0, __ATOMIC_RELEASE);
+    /* One that stays has nowhere to go: its floor is where it starts. */
+    const O2nLiveDim largest = {r->w, r->h}, floor = {r->floor_w, r->floor_h};
+    const O2nLiveDim step = {r->step_w, r->step_h};
+    o2n_live_init(&g_live_ctl, largest, r->dynamic ? floor : largest, step);
+    __atomic_store_n(&g_nvn_live.size, o2n_live_size(&g_live_ctl), __ATOMIC_RELEASE);
+    __atomic_store_n(&g_nvn_live.on, g_live_ctl.steps != 0, __ATOMIC_RELEASE);
+}
+
+/* The size steps, down or up, as frame times of ns say. */
+static void live_moves(bool down, uint64_t ns)
+{
+    const uint64_t size = o2n_live_size(&g_live_ctl);
+    __atomic_store_n(&g_nvn_live.size, size, __ATOMIC_RELEASE);
+    const uint64_t times = COUNT(g_nvn_live.moves[!down], 1);
+    if (log_due(times, 8)) {
+        const unsigned long tenths = (unsigned long)(ns / 100000u); /* of a ms */
+        O2N_INFO("NVN: the live scene size goes %s to %ux%u (time %u): the GPU took %lu.%lu ms "
+                 "for a frame, counted for a display of 60 Hz",
+                 down ? "down" : "up", (unsigned)(uint32_t)size, (unsigned)(size >> 32),
+                 (unsigned)times, tenths / 10, tenths % 10);
+    }
 }
 
 /* At each present: one step if the GPU time says so. */
 static void live_step(void)
 {
-    const bool moves = __atomic_load_n(&g_nvn_live.on, __ATOMIC_ACQUIRE) != 0;
-    if (!moves) {
+    if (!__atomic_load_n(&g_nvn_live.on, __ATOMIC_ACQUIRE)) {
         return;
     }
     const uint64_t of = __atomic_load_n(&g_nvn_gpu_time.of, __ATOMIC_ACQUIRE);
@@ -383,18 +431,8 @@ static void live_step(void)
        size. */
     const uint64_t first =
         __atomic_load_n(&g_nvn_gpu_time.next, __ATOMIC_ACQUIRE) + NVN_POST_PRESENTS_AHEAD + 2u;
-    uint32_t was = g_live.at;
-    if (!o2n_live_note(&g_live, ns, SGT_REFRESH_NS, of, first)) {
-        return;
-    }
-    uint64_t size = o2n_live_size(&g_live);
-    __atomic_store_n(&g_nvn_live.size, size, __ATOMIC_RELEASE);
-    const bool down = g_live.at > was;
-    uint64_t n = COUNT(g_nvn_live.moves[!down], 1);
-    if (log_due(n, 8)) {
-        O2N_INFO("NVN: the live scene size goes %s to %ux%u (time %u): the GPU took %lu.%lu ms "
-                 "for a frame, counted for a display of 60 Hz",
-                 down ? "down" : "up", (unsigned)(uint32_t)size, (unsigned)(size >> 32),
-                 (unsigned)n, (unsigned long)(ns / 1000000), (unsigned long)(ns / 100000 % 10));
+    const uint32_t was = g_live_ctl.at;
+    if (o2n_live_note(&g_live_ctl, ns, refresh_ns(1000), of, first)) {
+        live_moves(g_live_ctl.at > was, ns);
     }
 }

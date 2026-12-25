@@ -47,24 +47,31 @@
 #include "o2n/rpace.h"
 #include "o2n/util.h"
 
-/* What the memory pools hold, for the log (service thread). */
+/* Counts that both sides share: what the memory pools hold, for the log, and
+   how many runs of virtual pools are mapped (nvn_vpool.c counts,
+   nvnMemoryPoolFinalize reads). */
 NvnCensus g_nvn_census[NVN_CENSUS_POOLS];
+uint32_t g_nvn_vp_runs;
 /* Every object the runtime keeps for the game's NVN, by slot. */
 NvnState g_nvn;
-/* Mapped runs of virtual pools: counted by the service thread
-   (nvn_vpool.c), read by nvnMemoryPoolFinalize. */
-uint32_t g_nvn_vp_runs;
+
+/* A full barrier for the data of all CPU cores. */
+static inline void all_cores_see(void)
+{
+    __asm__ volatile("dsb ish" ::: "memory");
+}
 
 /* Clean and invalidate the CPU's lines over [addr, addr + size). Written out
    here because game threads make no libnx calls (armDCacheFlush). */
-static void dcache_flush(void *addr, size_t size)
+static void dcache_flush(const void *addr, uint64_t size)
 {
-    uintptr_t stop = (uintptr_t)addr + size;
-    __asm__ volatile("dsb ish" ::: "memory");
-    for (uintptr_t line = (uintptr_t)addr & ~(uintptr_t)63; line < stop; line += 64) {
+    enum { LINE = 64 };
+    const uintptr_t start = (uintptr_t)addr, stop = start + size;
+    all_cores_see(); /* what other cores wrote there goes out, too */
+    for (uintptr_t line = start & ~(uintptr_t)(LINE - 1); line < stop; line += LINE) {
         __asm__ volatile("dc civac, %0" ::"r"(line) : "memory");
     }
-    __asm__ volatile("dsb ish" ::: "memory");
+    all_cores_see(); /* the GPU is told only after the lines are in memory */
 }
 
 /* Lines that are written once per place in the code, from any thread. */
@@ -77,7 +84,9 @@ static void dcache_flush(void *addr, size_t size)
     } while (0)
 #define ONCE(...) LOG_ONCE(O2N_ERR, __VA_ARGS__)       /* something is wrong or missing */
 #define NOTE_ONCE(...) LOG_ONCE(O2N_INFO, __VA_ARGS__) /* handled, but good to know */
+/* What an NVN function does first: the log shows how far a game came. */
 #define FIRST(name) LOG_ONCE(O2N_INFO, "NVN: first call of " name)
+#define FIRST_CALL() LOG_ONCE(O2N_INFO, "NVN: first call of %s", __func__) /* its name here is NVN's */
 /* The same for the first `most` times. */
 #define LOG_SOME(most, level, ...)                                                                 \
     do {                                                                                           \

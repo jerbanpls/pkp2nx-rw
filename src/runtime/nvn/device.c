@@ -142,14 +142,6 @@ enum {
     FT_PRESENT,
     FT_FINISH,
     FT_STEPS,      /* a: the steps frame_steps gave; b: microseconds since the last such frame */
-    /* From the service thread (NVN_FT_SV_*): */
-    FT_SV_ACQUIRE, /* a: microseconds its image acquire waited; b: the image */
-    FT_SV_REPLAY,  /* a: lists; b: microseconds the replay of a submit took */
-    FT_SV_CPU,     /* the same replay: a: CPU time; b: ring waits */
-    FT_SV_GPU,     /* a: hand-offs to the GPU; b: GPU blocks made (NVN_FT_NUS) */
-    FT_SV_LOAD,    /* a: shader loads (NVN_FT_NUS); b: their shader pack reads */
-    FT_SV_FRAME,   /* a frame's timestamps read: a: its GPU busy time; b: time since its present */
-    FT_KINDS,
 };
 /* Too many to log one by one: only counted between the others. */
 enum { FT_REC_BEGIN, FT_REC_END, FT_FLUSH, FT_COUNTED };

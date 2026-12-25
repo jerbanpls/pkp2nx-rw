@@ -295,7 +295,7 @@ static uint32_t chunks_refill(uint64_t addr, uint64_t size, uint32_t tries)
 
 /* Whether own-memory reclaims run (o2n/giveback.h own). Then any use of a chunk
    given back maps it again: the exception entry for the CPU's, the SVC gate
-   and gate.c own_pointers for pointers in system calls and IPC requests. */
+   and gate.c walk_pointers for pointers in system calls and IPC requests. */
 static bool own_reclaims(void)
 {
     return gb_up() && __atomic_load_n(&g_o2n_gb.own, __ATOMIC_ACQUIRE);
@@ -367,7 +367,7 @@ static uint32_t tally(Tally *t, uint64_t bytes)
 }
 
 /* The memory of pools that ended. `list` guards g_o2n_gb_keep, which has the
-   data they left (fin_keep); the rest is for gb_status. */
+   data they left (fin_keep); the rest is for gb_status_log. */
 static struct {
     O2nSpin list;
     Tally noted;         /* data put down, by pools */
@@ -665,7 +665,7 @@ void o2n_nvn_gb_forget(uint64_t addr, uint64_t size)
     }
 }
 
-/* The lines about finalized pools in gb_status. */
+/* The lines about finalized pools in gb_status_log. */
 static void gb_status_finalized(void)
 {
     const uint64_t noted = RLX(g_ended.noted.bytes), left = RLX(g_ended.left_away),

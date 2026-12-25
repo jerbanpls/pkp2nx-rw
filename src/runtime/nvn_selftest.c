@@ -17,6 +17,7 @@
 
 #include <malloc.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -115,25 +116,30 @@ static struct {
 #undef MEMBER
 } nvn;
 
+/* Up to the first that is missing. */
 static bool nvn_resolve(void)
 {
+    const char *missing = NULL;
 #define RESOLVE(ret, name, ...)                                                                    \
-    nvn.name = (ret(*)(__VA_ARGS__))o2n_nvn_lookup("nvn" #name);                                   \
-    if (!nvn.name) {                                                                               \
-        O2N_ERR("NVN self-test: %s missing", "nvn" #name);                                         \
-        return false;                                                                              \
+    if (!missing && !(nvn.name = (ret(*)(__VA_ARGS__))o2n_nvn_lookup("nvn" #name))) {              \
+        missing = "nvn" #name;                                                                     \
     }
     NVN_CALLS(RESOLVE)
 #undef RESOLVE
-    return true;
+    if (missing) {
+        O2N_ERR("NVN self-test: %s missing", missing);
+    }
+    return !missing;
 }
 
 /* --- what all tests use ---------------------------------------------------- */
 
-/* Room for any NVN object or builder used here. */
-typedef struct {
-    _Alignas(16) uint8_t b[256];
+/* Room for any NVN object or builder used here: the largest takes 168 bytes. */
+typedef union {
+    uint8_t bytes[256];
+    max_align_t align;
 } Blob;
+_Static_assert(_Alignof(Blob) == 16, "NVN objects lie on 16 bytes");
 
 #define PAGE 0x10000u /* a GPU page of image memory */
 #define CTL_SIZE 0x1000u
@@ -177,10 +183,16 @@ static struct {
     void *ctl;    /* of cmd */
     Blob *cmd;
     uint64_t back; /* the GPU's address of the readback area */
-    uint32_t recordings;
+    /* Where in the shared pool the next recording goes. Never where the one
+       before is: the GPU may still read that. */
+    uint32_t cmd_at;
     uint32_t texture_size; /* the setting, put back at the end */
     const char *step;
     uint32_t got; /* the wrong word */
+    struct {      /* depth_copies: what came out, for the log */
+        bool same;
+        uint32_t word; /* the first that is not */
+    } depth;
 } test;
 
 #define STEP(text) (test.step = (text))
@@ -226,6 +238,7 @@ static bool test_run(bool (*body)(void *), void *arg)
 {
     memset(&test, 0, sizeof(test));
     test.step = "start";
+    test.cmd_at = AT_TEST_CMD;
     test.texture_size = o2n_nvn_texture_size();
     test.ctl = malloc(CTL_SIZE);
     bool ok = body(arg);
@@ -315,9 +328,8 @@ static void record(void)
 {
     memset(shared.mem + AT_BACK, 0, BACK_SIZE);
     armDCacheFlush(shared.mem + AT_BACK, BACK_SIZE);
-    nvn.CommandBufferAddCommandMemory(test.cmd, &shared.pool,
-                                      AT_TEST_CMD + test.recordings++ * TEST_CMD_SIZE,
-                                      TEST_CMD_SIZE);
+    nvn.CommandBufferAddCommandMemory(test.cmd, &shared.pool, test.cmd_at, TEST_CMD_SIZE);
+    test.cmd_at += TEST_CMD_SIZE;
     nvn.CommandBufferBeginRecording(test.cmd);
 }
 
@@ -414,12 +426,7 @@ static bool colour_same(const Blob *tex, const Blob *ref, const char *copy, cons
    page of generic kind makes the GPU fault. The copy engine reads depth
    pages through their kind, so what the words should be is not known;
    whether they are the reference's is reported. */
-typedef struct {
-    bool same;
-    uint32_t word; /* the first that is not */
-} DepthWords;
-
-static bool depth_copies(const Blob *tex, const Blob *ref, DepthWords *d)
+static bool depth_copies(const Blob *tex, const Blob *ref)
 {
     STEP("GPU copy from the depth texture");
     record();
@@ -428,8 +435,8 @@ static bool depth_copies(const Blob *tex, const Blob *ref, DepthWords *d)
     if (!record_run(0x1000, SMALL_BYTES, 0, 0, 0)) {
         return false;
     }
-    d->same = back_same(0x1000, 0x1800, SMALL_BYTES);
-    d->word = test.got;
+    test.depth.same = back_same(0x1000, 0x1800, SMALL_BYTES);
+    test.depth.word = test.got;
     return true;
 }
 
@@ -437,7 +444,6 @@ static bool depth_copies(const Blob *tex, const Blob *ref, DepthWords *d)
 
 typedef struct {
     bool ok, colour_ok;
-    DepthWords words;
     const char *step;
     uint32_t got;
 } VpoolDepth;
@@ -459,7 +465,7 @@ static bool vpool_depth(const Blob *vpool, const Blob *tex, const Blob *ref, Vpo
     }
     STEP("depth texture to compare with, in the test's pool");
     if (!(depth_ref = texture_new(&b, &shared.pool, AT_REF + PAGE)) ||
-        !depth_copies(depth, depth_ref, &d->words)) {
+        !depth_copies(depth, depth_ref)) {
         return false;
     }
     d->colour_ok = colour_same(tex, ref, "", "");
@@ -693,7 +699,7 @@ static bool has_own_mapping(const NvnPoolHost *h)
    where the runtime makes them (nvn_vpool.c). */
 static bool ximg_test(void *arg)
 {
-    DepthWords *words = arg;
+    (void)arg;
     if (!test_memory(PAGE, 2 * PAGE)) {
         return false;
     }
@@ -740,7 +746,7 @@ static bool ximg_test(void *arg)
     nv_step("+ depth mapping");
     STEP("depth texture to compare with, in the test's pool");
     if (!(depth_ref = texture_new(&b, &shared.pool, AT_REF + PAGE)) ||
-        !depth_copies(depth, depth_ref, words)) {
+        !depth_copies(depth, depth_ref)) {
         return false;
     }
     STEP("done");
@@ -829,14 +835,17 @@ static bool ximg_offpage_test(void *arg)
 
 #define DATA_POOL 0x10000u /* these tests' pools: the two halves of test.mem */
 
-/* Made-up texture data, never 0: a zero page counts as "no data yet". *x is
-   the seed and then the state. */
-static uint32_t noise(uint32_t *x)
+/* Made-up texture data without a byte that is 0: a zero page counts as "no
+   data yet". *state is the seed at first (Marsaglia's xorshift). */
+static uint32_t noise(uint32_t *state)
 {
-    *x ^= *x << 13;
-    *x ^= *x >> 17;
-    *x ^= *x << 5;
-    return *x | 0x01010101u;
+    const uint32_t bit_in_each_byte = 0x01010101u;
+    uint32_t x = *state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *state = x;
+    return x | bit_in_each_byte;
 }
 
 /* The state after n bytes. */
@@ -858,6 +867,31 @@ static bool noise_kept(const uint8_t *at, uint32_t n, uint32_t seed, uint32_t *w
             return false;
         }
     }
+    return true;
+}
+
+/* The memory of these tests' two pools: noise from the same seed at the start
+   of each, that many bytes, and zeros after it. */
+static bool data_memory(uint32_t seed, uint32_t first, uint32_t second)
+{
+    if (!test_memory(DATA_POOL, 2 * DATA_POOL)) {
+        return false;
+    }
+    memset(test.mem, 0, 2 * DATA_POOL);
+    noise_fill(test.mem, first, seed);
+    noise_fill(test.mem + DATA_POOL, second, seed);
+    armDCacheFlush(test.mem, 2 * DATA_POOL);
+    return true;
+}
+
+/* The same for a test that compares all of a texture's data: until it ends no
+   texture is made without its first level. */
+static bool data_memory_uncut(uint32_t seed, uint32_t first, uint32_t second)
+{
+    if (!data_memory(seed, first, second)) {
+        return false;
+    }
+    o2n_nvn_set_texture_size(0);
     return true;
 }
 
@@ -926,13 +960,9 @@ static bool shader_pool_test(void *arg)
 static bool cut_test(void *cpu)
 {
     const int side = 128;
-    const uint32_t seed = 0x9E3779B9u;
-    if (!test_memory(DATA_POOL, 2 * DATA_POOL)) {
+    if (!data_memory(0x9E3779B9u, DATA_POOL, DATA_POOL)) {
         return false;
     }
-    noise_fill(test.mem, DATA_POOL, seed);
-    noise_fill(test.mem + DATA_POOL, DATA_POOL, seed);
-    armDCacheFlush(test.mem, 2 * DATA_POOL);
     STEP("pools");
     const int flags = *(const bool *)cpu
                           ? NVN_POOL_CPU_CACHED | NVN_POOL_GPU_CACHED | NVN_POOL_SHADER_CODE
@@ -976,14 +1006,10 @@ static bool remake_test(void *arg)
     const uint32_t seed = 0x7F4A7C15u;
     const int flags = NVN_POOL_CPU_NO_ACCESS | NVN_POOL_GPU_CACHED;
     (void)arg;
-    if (!test_memory(DATA_POOL, 2 * DATA_POOL)) {
+    if (!data_memory_uncut(seed, DATA_POOL, DATA_POOL)) {
         return false;
     }
-    uint8_t *fresh = test.mem + DATA_POOL;
-    noise_fill(test.mem, DATA_POOL, seed);
-    noise_fill(fresh, DATA_POOL, seed);
-    armDCacheFlush(test.mem, 2 * DATA_POOL);
-    o2n_nvn_set_texture_size(0);
+    uint8_t *const fresh = test.mem + DATA_POOL;
     Blob b, *pool, *tex, *fresh_pool, *fresh_tex;
     texture_describe(&b, FORMAT_BC1, DATA_SIDE, 1);
     STEP("first pool and texture");
@@ -1102,14 +1128,10 @@ static bool rawinit_test(void *arg)
     const uint32_t seed = 0x2545F491u;
     const int flags = NVN_POOL_CPU_CACHED | NVN_POOL_GPU_CACHED;
     (void)arg;
-    if (!test_memory(DATA_POOL, 2 * DATA_POOL)) {
+    if (!data_memory_uncut(seed, DATA_BYTES, 0)) {
         return false;
     }
     uint8_t *early = test.mem, *late = test.mem + DATA_POOL;
-    memset(test.mem, 0, 2 * DATA_POOL);
-    noise_fill(early, DATA_BYTES, seed);
-    armDCacheFlush(test.mem, 2 * DATA_POOL);
-    o2n_nvn_set_texture_size(0);
     Blob b, *early_pool, *late_pool, *early_tex, *late_tex;
     texture_describe(&b, FORMAT_BC1, DATA_SIDE, 1);
     STEP("pools");
@@ -1280,6 +1302,26 @@ static bool vol_check(const char *when, const uint32_t *want, bool *late)
     return false;
 }
 
+/* Logs how many words of the pool have a colour, and where: between which
+   places, counted from the volume. */
+static void vol_log_colour(uint32_t colour)
+{
+    uint32_t words = 0, lo = 0, hi = 0;
+    for (uint32_t i = 0; i < VOL_POOL; i += 4) {
+        if (!memcmp(test.mem + i, &colour, 4)) {
+            lo = words++ ? lo : i;
+            hi = i;
+        }
+    }
+    if (words) {
+        O2N_INFO("NVN self-test:   value 0x%08x in %u word(s), from %+d to %+d counted from "
+                 "the volume (%u bytes)",
+                 colour, words, (int)lo - (int)VOL_AT, (int)hi - (int)VOL_AT, vol.size);
+    } else {
+        O2N_INFO("NVN self-test:   0x%08x: nowhere in the pool", colour);
+    }
+}
+
 /* Logs which bytes beside the textures changed, and where in the pool the n
    colours are. False if any changed; *first: the first, from the volume's
    start. */
@@ -1303,23 +1345,8 @@ static bool vol_beside_kept(const char *when, const uint32_t *colours, uint32_t 
                  "textures",
                  when);
     }
-    for (uint32_t c = 0; c < n; c++) {
-        uint32_t words = 0;
-        for (uint32_t i = 0; i < VOL_POOL; i += 4) {
-            uint32_t w;
-            memcpy(&w, mem + i, 4);
-            if (w == colours[c]) {
-                lo = words++ ? lo : i;
-                hi = i;
-            }
-        }
-        if (words) {
-            O2N_INFO("NVN self-test:   value 0x%08x in %u word(s), from %+d to %+d counted from "
-                     "the volume (%u bytes)",
-                     colours[c], words, (int)lo - (int)VOL_AT, (int)hi - (int)VOL_AT, vol.size);
-        } else {
-            O2N_INFO("NVN self-test:   0x%08x: nowhere in the pool", colours[c]);
-        }
+    while (n--) {
+        vol_log_colour(*colours++);
     }
     return count == 0;
 }
@@ -1564,33 +1591,42 @@ static bool slice_test(void *arg)
 #define DLSS_IN 8
 #define DLSS_OUT 16
 
+/* The formats the test runs in. */
+enum { DLSS_RGBA8, DLSS_RG11B10F, DLSS_FORMATS };
+
+/* One colour's place in a texel, and the texel that is full of it alone. */
 enum { R, G, B };
 typedef struct {
-    uint32_t format;
-    uint32_t red, green, blue; /* full */
-    uint8_t shift[3], bits[3];
+    uint8_t shift, bits;
+    uint32_t full;
+} DlssChannel;
+
+typedef struct {
+    uint32_t nvn;
     bool small_float; /* unsigned, 5 bits of exponent; else unorm */
+    DlssChannel channel[3];
 } DlssFormat;
 
-static const DlssFormat k_dlss_formats[2] = {
-    {NVN_FORMAT_RGBA8, RED, GREEN, BLUE, {0, 8, 16}, {8, 8, 8}, false},
-    /* RG11B10F, where 1.0 is exponent 15: 0x3C0 with 6 bits of mantissa,
-       0x1E0 with 5. */
-    {0x3F, 0x3C0u, 0x3C0u << 11, 0x1E0u << 22, {0, 11, 22}, {11, 11, 10}, true},
+static const DlssFormat k_dlss_formats[DLSS_FORMATS] = {
+    [DLSS_RGBA8] = {NVN_FORMAT_RGBA8, false, {{0, 8, RED}, {8, 8, GREEN}, {16, 8, BLUE}}},
+    /* 1.0 is exponent 15: 0x3C0 with 6 bits of mantissa, 0x1E0 with 5. */
+    [DLSS_RG11B10F] = {0x3F, true,
+                       {{0, 11, 0x3C0u}, {11, 11, 0x3C0u << 11}, {22, 10, 0x1E0u << 22}}},
 };
 
 static uint32_t dlss_bits(const DlssFormat *f, uint32_t texel, int channel)
 {
-    return texel >> f->shift[channel] & ((1u << f->bits[channel]) - 1);
+    const DlssChannel c = f->channel[channel];
+    return texel >> c.shift & ((1u << c.bits) - 1);
 }
 
 static float dlss_value(const DlssFormat *f, uint32_t texel, int channel)
 {
     uint32_t v = dlss_bits(f, texel, channel);
     if (!f->small_float) {
-        return (float)v / (float)((1u << f->bits[channel]) - 1);
+        return (float)v / (float)((1u << f->channel[channel].bits) - 1);
     }
-    uint32_t mantissa_bits = f->bits[channel] - 5u;
+    uint32_t mantissa_bits = f->channel[channel].bits - 5u;
     uint32_t exponent = v >> mantissa_bits, one = 1u << mantissa_bits;
     float mantissa = (float)(v & (one - 1)) / (float)one;
     return exponent ? ldexpf(1.0f + mantissa, (int)exponent - 15) : ldexpf(mantissa, -14);
@@ -1632,7 +1668,8 @@ static bool dlss_picture_ok(const DlssFormat *f, const uint32_t *out)
     /* A plain copy of texels would have no mixed column. */
     STEP("the seam a filtered mix of red and blue");
     const uint32_t *row = &out[DLSS_OUT / 4 * DLSS_OUT];
-    const uint32_t full_red = dlss_bits(f, f->red, R), full_blue = dlss_bits(f, f->blue, B);
+    const uint32_t full_red = dlss_bits(f, f->channel[R].full, R);
+    const uint32_t full_blue = dlss_bits(f, f->channel[B].full, B);
     for (int x = half - 2; x < half + 2; x++) {
         uint32_t r = dlss_bits(f, row[x], R), b = dlss_bits(f, row[x], B);
         if (r && r < full_red && b && b < full_blue) {
@@ -1650,21 +1687,21 @@ static bool dlss_evaluate(const DlssFormat *f, void *network, void **storage)
     static uint32_t in_px[DLSS_IN * DLSS_IN], out_px[DLSS_OUT * DLSS_OUT];
     STEP("textures");
     Blob b, *in, *out;
-    texture_describe(&b, (int)f->format, DLSS_IN, 1);
+    texture_describe(&b, (int)f->nvn, DLSS_IN, 1);
     if (!(in = texture_new(&b, &shared.pool, AT_DLSS_IN))) {
         return false;
     }
-    texture_describe(&b, (int)f->format, DLSS_OUT, 1);
+    texture_describe(&b, (int)f->nvn, DLSS_OUT, 1);
     if (!(out = texture_new(&b, &shared.pool, AT_DLSS_OUT))) {
         return false;
     }
     /* Four fields, red and blue crosswise; the output is green before. */
     for (int i = 0; i < DLSS_IN * DLSS_IN; i++) {
         bool left = i % DLSS_IN < DLSS_IN / 2, top = i / DLSS_IN < DLSS_IN / 2;
-        in_px[i] = left == top ? f->red : f->blue;
+        in_px[i] = f->channel[left == top ? R : B].full;
     }
     for (int i = 0; i < DLSS_OUT * DLSS_OUT; i++) {
-        out_px[i] = f->green;
+        out_px[i] = f->channel[G].full;
     }
     const NvnCopyRegion in_all = {0, 0, 0, DLSS_IN, DLSS_IN, 1};
     const NvnCopyRegion out_all = {0, 0, 0, DLSS_OUT, DLSS_OUT, 1};
@@ -1713,12 +1750,12 @@ static bool dlss_evaluate(const DlssFormat *f, void *network, void **storage)
 
 /* DLSS as a title asks for it (nvn.c nvnCommandBufferEvaluateDlss): done by a
    filtered copy, or by the runtime's upscaler when the scene has one set. */
-static bool dlss_test(void *format)
+static bool dlss_test(void *which)
 {
     static _Alignas(16) uint8_t network[0x800]; /* as large as the game's */
     void *storage = NULL;
     STEP("memory");
-    bool ok = test.ctl && dlss_evaluate(format, network, &storage);
+    bool ok = test.ctl && dlss_evaluate(&k_dlss_formats[*(const int *)which], network, &storage);
     test_finalize();
     free(storage);
     return ok;
@@ -1768,6 +1805,23 @@ static uint32_t target_texel(int64_t off)
     return texel;
 }
 
+/* How the pattern lies in the storage of the texture it was written to, for
+   people who read the log. */
+static const char *texel_storage(const uint32_t *pattern, size_t size)
+{
+    const uint8_t *mem = shared.mem + AT_TEXEL;
+    nvn.MemoryPoolInvalidateMappedRange(&shared.pool, AT_TEXEL, size);
+    if (!memcmp(mem, pattern, size)) {
+        return "in linear order";
+    }
+    for (size_t i = 0; i < size; i++) {
+        if (mem[i]) {
+            return "tiled";
+        }
+    }
+    return "not in memory yet (GPU cache)";
+}
+
 /* Texels written to a tiled texture and read back (nvn_dk.c texels). */
 static bool texel_test(void)
 {
@@ -1787,15 +1841,7 @@ static bool texel_test(void)
         nvn.TextureWriteTexels(&tex, NULL, &all, pattern);
         nvn.TextureReadTexels(&tex, NULL, &all, back);
         ok = !memcmp(pattern, back, sizeof(pattern));
-        const uint8_t *mem = shared.mem + AT_TEXEL;
-        nvn.MemoryPoolInvalidateMappedRange(&shared.pool, AT_TEXEL, sizeof(pattern));
-        size_t zeros = 0;
-        while (zeros < sizeof(pattern) && !mem[zeros]) {
-            zeros++;
-        }
-        storage = zeros == sizeof(pattern) ? "not in memory yet (GPU cache)"
-                  : memcmp(mem, pattern, sizeof(pattern)) ? "tiled"
-                                                          : "in linear order";
+        storage = texel_storage(pattern, sizeof(pattern));
         nvn.TextureFinalize(&tex);
     }
     O2N_INFO("NVN self-test: texels of a block-linear texture, written and read: %s (number 17 is "
@@ -1804,52 +1850,65 @@ static bool texel_test(void)
     return ok;
 }
 
+/* What is known of the late submit when it ends. */
+typedef struct {
+    int waited;
+    uint32_t pixel;
+} LateResult;
+
+/* What went wrong, or NULL. */
+static const char *late_submit(void *ctl, LateResult *r)
+{
+    static Blob tex, cmd;
+    static const float colour[4] = {0.25f, 1.0f, 0.5f, 1.0f};
+    Blob b;
+    if (!ctl) {
+        return "no memory";
+    }
+    if (target_describe(&b, AT_LATE) > AT_TEXEL - AT_LATE || !nvn.TextureInitialize(&tex, &b)) {
+        return "no texture";
+    }
+    if (!nvn.CommandBufferInitialize(&cmd, &shared.dev)) {
+        nvn.TextureFinalize(&tex);
+        return "no command buffer";
+    }
+    const uint64_t handle = record_clear(&cmd, ctl, AT_LATE_CMD, LATE_CMD_SIZE, &tex, colour);
+    nvn.TextureFinalize(&tex);
+    if (handle) {
+        r->waited = submit_wait(handle);
+        r->pixel = target_texel(AT_LATE);
+    }
+    nvn.CommandBufferFinalize(&cmd);
+    if (!handle) {
+        return "the recording has no handle";
+    }
+    if (!sync_passed(r->waited)) {
+        return "the sync did not pass";
+    }
+    const uint32_t px = r->pixel;
+    const bool cleared = near_level(px & 0xFF, 0x3F) && (px >> 8 & 0xFF) == 0xFF &&
+                         near_level(px >> 16 & 0xFF, 0x7F) && px >> 24 == 0xFF;
+    return cleared ? NULL : "the clear did not land";
+}
+
 /* On the console a command buffer holds a target's address, so a game may
    finalize the texture before it submits: the clear still has to land
    (nvn_dk.c tex_fini). */
 static void late_submit_test(void)
 {
-    static Blob tex, cmd;
-    static const float colour[4] = {0.25f, 1.0f, 0.5f, 1.0f};
-    uint32_t px = 0;
-    int waited = -1;
-    const char *wrong;
-    Blob b;
+    LateResult r = {.waited = -1};
     void *ctl = malloc(CTL_SIZE);
-    if (!ctl) {
-        wrong = "no memory";
-    } else if (target_describe(&b, AT_LATE) > AT_TEXEL - AT_LATE ||
-               !nvn.TextureInitialize(&tex, &b)) {
-        wrong = "no texture";
-    } else if (!nvn.CommandBufferInitialize(&cmd, &shared.dev)) {
-        nvn.TextureFinalize(&tex);
-        wrong = "no command buffer";
-    } else {
-        uint64_t handle = record_clear(&cmd, ctl, AT_LATE_CMD, LATE_CMD_SIZE, &tex, colour);
-        nvn.TextureFinalize(&tex);
-        if (!handle) {
-            wrong = "the recording has no handle";
-        } else {
-            waited = submit_wait(handle);
-            px = target_texel(AT_LATE);
-            bool cleared = near_level(px & 0xFF, 0x3F) && (px >> 8 & 0xFF) == 0xFF &&
-                           near_level(px >> 16 & 0xFF, 0x7F) && px >> 24 == 0xFF;
-            wrong = !sync_passed(waited) ? "the sync did not pass"
-                    : !cleared           ? "the clear did not land"
-                                         : NULL;
-        }
-        nvn.CommandBufferFinalize(&cmd);
-    }
+    const char *const wrong = late_submit(ctl, &r);
     free(ctl);
     if (wrong) {
         O2N_ERR("NVN self-test: a render target that is finalized after recording, but before the "
                 "submit, FAILED: %s (sync wait %d; the pixel is 0x%08x, where about 0xff80ff40 is "
                 "right)",
-                wrong, waited, px);
+                wrong, r.waited, r.pixel);
     } else {
         O2N_INFO("NVN self-test: a render target that is finalized after recording, but before the "
                  "submit, gets its drawing (pixel 0x%08x)",
-                 px);
+                 r.pixel);
     }
 }
 
@@ -1908,8 +1967,8 @@ static void decide_virtual_pools(void)
                       "get the depth kind, and the GPU reads %s what it reads from one in a "
                       "normal pool (first differing word 0x%08x); a colour texture put on the "
                       "same page afterwards reads %s",
-                      depth.words.same ? "exactly as" : "NOT as",
-                      depth.words.same ? 0u : depth.words.word,
+                      test.depth.same ? "exactly as" : "NOT as",
+                      test.depth.same ? 0u : test.depth.word,
                       depth.colour_ok ? "the same" : "WRONG");
     } else {
         O2N_ERR("NVN self-test: depth textures in virtual memory pools FAILED at \"%s\" (word "
@@ -1933,11 +1992,10 @@ static void decide_virtual_pools(void)
 
 static void decide_image_mappings(void)
 {
-    DepthWords depth = {false, 0};
     memset(&g_nv_steps, 0, sizeof(g_nv_steps));
     g_nvn_tested.ximg = 3;
     nv_step("before");
-    bool ok = test_run(ximg_test, &depth);
+    bool ok = test_run(ximg_test, NULL);
     nv_step("after");
     O2N_INFO_LONG("NVN self-test: what 128 KiB of image mappings cost the GPU driver (GetStatus, "
                   "KiB): %s",
@@ -1947,7 +2005,8 @@ static void decide_image_mappings(void)
         O2N_INFO("NVN self-test: image mappings of the runtime's own work (\"%s\"): colour "
                  "textures read as in a normal pool, depth textures %s (first differing word "
                  "0x%08x)",
-                 test.step, depth.same ? "too" : "differently", depth.same ? 0u : depth.word);
+                 test.step, test.depth.same ? "too" : "differently",
+                 test.depth.same ? 0u : test.depth.word);
     } else {
         O2N_ERR("NVN self-test: the runtime's mappings for images FAILED at \"%s\" (0x%08x); where "
                 "a block has none from deko3d, its textures are left out of the picture",
@@ -2039,16 +2098,15 @@ static void report_converted_data(void)
 
 static void report_effects(void)
 {
-    for (int i = 0; i < 2; i++) {
-        DlssFormat f = k_dlss_formats[i];
-        if (test_run(dlss_test, &f)) {
+    for (int i = 0; i < DLSS_FORMATS; i++) {
+        if (test_run(dlss_test, &i)) {
             O2N_INFO("NVN self-test: DLSS stand-in: with format 0x%x an 8x8 picture comes out as "
                      "16x16, smooth and not upside down",
-                     f.format);
+                     k_dlss_formats[i].nvn);
         } else {
             O2N_ERR("NVN self-test: the DLSS stand-in FAILED in format 0x%x at \"%s\" (0x%08x); "
                     "where a game uses DLSS, old frames or nothing may show",
-                    f.format, test.step, test.got);
+                    k_dlss_formats[i].nvn, test.step, test.got);
         }
     }
     if (test_run(slice_test, NULL)) {

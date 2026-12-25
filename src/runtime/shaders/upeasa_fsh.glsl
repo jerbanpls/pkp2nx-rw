@@ -25,17 +25,21 @@ layout (std140, binding = 0) uniform Block {
     ivec4 crop;   // its first texel and its last
 };
 
-// One texel's luma, by FSR 1's cheap weights (twice the usual scale).
+// FSR 1's cheap weights for luma. They add up to twice the usual scale, and the
+// limits in upeasu_fsh.glsl are made for that.
+const vec3 LUMA = vec3(0.5, 1.0, 0.5);
+
 float luma_at(ivec2 texel)
 {
-    vec3 c = texelFetch(picture, clamp(texel, crop.xy, crop.zw), 0).rgb;
+    vec3 light = texelFetch(picture, clamp(texel, crop.xy, crop.zw), 0).rgb;
 #ifdef O2N_TM
     // Linear light: c / (1 + its largest part), as in all the variants with O2N_TM,
-    // which app/Makefile defines.
-    c = max(c, vec3(0.0));
-    c = c / (1.0 + max(max(c.r, c.g), c.b));
+    // which app/Makefile defines. A target of signed floats can hold light below 0;
+    // that is black here, or the divisor could be 0.
+    light = max(light, 0.0);
+    light /= 1.0 + max(light.r, max(light.g, light.b));
 #endif
-    return c.b * 0.5 + (c.r * 0.5 + c.g);
+    return dot(light, LUMA);
 }
 
 // How much of an edge there is between `before` and `after`, 0 to 1: 1 on an even

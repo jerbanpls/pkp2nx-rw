@@ -44,34 +44,45 @@ static void desc_pool_init(NvnDescPool *dp, const NvnPool *p, int64_t off, int n
     desc_flush(dp, 0, reserved);
 }
 
-/* The game's texture pools (it has one or two), which tex_skip looks
-   through. */
-#define TEX_POOLS 8u
-static NvnDescPool *g_tex_pools[TEX_POOLS];
+/* What tex_skip works on: the game's texture pools (it has one or two), and
+   the lock for the descriptors in them. That is held where a descriptor and its
+   table entry are written, and where tex_skip checks and replaces one: a
+   texture registered in between would get the other's descriptor. */
+static struct {
+    O2nSpin lock;
+    NvnDescPool *pool[8]; /* NULL: a free place */
+} g_shown_tex;
+#define EACH_TEX_POOL(p)                                                                           \
+    for (NvnDescPool **p = g_shown_tex.pool; p < (&g_shown_tex.pool)[1]; p++)
 
-static bool nvnTexturePoolInitialize(NvnDescPool *tp, const NvnPool *p, int64_t off, int n)
+/* Puts `to` in a place where `from` is; returns what was there. */
+static NvnDescPool *tex_pool_swap(NvnDescPool **place, NvnDescPool *from, NvnDescPool *to)
 {
-    FIRST("nvnTexturePoolInitialize");
-    desc_pool_init(tp, p, off, n, &g_nvn_dummy.texture);
-    for (uint32_t i = 0; i < TEX_POOLS; i++) {
-        NvnDescPool *was = NULL;
-        if (__atomic_compare_exchange_n(&g_tex_pools[i], &was, tp, false, __ATOMIC_ACQ_REL,
-                                        __ATOMIC_ACQUIRE) ||
-            was == tp) {
+    __atomic_compare_exchange_n(place, &from, to, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    return from;
+}
+
+static bool nvnTexturePoolInitialize(NvnDescPool *tp, const NvnPool *pool, int64_t start,
+                                     int count)
+{
+    FIRST_CALL();
+    desc_pool_init(tp, pool, start, count, &g_nvn_dummy.texture);
+    EACH_TEX_POOL(place) {
+        const NvnDescPool *const was = tex_pool_swap(place, NULL, tp);
+        if (!was || was == tp) {
             break;
         }
     }
     return true;
 }
 
-static void nvnTexturePoolFinalize(NvnDescPool *tp)
+/* Also nvnSamplerPoolFinalize: a sampler pool is in no place. */
+static void nvnTexturePoolFinalize(NvnDescPool *dp)
 {
-    for (uint32_t i = 0; i < TEX_POOLS; i++) {
-        NvnDescPool *was = tp;
-        __atomic_compare_exchange_n(&g_tex_pools[i], &was, NULL, false, __ATOMIC_ACQ_REL,
-                                    __ATOMIC_ACQUIRE);
+    EACH_TEX_POOL(place) {
+        tex_pool_swap(place, dp, NULL);
     }
-    tp->magic = 0;
+    dp->magic = 0; /* for a tex_skip that has read the place already */
 }
 
 GETTER(nvnTexturePoolGetMemoryPool, NvnDescPool, const NvnPool *, o->pool)
@@ -85,21 +96,30 @@ NvnRegEntry g_nvn_reg_img[NVN_REG_IMG_PAGES * NVN_REG_PAGE];
 uint16_t g_nvn_reg_tex_dir[NVN_REG_IDS >> NVN_REG_PAGE_BITS];
 NvnRegEntry g_nvn_reg_tex[NVN_REG_TEX_PAGES * NVN_REG_PAGE];
 
-static NvnRegEntry *reg_in_page(bool image, uint32_t page, uint32_t id)
+/* The two tables: textures, images. */
+typedef struct {
+    uint16_t *dir;
+    NvnRegEntry *entries;
+    uint32_t pages, taken;
+    const char *what;
+} RegTable;
+static RegTable g_reg[] = {
+    {g_nvn_reg_tex_dir, g_nvn_reg_tex, NVN_REG_TEX_PAGES, 0, "texture"},
+    {g_nvn_reg_img_dir, g_nvn_reg_img, NVN_REG_IMG_PAGES, 0, "image"},
+};
+
+static NvnRegEntry *reg_in_page(const RegTable *r, uint32_t page, uint32_t id)
 {
-    NvnRegEntry *all = image ? g_nvn_reg_img : g_nvn_reg_tex;
-    return &all[(page - 1) * NVN_REG_PAGE + id % NVN_REG_PAGE];
+    return &r->entries[(page - 1) * NVN_REG_PAGE + id % NVN_REG_PAGE];
 }
 
 /* Gives the range of ids that *dir stands for a page of the table. Returns its
    number, 0 if all are taken. */
-static uint32_t reg_page_take(bool image, uint16_t *dir)
+static uint32_t reg_page_take(RegTable *r, uint16_t *dir)
 {
-    static uint32_t taken[2]; /* pages: textures, images */
-    const uint32_t pages = image ? NVN_REG_IMG_PAGES : NVN_REG_TEX_PAGES;
     /* The load keeps the count from running on once all are taken. */
-    const uint32_t mine = COUNTED(taken[image]) < pages ? COUNT(taken[image], 1) : 0;
-    if (!mine || mine > pages) {
+    const uint32_t mine = COUNTED(r->taken) < r->pages ? COUNT(r->taken, 1) : 0;
+    if (!mine || mine > r->pages) {
         return 0;
     }
     uint16_t was = 0;
@@ -108,23 +128,25 @@ static uint32_t reg_page_take(bool image, uint16_t *dir)
     return first ? mine : was; /* another thread's page; mine stays unused */
 }
 
-/* The entry of an id to write to; NULL if all pages are taken. */
+/* The entry of an id to write to; NULL if the tables do not go that far, or all
+   pages are taken. */
 static NvnRegEntry *reg_entry(bool image, uint32_t id)
 {
-    if (id >= NVN_REG_IDS) {
-        return NULL;
+    RegTable *const r = &g_reg[image];
+    NvnRegEntry *e = NULL;
+    if (id / NVN_REG_PAGE < sizeof(g_nvn_reg_tex_dir) / sizeof(g_nvn_reg_tex_dir[0])) {
+        uint16_t *const dir = r->dir + id / NVN_REG_PAGE;
+        const uint32_t had = __atomic_load_n(dir, __ATOMIC_ACQUIRE);
+        const uint32_t page = had ? had : reg_page_take(r, dir);
+        if (page) {
+            e = reg_in_page(r, page, id);
+        } else {
+            ONCE("NVN: no room for more %s registrations (%u ranges of %u ids are in use): id %u "
+                 "and others outside those ranges have no name in the diagnostics",
+                 r->what, r->pages, NVN_REG_PAGE, id);
+        }
     }
-    uint16_t *const dir = (image ? g_nvn_reg_img_dir : g_nvn_reg_tex_dir) + id / NVN_REG_PAGE;
-    uint32_t page = __atomic_load_n(dir, __ATOMIC_ACQUIRE);
-    page = page ? page : reg_page_take(image, dir);
-    if (!page) {
-        ONCE("NVN: no room for more %s registrations (%u ranges of %u ids are in use): id %u and "
-             "others outside those ranges have no name in the diagnostics",
-             image ? "image" : "texture", image ? NVN_REG_IMG_PAGES : NVN_REG_TEX_PAGES,
-             NVN_REG_PAGE, id);
-        return NULL;
-    }
-    return reg_in_page(image, page, id);
+    return e;
 }
 
 /* Whether the layers of such a texture can be chosen by a view. */
@@ -141,43 +163,59 @@ static bool layered_target(uint32_t target)
     }
 }
 
+/* Layers or levels of a view. */
+typedef struct {
+    uint32_t from, count;
+} Span;
+
+/* s, cut to an image that has `all` of them; if it is outside altogether, the
+   image's last one. */
+static Span span_inside(Span s, uint32_t all)
+{
+    if (s.from >= all) {
+        return (Span){all - 1, 1};
+    }
+    const uint32_t most = all - s.from;
+    return (Span){s.from, s.count > most ? most : s.count};
+}
+
+static bool span_same(Span a, Span b)
+{
+    return a.from == b.from && a.count == b.count;
+}
+
 /* Keeps a view that is about to be registered inside its image: deko3d's
    release build checks nothing there (for targets and copies nvn_dk.c
    view_fits does). A layer offset past the end makes the descriptor start
    behind the image, with a layer count that wraps to thousands; too many
    layers or levels let the shader read on behind it: a page fault of the
-   texture unit either way. */
-static void view_keep_inside(uint32_t slot, const NvnView *v, DkImageView *view)
+   texture unit either way. What the game did not set is the image's own. */
+static void view_inside(DkImageView *view, const NvnView *v, uint32_t slot)
 {
-    const NvnTexHost *h = v ? nvn_tex_host(slot) : NULL;
+    const NvnTexHost *const h = nvn_tex_host(slot);
     if (!h || !h->ok) {
-        return; /* without a game view it is the image's own */
+        return;
     }
-    const uint32_t layer = view->layerOffset, layers = view->layerCount;
-    const uint32_t level = view->mipLevelOffset;
-    bool cut = false;
+    const Span layers = {view->layerOffset, view->layerCount};
+    const Span levels = {view->mipLevelOffset, view->mipLevelCount};
+    Span in = layers, mips = levels;
     if ((v->set & NVN_VIEW_LAYERS) && h->layers && layered_target(h->target)) {
-        if (layer >= h->layers) { /* all outside: the last one instead */
-            view->layerOffset = (uint16_t)(h->layers - 1);
-            view->layerCount = 1;
-            cut = true;
-        } else if (layers > h->layers - layer) {
-            view->layerCount = (uint16_t)(h->layers - layer);
-            cut = true;
-        }
+        in = span_inside(layers, h->layers);
+        view->layerOffset = (uint16_t)in.from;
+        view->layerCount = (uint16_t)in.count;
     }
-    if ((v->set & NVN_VIEW_LEVELS) && h->levels && level >= h->levels) {
-        view->mipLevelOffset = (uint8_t)(h->levels - 1);
-        view->mipLevelCount = 1;
-        cut = true;
+    if ((v->set & NVN_VIEW_LEVELS) && h->levels && levels.from >= h->levels) {
+        mips = span_inside(levels, h->levels);
+        view->mipLevelOffset = (uint8_t)mips.from;
+        view->mipLevelCount = (uint8_t)mips.count;
     }
-    if (cut) {
+    if (!span_same(in, layers) || !span_same(mips, levels)) {
         LOG_SOME(16, O2N_ERR,
                  "NVN: texture %u (%ux%u, format 0x%x, target %u, pool %u) has %u layers and %u "
                  "levels, and the game registers a view of layers %u+%u and levels from %u on: "
                  "cut to what the image has, as deko3d checks nothing",
                  slot, h->width, h->height, h->format, h->target, h->pool, h->layers, h->levels,
-                 layer, layers, level);
+                 layers.from, layers.count, levels.from);
     }
 }
 
@@ -213,49 +251,61 @@ static bool desc_fix_size(const NvnTex *t, uint32_t seen_as, DkImageDescriptor *
     return true;
 }
 
-/* The descriptor for `view`, which o2n_nvn_view made of t and v, without the
-   first skip levels. */
-static void desc_make(const NvnTex *t, const NvnView *v, DkImageView *view, bool image,
-                      uint32_t skip, DkImageDescriptor *d)
+/* How shaders are to see a texture: as the game's view says (NULL: as it is),
+   as an image that they write or a texture that they sample, and without the
+   first levels. */
+typedef struct {
+    const NvnView *view;
+    bool image;
+    uint32_t skip;
+} SeenAs;
+
+/* The descriptor for that. *view is what o2n_nvn_view made of t for it, and is
+   used up. */
+static void desc_make(DkImageDescriptor *d, const NvnTex *t, const SeenAs *as, DkImageView *view)
 {
     const NvnTexHost *const h = nvn_tex_host(t->slot);
-    view_keep_inside(t->slot, v, view);
-    if (h && skip < h->levels) {
-        view_skip(view, skip);
+    if (as->view) {
+        view_inside(view, as->view, t->slot);
     }
-    dkImageDescriptorInitialize(d, view, image, false);
+    if (h && as->skip < h->levels) {
+        view_skip(view, as->skip);
+    }
+    dkImageDescriptorInitialize(d, view, as->image, false);
     if (desc_fix_size(t, (uint32_t)view->format, d)) {
+        const bool own = !as->view || !(as->view->set & NVN_VIEW_FORMAT);
         ONCE("NVN: texture %u (format 0x%x) is %s of format 0x%x to the shaders, whose blocks "
              "have another size; the descriptor counts that format's texels",
-             t->slot, t->format, image ? "an image" : "a texture",
-             v && (v->set & NVN_VIEW_FORMAT) ? v->format : 0);
+             t->slot, t->format, as->image ? "an image" : "a texture", own ? 0 : as->view->format);
     }
 }
-
-/* Held where a descriptor and its table entry are written, and where
-   tex_skip checks and replaces one: a texture registered in between would
-   get the other's descriptor. */
-static O2nSpin g_desc_lock = O2N_SPIN_INIT;
 
 /* The descriptor in the game's memory at `at`, for all that is known of it from
    its table entry e, if it is that of texture t with `was` levels skipped: made
    anew with skip. The table knows ids, not pools: only an equal descriptor is
-   t's. The caller has g_desc_lock. */
+   t's. The caller has the lock. */
 static bool desc_replace(uint8_t *at, const NvnRegEntry *e, const NvnTex *t, uint32_t was,
                          uint32_t skip)
 {
+    SeenAs as = {.view = &e->view, .skip = was};
     DkImageView view;
+    if (!o2n_nvn_view(t->slot, as.view, &view)) {
+        return false;
+    }
     DkImageDescriptor d;
-    if (!o2n_nvn_view(t->slot, &e->view, &view)) {
+    desc_make(&d, t, &as, &view);
+    if (o2n_memcmp(at, &d, sizeof(d)) || !o2n_nvn_view(t->slot, as.view, &view)) {
         return false;
     }
-    desc_make(t, &e->view, &view, false, was, &d);
-    if (o2n_memcmp(at, &d, sizeof(d)) || !o2n_nvn_view(t->slot, &e->view, &view)) {
-        return false;
-    }
-    desc_make(t, &e->view, &view, false, skip, &d);
+    as.skip = skip;
+    desc_make(&d, t, &as, &view);
     o2n_memcpy(at, &d, sizeof(d));
     return true;
+}
+
+static bool reg_is(const NvnRegEntry *e, const NvnTex *t)
+{
+    return __atomic_load_n(&e->slot, __ATOMIC_ACQUIRE) == t->slot;
 }
 
 /* Makes the descriptors anew that pool tp has of t, of `was` levels skipped. */
@@ -268,22 +318,21 @@ static void pool_skip(const NvnDescPool *tp, const NvnTex *t, uint32_t was, uint
             id |= NVN_REG_PAGE - 1;
             continue;
         }
-        const NvnRegEntry *const e = reg_in_page(false, page, id);
+        const NvnRegEntry *const e = reg_in_page(&g_reg[false], page, id);
         uint8_t *const at = desc_at(tp, (int)id);
-        if (!at || __atomic_load_n(&e->slot, __ATOMIC_ACQUIRE) != t->slot) {
-            continue;
+        if (!at || !reg_is(e, t)) {
+            continue; /* most ids: without the lock */
         }
-        o2n_spin_lock(&g_desc_lock);
-        const bool written = __atomic_load_n(&e->slot, __ATOMIC_ACQUIRE) == t->slot &&
-                             desc_replace(at, e, t, was, skip);
-        o2n_spin_unlock(&g_desc_lock);
+        o2n_spin_lock(&g_shown_tex.lock);
+        const bool written = reg_is(e, t) && desc_replace(at, e, t, was, skip);
+        o2n_spin_unlock(&g_shown_tex.lock);
         if (written) {
             desc_flush(tp, (int)id, 1);
         }
     }
 }
 
-/* The first n levels of t get no data (t2t_put): it is drawn from level n
+/* The first n levels of t get no data (put_t2t): it is drawn from level n
    on, like a texture loaded with fewer levels. This goes for descriptors
    from now on (NvnTexHost.skip) and for the ones there already. */
 static void tex_skip(const NvnTex *t, uint32_t n)
@@ -300,46 +349,42 @@ static void tex_skip(const NvnTex *t, uint32_t n)
              "smaller block-compressed textures; they go to the levels of their size, and "
              "sampling starts at level %u",
              t->slot, t->width, t->height, t->format, t->levels, skip);
-    for (NvnDescPool **p = g_tex_pools; p < g_tex_pools + TEX_POOLS; p++) {
-        const NvnDescPool *const tp = __atomic_load_n(p, __ATOMIC_ACQUIRE);
+    EACH_TEX_POOL(place) {
+        const NvnDescPool *const tp = __atomic_load_n(place, __ATOMIC_ACQUIRE);
         if (tp && tp->magic == NVN_DPOOL_MAGIC) {
             pool_skip(tp, t, was, skip);
         }
     }
 }
 
-/* The id at `at`, whose table entry is e, has no texture from now on: it gets
-   the placeholder. True: written; else there is none, and the game's memory
-   stays as it is. */
-static bool register_none(uint8_t *at, NvnRegEntry *e)
+/* The id at `at`, whose table entry is e, shows texture t from now on: *shown,
+   which o2n_nvn_view made for as (its skip is found out here). Or none (NULL):
+   then it gets the placeholder. True: written; else there is no placeholder,
+   and the game's memory stays as it is. */
+static bool register_as(uint8_t *at, NvnRegEntry *e, const NvnTex *t, SeenAs *as,
+                        DkImageView *shown)
 {
-    const bool written = g_nvn_dummy.ok;
-    o2n_spin_lock(&g_desc_lock);
-    if (written) {
-        o2n_memcpy(at, &g_nvn_dummy.texture, DESC_SIZE);
+    const NvnTexHost *const h = shown ? nvn_tex_host(t->slot) : NULL;
+    DkImageDescriptor made; /* never in place: the GPU may be reading there */
+    const void *from = g_nvn_dummy.ok ? &g_nvn_dummy.texture : NULL;
+    o2n_spin_lock(&g_shown_tex.lock);
+    if (shown) {
+        as->skip = h && !as->image ? __atomic_load_n(&h->skip, __ATOMIC_ACQUIRE) : 0;
+        desc_make(&made, t, as, shown);
+        from = &made;
+    }
+    if (from) {
+        o2n_memcpy(at, from, DESC_SIZE);
     }
     if (e) {
-        __atomic_store_n(&e->slot, 0, __ATOMIC_RELEASE);
+        /* The diagnostics read the slot and then the view, without the lock. */
+        if (shown) {
+            e->view = as->view ? *as->view : (NvnView){0};
+        }
+        __atomic_store_n(&e->slot, shown ? t->slot : 0, __ATOMIC_RELEASE);
     }
-    o2n_spin_unlock(&g_desc_lock);
-    return written;
-}
-
-/* The same id gets t as v shows it, which is *view so far. */
-static void register_view(uint8_t *at, NvnRegEntry *e, const NvnTex *t, const NvnView *v,
-                          DkImageView *view, bool image)
-{
-    const NvnTexHost *const h = nvn_tex_host(t->slot);
-    DkImageDescriptor d;
-    o2n_spin_lock(&g_desc_lock);
-    const uint32_t skip = h && !image ? __atomic_load_n(&h->skip, __ATOMIC_ACQUIRE) : 0;
-    desc_make(t, v, view, image, skip, &d);
-    o2n_memcpy(at, &d, sizeof(d));
-    if (e) {
-        e->view = v ? *v : (NvnView){0};
-        __atomic_store_n(&e->slot, t->slot, __ATOMIC_RELEASE);
-    }
-    o2n_spin_unlock(&g_desc_lock);
+    o2n_spin_unlock(&g_shown_tex.lock);
+    return from != NULL;
 }
 
 static void register_tex(const NvnDescPool *tp, int id, const NvnTex *t, const NvnView *v,
@@ -356,14 +401,13 @@ static void register_tex(const NvnDescPool *tp, int id, const NvnTex *t, const N
     NvnRegEntry *const e = reg_entry(image, (uint32_t)id);
     DkImageView view;
     const bool shown = o2n_nvn_view(t->slot, v, &view);
-    if (shown) {
-        register_view(at, e, t, v, &view, image);
-    } else {
+    if (!shown) {
         ONCE("NVN: format 0x%x gave texture %u no image: shaders that sample it see one white "
              "texel",
              t->format, t->slot);
     }
-    if (shown || register_none(at, e)) {
+    SeenAs as = {.view = v, .image = image};
+    if (register_as(at, e, t, &as, shown ? &view : NULL)) {
         desc_flush(tp, id, 1);
     }
     if (shown && t->has_layout) {
@@ -371,15 +415,15 @@ static void register_tex(const NvnDescPool *tp, int id, const NvnTex *t, const N
     }
 }
 
-/* 1 once the game registered an image (one a shader can write). */
-volatile uint32_t g_nvn_first_image;
-
+/* An image is a texture that shaders can write. */
 static void nvnTexturePoolRegisterImage(const NvnDescPool *pool, int id, const NvnTex *tex,
                                         const NvnView *view)
 {
-    FIRST("nvnTexturePoolRegisterImage");
-    if (g_nvn_first_image == 0) {
-        __atomic_store_n(&g_nvn_first_image, 1, __ATOMIC_RELEASE);
+    static bool told;
+    FIRST_CALL();
+    if (!__atomic_load_n(&told, __ATOMIC_RELAXED)) {
+        /* First the note: another thread is not to tell it, too, meanwhile. */
+        __atomic_store_n(&told, true, __ATOMIC_RELEASE);
         o2n_nvn_rx_put(RX_FIRST, RX_FIRST);
     }
     register_tex(pool, id, tex, view, true);
@@ -388,14 +432,14 @@ static void nvnTexturePoolRegisterImage(const NvnDescPool *pool, int id, const N
 static void nvnTexturePoolRegisterTexture(const NvnDescPool *pool, int id, const NvnTex *tex,
                                           const NvnView *view)
 {
-    FIRST("nvnTexturePoolRegisterTexture");
+    FIRST_CALL();
     register_tex(pool, id, tex, view, false);
 }
 
 static bool nvnSamplerPoolInitialize(NvnDescPool *sp, const NvnPool *pool, int64_t start,
                                      int count)
 {
-    FIRST("nvnSamplerPoolInitialize");
+    FIRST_CALL();
     desc_pool_init(sp, pool, start, count, &g_nvn_dummy.sampler);
     return true;
 }
@@ -407,10 +451,10 @@ static void register_sampler(const NvnDescPool *sp, int id, const NvnSamplerPara
         ONCE("NVN: a sampler is registered at %d, which its pool does not have", id);
         return;
     }
-    DkSamplerDescriptor d;
-    NvnCall c = {.op = NC_SAMPLER_DESC, .p = {p}, .out = {&d}};
+    DkSamplerDescriptor made;
+    NvnCall c = {.op = NC_SAMPLER_DESC, .p = {p}, .out = {&made}};
     if (!rpc(&c)) {
-        o2n_memcpy(at, &d, sizeof(d));
+        o2n_memcpy(at, &made, sizeof(made));
         desc_flush(sp, id, 1);
     }
 }
@@ -419,13 +463,13 @@ static void register_sampler(const NvnDescPool *sp, int id, const NvnSamplerPara
 static void nvnSamplerPoolRegisterSamplerBuilder(const NvnDescPool *pool, int id,
                                                  const NvnSamplerBuilder *from)
 {
-    FIRST("nvnSamplerPoolRegisterSamplerBuilder");
+    FIRST_CALL();
     register_sampler(pool, id, &from->p);
 }
 
 static void nvnSamplerPoolRegisterSampler(const NvnDescPool *pool, int id, const NvnSampler *from)
 {
-    FIRST("nvnSamplerPoolRegisterSampler");
+    FIRST_CALL();
     register_sampler(pool, id, &from->p);
 }
 
@@ -471,14 +515,16 @@ static void nvnSamplerBuilderSetBorderColor(NvnSamplerBuilder *b, const float *c
     o2n_memcpy(b->p.border, c, sizeof(b->p.border));
 }
 
-static bool nvnSamplerInitialize(NvnSampler *s, const NvnSamplerBuilder *b)
+static bool nvnSamplerInitialize(NvnSampler *s, const NvnSamplerBuilder *from)
 {
-    FIRST("nvnSamplerInitialize");
-    *s = (NvnSampler){.magic = NVN_SAMPLER_MAGIC, .p = b->p};
+    FIRST_CALL();
+    *s = (NvnSampler){.magic = NVN_SAMPLER_MAGIC, .p = from->p};
     return true;
 }
 
-static void nvnSamplerFinalize(NvnSampler *s)
+/* For objects of which nothing is kept here: a sampler, an event. They start
+   with their type mark. */
+static void unmark(uint32_t *object)
 {
-    s->magic = 0;
+    *object = 0;
 }

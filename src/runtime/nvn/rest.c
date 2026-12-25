@@ -14,52 +14,76 @@ static void texels_move(const NvnTex *t, const NvnView *v, const NvnCopyRegion *
     }
 }
 
-/* Read/WriteTexels with strides of the game's in its memory: in one go if
-   they are what packed data has, else each row of blocks by itself. */
-static void texels_strided(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r, uint8_t *data,
-                           int64_t row_stride, int64_t image_stride, bool read)
+/* One layer of a region in the game's memory, packed: rows of texel blocks. */
+typedef struct {
+    uint64_t row_bytes;
+    uint32_t rows, row_height; /* that in texels */
+} LayerRows;
+
+/* False: what is missing is not enough to tell. */
+static bool layer_rows(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r, LayerRows *l)
 {
-    const O2nNvnFormat *f =
-        o2n_nvn_format(v && (v->set & NVN_VIEW_FORMAT) ? v->format : t ? t->format : 0);
+    const bool other = v && (v->set & NVN_VIEW_FORMAT);
+    const O2nNvnFormat *const f = o2n_nvn_format(other ? v->format : t ? t->format : 0);
     uint32_t bw = 1, bh = 1;
     const uint32_t block = f && f->image ? o2n_dk_format_block(f->image, &bw, &bh) : 0;
-    if (!data || !block || !r || r->width <= 0 || r->height <= 0) {
+    if (!block || !r || r->width <= 0 || r->height <= 0) {
+        return false;
+    }
+    l->row_bytes = ((uint64_t)r->width + bw - 1) / bw * block;
+    l->rows = (uint32_t)(((uint64_t)r->height + bh - 1) / bh);
+    l->row_height = bh;
+    return true;
+}
+
+/* Where rows and layers lie in the game's memory; not above 0: packed. */
+typedef struct {
+    int64_t row, image;
+} Strides;
+
+/* Read/WriteTexels with strides: in one go if they are what packed data has,
+   else each row of blocks by itself. */
+static void texels_strided(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r,
+                           uint8_t *data, Strides by, bool read)
+{
+    LayerRows l;
+    if (!data || !layer_rows(t, v, r, &l)) {
         ONCE("NVN: strided texel %s left out: from the region or format its size cannot be told",
              read ? "read" : "write");
         return;
     }
-    const uint64_t packed = ((uint64_t)r->width + bw - 1) / bw * block;
-    const uint32_t rows = (uint32_t)(((uint64_t)r->height + bh - 1) / bh);
+    const uint64_t row = by.row > 0 ? (uint64_t)by.row : l.row_bytes;
+    const uint64_t image = by.image > 0 ? (uint64_t)by.image : row * l.rows;
     const uint32_t depth = at_least_one(r->depth);
-    const uint64_t row = row_stride > 0 ? (uint64_t)row_stride : packed;
-    const uint64_t image = image_stride > 0 ? (uint64_t)image_stride : row * rows;
-    if (row == packed && (depth == 1 || image == packed * rows)) {
+    if (row == l.row_bytes && (depth == 1 || image == row * l.rows)) {
         texels_move(t, v, r, data, read);
         return;
     }
-    NvnCopyRegion part = {.x = r->x, .width = r->width, .depth = 1};
-    for (uint32_t z = 0; z < depth; z++) {
-        uint8_t *at = data + z * image;
-        part.z = r->z + (int32_t)z;
-        for (int32_t y = 0; y < r->height; y += (int32_t)bh, at += row) {
-            const int32_t left = r->height - y;
-            part.y = r->y + y;
-            part.height = left < (int32_t)bh ? left : (int32_t)bh;
-            texels_move(t, v, &part, at, read);
-        }
+    for (uint64_t i = 0, all = (uint64_t)depth * l.rows; i < all; i++) {
+        const uint32_t layer = (uint32_t)(i / l.rows), y = (uint32_t)(i % l.rows) * l.row_height;
+        const uint32_t left = (uint32_t)r->height - y; /* the last row may be a lower one */
+        const NvnCopyRegion part = {
+            .x = r->x,
+            .y = r->y + (int32_t)y,
+            .z = r->z + (int32_t)layer,
+            .width = r->width,
+            .height = (int32_t)(left < l.row_height ? left : l.row_height),
+            .depth = 1,
+        };
+        texels_move(t, v, &part, data + layer * image + i % l.rows * row, read);
     }
 }
 
 static void nvnTextureReadTexelsStrided(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r,
-                                        void *out, int64_t row_stride, int64_t image_stride)
+                                        void *out, int64_t row, int64_t image)
 {
-    texels_strided(t, v, r, out, row_stride, image_stride, true);
+    texels_strided(t, v, r, out, (Strides){row, image}, true);
 }
 
 static void nvnTextureWriteTexelsStrided(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r,
-                                         const void *src, int64_t row_stride, int64_t image_stride)
+                                         const void *src, int64_t row, int64_t image)
 {
-    texels_strided(t, v, r, (uint8_t *)(uintptr_t)src, row_stride, image_stride, false);
+    texels_strided(t, v, r, (uint8_t *)(uintptr_t)src, (Strides){row, image}, false);
 }
 
 /* Makes *t one layer of itself; returns how many it had. */
@@ -92,18 +116,25 @@ static uint32_t one_layer(NvnTex *t)
     return n;
 }
 
+/* What a texture like t takes in memory; 0 if deko3d has no layout for it. */
+static uint64_t layout_bytes(const NvnTex *t)
+{
+    DkImageLayout layout;
+    return o2n_nvn_layout(t, &layout) ? dkImageLayoutGetSize(&layout) : 0;
+}
+
 /* Where in the storage of texture t the first layer and level of a view
    begin, by deko3d's layout. The level: after as many bytes as a texture of
    only the levels before it takes, which can be off when the block height
    gets smaller between levels. */
 static int64_t view_offset(NvnTex t, const NvnView *v)
 {
-    if (!v || !(v->set & (NVN_VIEW_LEVELS | NVN_VIEW_LAYERS))) {
+    if (!v || !(v->set & (NVN_VIEW_LAYERS | NVN_VIEW_LEVELS))) {
         return 0; /* the view begins where the texture does */
     }
-    ensure_device();
-    DkImageLayout l;
-    if (!o2n_nvn_layout(&t, &l)) {
+    ensure_device(); /* deko3d's layouts ask it */
+    const uint64_t whole = layout_bytes(&t);
+    if (!whole) {
         return 0;
     }
     const uint32_t layer = v->set & NVN_VIEW_LAYERS ? v->min_layer : 0;
@@ -114,32 +145,37 @@ static int64_t view_offset(NvnTex t, const NvnView *v)
              "gets the texture",
              layer, target);
     } else if (layer) {
-        begin = dkImageLayoutGetSize(&l) / layers * layer;
+        begin = whole / layers * layer;
     }
     t.levels = v->set & NVN_VIEW_LEVELS ? v->base_level : 0;
-    if (t.levels && o2n_nvn_layout(&t, &l)) {
-        begin += dkImageLayoutGetSize(&l);
+    if (t.levels) {
+        begin += layout_bytes(&t);
     }
     return (int64_t)begin;
 }
 
-static int64_t nvnTextureGetViewOffset(const NvnTex *t, const NvnView *v)
+/* Whether t can be used: a texture that is initialized and not finalized. */
+static bool tex_made(const NvnTex *t)
 {
-    return t && t->magic == NVN_TEX_MAGIC ? view_offset(*t, v) : 0;
+    return t && t->magic == NVN_TEX_MAGIC;
+}
+
+static int64_t nvnTextureGetViewOffset(const NvnTex *t, const NvnView *view)
+{
+    return tex_made(t) ? view_offset(*t, view) : 0;
 }
 
 /* NVN2, taken to be the same for a builder. */
-static int64_t nvnTextureBuilderGetViewOffset(const NvnTexBuilder *b, const NvnView *v)
+static int64_t nvnTextureBuilderGetViewOffset(const NvnTexBuilder *from, const NvnView *view)
 {
-    return view_offset(builder_tex(b), v);
+    return view_offset(builder_tex(from), view);
 }
 
 /* --- programs and windows: the rest --------------------------------------------------------------- */
 
-static bool nvnProgramSetSubroutineLinkage(NvnProg *p, int n, const void *maps)
+static bool nvnProgramSetSubroutineLinkage(NvnProg *p, int maps, const void *list)
 {
-    ONCE("NVN: linking shader subroutines (%d maps) fails: deko3d does not have them",
-         n);
+    ONCE("NVN: linking shader subroutines (%d maps) fails: deko3d does not have them", maps);
     return false;
 }
 
@@ -155,7 +191,7 @@ static void nvnProgramSetSampleShading(NvnProg *p, int s)
    (one line in the log), so it has no effect. */
 static bool nvnProgramSetShadersExt(NvnProg *p, int n, const NvnShaderDataExt *stages)
 {
-    FIRST("nvnProgramSetShadersExt");
+    FIRST_CALL();
     if ((uint32_t)n > NVN_STAGES || (n && !stages)) {
         O2N_ERR("NVN: nvnProgramSetShadersExt needs 0 to %u stages, not %d", NVN_STAGES, n);
         return false;
@@ -236,10 +272,11 @@ static bool nvnProgramInitializeFromBuilder(NvnProg *p, const NvnProgBuilder *b)
 
 /* NVN2, taken to be: only the first n textures take turns
    (nvnWindowAcquireTexture). */
-static void nvnWindowSetNumActiveTextures(NvnWin *w, int n)
+static void nvnWindowSetNumActiveTextures(NvnWin *w, int most)
 {
-    if (win_host(w) && n > 0 && n <= w->ntex) {
-        w->nactive = n;
+    const bool some = most > 0 && most <= w->ntex;
+    if (some && win_host(w)) {
+        w->nactive = most;
     }
 }
 
@@ -261,36 +298,41 @@ static void nvnWindowSetNumActiveTextures(NvnWin *w, int n)
 typedef struct {
     int32_t w, h;           /* the output */
     int32_t method, preset; /* how much smaller the input is; which network */
-    uint32_t flags;
+    uint32_t flags;         /* for the log, like the preset */
 } NvnDlssBuilder;
 _Static_assert(sizeof(NvnDlssBuilder) <= 0x108, "NVNdlssNetworkBuilder");
 
 /* A network: how it was made, and what the log says about it. */
 #define NVN_DLSS_MAGIC NVN_MAGIC('O', 'D', 'L', 'S') /* "ODLS" */
 typedef struct {
-    NvnDlssBuilder b;
-    uint32_t magic, serial;
-    uint32_t evals; /* recorded so far */
+    uint32_t magic;
+    uint32_t serial, evals; /* which one it is; recorded so far */
+    NvnDlssBuilder made_by;
 } NvnDlssNet;
 _Static_assert(sizeof(NvnDlssNet) <= 0x800, "NVNdlssNetwork");
 
 enum { DLSS_COLOR, DLSS_DEPTH, DLSS_MOTION, DLSS_OUTPUT, DLSS_BIAS, DLSS_EXPOSURE, DLSS_TEX };
+/* One of them, and where in it the rectangle for the network starts. */
 typedef struct {
-    const NvnTex *tex[DLSS_TEX];
-    int32_t iw, ih; /* the input rectangle's size, 0: up to the edge */
-    int32_t base[DLSS_TEX][2];
+    const NvnTex *tex;
+    int32_t x, y;
+} DlssPart;
+typedef struct {
+    DlssPart part[DLSS_TEX];
+    int32_t iw, ih;      /* the input rectangle's size, 0: up to the edge */
     float mv[2];         /* what turns a motion vector into pixels */
     float jitter[2];     /* of the camera, in pixels */
     float pre_exposure;
     uint32_t reset;      /* a cut: forget the frames before */
 } NvnDlssParams;
-_Static_assert(sizeof(NvnDlssParams) == 128, "NVNdlssParameters (nxnative's size)");
+/* The game's memory for it has NVN2's size. */
+_Static_assert(sizeof(NvnDlssParams) == 0x80, "NVNdlssParameters");
 
-/* The input's side for an output side: 1/2 with method 0, 1/3 with 1, all of
-   it with 2. */
+/* How many times smaller than the output's sides the input's are. */
 static int32_t dlss_divisor(int32_t method)
 {
-    return method == 1 ? 3 : method == 2 ? 1 : 2;
+    static const uint8_t k_by[] = {2, 3, 1}; /* any other method: as 0 */
+    return method >= 0 && method < (int32_t)sizeof(k_by) ? k_by[method] : k_by[0];
 }
 
 static int32_t dlss_input(int32_t side, int32_t divisor)
@@ -303,10 +345,10 @@ static void nvnDlssNetworkBuilderSetDefaults(NvnDlssBuilder *b)
     *b = (NvnDlssBuilder){0};
 }
 
-static void nvnDlssNetworkBuilderSetOutputResolution(NvnDlssBuilder *b, int w, int h)
+static void nvnDlssNetworkBuilderSetOutputResolution(NvnDlssBuilder *b, int across, int down)
 {
-    b->w = w;
-    b->h = h;
+    b->h = down;
+    b->w = across;
 }
 
 SETTER(nvnDlssNetworkBuilderSetMethod, NvnDlssBuilder, int, method)
@@ -351,27 +393,32 @@ static bool nvnDlssNetworkBuilderGetOptimalSettings(const NvnDlssBuilder *b, int
     return true;
 }
 
-static bool nvnDlssNetworkInitialize(NvnDlssNet *n, const NvnDlssBuilder *b)
+static bool dlss_net_made(const NvnDlssNet *net)
+{
+    return net && net->magic == NVN_DLSS_MAGIC;
+}
+
+static bool nvnDlssNetworkInitialize(NvnDlssNet *net, const NvnDlssBuilder *b)
 {
     static uint32_t networks;
-    *n = (NvnDlssNet){.b = *b, .magic = NVN_DLSS_MAGIC, .serial = COUNT(networks, 1)};
-    if (n->serial <= 8) {
+    const uint32_t number = COUNT(networks, 1);
+    *net = (NvnDlssNet){.magic = NVN_DLSS_MAGIC, .serial = number, .made_by = *b};
+    if (number <= 8) {
         O2N_INFO("NVN: DLSS network %u: output %dx%d, method %d (input 1/%d of it), preset %d, "
                  "flags 0x%x; without DLSS on this GPU it becomes a filtered copy in the new size",
-                 n->serial, b->w, b->h, b->method, dlss_divisor(b->method), b->preset, b->flags);
+                 number, b->w, b->h, b->method, dlss_divisor(b->method), b->preset, b->flags);
     }
     return true;
 }
 
-static void nvnDlssNetworkFinalize(NvnDlssNet *n)
+static void nvnDlssNetworkFinalize(NvnDlssNet *net)
 {
-    if (!n || n->magic != NVN_DLSS_MAGIC) {
-        return;
-    }
-    n->magic = 0;
-    if (n->serial <= 16) {
-        O2N_INFO("NVN: DLSS network %u is gone; %u runs of it had been recorded", n->serial,
-                 COUNTED(n->evals));
+    if (dlss_net_made(net)) {
+        unmark(&net->magic);
+        if (net->serial <= 16) {
+            O2N_INFO("NVN: DLSS network %u is gone; %u runs of it had been recorded", net->serial,
+                     COUNTED(net->evals));
+        }
     }
 }
 
@@ -385,15 +432,16 @@ static bool nvnDlssNetworkResize(NvnDlssNet *net, int w, int h)
     return true;
 }
 
+/* All zero, and factors that change nothing. */
 static void nvnDlssParametersSetDefaults(NvnDlssParams *p)
 {
-    *p = (NvnDlssParams){.mv = {1.0f, 1.0f}, .pre_exposure = 1.0f};
+    const float one = 1.0f;
+    *p = (NvnDlssParams){.mv = {one, one}, .pre_exposure = one};
 }
 
-/* A texture of the parameters, and where in it the rectangle starts. */
 static void dlss_tex(NvnDlssParams *p, int which, const NvnTex *t, const NvnView *v)
 {
-    p->tex[which] = t;
+    p->part[which].tex = t;
     if (v) {
         NOTE_ONCE("NVN: DLSS: the view given with a texture is not looked at, only the texture");
     }
@@ -406,8 +454,9 @@ static void dlss_tex(NvnDlssParams *p, int which, const NvnTex *t, const NvnView
 #define DLSS_SET_BASE(name, which)                                                                 \
     static void nvnDlssParametersSet##name##SubrectangleBase(NvnDlssParams *p, int x, int y)       \
     {                                                                                              \
-        p->base[which][0] = x;                                                                     \
-        p->base[which][1] = y;                                                                     \
+        DlssPart *const part = &p->part[which];                                                    \
+        part->x = x;                                                                               \
+        part->y = y;                                                                               \
     }
 DLSS_SET_TEX(InputColor, DLSS_COLOR)
 DLSS_SET_TEX(Depth, DLSS_DEPTH)
@@ -456,12 +505,11 @@ static bool dlss_side(int32_t side, int32_t at, int32_t n, int32_t *from, int32_
     return room > 0;
 }
 
-static bool dlss_rect(const NvnTex *t, const int32_t base[2], int32_t w, int32_t h,
-                      NvnCopyRegion *r)
+static bool dlss_rect(const DlssPart *p, int32_t w, int32_t h, NvnCopyRegion *r)
 {
     *r = (NvnCopyRegion){.depth = 1};
-    const bool x = dlss_side(t->width, base[0], w, &r->x, &r->width);
-    const bool y = dlss_side(t->height, base[1], h, &r->y, &r->height);
+    const bool x = dlss_side(p->tex->width, p->x, w, &r->x, &r->width);
+    const bool y = dlss_side(p->tex->height, p->y, h, &r->y, &r->height);
     return x && y;
 }
 
@@ -474,33 +522,27 @@ static int32_t dlss_output(int32_t side, int32_t at, int32_t n)
     return n > 0 && room - n > 0 && room - n <= 2 ? room : n;
 }
 
-static bool dlss_tex_ok(const NvnTex *t)
-{
-    return t && t->magic == NVN_TEX_MAGIC;
-}
-
 /* What stands in for an evaluation: where in the input it reads, and where in
    the output it draws. False, with a line, if there is nothing to draw. */
 static bool dlss_regions(const NvnDlssNet *n, const NvnDlssParams *p, NvnCopyRegion *from,
                          NvnCopyRegion *to)
 {
-    const bool network = n && n->magic == NVN_DLSS_MAGIC;
-    if (!network || !p || !dlss_tex_ok(p->tex[DLSS_COLOR]) || !dlss_tex_ok(p->tex[DLSS_OUTPUT])) {
+    const DlssPart *const in = &p->part[DLSS_COLOR], *const out = &p->part[DLSS_OUTPUT];
+    if (!dlss_net_made(n) || !p || !tex_made(in->tex) || !tex_made(out->tex)) {
         ONCE("NVN: nvnCommandBufferEvaluateDlss needs a network of this runtime, an input colour "
              "and an output texture; one is missing and nothing is drawn");
         return false;
     }
-    const NvnTex *const in = p->tex[DLSS_COLOR], *const out = p->tex[DLSS_OUTPUT];
-    const int32_t *const in_at = p->base[DLSS_COLOR], *const out_at = p->base[DLSS_OUTPUT];
-    const int32_t w = dlss_output(out->width, out_at[0], n->b.w);
-    const int32_t h = dlss_output(out->height, out_at[1], n->b.h);
-    if (dlss_rect(in, in_at, p->iw, p->ih, from) && dlss_rect(out, out_at, w, h, to)) {
+    const NvnDlssBuilder *const size = &n->made_by;
+    const int32_t w = dlss_output(out->tex->width, out->x, size->w);
+    const int32_t h = dlss_output(out->tex->height, out->y, size->h);
+    if (dlss_rect(in, p->iw, p->ih, from) && dlss_rect(out, w, h, to)) {
         return true;
     }
     ONCE("NVN: DLSS left out: of the input %dx%d at %d,%d in %dx%d and the output %dx%d at "
          "%d,%d in %dx%d, one goes over its texture's edge",
-         p->iw, p->ih, in_at[0], in_at[1], in->width, in->height, n->b.w, n->b.h, out_at[0],
-         out_at[1], out->width, out->height);
+         p->iw, p->ih, in->x, in->y, in->tex->width, in->tex->height, size->w, size->h, out->x,
+         out->y, out->tex->width, out->tex->height);
     return false;
 }
 
@@ -510,7 +552,7 @@ static void dlss_log(NvnDlssNet *n, const NvnDlssParams *p, const NvnCopyRegion 
                      const NvnCopyRegion *d)
 {
     static uint32_t last;
-    const NvnTex *const in = p->tex[DLSS_COLOR], *const out = p->tex[DLSS_OUTPUT];
+    const NvnTex *const in = p->part[DLSS_COLOR].tex, *const out = p->part[DLSS_OUTPUT].tex;
     const uint32_t sizes = (uint32_t)s->width * 2654435761u ^ (uint32_t)s->height * 40503u ^
                            (uint32_t)d->width * 97u ^ (uint32_t)d->height ^
                            (uint32_t)in->format << 24;
@@ -535,11 +577,12 @@ static void nvnCommandBufferEvaluateDlss(O2nNvnCmd *c, NvnDlssNet *n, const NvnD
         return;
     }
     dlss_log(n, p, &copy.sr, &copy.dr);
-    copy.src = target(p->tex[DLSS_COLOR], NULL);
-    copy.dst = target(p->tex[DLSS_OUTPUT], NULL);
+    const NvnTex *const out = p->part[DLSS_OUTPUT].tex;
+    copy.src = target(p->part[DLSS_COLOR].tex, NULL);
+    copy.dst = target(out, NULL);
     /* The input was just drawn, and the output is read next. */
     enum { ORDER = NVN_BARRIER_ORDER_FRAGMENTS | NVN_BARRIER_INVALIDATE_TEXTURE };
     nvnCommandBufferBarrier(c, ORDER);
-    put_t2t(c, p->tex[DLSS_OUTPUT], &copy);
+    put_t2t(c, out, &copy);
     nvnCommandBufferBarrier(c, ORDER);
 }

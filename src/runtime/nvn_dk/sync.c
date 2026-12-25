@@ -9,8 +9,8 @@
  * is put on a list, and the replay goes on with the frame after it. Presents
  * leave the list first in, first out, as images come free; that is checked by
  * o2n_nvn_post_step ahead of every queued call, and by the idle service loop
- * at intervals of NVN_PP_SLICE_NS. presents_run counts a present when it
- * leaves the list.
+ * at intervals of IMAGE_LOOK_NS (gfx_service.c). presents_run counts a present
+ * when it leaves the list.
  *
  * The delay must not change the picture. Three things see to that: the game
  * cannot acquire the window texture before its present has run (nvn.c
