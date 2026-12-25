@@ -40,7 +40,7 @@ static void gpu_pend_set(MemSpan s)
 {
     const uint32_t writing = g_gpu_pend.turn | 1u;
     __atomic_store_n(&g_gpu_pend.turn, writing, __ATOMIC_RELAXED);
-    __atomic_thread_fence(__ATOMIC_RELEASE);
+    __atomic_thread_fence(__ATOMIC_RELEASE); /* the odd turn is seen before the span */
     __atomic_store_n(&g_gpu_pend.span.lo, s.lo, __ATOMIC_RELAXED);
     __atomic_store_n(&g_gpu_pend.span.hi, s.hi, __ATOMIC_RELAXED);
     __atomic_store_n(&g_gpu_pend.turn, writing + 1u, __ATOMIC_SEQ_CST);
@@ -54,7 +54,7 @@ static MemSpan gpu_pend_get(void)
         const uint32_t turn = __atomic_load_n(&g_gpu_pend.turn, __ATOMIC_SEQ_CST);
         const MemSpan s = {.lo = __atomic_load_n(&g_gpu_pend.span.lo, __ATOMIC_RELAXED),
                            .hi = __atomic_load_n(&g_gpu_pend.span.hi, __ATOMIC_RELAXED)};
-        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE); /* the turn is read again after the span */
         const bool same = __atomic_load_n(&g_gpu_pend.turn, __ATOMIC_RELAXED) == turn;
         if (same && !(turn & 1u)) {
             return s;
@@ -256,7 +256,7 @@ static struct TrialSeen {
 
 /* The compressor's room, too much for the stack. */
 static struct {
-    uint8_t out[O2N_LZ4_MAX_IN];
+    uint8_t out[O2N_LZ4_MAX_IN * 3 / 4];
     uint16_t table[1u << O2N_LZ4_HASH_LOG];
 } g_trial_lz4;
 
@@ -472,7 +472,7 @@ static void own_look_log(const OwnLook *k, bool final)
    pools, and what compressing it could save. */
 static void own_memory_log(bool final)
 {
-    if (!g_o2n_gfx.diagnostics || !o2n_commit_safe_reads() ||
+    if (!g_o2n_gfx.diagnostics ||
         !gb_up()) {
         return;
     }
@@ -570,7 +570,7 @@ static void ms_pools_find(MsSample *m)
    when it had to stop: the figures are partial then. */
 static bool ms_sample(MsSample *m, const SampleGate *gate)
 {
-    const O2nCommit *c = &g_o2n_commit;
+    const O2nCommit *const c = &g_o2n_commit;
     const uint64_t chunk = 1ull << c->shift, pages = chunk / ZERO_SAMPLE_PAGE;
     const uint64_t chunks = __atomic_load_n(&c->limit, __ATOMIC_ACQUIRE) >> c->shift;
     for (uint64_t idx = 0; idx < chunks; idx += ZERO_SAMPLE_STRIDE) {
@@ -623,7 +623,7 @@ static void ms_listed_log(const MsSample *m, bool sampled)
     bool shared = false;
     for (uint32_t i = 0; i < m->n; i++) {
         const uint32_t slot = m->pool[i].slot;
-        const NvnPoolHost *h = &g_nvn.pools[slot - 1];
+        const NvnPoolHost *const h = &g_nvn.pools[slot - 1];
         const uint64_t mapped = o2n_commit_mapped_bytes(&g_o2n_commit, m->pool[i].lo,
                                                         m->pool[i].hi - m->pool[i].lo);
         char zero[32] = "";
@@ -734,8 +734,8 @@ void o2n_nvn_mem_status(bool final)
     } else if (!final && gate.low) {
         why_not = "under 128 MiB free (O2N_RPACE_LOW)";
     } else {
-        const char *step = g_o2n_step;
-        g_o2n_step = "status: zero-page sample"; /* the heartbeat shows it */
+        const char *const step = g_o2n_step; /* the watchdog tells it if this hangs */
+        g_o2n_step = "status: a sample of the game's memory";
         if (!ms_sample(&m, &gate)) {
             why_not = "ended early: a thread of the game was held up for want of memory";
         }
@@ -743,7 +743,7 @@ void o2n_nvn_mem_status(bool final)
     }
     ms_listed_log(&m, !why_not);
     if (g_discard_pool) {
-        O2N_INFO("memory: pool %u discarded %lu textures (%lu MiB; nvn_discard_pool)",
+        O2N_INFO("memory: nvn_discard_pool: of pool %u %lu textures (%lu MiB) are not drawn so far",
                  g_discard_pool, UL(g_discarded), IN_MIB(g_discarded_bytes));
     }
     pools_status_log();
