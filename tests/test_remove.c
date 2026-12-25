@@ -171,7 +171,7 @@ static int plan_dump(const O2nRemovePlan *pl) {
 static int do_plan(const char *folder, const char *title, uint32_t parts, O2nRemovePlan *pl) {
     char err[200] = "";
     memset(pl, 0, sizeof *pl);
-    int r = o2n_remove_plan(root, folder, title, parts, pl, err, sizeof err);
+    int r = o2n_remove_plan(&(O2nRemoveGame){root, folder, title}, parts, pl, err, sizeof err);
     return r;
 }
 
@@ -239,7 +239,7 @@ static void on_progress(void *ctx, uint32_t removed) {
 
 static int run_plan(const char *folder, const char *title, const O2nRemovePlan *pl, Prog *pr,
                     char *err, size_t errsz) {
-    return o2n_remove_run(root, folder, title, pl, pr ? on_progress : NULL, pr, err, errsz);
+    return o2n_remove_run(&(O2nRemoveGame){root, folder, title}, pl, pr ? on_progress : NULL, pr, err, errsz);
 }
 
 // ---- tests
@@ -320,7 +320,7 @@ static void test_folder_ok(void) {
 static int allowed(const char *folder, const char *title, const char *rel) {
     char p[700];
     snprintf(p, sizeof p, "%s/%s", root, rel);
-    return o2n_remove_allowed(root, folder, title, p);
+    return o2n_remove_allowed(&(O2nRemoveGame){root, folder, title}, p);
 }
 
 static void test_allowed(void) {
@@ -368,10 +368,10 @@ static void test_allowed(void) {
     // a different root, or the path in another place
     char p[700];
     snprintf(p, sizeof p, "%s/games/g/a", base);
-    CHECK(!o2n_remove_allowed(root, "g", "T", p));
+    CHECK(!o2n_remove_allowed(&(O2nRemoveGame){root, "g", "T"}, p));
     snprintf(p, sizeof p, "%s/games/g/a", root);
-    CHECK(o2n_remove_allowed(root, "g", "T", p));
-    CHECK(!o2n_remove_allowed("/elsewhere", "g", "T", p));
+    CHECK(o2n_remove_allowed(&(O2nRemoveGame){root, "g", "T"}, p));
+    CHECK(!o2n_remove_allowed(&(O2nRemoveGame){"/elsewhere", "g", "T"}, p));
 }
 
 static void test_plan_parts(void) {
@@ -444,20 +444,20 @@ static void test_plan_errors(void) {
     O2nRemovePlan pl;
     char err[200];
     memset(err, 0, sizeof err);
-    CHECK(o2n_remove_plan(root, "..", "T", ALL, &pl, err, sizeof err) == -1);
+    CHECK(o2n_remove_plan(&(O2nRemoveGame){root, "..", "T"}, ALL, &pl, err, sizeof err) == -1);
     CHECK(err[0] != 0);
     memset(err, 0, sizeof err);
-    CHECK(o2n_remove_plan(root, "a b", "T", ALL, &pl, err, sizeof err) == -1);
+    CHECK(o2n_remove_plan(&(O2nRemoveGame){root, "a b", "T"}, ALL, &pl, err, sizeof err) == -1);
     CHECK(strstr(err, "a b") != NULL);  // black box: the message names the folder
-    CHECK(o2n_remove_plan(root, "", "T", ALL, &pl, err, sizeof err) == -1);
-    CHECK(o2n_remove_plan(root, "x/y", "T", ALL, &pl, err, sizeof err) == -1);
+    CHECK(o2n_remove_plan(&(O2nRemoveGame){root, "", "T"}, ALL, &pl, err, sizeof err) == -1);
+    CHECK(o2n_remove_plan(&(O2nRemoveGame){root, "x/y", "T"}, ALL, &pl, err, sizeof err) == -1);
     // a small message buffer: cut and terminated
     char small[6];
     memset(small, 'z', sizeof small);
-    CHECK(o2n_remove_plan(root, "..", "T", ALL, &pl, small, 5) == -1);
+    CHECK(o2n_remove_plan(&(O2nRemoveGame){root, "..", "T"}, ALL, &pl, small, 5) == -1);
     CHECK(memchr(small, 0, 5) != NULL && small[5] == 'z');
     // no card at all: nothing to do, not an error
-    CHECK(o2n_remove_plan("/nonexistent-o2n-test-root", "g", "T", ALL, &pl, err, sizeof err) == 0);
+    CHECK(o2n_remove_plan(&(O2nRemoveGame){"/nonexistent-o2n-test-root", "g", "T"}, ALL, &pl, err, sizeof err) == 0);
     CHECK(pl.count == 0);
     // too many targets: 100 version folders, each with romfs, a packed romfs and exefs
     fresh();
@@ -471,12 +471,12 @@ static void test_plan_errors(void) {
         put(p, "x");
     }
     memset(err, 0, sizeof err);
-    CHECK(o2n_remove_plan(root, "big", "T", R | C, &pl, err, sizeof err) == -1);
+    CHECK(o2n_remove_plan(&(O2nRemoveGame){root, "big", "T"}, R | C, &pl, err, sizeof err) == -1);
     CHECK(err[0] != 0);
     // the whole game is one folder: always fits
-    CHECK(o2n_remove_plan(root, "big", "T", ALL, &pl, err, sizeof err) == 0 && pl.count == 1);
+    CHECK(o2n_remove_plan(&(O2nRemoveGame){root, "big", "T"}, ALL, &pl, err, sizeof err) == 0 && pl.count == 1);
     // a plan within the limit is whole
-    CHECK(o2n_remove_plan(root, "big", "T", C, &pl, err, sizeof err) == 0 && pl.count > 0 &&
+    CHECK(o2n_remove_plan(&(O2nRemoveGame){root, "big", "T"}, C, &pl, err, sizeof err) == 0 && pl.count > 0 &&
           pl.count <= O2N_RM_TARGET_MAX);
 }
 

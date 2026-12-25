@@ -25,6 +25,9 @@ _Static_assert(O2N_NVN_REC_MAX - 8 <= UINT16_MAX, "size");
 static struct {
     FrEntry ring[FR_N];
 } g_flight[DIAG_QUEUES];
+/* What the record in replay lies further on in the game's memory than the copy
+   its handler reads; 0: it is read in place (o2n_nvn_cmd_walk_win_inline). */
+static intptr_t g_rec_delta;
 
 /* Where record rec of queue qi has its entry; NULL if that queue has none. */
 static inline FrEntry *fr_slot(uint32_t qi, uint64_t rec)
@@ -39,7 +42,7 @@ static inline __attribute__((always_inline)) void fr_note(const NvnQueueHost *q,
 {
     FrEntry *const e = fr_slot(queue_index(q), q->records);
     if (e) {
-        /* pl may be in the copy window: g_rec_delta further is the game's. */
+        /* pl may be in the copy window; the entry names the game's memory. */
         *e = (FrEntry){
             .at = (uint64_t)((uintptr_t)pl + (uintptr_t)g_rec_delta),
             .op = op,
@@ -251,7 +254,7 @@ static struct {
     bool on;         /* the frame that is replayed has one */
     uint32_t passes; /* ended in it, logged or not */
     PassSum of[DIAG_QUEUES];
-} g_sum;
+} g_pass_sum;
 
 /* The readback: which pass is the first to write black, or nothing? At the
    end of each pass a grid of texels of its targets, inside its first

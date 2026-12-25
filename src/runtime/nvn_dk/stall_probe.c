@@ -287,14 +287,14 @@ typedef struct {
 static ReplaySplit replay_split(void)
 {
     ReplaySplit s = {
-        .ring = g_ringwait_ticks,
-        .handoff = g_handoff_ticks,
-        .handoffs = g_handoff_n,
+        .ring = g_ring_use.waited,
+        .handoff = g_handed_over.ticks,
+        .handoffs = g_handed_over.n,
         .block = g_blk_ticks,
         .blocks = g_nvn_blocks_made,
-        .load = g_ld_ticks,
-        .loads = g_ld_n,
-        .reading = g_ld_read_ticks,
+        .load = g_loads.ticks,
+        .loads = g_loads.n,
+        .reading = g_loads.read_ticks,
     };
     (void)svcGetInfo(&s.cpu, InfoType_ThreadTickCount, CUR_THREAD_HANDLE, UINT64_MAX);
     return s;
@@ -357,7 +357,7 @@ static void queue_fence(NvnQueueHost *q, DkFence *f)
 {
     l2_wait_list(q);
     dkQueueSignalFence(q->q, f, true);
-    queue_flush(q->q);
+    queue_flush(q);
 }
 
 /* Fences sync i on queue q, and tells the game threads. */
@@ -365,7 +365,7 @@ static void sync_fence(NvnQueueHost *q, uint32_t i)
 {
     NvnSyncHost *s = &g_nvn.syncs[i];
     queue_fence(q, &s->fence);
-    sync_publish(s, (uint32_t)(q - g_nvn.queues));
+    sync_publish(s, fence_point(&s->fence, queue_index(q)));
     __atomic_store_n(&s->state, 1, __ATOMIC_RELEASE);
 }
 
@@ -393,7 +393,7 @@ static uint32_t call_queue_wait(NvnCall *c)
     NvnSyncHost *const s = call_sync(c->a[1]);
     if (q && s && s->state == 1) { /* there is a fence in it */
         dkQueueWaitFence(q->q, &s->fence);
-        queue_sent(q->q);
+        queue_got_work(q);
     }
     return 0;
 }
@@ -431,7 +431,8 @@ static uint32_t call_finish(NvnCall *c)
     if (!q) {
         return 0;
     }
-    DkFence *const f = &g_rings[queue_index(q)].finish;
+    static DkFence finish[NVN_MAX_QUEUES]; /* the newest of each queue */
+    DkFence *const f = &finish[queue_index(q)];
     if (!c->a[1]) {
         queue_fence(q, f);
     }
@@ -452,7 +453,7 @@ static uint32_t call_sync_poll(NvnCall *c)
         const uint64_t age = req_age_ns();
         ns = age < ns ? ns - age : 0;
     }
-    const uint32_t r = sync_poll((uint32_t)c->a[0], ns, c->a[2] != 0);
+    const uint32_t r = sync_poll(c, ns);
     if (r == NVN_SYNC_ALREADY_SIGNALED) {
         /* The game fences a sync after its submits, so every report before
            it is done: converted before the game reads it. */
@@ -469,7 +470,7 @@ static uint32_t call_pool(NvnCall *c)
     switch (c->a[1]) {
     case 2: /* nvnMemoryPoolInitialize: memory never written goes back */
         if (valid) {
-            gb_give_pool(slot);
+            gb_give_pool(slot, &g_nvn.pools[slot - 1]);
         }
         return 0;
     case 3: /* gpu_pool_premap: a block ahead of time, if the budget has room */
@@ -478,7 +479,7 @@ static uint32_t call_pool(NvnCall *c)
         }
         return 0;
     default: /* 0: its block now; else the block goes away */
-        return pool_block(slot, c->a[1] != 0);
+        return c->a[1] ? pool_close(slot) : pool_ready(slot);
     }
 }
 
@@ -488,16 +489,16 @@ static uint32_t call_vmap(NvnCall *c)
     if (!slot || slot > NVN_MAX_POOLS) {
         return k_fail;
     }
-    (void)pool_block(slot, false); /* the range; none if page mapping failed its test */
+    (void)pool_ready(slot); /* the range; none if page mapping failed its test */
     return o2n_nvn_vmap(slot, c->p[0], (uint32_t)c->a[1]);
 }
 
 static uint32_t call_range(NvnCall *c)
 {
-    const uint32_t slot = (uint32_t)c->a[0];
-    uint64_t gpu = range_gpu(slot, c->a[1], c->a[2], (c->a[4] & NVN_RANGE_DATA) != 0);
+    const PoolPart part = {(uint32_t)c->a[0], c->a[1], c->a[2]};
+    uint64_t gpu = pool_part_gpu(part, (c->a[4] & NVN_RANGE_DATA) != 0);
     if (!gpu && (c->a[4] & NVN_RANGE_STANDIN)) {
-        gpu = standin_gpu(slot, c->a[1], c->a[2]);
+        gpu = standin_gpu(part);
     }
     c->a[3] = gpu;
     return gpu ? 0 : k_fail;
@@ -538,7 +539,7 @@ static uint32_t call_shader_pool(NvnCall *c)
     const uint64_t dropped = pool->back.dropped;
     const NvnPrekey *s = c->p[0];
     for (uint64_t left = s ? c->a[0] : 0; left; left--, s++) {
-        if (c1_keep(s->key, s->cpu, s->ncode, s->c1a)) {
+        if (c1_keep(s)) {
             shader_seen(s->cpu, s->ncode);
         }
     }
@@ -559,27 +560,28 @@ static uint32_t call_guard_test(NvnCall *c)
     DkMemBlockMaker mm;
     dkMemBlockMakerDefaults(&mm, g_nvn.dev, 0x1000);
     mm.storage = storage + 0x10;
-    const uint32_t hits = g_guard_expected_hits;
-    g_guard_expected = true;
+    const uint32_t hits = g_caught.wanted_hits;
+    g_caught.wanted = true;
     DkMemBlock mb = memblock_create(&mm);
-    g_guard_expected = false;
+    g_caught.wanted = false;
     if (mb) {
         dkMemBlockDestroy(mb);
         return k_fail;
     }
-    return g_guard_expected_hits == hits + 1 ? 0 : k_fail;
+    return g_caught.wanted_hits == hits + 1 ? 0 : k_fail;
 }
 
 /* What call c may have to wait for before it runs. */
 static void call_order(const NvnCall *c)
 {
-    if (g_sa_n && !sync_ahead_free(c)) {
-        sync_ahead_settle();
-    }
-    if (__atomic_load_n(&g_nvn_fa.pending, __ATOMIC_RELAXED) && !frame_ahead_free(c)) {
+    sync_ahead_settle(c);
+    /* A texture set-up goes ahead of the GPU unless it gives pages under the
+       frame's draws another kind. */
+    if (__atomic_load_n(&g_nvn_fa.pending, __ATOMIC_RELAXED) &&
+        (c->op == NC_TEX_INIT ? tex_init_rekinds(c) : frame_ahead_holds(c))) {
         frame_ahead_settle(c->op);
     }
-    if (g_serialize == 2 && g_serialize_sent) {
+    if (g_serial.mode == SERIAL_CALLS && g_serial.lists_sent) {
         /* gpu_serialize = calls: all but the calls that make up a frame. */
         const uint32_t frame = 1u << NC_SUBMIT | 1u << NC_QUEUE_FENCE | 1u << NC_QUEUE_WAIT |
                                1u << NC_QUEUE_FINISH | 1u << NC_SYNC_POLL | 1u << NC_PRESENT;
@@ -587,9 +589,7 @@ static void call_order(const NvnCall *c)
             serialize_wait();
         }
     }
-    if (pp_any()) {
-        pp_hazard(c);
-    }
+    pp_before(c);
 }
 
 static uint32_t call_present(NvnCall *c)
@@ -601,10 +601,7 @@ static uint32_t call_present(NvnCall *c)
    may still be submitted, so tex_fini keeps the image for them. */
 static uint32_t call_tex_fini(NvnCall *c)
 {
-    const uint32_t slot = (uint32_t)c->a[0];
-    const uint32_t r = nvn_tex_host(slot) ? 0 : k_fail;
-    tex_fini(slot);
-    return r;
+    return tex_fini((uint32_t)c->a[0]) ? 0 : k_fail;
 }
 
 static uint32_t call_texels(NvnCall *c)
@@ -626,23 +623,24 @@ static uint32_t call_prog_free(NvnCall *c)
    constants from +a[2] on. With a[4] that memory can go back. */
 static uint32_t call_shader_seen(NvnCall *c)
 {
-    const uint64_t code = c->a[0], size = c->a[1], key = c->a[3];
-    if (c1_keep(key, code, size, c->a[2]) && c->a[4]) {
-        shader_seen(code, size);
+    const NvnPrekey s = {.cpu = c->a[0], .ncode = (uint32_t)c->a[1], .c1a = (uint32_t)c->a[2],
+                         .key = c->a[3]};
+    if (c1_keep(&s) && c->a[4]) {
+        shader_seen(s.cpu, s.ncode);
     }
-    pf_request(key);
+    shader_registered(s.key);
     return 0;
 }
 
 static uint32_t call_device(NvnCall *c)
 {
-    return make_device((uint32_t)c->a[0], (uint32_t)c->a[1]);
+    return g_nvn.device_up || device_make((uint32_t)c->a[0], (uint32_t)c->a[1]) ? 0 : k_fail;
 }
 
 static uint32_t call_device_reset(NvnCall *c)
 {
     (void)c;
-    return device_reset();
+    return device_close() ? 0 : k_fail;
 }
 
 static uint32_t call_queue_init(NvnCall *c)
@@ -703,7 +701,7 @@ static uint32_t (*const k_calls[])(NvnCall *) = {
 };
 
 /* One NVN service call. */
-static uint32_t service_call(NvnCall *c)
+static void service_call(NvnCall *c)
 {
     enum { KINDS = sizeof(k_calls) / sizeof(k_calls[0]) };
     call_order(c);
@@ -713,5 +711,4 @@ static uint32_t service_call(NvnCall *c)
         O2N_ERR("NVN: the service thread has no call %u", c->op);
         c->result = k_fail;
     }
-    return c->result;
 }

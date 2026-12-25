@@ -47,6 +47,13 @@ typedef void (*O2nNvnMemCb)(void *cmdbuf, int event, size_t min_size, void *data
 /* one record of a replay */
 typedef void (*O2nNvnRecFn)(void *ctx, uint32_t op, const void *payload, uint32_t size);
 
+/* The list that is being recorded; all 0 when there is none. */
+typedef struct {
+    uint64_t *first;           /* its first entry, the handle of the recording */
+    uint64_t waiting;          /* an ended piece's entry that is not written yet */
+    uint8_t *piece;            /* start of the open piece */
+} O2nNvnList;
+
 /* Laid into the game's NvnCommandBuffer object. */
 typedef struct {
     uint32_t magic;            /* O2N_NVN_CMD_MAGIC */
@@ -57,7 +64,6 @@ typedef struct {
     uint8_t *cur;              /* next record goes here */
     uint64_t game10;           /* the game's word at 0x10, kept */
     uint8_t *end;              /* of the command memory */
-    uint8_t *piece;            /* start of the open piece */
     O2nNvnMemCb cb;            /* the game's callback */
     void *cb_data;             /* and its argument */
     void *dev;                 /* the device */
@@ -68,8 +74,7 @@ typedef struct {
     uint8_t *ctl_end;
     uint64_t ctl_used;         /* control bytes */
     void *spill;               /* our blocks, O2nNvnSpill */
-    uint64_t *handle;          /* first entry of the list */
-    uint64_t pending;          /* an entry that found no room yet */
+    O2nNvnList list;
     int64_t copy_row;          /* strides set for copies */
     int64_t copy_image;
     uint32_t drops;            /* records and entries lost */
@@ -81,7 +86,7 @@ typedef struct {
 
 /* the game reads at 0x10; the size is what the object has room for */
 _Static_assert(offsetof(O2nNvnCmd, game10) == 0x10, "O2nNvnCmd game10");
-_Static_assert(offsetof(O2nNvnCmd, spill) == 0x68, "O2nNvnCmd spill");
+_Static_assert(offsetof(O2nNvnCmd, spill) == 0x60, "O2nNvnCmd spill");
 _Static_assert(offsetof(O2nNvnCmd, round) == 0x98, "O2nNvnCmd round");
 _Static_assert(sizeof(O2nNvnCmd) <= 0xA0, "O2nNvnCmd size");
 

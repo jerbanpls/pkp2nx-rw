@@ -26,7 +26,7 @@ static __attribute__((noinline)) void rec_extras(NvnQueueHost *q, uint32_t want,
         if (g_cap.kind != CAP_NONE) {
             cap_record(q, &rec);
         }
-        if (g_sum.on) {
+        if (g_pass_sum.on) {
             pass_record(q, &rec);
         }
     }
@@ -43,10 +43,10 @@ static void vattrib_bind(NvnReplayState *rs, DkCmdBuf cb, const uint32_t *words,
     n = n > DK_MAX_VERTEX_ATTRIBS ? DK_MAX_VERTEX_ATTRIBS : n;
     const size_t bytes = n * sizeof(words[0]);
     if (rs->vtx.nattr_sent == n && memcmp(rs->vtx.attr_sent, words, bytes) == 0) {
-        g_vs_repeats++;
+        g_sum.vtx_repeats++;
         return;
     }
-    g_vs_sent++;
+    g_sum.vtx_sent++;
     memcpy(rs->vtx.attr_sent, words, bytes);
     rs->vtx.nattr_sent = (uint8_t)n;
     bool bad = false;
@@ -144,7 +144,7 @@ static __attribute__((noinline)) void held_send(NvnQueueHost *q)
    barrier, a fence, an event, a target bind), so held state goes out first. */
 enum {
     NS_WORK = 0,
-    /* Only noted; the next draw or dispatch sends it (flush_bindings). */
+    /* Only noted; the next draw or dispatch sends it (bind_graphics, bind_compute). */
     NS_BIND,
     /* Held back (o2n/held.h). Allowed because the deko3d call writes whole
        groups of 3D engine registers no other record of the frame reads or
@@ -303,16 +303,11 @@ static inline __attribute__((always_inline)) bool rec_gate(NvnQueueHost *q, uint
                                                            uint32_t op, const void *pl)
 {
     NvnReplayState *const rs = &q->rs;
-    if (g_cs.armed && !cs_keeps(op)) {
-        if (op < OP_COUNT) {
-            g_cs_disarm[op]++;
-        }
-        o2n_cs_reset(&g_cs);
-    }
+    cs_record(op);
     const uint32_t off = (rs->render_off ? GATE_RENDER : 0) |
                          (rs->compute_off ? GATE_COMPUTE : 0) | (rs->copy_off ? GATE_COPY : 0);
     if (op < OP_COUNT && (k_gate[op] & off)) {
-        o2n_cs_reset(&g_cs);
+        cs_drop();
         return false;
     }
     if (!rs->unshown) {
@@ -326,8 +321,8 @@ static inline __attribute__((always_inline)) bool rec_gate(NvnQueueHost *q, uint
         dd_gated(q, op, drop);
     }
     if (drop) {
-        g_pg_dropped++;
-        o2n_cs_reset(&g_cs);
+        g_pg.dropped_records++;
+        cs_drop();
         return false;
     }
     if (rs->held.held) {
@@ -349,7 +344,7 @@ static inline uint32_t un_short(const NvnQueueHost *q, const QueueRing *ring, ui
                                 uint32_t op, const void *pl)
 {
     const NvnReplayState *rs = &q->rs;
-    if ((rx & ~RX_FR) || g_cs.armed || (q->records & 31) == 0 || ring_half(ring)) {
+    if ((rx & ~RX_FR) || g_cs.last.armed || (q->records & 31) == 0 || ring_half(ring)) {
         return NS_FULL;
     }
     switch (un_kind(op, pl)) {
@@ -384,9 +379,8 @@ static inline __attribute__((always_inline)) bool rec_begin(NvnQueueHost *q, uin
     if (rs->unshown) {
         const uint32_t way = un_short(q, ring, rx, op, pl);
         if (way != NS_FULL) {
-            g_rec_op = op;
-            g_rec_index = q->records;
-            g_pg_dropped += way == NS_LEFT_OUT;
+            rec_now(op, q->records);
+            g_pg.dropped_records += way == NS_LEFT_OUT;
             return way == NS_RUN;
         }
     }
@@ -395,14 +389,13 @@ static inline __attribute__((always_inline)) bool rec_begin(NvnQueueHost *q, uin
     } else if ((rx & RX_DD_VB) && (op == OP_VBUF || op == OP_VSTREAM)) {
         dd_follow_vb(q, op, pl);
     }
-    g_rec_op = op;
-    g_rec_index = q->records;
+    rec_now(op, q->records);
     if (__builtin_expect((q->records & 31) == 0 || ring_half(ring), 0)) {
         rec_between(q);
     }
     /* rs->rare is one word over the flags rec_gate looks at: with none set
        and no clear armed it would find nothing to do. */
-    if (__builtin_expect(rs->rare != 0 || g_cs.armed || g_replay_rare_off, 0)) {
+    if (__builtin_expect(rs->rare != 0 || g_cs.last.armed || g_replay_rare_off, 0)) {
         g_un_full += rs->unshown;
         return rec_gate(q, rx, op, pl);
     }
@@ -417,14 +410,13 @@ static inline void stage_changed(NvnReplayState *rs, uint32_t stage)
     rs->dirty |= NVN_DIRTY_GFX | NVN_DIRTY_COMPUTE;
 }
 
-/* The size a target is bound at; if it is not that of the first one
-   (g_rt_w, g_rt_h) that is noted. which: as rt_mismatch has it. */
+/* The size a target is bound at; if it is not that of the first one (g_rt)
+   that is noted. which: as rt_mismatch has it. */
 static inline Size2 target_size_check(const RecTarget *t, int which)
 {
-    Size2 s;
-    target_size(t, &s.w, &s.h);
-    if (s.w != g_rt_w || s.h != g_rt_h) {
-        rt_mismatch(g_rt_w, g_rt_h, s.w, s.h, which);
+    const Size2 s = target_size(t);
+    if (!size_same(s, g_rt)) {
+        rt_mismatch(g_rt, s, which);
     }
     return s;
 }
@@ -433,7 +425,7 @@ static inline Size2 target_size_check(const RecTarget *t, int which)
 static inline void targets_sizes(const RecRenderTargets *r, uint32_t n, bool has_depth)
 {
     g_rt_scene = n && has_depth;
-    target_size(n ? &r->color[0] : &r->depth, &g_rt_w, &g_rt_h);
+    g_rt = target_size(n ? &r->color[0] : &r->depth);
     for (uint32_t i = 1; i < n; i++) {
         (void)target_size_check(&r->color[i], (int)i);
     }
@@ -455,20 +447,20 @@ static inline void op_targets(NvnQueueHost *q, const RecRenderTargets *r)
        written (a half-size mask, drawn and then read by the scene pass).
        gpu_target_barrier adds what the Switch 1 driver sends for
        ORDER_FRAGMENTS | INVALIDATE_TEXTURE; each one is a full GPU wait. */
-    if (rs->rt.written && g_target_barrier) {
+    if (rs->rt.written && g_target_barrier.on) {
         dkCmdBufBarrier(q->cb, DkBarrier_Fragments, DkInvalidateFlags_Image);
         g_tb_added++;
     }
     rs->rt.written = 0;
     rt_bind(q, r, &v);
     if (has_depth) {
-        wlog_tex(q, W_DEPTH, r->depth.tex, &r->depth.view, NULL);
+        wlog_tex(q, W_DEPTH, &r->depth, NULL);
         depth_seen_note(q, r->depth.tex);
     }
     for (uint32_t i = 0; i < n; i++) {
         const RecTarget *t = &r->color[i];
-        color_seen_note(q, t->tex, &t->view);
-        wlog_tex(q, W_COLOR, t->tex, &t->view, NULL);
+        color_seen_note(q, t);
+        wlog_tex(q, W_COLOR, t, NULL);
         static bool slice_told;
         const uint32_t slice = view_slices(t).first;
         if (slice && !slice_told) {
@@ -493,16 +485,9 @@ static inline void op_targets(NvnQueueHost *q, const RecRenderTargets *r)
         }
     }
     pass_targets(rs, r);
-    if (g_clear_skip) {
-        RecRenderTargets same; /* r as the clear skip compares it */
-        cs_targets(r, &same);
-        const bool was = g_cs.armed;
-        o2n_cs_bind(&g_cs, &same, sizeof(same));
-        g_cs_disarm[CS_WHY_BIND] += was && !g_cs.armed;
-        g_cs_bound = true;
-    }
+    cs_bind(r);
     targets_sizes(r, n, has_depth);
-    fp_bind(q, r, n, has_depth);
+    fp_bind(q, n, n ? r->color[0].tex : 0, has_depth ? r->depth.tex : 0);
 }
 
 static inline void op_viewports(NvnQueueHost *q, const RecFloats *r)
@@ -521,13 +506,13 @@ static inline void op_viewports(NvnQueueHost *q, const RecFloats *r)
     }
     const float w = rs->view.port[0].width, h = rs->view.port[0].height;
     if (r->n) {
-        vp_seen((uint32_t)w, (uint32_t)h);
+        viewport_note((Size2){(uint32_t)w, (uint32_t)h});
         pass_key_update(rs);
     }
-    if (g_support && w > 0 && h > 0) {
+    if (g_shared.support && w > 0 && h > 0) {
         const float scale[8] = {2.0f / w, 2.0f / h, 1.0f, 0.0f, w, h, 1.0f, 0.0f};
-        dkCmdBufPushConstants(q->cb, dkMemBlockGetGpuAddr(g_support), SUPPORT_SIZE, 0x90,
-                              sizeof(scale), scale);
+        dkCmdBufPushConstants(q->cb, support_extents().addr, SUPPORT_SIZE,
+                              offsetof(SupportData, viewport), sizeof(scale), scale);
     }
 }
 
@@ -569,19 +554,19 @@ static inline __attribute__((always_inline)) void op_scissors(NvnQueueHost *q, c
         dkCmdBufSetScissors(q->cb, r->first, s, n);
     }
     if (!r->first && n) {
-        g_cs_scissor = true;
+        g_cs.scissor = true;
         rs->view.scissor0_set = 1;
         rs->view.scissor0 = s[0];
     }
 }
 
 /* Target clears. values is what the clear skip compares: the kind first
-   (cs_keeps knows 2 as the depth and stencil clear). */
+   (cs_repeat knows 2 as the depth and stencil clear). */
 static inline void op_clear_color(NvnQueueHost *q, const RecClearColor *r)
 {
     const uint32_t mask = r->mask & 0xF;
     q->rs.rt.written = 1;
-    fp_note(q, false);
+    fp_clear(q);
     const uint32_t values[7] = {1,          r->index,   mask,      r->rgba[0],
                                 r->rgba[1], r->rgba[2], r->rgba[3]};
     if (!cs_repeat(&q->rs, values, 7)) {
@@ -594,7 +579,7 @@ static inline void op_clear_ds(NvnQueueHost *q, const RecClearDs *r)
     const bool depth = r->depth_mask != 0;
     const uint8_t stencil = (uint8_t)r->stencil, smask = (uint8_t)r->stencil_mask;
     q->rs.rt.written = 1;
-    fp_note(q, false);
+    fp_clear(q);
     uint32_t values[5] = {2, 0, depth, stencil, smask};
     memcpy(&values[1], &r->depth, sizeof(values[1]));
     if (!cs_repeat(&q->rs, values, 5)) {
@@ -632,7 +617,7 @@ static inline void op_handle(NvnReplayState *rs, uint32_t op, const RecHandle *r
     if (st >= NVN_STAGES) {
         return;
     }
-    uint32_t row;
+    uint32_t table;
     switch (op) {
     case OP_TEXTURE:
         if (s >= 32) {
@@ -640,7 +625,7 @@ static inline void op_handle(NvnReplayState *rs, uint32_t op, const RecHandle *r
             return;
         }
         rs->bound.tex[st][s] = r->handle;
-        row = O2N_PACK_C2_TEX;
+        table = O2N_PACK_C2_TEX;
         break;
     case OP_IMAGE:
         if (s >= 8) {
@@ -648,7 +633,7 @@ static inline void op_handle(NvnReplayState *rs, uint32_t op, const RecHandle *r
             return;
         }
         rs->bound.img[st][s] = r->handle;
-        row = O2N_PACK_C2_IMG;
+        table = O2N_PACK_C2_IMG;
         break;
     default: /* separate textures and samplers */
         if (s >= O2N_PACK_C2_SEP_SLOTS) {
@@ -656,14 +641,14 @@ static inline void op_handle(NvnReplayState *rs, uint32_t op, const RecHandle *r
         }
         if (op == OP_SEP_TEXTURE) {
             rs->bound.sep_tex[st][s] = (uint32_t)r->handle;
-            row = O2N_PACK_C2_SEPTEX;
+            table = O2N_PACK_C2_SEPTEX;
         } else {
             rs->bound.sep_samp[st][s] = (uint32_t)r->handle;
-            row = O2N_PACK_C2_SEPSAMP;
+            table = O2N_PACK_C2_SEPSAMP;
         }
         break;
     }
-    c2_touch(rs, st, row + 8 * s);
+    c2_changed(rs, st, table, s);
     stage_changed(rs, st);
 }
 
@@ -674,7 +659,7 @@ static inline void op_vbuf(NvnQueueHost *q, const RecBuffer *r)
     if (slot >= 16) {
         return;
     }
-    note_uncached_buf(r->addr, 1, "vertex");
+    note_buffer(r->addr, USED_AS_VERTEX);
     if (rs->unshown) {
         o2n_held_vbuf(&rs->held, slot, r->addr, size);
         g_held_recs++;
@@ -693,12 +678,12 @@ static inline void op_vstream(NvnQueueHost *q, const RecWords *r)
     const uint32_t n = r->n < 16 ? r->n : 16, bytes = n * 8;
     const bool same = rs->vtx.nstream_sent == n && !memcmp(rs->vtx.stream_sent, r->words, bytes);
     if (same) {
-        g_vs_repeats++;
+        g_sum.vtx_repeats++;
         return;
     }
     rs->vtx.nstream_sent = (uint8_t)n;
     memcpy(rs->vtx.stream_sent, r->words, bytes);
-    g_vs_sent++;
+    g_sum.vtx_sent++;
     dkCmdBufBindVtxBufferState(q->cb, (const DkVtxBufferState *)r->words, n);
 }
 

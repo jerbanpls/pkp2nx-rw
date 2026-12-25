@@ -246,7 +246,7 @@ static void dd_text(const DdRec *rec, const char *text)
 
 static DdRec dd_rec(const NvnQueueHost *q, uint32_t op)
 {
-    return (DdRec){queue_index(q) + 1, op, g_presents_seen, q->records};
+    return (DdRec){queue_index(q) + 1, op, g_pres.seen, q->records};
 }
 
 /* "op: values", in the size bytes at to. */
@@ -264,7 +264,7 @@ static bool dd_known(uint64_t addr, const uint8_t *p, uint32_t size)
 {
     DdSeen *s = &g_run.seen[((addr >> 4) ^ (addr >> 20) ^ size) & (DD_SEEN - 1)];
     const bool there = s->addr == addr && s->size == size;
-    if (there && s->present == g_presents_seen) {
+    if (there && s->present == g_pres.seen) {
         return true;
     }
     uint64_t hash = 0xcbf29ce484222325ull; /* FNV-1a */
@@ -277,7 +277,7 @@ static bool dd_known(uint64_t addr, const uint8_t *p, uint32_t size)
         hash = (hash ^ p[at]) * 0x100000001b3ull;
     }
     const bool same = there && s->hash == hash;
-    *s = (DdSeen){addr, size, hash, g_presents_seen};
+    *s = (DdSeen){addr, size, hash, g_pres.seen};
     return same;
 }
 
@@ -499,7 +499,7 @@ static void dd_start(void)
         remove(g_dd.request); /* a request is good for one dump */
     }
     /* The frames count from the present that was asked for. */
-    g_run.first = g_presents_seen;
+    g_run.first = g_pres.seen;
     g_run.last = g_dd.ask.frames +
                  (g_dd.ask.trig == DD_AT_PRESENT ? g_dd.ask.from : g_run.first);
     g_dd.tick = armGetSystemTick();
@@ -515,7 +515,7 @@ static void dd_start(void)
 static bool dd_waits(int trig)
 {
     return g_dd.state == DD_ARMED && g_dd.ask.trig == trig &&
-           g_presents_seen >= g_dd.ask.not_before;
+           g_pres.seen >= g_dd.ask.not_before;
 }
 
 /* target_kept_note: the game draws into, or copies from or to, a texture it
@@ -1043,7 +1043,7 @@ static void dd_record(const NvnQueueHost *q, const CapRec *rec)
     if (armGetSystemTick() - g_dd.tick > DD_PRESENT_SECONDS * DD_TICKS_A_SECOND) {
         O2N_ERR("NVN draw dump: %lu is the present where dumping had taken more than %llu s; it "
                 "ends without reading the textures back, as the game gives a present up after 20 s",
-                LU(g_presents_seen), DD_PRESENT_SECONDS);
+                LU(g_pres.seen), DD_PRESENT_SECONDS);
         g_run.ntex = 0;
         dd_close();
         return;

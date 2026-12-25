@@ -143,7 +143,7 @@ bool o2n_nvn_presents_pending(void); /* not yet shown */
 bool o2n_nvn_request_ready(void);
 bool o2n_nvn_serve_early(void);
 void o2n_nvn_ts_serve(void);          /* sync time reports wanted */
-void o2n_nvn_idle(void);              /* nothing to do */
+void o2n_nvn_show_stall(void);        /* the last picture again, if the game stalls */
 uint32_t o2n_nvn_window_flush(void *ctx); /* the game left the foreground */
 
 /* ---- NVN: start and lookup ---- */
@@ -222,8 +222,7 @@ void o2n_nvn_set_present_pacing(bool on);
 bool o2n_nvn_present_pacing(void);
 void o2n_nvn_set_present_wait(bool game);
 void o2n_nvn_set_frame_gen(bool on);
-void o2n_nvn_set_sync_ahead(uint32_t mode);
-void o2n_nvn_set_frame_ahead(uint32_t mode);
+void o2n_nvn_set_ahead(uint32_t sync, uint32_t frame); /* O2N_SYNC_AHEAD_*, O2N_FRAME_AHEAD_* */
 /* memory */
 void o2n_nvn_set_discard_pool(uint32_t slot);
 void o2n_nvn_set_premap(bool on);

@@ -371,7 +371,7 @@ class GameTab : public Page
             for (uint32_t c = 0; c < n; ++c)
             {
                 char valBuf[64] = {};
-                o2n_option_row_value(infoPtr, &cfg, &row, static_cast<int>(c), valBuf,
+                o2n_option_row_value(infoPtr, &row, static_cast<int>(c), valBuf,
                                      sizeof(valBuf));
                 items.emplace_back(valBuf);
             }

@@ -24,9 +24,9 @@ static void pass_log(const NvnQueueHost *q, const PassSum *p)
    and may be read back, without a line too. */
 static void pass_end(NvnQueueHost *q)
 {
-    PassSum *const p = &g_sum.of[queue_index(q)];
+    PassSum *const p = &g_pass_sum.of[queue_index(q)];
     if (p->open) {
-        const uint32_t number = g_sum.passes++;
+        const uint32_t number = g_pass_sum.passes++;
         p->open = false;
         rb_pass(q, p, number);
         if (number < PASS_MAX_LINES) {
@@ -112,7 +112,7 @@ static void pass_record(NvnQueueHost *q, const CapRec *rec)
     if (qi >= DIAG_QUEUES) {
         return;
     }
-    PassSum *const p = &g_sum.of[qi];
+    PassSum *const p = &g_pass_sum.of[qi];
     if (rec->op == OP_RENDER_TARGETS) {
         pass_end(q);
         pass_begin(p, q, rec->pl);
@@ -143,8 +143,8 @@ static void pass_record(NvnQueueHost *q, const CapRec *rec)
 /* The summaries start with what is replayed now. */
 static void pass_start(void)
 {
-    memset(&g_sum, 0, sizeof(g_sum));
-    g_sum.on = true;
+    memset(&g_pass_sum, 0, sizeof(g_pass_sum));
+    g_pass_sum.on = true;
 }
 
 /* The frame with summaries that present n ends. The queues' last passes are
@@ -160,9 +160,9 @@ static void pass_frame_end(uint64_t n)
     for (uint32_t qi = 0; qi < DIAG_QUEUES; qi++) {
         pass_end(&g_nvn.queues[qi]);
     }
-    g_sum.on = false;
-    O2N_INFO("NVN pass: frame %lu ends: %u passes (%u not logged)", LU(n), g_sum.passes,
-             g_sum.passes > PASS_MAX_LINES ? g_sum.passes - PASS_MAX_LINES : 0);
+    g_pass_sum.on = false;
+    O2N_INFO("NVN pass: frame %lu ends: %u passes (%u not logged)", LU(n), g_pass_sum.passes,
+             g_pass_sum.passes > PASS_MAX_LINES ? g_pass_sum.passes - PASS_MAX_LINES : 0);
 }
 
 /* The base of the diagnostic frames, for a game without an image so far. */
@@ -182,9 +182,9 @@ static void diag_base_late(uint64_t n)
 /* At each present of the game, its n-th. */
 static void pass_present(uint64_t n)
 {
-    g_presents_seen = n;
+    g_pres.seen = n;
     diag_base_late(n);
-    if (g_sum.on) {
+    if (g_pass_sum.on) {
         pass_frame_end(n);
     }
     rb_poll(n);
@@ -353,7 +353,7 @@ static void hls_begin(NvnQueueHost *q, uint32_t qi)
 /* The fence behind the last picture is on its way to the GPU. */
 static void hls_sent(void)
 {
-    g_hls.sent = g_presents_seen;
+    g_hls.sent = g_pres.seen;
     g_hls.state = HLS_COPYING;
 }
 
@@ -456,13 +456,13 @@ static void hls_present(void)
         /* Not by queue_flush, which leaves out a queue that failed. */
         dkQueueSignalFence(q->q, &g_hls.copied, true);
         dkQueueFlush(q->q);
-        queue_sent(q->q);
+        queue_got_work(q);
         hls_sent();
         break;
     }
     case HLS_COPYING:
         g_hls.signalled = dkFenceWait(&g_hls.copied, 0) == DkResult_Success;
-        if (g_hls.signalled || g_presents_seen >= g_hls.sent + 120) {
+        if (g_hls.signalled || g_pres.seen >= g_hls.sent + 120) {
             g_hls.state = HLS_WRITING;
             if (!hls_send_file()) {
                 hls_close();
@@ -516,7 +516,7 @@ static void first_image_seen(void)
         return;
     }
     seen = true;
-    const uint64_t n = g_presents_seen;
+    const uint64_t n = g_pres.seen;
     g_diag.base = n;
     if (!g_o2n_gfx.diagnostics) {
         O2N_INFO("NVN: first image of the game registered at present %lu (no capture or pass "

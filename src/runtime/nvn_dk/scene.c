@@ -31,25 +31,20 @@ typedef struct {
 } ReplaySum;
 static ReplaySum g_rp[2];
 
-static void fp_mark_from(uint8_t from);
-static bool fp_mark(NvnQueueHost *q, uint32_t kind);
-static bool fp_split_end(NvnQueueHost *q);
+static bool fp_mark(NvnQueueHost *q, uint32_t kind, uint8_t from);
 
 /* The timing of q's submit around a gap between two of its lists. If there is
    no room for both marks the open start stays, and the gap counts as busy. */
 static bool split_time_stop(NvnQueueHost *q)
 {
-    return g_split[q - g_nvn.queues].timed && fp_split_end(q);
+    return g_split[q - g_nvn.queues].timed &&
+           fp_mark(q, O2N_PT_SUBMIT_END, O2N_PT_FROM_SPLIT);
 }
 
 static void split_time_go(NvnQueueHost *q, bool stopped, uint8_t from)
 {
     if (stopped) {
-        const bool timed = fp_mark(q, O2N_PT_SUBMIT_START);
-        g_split[q - g_nvn.queues].timed = timed;
-        if (timed) {
-            fp_mark_from(from);
-        }
+        g_split[q - g_nvn.queues].timed = fp_mark(q, O2N_PT_SUBMIT_START, from);
     }
 }
 
@@ -240,7 +235,7 @@ static SELDOM void stretch_refused_log(const NvnReplayState *rs, uint32_t count,
     }
     told[why]++;
     const uint32_t depth = rs->rt.last.depth.tex;
-    const TexFacts z = tex_facts(depth);
+    const TexNow z = tex_now(depth);
     const DkViewport *const v = &rs->view.port[0];
     O2N_INFO_LONG("NVN: upscale: the game's own stretch stays for a draw of %u vertices that "
                   "reads a lowered scene (%ux%u) into texture %u (%ux%u), because %s "

@@ -48,7 +48,7 @@
    too: written again, they read the other way round. Without any such pair
    the swap changes nothing, and the mark never matches (mark_holds). */
 #define MARK_NONE 0xFFFFFFFFu
-typedef struct {
+typedef struct MarkPair {
     uint32_t at;   /* word index of a word in a chunk at +32; MARK_NONE: no pair */
     uint32_t a, b; /* that word, and the one 32 bytes on */
 } MarkPair;
@@ -57,7 +57,8 @@ typedef struct {
     MarkPair first, second;
 } TiledMark;
 
-typedef struct {
+/* A candidate. */
+typedef struct TiledTex {
     uint32_t tex, pool;
     uint64_t base;     /* pool offset of the whole storage */
     uint64_t off, end; /* the part to convert: from the first level kept */
@@ -72,7 +73,7 @@ typedef struct {
    for each. */
 #define DONE_MAX 16384u
 #define DONE_WAYS 8u
-typedef struct {
+typedef struct TiledDone {
     uint64_t cpu;        /* the storage's start, 0: free */
     uint32_t size, skip; /* of which skip bytes are levels left out */
     uint32_t stamp;      /* order of the notes */
@@ -120,6 +121,8 @@ static bool swap_chunks(uint8_t *p, uint64_t n)
             differ |= first ^ second;
         }
     }
+    /* For real, not for the compiler alone: the GPU may read this next, or the
+       CPU through an uncached mapping. */
     __asm__ volatile("dsb sy" ::: "memory");
     return differ != 0;
 }

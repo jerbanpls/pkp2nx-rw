@@ -125,6 +125,12 @@ static void cap_text_words(CapText *t, const uint32_t *w, uint32_t n)
     }
 }
 
+/* The level and the layer of its image that a view begins at. */
+static uint32_t view_level(const NvnView *v)
+{
+    return (v->set & NVN_VIEW_LEVELS) ? v->base_level : 0;
+}
+
 static uint32_t view_layer(const NvnView *v)
 {
     return (v->set & NVN_VIEW_LAYERS) ? v->min_layer : 0;

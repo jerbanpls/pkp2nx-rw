@@ -48,62 +48,64 @@ void vd_event_set(void *ev, int what)
 
 bool vd_event_dec(VdDec *d, int ev, bool sdk)
 {
-    if (ev == O2N_VD_EV_KEEP) {
-        return false;
+    const bool left = ev != O2N_VD_EV_KEEP && !sdk;
+    if (ev != O2N_VD_EV_KEEP) { /* what was left before is out of date */
+        d->ev_left = left ? ev : O2N_VD_EV_KEEP;
     }
-    d->ev_pend = !sdk;
     if (sdk) {
         vd_event_set(d->event, ev);
-    } else {
-        d->ev_want = ev;
     }
-    return !sdk;
+    return left;
 }
 
 /* --- sync point events ------------------------------------------------------- */
 
-/* A sync point event: the SDK's event, and at VD_SPT_OFF our part of it. It is
-   on the armed list (g_vd.spt) until its picture is there and it is set. */
-static VdSpt *part(void *e)
-{
-    return (VdSpt *)((uint8_t *)e + VD_SPT_OFF);
-}
+/* nn::syncpt's event object: the SDK's event first, which the game waits for, and
+   behind what that may take our part of it. */
+typedef struct {
+    uint8_t event[0x40];
+    uint32_t magic;
+    bool armed; /* it waits for the picture of `want`, */
+    bool due;   /* which came: the notifier has to set the event */
+    VdSync want;
+} SyncPoint;
+#define SPT_MAGIC 0x5456324Fu /* "O2VT" */
 
-static void disarm(void *e)
+/* Those that are armed or due. */
+static SyncPoint *g_armed[64];
+enum { ARMED_MAX = sizeof(g_armed) / sizeof(g_armed[0]) };
+
+/* Off the list; what the worker left to be set is dropped. */
+static void disarm(SyncPoint *e)
 {
-    for (uint32_t k = 0; k < VD_MAX_SPT; k++) {
-        if (g_vd.spt[k] == e) {
-            g_vd.spt[k] = NULL;
+    for (uint32_t k = 0; k < ARMED_MAX; k++) {
+        if (g_armed[k] == e) {
+            g_armed[k] = NULL;
         }
     }
-    part(e)->armed = 0;
-    part(e)->sig = 0; /* left by the worker, not set yet: dropped */
+    e->armed = e->due = false;
 }
 
-static void fire(uint32_t at)
+static void fire(SyncPoint *e)
 {
-    void *e = g_vd.spt[at];
-    g_vd.spt[at] = NULL;
-    part(e)->armed = 0;
-    part(e)->sig = 0;
+    disarm(e);
     vd_event_set(e, O2N_VD_EV_SIGNAL);
 }
 
 bool vd_event_filled(const VdDec *d, uint32_t buffer, bool sdk)
 {
     bool left = false;
-    for (uint32_t k = 0; k < VD_MAX_SPT; k++) {
-        VdSpt *s = g_vd.spt[k] ? part(g_vd.spt[k]) : NULL;
-        if (!s || !s->armed || s->want[1] != d->key || s->want[2] != buffer ||
-            !o2n_vd_sync_reached(&d->c, buffer, s->want[3])) {
+    for (uint32_t k = 0; k < ARMED_MAX; k++) {
+        SyncPoint *e = g_armed[k];
+        if (!e || !e->armed || e->want.key != d->key || e->want.ticket.buf != buffer ||
+            !o2n_vd_reached(&d->core, e->want.ticket)) {
             continue;
         }
         if (sdk) {
-            fire(k);
+            fire(e);
         } else {
-            s->armed = 0;
-            s->sig = 1;
-            left = true;
+            e->armed = false;
+            e->due = left = true;
         }
     }
     return left;
@@ -113,40 +115,33 @@ bool vd_event_filled(const VdDec *d, uint32_t buffer, bool sdk)
    reached. */
 void vd_event_dec_gone(const VdDec *d)
 {
-    for (uint32_t k = 0; k < VD_MAX_SPT; k++) {
-        if (g_vd.spt[k] && part(g_vd.spt[k])->want[1] == d->key) {
-            fire(k);
+    for (uint32_t k = 0; k < ARMED_MAX; k++) {
+        if (g_armed[k] && g_armed[k]->want.key == d->key) {
+            fire(g_armed[k]);
         }
     }
 }
 
 /* --- the notifier ------------------------------------------------------------- */
 
-void vd_wake_notifier(void)
-{
-    __atomic_add_fetch(&g_vd.nseq, 1, __ATOMIC_RELEASE);
-    svcSignalToAddress(&g_vd.nseq, SignalType_Signal, 0, -1);
-}
-
 static void notifier_main(void *arg)
 {
     O2N_INFO("vdec: event notifier running");
     for (;;) {
-        const uint32_t seen = __atomic_load_n(&g_vd.nseq, __ATOMIC_ACQUIRE);
-        o2n_spin_lock(&g_vd.lk);
-        for (uint32_t k = 0; k < VD_MAX_DEC; k++) {
-            VdDec *d = &g_vd.dec[k];
-            if (d->key && d->ev_pend) {
-                vd_event_dec(d, d->ev_want, true);
+        const uint32_t heard = vpx_heard(&g_vd.notifier);
+        vd_hold();
+        for (VdDec *d = g_vd.dec; d < g_vd.dec + VD_MAX_DEC; d++) {
+            if (d->key) {
+                vd_event_dec(d, d->ev_left, true);
             }
         }
-        for (uint32_t k = 0; k < VD_MAX_SPT; k++) {
-            if (g_vd.spt[k] && part(g_vd.spt[k])->sig) {
-                fire(k);
+        for (uint32_t k = 0; k < ARMED_MAX; k++) {
+            if (g_armed[k] && g_armed[k]->due) {
+                fire(g_armed[k]);
             }
         }
-        o2n_spin_unlock(&g_vd.lk);
-        svcWaitForAddress(&g_vd.nseq, ArbitrationType_WaitIfEqual, (s32)seen, -1);
+        vd_leave();
+        vpx_sleep(&g_vd.notifier, heard);
     }
 }
 
@@ -195,14 +190,14 @@ typedef enum { WAITING, REACHED, FOREIGN } Sync;
 
 static Sync sync_state(const VdSync *s)
 {
-    if (s->w[0] != VD_SYNC_MAGIC) {
-        return s->w[0] || s->w[1] ? FOREIGN : REACHED; /* an empty one is reached */
+    if (s->magic != VD_SYNC_MAGIC) {
+        return s->magic || s->key ? FOREIGN : REACHED; /* an empty one is reached */
     }
-    const uint32_t k = (s->w[1] & 0xff) - 1;
-    if (k >= VD_MAX_DEC || g_vd.dec[k].key != s->w[1]) {
+    const uint32_t k = (s->key & 0xff) - 1;
+    if (k >= VD_MAX_DEC || g_vd.dec[k].key != s->key) {
         return REACHED;
     }
-    return o2n_vd_sync_reached(&g_vd.dec[k].c, s->w[2], s->w[3]) ? REACHED : WAITING;
+    return o2n_vd_reached(&g_vd.dec[k].core, s->ticket) ? REACHED : WAITING;
 }
 
 static void tell_foreign(const VdSync *s)
@@ -210,15 +205,15 @@ static void tell_foreign(const VdSync *s)
     if (vd_once(VD_ONCE_FOREIGN_SYNC)) {
         O2N_ERR("vdec: a sync handle the runtime did not make (%08x %08x %08x %08x): taken as "
                 "reached",
-                s->w[0], s->w[1], s->w[2], s->w[3]);
+                s->magic, s->key, s->ticket.buf, s->ticket.gen);
     }
 }
 
 bool vd_sync_trywait(const VdSync *s)
 {
-    o2n_spin_lock(&g_vd.lk);
+    vd_hold();
     const Sync is = sync_state(s);
-    o2n_spin_unlock(&g_vd.lk);
+    vd_leave();
     if (is == FOREIGN) {
         tell_foreign(s);
     }
@@ -248,16 +243,17 @@ bool vd_sync_timedwait(const VdSync *s, int64_t ns)
 
 /* --- nn::syncpt::sdk --------------------------------------------------------------- */
 
-uint32_t vd_spt_create(void *e)
+uint32_t vd_spt_create(void *event)
 {
+    SyncPoint *e = event;
     if (!e || !vd_events_up()) {
         return O2N_VD_RC_BAD_ARG;
     }
-    memset(e, 0, VD_SPT_OFF + sizeof(VdSpt));
+    memset(e, 0, sizeof(*e));
     if (!vd_event_make(e, "a sync point event")) {
         return O2N_VD_RC_BAD_ARG;
     }
-    part(e)->magic = VD_SPT_MAGIC;
+    e->magic = SPT_MAGIC;
     return 0;
 }
 
@@ -266,53 +262,53 @@ void vd_spt_holder(void *holder, void *e)
     ((MakeHolder)g_vd.sdk.holder_system_event)(holder, e);
 }
 
-uint32_t vd_spt_request(void *e, const VdSync *want)
+/* On the armed list, if that has room. */
+static bool arm(SyncPoint *e)
 {
-    VdSpt *s = part(e);
-    if (s->magic != VD_SPT_MAGIC) {
-        if (vd_once(VD_ONCE_SPT_FOREIGN)) {
-            O2N_ERR("vdec: RequestSyncPointEvent on an event the runtime did not make");
-        }
-        return O2N_VD_RC_BAD_ARG;
-    }
     uint32_t k = 0;
-    o2n_spin_lock(&g_vd.lk);
+    while (k < ARMED_MAX && g_armed[k]) {
+        k++;
+    }
+    if (k < ARMED_MAX) {
+        g_armed[k] = e;
+        e->armed = true;
+    }
+    return k < ARMED_MAX;
+}
+
+uint32_t vd_spt_request(void *event, const VdSync *want)
+{
+    SyncPoint *e = event;
+    if (e->magic != SPT_MAGIC) {
+        return vd_refuse(VD_ONCE_SPT_FOREIGN,
+                         "RequestSyncPointEvent on an event the runtime did not make");
+    }
+    vd_hold();
     disarm(e);
-    memcpy(s->want, want->w, sizeof(s->want));
+    e->want = *want;
     const Sync is = sync_state(want);
-    if (is == WAITING) {
-        while (k < VD_MAX_SPT && g_vd.spt[k]) {
-            k++;
-        }
-    }
-    const bool full = k == VD_MAX_SPT;
-    if (is == WAITING && !full) {
-        g_vd.spt[k] = e;
-        s->armed = 1;
-        vd_event_set(e, O2N_VD_EV_CLEAR);
-    } else {
-        vd_event_set(e, O2N_VD_EV_SIGNAL);
-    }
-    o2n_spin_unlock(&g_vd.lk);
+    const bool armed = is == WAITING && arm(e);
+    vd_event_set(e, armed ? O2N_VD_EV_CLEAR : O2N_VD_EV_SIGNAL);
+    vd_leave();
     if (is == FOREIGN) {
         tell_foreign(want);
     }
-    if (full && vd_once(VD_ONCE_SPT_FULL)) {
+    if (is == WAITING && !armed && vd_once(VD_ONCE_SPT_FULL)) {
         O2N_ERR("vdec: more than %u sync point events armed at once: signalled at once",
-                VD_MAX_SPT);
+                ARMED_MAX);
     }
     return 0;
 }
 
-void vd_spt_cancel(void *e)
+void vd_spt_cancel(void *event)
 {
-    if (part(e)->magic != VD_SPT_MAGIC) {
-        return;
+    SyncPoint *e = event;
+    if (e->magic == SPT_MAGIC) {
+        vd_hold();
+        disarm(e);
+        vd_event_set(e, O2N_VD_EV_CLEAR);
+        vd_leave();
     }
-    o2n_spin_lock(&g_vd.lk);
-    disarm(e);
-    vd_event_set(e, O2N_VD_EV_CLEAR);
-    o2n_spin_unlock(&g_vd.lk);
 }
 
 bool vd_spt_trywait(const void *e)
@@ -320,14 +316,14 @@ bool vd_spt_trywait(const void *e)
     return ((TryWaitEvent)g_vd.sdk.trywait_system_event)((void *)(uintptr_t)e);
 }
 
-void vd_spt_destroy(void *e)
+void vd_spt_destroy(void *event)
 {
-    if (part(e)->magic != VD_SPT_MAGIC) {
-        return;
+    SyncPoint *e = event;
+    if (e->magic == SPT_MAGIC) {
+        vd_hold();
+        disarm(e);
+        vd_leave();
+        ((OnEvent)g_vd.sdk.destroy_system_event)(e);
+        e->magic = 0;
     }
-    o2n_spin_lock(&g_vd.lk);
-    disarm(e);
-    o2n_spin_unlock(&g_vd.lk);
-    ((OnEvent)g_vd.sdk.destroy_system_event)(e);
-    part(e)->magic = 0;
 }
