@@ -6,6 +6,17 @@
 #   BOREALIS_DIR   the checkout of borealis
 #   O2N_RES        the folder for the files the app reads
 
+# Headers that nearly every C++ file here reads and that hardly ever change, read once for all of
+# an app: borealis, and with it most of the C++ library. None of ours: a change in one would
+# compile everything again. borealis itself is compiled as it always was: it won nothing.
+function(o2n_precompile target)
+    target_precompile_headers(${target} PRIVATE
+        "$<$<COMPILE_LANGUAGE:CXX>:<borealis.hpp$<ANGLE-R>>"
+        "$<$<COMPILE_LANGUAGE:CXX>:<algorithm$<ANGLE-R>>"
+        "$<$<COMPILE_LANGUAGE:CXX>:<filesystem$<ANGLE-R>>"
+        "$<$<COMPILE_LANGUAGE:CXX>:<fstream$<ANGLE-R>>")
+endfunction()
+
 # borealis, with our notification manager in the place of its own.
 macro(o2n_use_borealis)
     add_subdirectory("${BOREALIS_DIR}/library" borealis EXCLUDE_FROM_ALL)
