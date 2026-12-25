@@ -117,7 +117,7 @@ add_app() {
     # The app is silent, so SDL2 comes without sound.
     cmake -S src/gui -B "$app_build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DO2N_GUI_SYSTEM_SDL2=OFF -DSDL_AUDIO=OFF >/dev/null
-    ninja -C "$app_build" pkp2nx-gui
+    ./scripts/ninja.sh -C "$app_build" pkp2nx-gui
     # SDL2 leaves out, without a word, what it finds no development files for;
     # and then the app has no window on somebody else's desktop.
     config=$(find "$app_build" -path '*include*' -name SDL_config.h -print -quit)

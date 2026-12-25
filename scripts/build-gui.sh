@@ -54,5 +54,5 @@ fi
 cmake -S src/gui -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$build_type" \
     -DO2N_GUI_SYSTEM_SDL2="$system_sdl2" \
     ${cmake_args[@]+"${cmake_args[@]}"} >/dev/null
-ninja -C "$out" pkp2nx-gui
+./scripts/ninja.sh -C "$out" pkp2nx-gui
 echo "build-gui: $out/$exe"

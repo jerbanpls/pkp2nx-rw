@@ -25,6 +25,7 @@ MIB = 1 << 20
 LEAST_ROOM = 2 * GIB      # left to other programs, or a quarter of the memory
 DRIVE_ROOM = 1 * GIB      # left free on the drive that is written to
 FIRST_TRY = 128 * MIB     # less than this is not worth a start
+COMPILER = 768 * MIB      # what a C++ compiler may need here; the largest took 500
 LOOK_EVERY = 1.0          # seconds
 TRY_AGAIN = 60            # seconds until a program that was stopped though it ran alone starts
                           # again: this long, then twice, four times ...
@@ -137,6 +138,15 @@ def default_jobs(count=None):
     """Programs at once: half of up to four threads, else all but two."""
     count = count or threads()
     return max(1, count // 2) if count <= 4 else count - 2
+
+
+def build_jobs(count=None, free=None):
+    """C and C++ compilers at once when PKP2NX itself is built: one to a thread, but no more than
+    the free memory holds. More than that has a small computer swapping."""
+    count = count or threads()
+    if free is None:
+        free = (memory() or (0, count * COMPILER))[1]
+    return max(1, min(count, free // COMPILER))
 
 
 def room_for_others(total):
@@ -458,3 +468,7 @@ class Guard:
 
 def _size(count):
     return "%.1f GiB" % (count / GIB)
+
+
+if __name__ == "__main__":  # for scripts/ninja.sh and app/Makefile
+    print(build_jobs())

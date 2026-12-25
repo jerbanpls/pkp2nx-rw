@@ -13,6 +13,6 @@ if [ "${MSYSTEM:-}" != UCRT64 ] || [ "$(type -P g++)" != /ucrt64/bin/g++ ]; then
 fi
 
 cmake -G Ninja -S src/mtp -B build/mtp -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
-ninja -C build/mtp
+./scripts/ninja.sh -C build/mtp
 install -D -m 755 build/mtp/o2n-mtp.exe external/bin/o2n-mtp.exe
 echo "build-mtp: external/bin/o2n-mtp.exe is ready"

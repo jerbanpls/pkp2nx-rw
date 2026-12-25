@@ -23,7 +23,7 @@ build() { # <build folder> <target> [cmake options...]: without options as confi
     if [ $# -gt 2 ]; then
         cmake -S src/settings -B "$1" -G Ninja "${@:3}" >/dev/null
     fi
-    ninja -C "$1" "$2"
+    ./scripts/ninja.sh -C "$1" "$2"
 }
 
 for_switch() {

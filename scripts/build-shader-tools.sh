@@ -155,7 +155,7 @@ build_uam() {
     # place the same source gives the same program here, today and tomorrow, and
     # a shader pack build sees at once that nothing is new.
     SOURCE_DATE_EPOCH=$(git -C "$uam_source" show -s --format=%ct HEAD) \
-        ninja -C "$uam_source/$uam_build"
+        ./scripts/ninja.sh -C "$uam_source/$uam_build"
     # A build folder that was copied here with a checkout goes on compiling the
     # sources of the place it came from.
     [ "$("$uam_source/$uam_build/uam$exe" --o2n-id)" = "$stamp" ] ||

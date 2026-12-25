@@ -32,9 +32,12 @@ ifndef O2N_INNER
 # The runtime's log names it by the linker's build ID. The commit is not in it on purpose: a
 # commit that changes nothing in the runtime must give the same file, or the desktop app would
 # ask everyone to build their titles again. The script notes which commit an ID belongs to.
+# Without a -j of yours: as many files at once as this computer has threads and free memory for.
+JOBS = $(if $(findstring -j,$(MAKEFLAGS)),,-j$(or $(O2N_JOBS),$(shell python3 -I $(ROOT)/tools/host/o2n_guard.py)))
+
 all:
 	@mkdir -p $(BUILD) $(ROOT)/build
-	@$(MAKE) --no-print-directory -C $(BUILD) -f $(HERE)/Makefile O2N_INNER=1
+	@$(MAKE) $(JOBS) --no-print-directory -C $(BUILD) -f $(HERE)/Makefile O2N_INNER=1
 	@$(ROOT)/scripts/runtime-build-id.sh $(OUTPUT).nso
 
 clean:
