@@ -173,7 +173,7 @@ static void hang_lists(uint32_t qi)
     const QueueRing *const r = &g_rings[qi];
     if (r->seq) {
         O2N_ERR("NVN: watchdog: queue %u has sent %u lists; the newest 16:", qi + 1, r->seq);
-        list_table_log(qi, r, false);
+        newest_lists_log(qi, "");
     }
 }
 
@@ -307,7 +307,7 @@ static void fault_seen(uint32_t qi, const NvnQueueHost *q, struct QueueFault *f)
         O2N_ERR("NVN: queue %u: up to the fault, no submit found the GPU further back than %u "
                 "lists (that was submit %lu)",
                 qi + 1, f->behind, UL(f->behind_at));
-        list_table_log(qi, r, true);
+        newest_lists_log(qi, " (not sent yet)");
         wlog_dump(qi, done + 1, g_fault_addr);
         fr_dump_range(qi, done + 1, end, "records of the lists the GPU did not report as done; "
                                          "what failed is one of these", FR_FAULT_MAX, true);
@@ -323,7 +323,7 @@ static void fault_seen(uint32_t qi, const NvnQueueHost *q, struct QueueFault *f)
                            "its error (no progress report tells which): the GPU is behind, so the "
                            "one that failed is one of them");
         }
-        list_table_log(qi, r, true);
+        newest_lists_log(qi, " (not sent yet)");
         wlog_dump(qi, sent > 4000 ? sent - 4000 : 1, g_fault_addr);
     }
     fault_report_end();

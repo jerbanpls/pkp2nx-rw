@@ -671,20 +671,27 @@ static QueueCome queue_come(uint32_t qi)
     return (QueueCome){.made = made, .passed = back ? (int)(made - back) : -1};
 }
 
-/* The queue's last 16 lists, the newest first: their records, and the GPU's
-   report on each with its raw timestamp. */
-static void list_table_log(uint32_t qi, const QueueRing *r, bool in_submit)
+/* The list of the queue that ended `back` lists ago (1: the newest): its
+   records, and the GPU's report on it with the raw timestamp. */
+static void list_log(uint32_t qi, uint32_t back, const char *note)
 {
-    for (uint32_t back = 1; back <= 16 && back <= r->seq; back++) {
-        const uint32_t s = r->seq - back, i = s % PROG_N;
-        const volatile ProgSlot *const reports = r->reports.cpu;
-        const uint64_t first = s ? r->lists[(s - 1) % PROG_N].last_rec + 1 : 1;
-        const int passed = list_passed(r, s);
-        O2N_ERR("NVN: queue %u: in list %u are the records %lu-%lu: %s (its report slot %s, "
-                "timestamp 0x%lx)%s",
-                qi + 1, s, UL(first), UL(r->lists[i].last_rec),
-                passed == 1 ? "the GPU passed it" : passed == 0 ? "not passed" : "not known",
-                r->lists[i].reports ? "armed" : "not armed", UL(reports ? reports[i].ts : 0),
-                in_submit && back == 1 ? " (not sent yet)" : "");
+    static const char *const k_state[] = {"not known", "not passed", "the GPU passed it"};
+    const QueueRing *const r = &g_rings[qi];
+    const volatile ProgSlot *const reports = r->reports.cpu;
+    const uint32_t s = r->seq - back, i = s % PROG_N;
+    const uint64_t first = s ? r->lists[(s - 1) % PROG_N].last_rec + 1 : 1;
+    O2N_ERR("NVN: queue %u: in list %u are the records %lu-%lu: %s (its report slot %s, "
+            "timestamp 0x%lx)%s",
+            qi + 1, s, UL(first), UL(r->lists[i].last_rec),
+            k_state[list_passed(r, s) - LIST_UNTOLD], r->lists[i].reports ? "armed" : "not armed",
+            UL(reports ? reports[i].ts : 0), note);
+}
+
+/* The queue's last 16 lists, the newest first; newest: a note on that one. */
+static void newest_lists_log(uint32_t qi, const char *newest)
+{
+    const uint32_t made = g_rings[qi].seq, shown = made < 16 ? made : 16;
+    for (uint32_t back = 1; back <= shown; back++) {
+        list_log(qi, back, back == 1 ? newest : "");
     }
 }

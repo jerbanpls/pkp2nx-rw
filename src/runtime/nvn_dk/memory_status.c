@@ -9,14 +9,12 @@
    read (gpu_pool_parts). The service thread makes the blocks: gpu_commit maps
    the memory, then the block is made, then it is put into its pool. */
 
-typedef void SpanFn(void *ctx, uint64_t addr, uint64_t size);
-
 static uint64_t pool_addr(const NvnPoolHost *h)
 {
     return (uint64_t)(uintptr_t)h->cpu;
 }
 
-void o2n_nvn_pool_spans(void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx)
+void o2n_nvn_pool_spans(O2nSpanFn *fn, void *ctx)
 {
     uint32_t s = 0;
     for (const NvnPoolHost *h; (h = next_pool(&s)) != NULL;) {
@@ -123,7 +121,7 @@ static bool gpu_part_next(GpuPart *p, MemSpan *window)
 }
 
 /* The memory RAM compression must not touch. */
-void o2n_nvn_gpu_spans(SpanFn *fn, void *ctx)
+void o2n_nvn_gpu_spans(O2nSpanFn *fn, void *ctx)
 {
     /* Without the parts all pool memory is held, and this block is over some. */
     const MemSpan pend = g_gpu_pools_on ? gpu_pend_get() : (MemSpan){0};
