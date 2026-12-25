@@ -225,9 +225,9 @@ static bool vt_make(VPxWorker *w) {
         w->impl_ = im;
         return true;
     }
-    w->status_ = VPX_WORKER_STATUS_NOT_OK;
+    O2N_ERR("movie decoding: libvpx gets no thread (0x%x)", rc);
     free(im);
-    O2N_ERR("movie: libvpx thread: 0x%x", rc);
+    w->status_ = VPX_WORKER_STATUS_NOT_OK;
     return false;
 }
 

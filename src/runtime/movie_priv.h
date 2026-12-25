@@ -100,7 +100,7 @@ void o2n_movie_tell(O2nMovieDec *d, O2nMvNews news, uint64_t due);
 /* Memory of the GPU for at least `need` bytes; what was there is lost. False:
    there is none, and the room is empty. */
 bool o2n_movie_room(VpxRoom *r, size_t need);
-bool o2n_movie_start(void); /* movie_vpx.c: the worker */
+bool o2n_movie_start(void); /* movie_vpx.c: the worker, at boot */
 
 static inline O2nMvSize mv_size(const O2nMovieDec *d) {
     return o2n_mv_size(&d->format);

@@ -319,12 +319,12 @@ static uint32_t enter_to_submit(const VdType *type, uint64_t size, VdDec **enter
         if (!ask_worker(d, VD_REQ_GROW, (uint32_t)place, size)) {
             O2N_ERR("vdec: decoder %u: no memory for a packet of %lu bytes: refused",
                     vd_number(d), size);
-            return O2N_VD_RC_BUSY;
+            return O2N_VD_RC_BUSY; /* there may be some at the next try */
         }
     }
     O2N_ERR("vdec: a packet of %lu bytes found no room after %u tries: refused", size,
             SUBMIT_TRIES);
-    return O2N_VD_RC_BUSY;
+    return O2N_VD_RC_BUSY; /* the game submits it again */
 }
 
 static uint32_t submit(uint64_t *count, VdType *type, const void *data, uint64_t size,
@@ -357,8 +357,8 @@ static uint32_t submit(uint64_t *count, VdType *type, const void *data, uint64_t
     if (taken) {
         vpx_ring(&g_vd.worker.work);
     } else if (refused <= REFUSED_SAID) {
-        O2N_INFO("vdec: decoder %u: busy (result 3603): a packet refused with %u pictures "
-                 "waiting for a buffer and %u packets to decode",
+        O2N_INFO("vdec: decoder %u: the queue is full, so a packet is refused until later; "
+                 "%u pictures and %u packets are waiting",
                  vd_number(d), pictures, packets);
     }
     return taken ? 0 : O2N_VD_RC_BUSY;
@@ -381,8 +381,8 @@ static uint32_t register_buffer(VdType *type, uint32_t i, const void *pool, uint
         known = o2n_vd_register(&d->core, i, vd_pool_of(pool), image, &led);
         finish(d, &led);
         if (!known) {
-            O2N_ERR("vdec: Register…DecoderBuffer: index %u is out of range (%u buffers)", i,
-                    O2N_VD_BUFS);
+            O2N_ERR("vdec: decoder %u: the game registers buffer %u, but there are only %u",
+                    vd_number(d), i, O2N_VD_BUFS);
         } else if (led.not_offered && vd_once(VD_ONCE_FIFO)) {
             O2N_ERR("vdec: Register…DecoderBuffer %u: %u buffers are acquirable already; this "
                     "one is not",
@@ -432,7 +432,7 @@ static uint32_t release_output(VdType *type, uint32_t i, VdSync sync)
         finish(d, &led);
     }
     if (!known) {
-        O2N_ERR("vdec: Release…DecoderOutputBuffer: buffer %u is not registered", i);
+        O2N_ERR("vdec: the game releases output buffer %u, which is not registered", i);
     }
     return accepted(known);
 }
@@ -455,8 +455,8 @@ static uint32_t output_properties(uint16_t *w, uint16_t *h, uint16_t *show_w, ui
         vd_leave();
     }
     if (first_early) {
-        O2N_ERR("vdec: decoder %u: picture properties asked for buffer %u before its picture "
-                "came (result 3604); a movie player may then read a frame it never got",
+        O2N_ERR("vdec: decoder %u: the game asks for the properties of buffer %u before its "
+                "picture came; it is told to ask later (said once, then only counted)",
                 vd_number(d), i);
     }
     return early ? O2N_VD_RC_NONE : accepted(p);

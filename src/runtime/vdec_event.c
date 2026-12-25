@@ -33,7 +33,7 @@ bool vd_event_make(void *ev, const char *what)
 {
     const uint32_t rc = ((MakeEvent)g_vd.sdk[VD_SDK_create_system_event])(ev, CLEAR_MANUAL, false);
     if (rc) {
-        O2N_ERR("vdec: %s: nn::os::CreateSystemEvent failed (0x%x)", what, rc);
+        O2N_ERR("vdec: nn::os::CreateSystemEvent for %s failed: 0x%x", what, rc);
     }
     return !rc;
 }
@@ -137,7 +137,7 @@ void vd_event_buffer_gone(const VdDec *d, uint32_t buffer)
 
 static void notifier_main(void *arg)
 {
-    O2N_INFO("vdec: event notifier running");
+    O2N_INFO("vdec: event notifier runs");
     for (;;) {
         const uint32_t heard = vpx_heard(&g_vd.notifier);
         vd_hold();
@@ -165,8 +165,8 @@ static bool notifier_make(void)
     const uint32_t rc = ((MakeThread)g_vd.sdk[VD_SDK_create_thread])(type, notifier_main, NULL, stack,
                                                             sizeof(stack), NOTIFIER_PRIORITY);
     if (rc) {
-        O2N_ERR("vdec: nn::os::CreateThread for the event notifier: 0x%x; no decoder "
-                "or sync point event can be made",
+        O2N_ERR("vdec: nn::os::CreateThread for the event notifier: 0x%x; the game gets no "
+                "decoder",
                 rc);
         return false;
     }
@@ -216,7 +216,7 @@ static Sync sync_state(const VdSync *s)
 static void tell_foreign(const VdSync *s)
 {
     if (vd_once(VD_ONCE_FOREIGN_SYNC)) {
-        O2N_ERR("vdec: a sync handle the runtime did not make (%08x %08x %08x %08x): taken as "
+        O2N_ERR("vdec: a sync handle that is not the runtime's (0x%x 0x%x 0x%x 0x%x) counts as "
                 "reached",
                 s->magic, s->key, s->ticket.buf, s->ticket.gen);
     }
@@ -315,7 +315,7 @@ uint32_t vd_spt_request(void *event, const VdSync *want)
         tell_foreign(want);
     }
     if (is == WAITING && !armed && vd_once(VD_ONCE_SPT_FULL)) {
-        O2N_ERR("vdec: more than %u sync point events armed at once: signalled at once",
+        O2N_ERR("vdec: %u sync point events are waiting already; one more is set at once",
                 ARMED_MAX);
     }
     return 0;

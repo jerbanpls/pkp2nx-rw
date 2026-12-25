@@ -74,7 +74,7 @@ typedef struct VdDec {
     VpxTally decoded;
     uint64_t no_picture; /* packets that gave none */
     uint32_t told;       /* see vpx_first */
-    uint32_t props_early;
+    uint32_t props_early; /* times a picture's properties were asked for before it came */
 } VdDec;
 
 /* The SDK's functions that are called here, all in nn::os. */

@@ -23,35 +23,35 @@
 #define O2N_GAMES_DIR        o2n_sd_games_dir()
 #define O2N_LOG_DIR          o2n_sd_log_dir()
 #define O2N_DRAWDUMP_FILE    o2n_sd_drawdump_file()
-#define O2N_SETTINGS_NAME    "settings.ini"      /* the player's choices */
-#define O2N_GAME_INFO_NAME   "game.ini"          /* the profile */
+#define O2N_SETTINGS_NAME    "settings.ini"      /* in the game's folder, as all of these but the receipt */
+#define O2N_GAME_INFO_NAME   "game.ini"
 #define O2N_RECEIPT_SUFFIX   ".install.ini"      /* install/<Name>.install.ini, beside <Name>.nsp */
-#define O2N_WARM_NAME        "shaders-warm.txt"  /* shader warm-up list */
-#define O2N_GAME_LOG_DIR     "logs"              /* inside the game's folder */
-#define O2N_MODULE_DIR       "modules"           /* inside the game's folder */
-#define O2N_DRAWDUMP_NAME    "drawdump.txt"      /* inside the log folder */
+#define O2N_GAME_LOG_DIR     "logs"              /* the game's own, instead of O2N_LOG_DIR */
+#define O2N_DRAWDUMP_NAME    "drawdump.txt"      /* asks for a draw dump of this game */
+#define O2N_MODULE_DIR       "modules"           /* copies of the modules that the game loads as it runs */
+#define O2N_WARM_NAME        "shaders-warm.txt"  /* the shaders to load ahead of their first draw */
 
 /* ---- sizes of strings and lists ---- */
 
-#define O2N_PATH_MAX             512
-#define O2N_NAME_MAX             128  /* a game's name */
-#define O2N_ROMFS_HIDE_MAX       16   /* romfs_hide lines */
-#define O2N_ROMFS_HIDE_LEN       160  /* and the length of each path */
+#define O2N_PATH_MAX             512  /* bytes of a path on the card, with the 0 */
+#define O2N_NAME_MAX             128  /* of a game's name or its folder's */
 #define O2N_OPTION_MAX           48   /* option lines */
-#define O2N_OPTION_NAME_MAX      16
+#define O2N_OPTION_NAME_MAX      16   /* bytes with the 0, as the next two */
 #define O2N_OPTION_LABEL_MAX     64
 #define O2N_OPTION_NOTE_MAX      96
+#define O2N_ROMFS_HIDE_MAX       16   /* romfs_hide lines */
+#define O2N_ROMFS_HIDE_LEN       160
 #define O2N_EVENT_MAX            32   /* event lines */
 #define O2N_EVENT_LABEL_MAX      48
 #define O2N_GAME_LOG_MAX         4    /* game_log lines */
-#define O2N_PROBE_MAX            8    /* probe lines of each sort */
-#define O2N_PROBE_SLOTS          (O2N_PROBE_MAX + 3) /* probes and three spares */
+#define O2N_PROBE_MAX            8    /* lines of probe, probe_if and probe_values each */
+#define O2N_PROBE_SLOTS          (O2N_PROBE_MAX + 3) /* and present_gate, scene_gpu_time, frame_steps */
 #define O2N_SCENE_WORD_MAX       128  /* scene_size lines */
 #define O2N_PATCH_USE_MAX        (O2N_PATCH_MAX + O2N_SCENE_WORD_MAX)
-#define O2N_SCENE_RANK_MAX       32
-#define O2N_RENDER_SIZE_MAX      12   /* render sizes offered */
-#define O2N_SHADER_SWAP_MAX      128
-#define O2N_SHADER_DEPTH_OFF_MAX 64
+#define O2N_SCENE_RANK_MAX       32   /* steps that a scene_size line can count */
+#define O2N_SHADER_SWAP_MAX      128  /* shader_swap lines */
+#define O2N_SHADER_DEPTH_OFF_MAX 64   /* shader_depth_off lines */
+#define O2N_RENDER_SIZE_MAX      12   /* render sizes on offer */
 
 /* ---- ranges and defaults of values ---- */
 
@@ -64,11 +64,12 @@ enum {
     O2N_LAZY_HEAP_MIB_MAX = 30720,
     O2N_LAZY_CHUNK_KIB_DEFAULT = 64
 };
-#define O2N_VIDEO_CAPTURE_BYTES     0x6000000ull /* held back for Capture */
-#define O2N_OUTPUT_WIDTH            1280u  /* the handheld picture */
-#define O2N_OUTPUT_HEIGHT           720u
-#define O2N_OUTPUT_DOCKED_WIDTH     1920u  /* docked_output = 1080 */
-#define O2N_OUTPUT_DOCKED_HEIGHT    1080u
+#define O2N_VIDEO_CAPTURE_BYTES 0x6000000u /* the size am wants for its recording buffer */
+/* The picture that the game's finished frame is drawn into; docked with docked_output = 1080. */
+#define O2N_OUTPUT_WIDTH 1280u
+#define O2N_OUTPUT_HEIGHT 720u
+#define O2N_OUTPUT_DOCKED_WIDTH 1920u
+#define O2N_OUTPUT_DOCKED_HEIGHT 1080u
 
 /* What texture_size can be, by number: 0 is "full", then 2048 halves down to 128.
    The size is 0 for full and for a number that is none of these. */
@@ -166,7 +167,7 @@ enum {
 /* Each member is named after its key unless the comment says otherwise. */
 typedef struct {
     uint32_t chosen;                /* O2N_CHOSE_* */
-    int log_level;                  /* -1 off, then error, info, debug, trace */
+    int log_level;                  /* -1 off to 3 trace */
     O2nTraceMode svc_trace;         /* system calls written to the log */
     O2nTraceMode ipc_trace;         /* service requests written to the log */
     O2nBootStop boot_stop;          /* end the boot early, for testing */
@@ -177,7 +178,7 @@ typedef struct {
     uint32_t loading_screen; /* O2N_LOADING_* */
     uint32_t fps_limit;
     O2nSize render;                 /* <width>x<height> */
-    char upscaling[O2N_OPTION_NAME_MAX]; /* empty: none */
+    char upscaling[O2N_OPTION_NAME_MAX]; /* an upscaler's name, "" = none */
     bool dynamic;                   /* dynamic resolution */
     O2nSize floor;                  /* dynamic_floor */
     uint32_t texture_size;          /* longest texture side kept, 0 = full */
@@ -193,11 +194,12 @@ typedef struct {
     uint16_t cloud_time_port;
     uint32_t docked_output;         /* 720 or 1080 */
     bool diagnostics;               /* dumps and captures on fixed frames */
-    bool draw_timing;
+    bool draw_timing;               /* GPU time of each draw */
     uint8_t gpu_timing;             /* 0 auto, 1 on, 2 off */
     bool draw_dump_sticks;          /* sticks start a draw dump */
-    char option_name[O2N_OPTION_MAX][O2N_OPTION_NAME_MAX]; /* option lines */
-    bool option_on[O2N_OPTION_MAX]; /* on or off, by the same index */
+    /* the option lines: the player's choices, by the profile's names */
+    char option_name[O2N_OPTION_MAX][O2N_OPTION_NAME_MAX];
+    bool option_on[O2N_OPTION_MAX];
     uint32_t option_count;          /* option lines read */
 } O2nConfig;
 
@@ -222,10 +224,10 @@ typedef struct {
 
 /* option = <name> <on|off> <label>, and a note = line for it */
 typedef struct {
-    char name[O2N_OPTION_NAME_MAX];   /* "group:value" shares one row */
-    char label[O2N_OPTION_LABEL_MAX]; /* shown in the settings app */
+    char name[O2N_OPTION_NAME_MAX];      /* one of a group has "<group>:<value>" */
+    char label[O2N_OPTION_LABEL_MAX];    /* what the settings app calls it */
+    char note[O2N_OPTION_NOTE_MAX];      /* the line below it there, or empty */
     bool default_on;
-    char note[O2N_OPTION_NOTE_MAX];   /* help under the label */
 } O2nOption;
 
 /* One scene_size line: an instruction or word that follows the render size. */
@@ -283,12 +285,12 @@ typedef struct {
 
     /* the title and its options */
     uint64_t title_id;                   /* 0 rejects the profile */
-    char name[O2N_NAME_MAX];
-    O2nOption option[O2N_OPTION_MAX];
+    char name[O2N_NAME_MAX];             /* the title's, for people */
+    O2nOption option[O2N_OPTION_MAX];    /* in the order of the lines */
     uint32_t option_count;               /* entries of option[] */
 
     /* changes to the game's code */
-    O2nPatch patch[O2N_PATCH_MAX];       /* patch = lines */
+    O2nPatch patch[O2N_PATCH_MAX];       /* patch lines */
     uint32_t patch_count;                /* entries of patch[] */
     uint32_t patch_bad;                  /* patch lines refused */
     O2nCode code;                        /* code = lines */
@@ -316,23 +318,23 @@ typedef struct {
     O2nHandheldClocks handheld_clocks;   /* clocks in handheld play */
 
     /* files and language */
-    char romfs_hide[O2N_ROMFS_HIDE_MAX][O2N_ROMFS_HIDE_LEN]; /* paths */
+    char romfs_hide[O2N_ROMFS_HIDE_MAX][O2N_ROMFS_HIDE_LEN]; /* paths in the RomFS */
     uint32_t romfs_hide_count;           /* entries of romfs_hide[] */
     char language[8];                    /* language code for the game */
 
     /* stall reports */
-    O2nPeek stall_dump[O2N_PEEK_MAX];    /* memory to print */
+    O2nPeek stall_dump[O2N_PEEK_MAX];    /* memory shown when the game stalls */
     uint32_t stall_dump_count;           /* stall_dump lines */
     uint32_t stall_sample_s[2];          /* stall_samples, two times in s */
 
     /* GPU and timing switches, each with its bad line */
-    uint32_t nvn_discard_pool;           /* 1 to 7 */
+    uint32_t nvn_discard_pool;           /* pool that is not drawn, 0 = none */
     uint32_t barrier_l2;                 /* gpu_barrier_l2 */
     uint32_t bind_cache;                 /* gpu_bind_cache */
     uint32_t gs_fold;                    /* gpu_gs_fold, default on */
     uint32_t lock_spin;                  /* lock_spin */
     uint32_t nvn_command_ask;            /* O2N_NVN_ASK_* */
-    uint32_t nvn_command_min;            /* bytes, a power of two */
+    uint32_t nvn_command_min;            /* bytes to ask the game for, 0 = unset */
     bool present_pacing;                 /* start frames later */
     uint32_t swapchain_images;           /* 2 to 4, 0 = the game's */
     uint32_t clear_skip;                 /* gpu_clear_skip */
@@ -344,7 +346,7 @@ typedef struct {
     uint32_t cached_pools;               /* gpu_cached_pools */
     uint32_t uncached_pools;             /* gpu_uncached_pools */
     uint32_t max_aniso;                  /* gpu_max_anisotropy, 0 = unset */
-    uint8_t max_aniso_opt[O2N_OPTION_MAX]; /* the same, per option */
+    uint8_t max_aniso_opt[O2N_OPTION_MAX]; /* the same while an option is on */
     uint32_t texture_size;               /* the profile's default */
     bool ram_compression;                /* the profile's default */
     O2nSize render;                      /* default render size */
@@ -384,20 +386,21 @@ typedef struct {
     uint32_t replay_rare_off;            /* gpu_replay_rare */
 
     /* hooks into the game's code */
-    O2nPatch game_log[O2N_GAME_LOG_MAX]; /* the game's messages */
+    O2nPatch game_log[O2N_GAME_LOG_MAX]; /* the game's own log functions */
     uint32_t game_log_count;             /* game_log lines */
-    O2nPatch probe[O2N_PROBE_SLOTS];     /* calls to count and print */
+    O2nPatch probe[O2N_PROBE_MAX];       /* instructions to watch */
     uint32_t probe_count;                /* probe lines */
     O2nGameHook present_gate;            /* drop frames over the limit */
-    uint64_t present_gate_keep[O2N_PGATE_KEEP_MAX]; /* compute shaders kept */
+    uint64_t present_gate_keep[O2N_PGATE_KEEP_MAX]; /* compute shaders that run all the same */
     uint32_t present_gate_keep_n;        /* how many */
     O2nGameHook frame_steps;             /* several game steps per frame */
     O2nGameHook scene_gpu_time;          /* tells the game the GPU time */
-    uint16_t scene_gpu_over, scene_gpu_under, scene_gpu_hold; /* 0.1 % */
-    uint8_t scene_gpu_over_n, scene_gpu_under_n; /* frames in a row */
-    O2nPeekCond probe_if[O2N_PROBE_MAX]; /* conditions of probes */
+    /* its limits: tenths of a percent of a frame, and for how many frames in a row */
+    uint16_t scene_gpu_over, scene_gpu_under, scene_gpu_hold;
+    uint8_t scene_gpu_over_n, scene_gpu_under_n; /* 0: the line has no limits */
+    O2nPeekCond probe_if[O2N_PROBE_MAX]; /* when a probe counts */
     uint32_t probe_if_count;             /* probe_if lines */
-    O2nPeek probe_values[O2N_PROBE_MAX]; /* values probes print */
+    O2nPeek probe_values[O2N_PROBE_MAX]; /* what a probe shows */
     uint32_t probe_values_count;         /* probe_values lines */
 
     /* replaced shaders */
@@ -407,8 +410,8 @@ typedef struct {
     uint32_t shader_depth_off_count;     /* entries of the above */
 
     /* upscaling */
-    char upscale_group[O2N_OPTION_NAME_MAX]; /* option group of upscalers */
-    char upscale_plain[O2N_OPTION_NAME_MAX]; /* its option for none */
+    char upscale_group[O2N_OPTION_NAME_MAX]; /* the options that are upscalers, "" = none */
+    char upscale_plain[O2N_OPTION_NAME_MAX]; /* the one of them for upscaling = none */
     bool scene_upscale;                  /* the 3D scene only */
     bool upscale_always;                 /* picture always full size */
     bool scene_fxaa;                     /* FXAA on the scene */
@@ -437,10 +440,12 @@ bool o2n_receipt_load(O2nReceipt *out, const char *path);
 /* Fills in what the player left open as the profile wants it, which chooses nothing; and
    settings without a file, so that all of them are open again. */
 void o2n_config_game_defaults(O2nConfig *cfg, const O2nGameInfo *gi);
+/* The profile may be NULL. False: the file is still there, and nothing changed. */
 bool o2n_config_reset(O2nConfig *cfg, const O2nGameInfo *gi, const char *path);
 
 /* ---- options and values ---- */
 
+/* The player's choice for an option of that name. False: it is no name, or there is no room. */
 bool o2n_config_set_option(O2nConfig *cfg, const char *name, bool on);
 /* How option k of the profile stands: by its default, or as the player chose. */
 typedef struct {

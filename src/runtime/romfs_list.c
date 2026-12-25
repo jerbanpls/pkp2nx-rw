@@ -75,7 +75,7 @@ typedef struct {
 static DIR *folder_open(const char *path) {
     DIR *const d = opendir(path);
     if (!d)
-        O2N_ERR("romfs: cannot list %s", path);
+        O2N_ERR("romfs: cannot list %s: the folder does not open", path);
     return d;
 }
 
@@ -248,7 +248,7 @@ bool romfs_list_pack(O2nRomfsList *list, const char *index) {
     size_t len = 0;
     uint8_t *const data = file_load(index, &len);
     if (!data) {
-        O2N_ERR("romfs: cannot read %s; not served", index);
+        O2N_ERR("romfs: the index %s cannot be read, is empty or does not fit into memory; not served", index);
         return false;
     }
     const char *const wrong = read_index(list, data, len);

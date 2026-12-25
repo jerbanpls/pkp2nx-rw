@@ -63,7 +63,7 @@ static VdFrame *frame_get(VdDec *d, uint32_t size)
         f->users = mem != NULL;
         vd_leave();
         if (!mem && vpx_first(&d->told, VPX_TOLD_NO_MEMORY)) {
-            O2N_ERR("vdec: decoder %u: no memory for a picture of %u bytes: dropped",
+            O2N_ERR("vdec: decoder %u: a picture is dropped, for there is no memory (%u bytes)",
                     vd_number(d), size);
         }
         return mem ? f : NULL;

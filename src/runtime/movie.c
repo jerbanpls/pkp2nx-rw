@@ -254,7 +254,7 @@ static Next event_next(void) {
 
 static void notifier_main(void *arg) {
     (void)arg;
-    O2N_INFO("movie: event notifier running");
+    O2N_INFO("movie: event notifier runs");
     while (true) {
         const Next n = event_next();
         if (n.to) {
@@ -832,7 +832,7 @@ static uint32_t hk_output_release(Client *self, int32_t i) {
     const bool held = o2n_mv_release(mv_enter(d), i);
     const bool work = mv_leave(d);
     TRACE(d, CALL_RELEASE, "ReleaseOutputBufferIndex %d%s", i,
-          held ? "" : " (not held: nothing to release)");
+          held ? "" : " (it was not acquired)");
     if (work) vpx_ring(&g_o2n_movie.worker.work);
     return 0u;
 }

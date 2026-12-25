@@ -336,11 +336,12 @@ int o2n_remove_plan(const O2nRemoveGame *game, uint32_t parts, O2nRemovePlan *pl
 
 // ---------------------------------------------------------------- run
 
+// One run of o2n_remove_run.
 typedef struct {
     const O2nRemoveGame *game;
     O2nRemoveProgress progress;
     void *ctx;
-    uint32_t removed;
+    uint32_t removed;  // files and folders so far
     Path at;  // what is being removed just now
     char *err;
     size_t errsz;

@@ -9,7 +9,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define O2N_MV_NIN 4   /* input buffers of a decoder */
+#define O2N_MV_NIN  4 /* input buffers of a decoder */
 #define O2N_MV_NOUT 16 /* output buffers, at most */
 
 /* results the game gets */
@@ -20,7 +20,7 @@ enum {
     O2N_MV_NO_INPUT = 0x1011
 };
 
-#define O2N_MV_FLAG_EOS 4u /* of a packet: the last one */
+#define O2N_MV_FLAG_EOS 4u /* of a packet or picture: the last one */
 
 /* events to the game */
 enum {
@@ -32,8 +32,8 @@ enum {
 
 /* a packet of compressed video, in input buffer `in` */
 typedef struct {
-    int32_t in, off, size;
-    uint32_t flags;
+    int32_t in, off, size; /* size bytes, from off on */
+    uint32_t flags;        /* O2N_MV_FLAG_EOS, and others that only pass through */
     int64_t pts; /* time stamp */
 } O2nMvPacket;
 
@@ -68,7 +68,8 @@ typedef struct {
     bool kick;        /* the worker may have something to do now; whoever sees it clears it */
 } O2nMvCore;
 
-void o2n_mv_init(O2nMvCore *c, uint32_t in_cap, int nout);
+/* A new decoder; nout: 1 to O2N_MV_NOUT, anything else is taken as the most. */
+void o2n_mv_init(O2nMvCore *c, uint32_t in_cap, int32_t nout);
 void o2n_mv_run(O2nMvCore *c, bool on); /* off, as at first: no buffer is handed out */
 /* All buffers are free again. Flush: the client may still read a picture it had;
    close: the pictures are gone as well. */
@@ -113,7 +114,7 @@ typedef struct {
 } O2nMvPicture;
 O2nMvPicture o2n_mv_get_output(O2nMvCore *c);
 void o2n_mv_shown(O2nMvCore *c, int32_t i); /* its picture was put into a texture */
-bool o2n_mv_release(O2nMvCore *c, int32_t i);
+bool o2n_mv_release(O2nMvCore *c, int32_t i); /* false: the client did not have it */
 
 /* ---- the pictures' size ---- */
 

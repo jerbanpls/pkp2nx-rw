@@ -46,7 +46,7 @@ uint32_t vd_pool_init(void *t, void *mem, uint64_t size, const VdPref *p, uint32
         return O2N_VD_RC_BAD_ARG;
     }
     if (p->magic != VD_MAGIC && vd_once(VD_ONCE_PREF)) {
-        O2N_ERR("vdec: an image pool from a preference the runtime did not make");
+        O2N_ERR("vdec: InitializeDecoderImagePool: the preference is not one the runtime made");
     }
     uint32_t k = 0;
     vd_hold();
@@ -87,8 +87,8 @@ uint32_t vd_pool_alias(void)
 uint32_t vd_pool_native(void)
 {
     if (vd_once(VD_ONCE_NATIVE)) {
-        O2N_ERR("vdec: GetDecoderImagePoolNativeImageHandle: the GPU route to a picture is not "
-                "served (no handle)");
+        O2N_ERR("vdec: GetDecoderImagePoolNativeImageHandle: a pool here has no native images; "
+                "the game gets an empty handle");
     }
     return 0;
 }
@@ -205,8 +205,8 @@ static void tell_first(const VdFrame *f, uint32_t x, uint32_t y, const Plane *lu
         f->room.at + (size_t)f->w * f->h + (size_t)(sy / 2) * f->w + (sx & ~1u);
     const volatile uint8_t *got = luma->at + cy * luma->stride + cx;
     const volatile uint8_t *got_uv = chroma->at + cy / 2 * chroma->stride + cx;
-    O2N_INFO("vdec: the game's first picture read: %ux%u into 0x%lx / 0x%lx (strides %lu / %lu); "
-             "centre Y %u U %u V %u decoded, %u %u %u read back from the game's memory",
+    O2N_INFO("vdec: first picture read: %ux%u, luma to 0x%lx, chroma to 0x%lx, strides %lu and "
+             "%lu; middle pixel (Y U V) decoded %u %u %u, in the game's memory %u %u %u",
              luma->w, luma->h, (unsigned long)(uintptr_t)luma->at,
              (unsigned long)(uintptr_t)chroma->at, (unsigned long)luma->stride,
              (unsigned long)chroma->stride, from[0], from_uv[0], from_uv[1], got[0], got_uv[0],
@@ -241,8 +241,8 @@ uint32_t vd_read_nv12(const void *t, uint32_t i, uint16_t x, uint16_t y, uint16_
     if (!good) {
         frame_drop(at);
         if (vd_once(VD_ONCE_REGION)) {
-            O2N_ERR("vdec: ReadDecoderOutputImageNv12: region %u,%u %ux%u, strides %lu / %lu, "
-                    "sizes %lu / %lu: not a region of the picture these buffers hold",
+            O2N_ERR("vdec: ReadDecoderOutputImageNv12: region %u,%u %ux%u, strides %lu and %lu, "
+                    "sizes %lu and %lu does not fit: refused",
                     x, y, w, h, (unsigned long)luma_stride, (unsigned long)chroma_stride,
                     (unsigned long)luma_size, (unsigned long)chroma_size);
         }
@@ -268,8 +268,8 @@ uint32_t vd_read_nv12(const void *t, uint32_t i, uint16_t x, uint16_t y, uint16_
 }
 
 /* From the picture's top left, tight rows of 4-byte pixels. */
-static uint32_t read_rgb(const void *t, uint32_t i, uint16_t x, uint16_t y, uint16_t w,
-                         uint16_t h, void *dst, uint64_t stride, uint64_t size, bool bgr)
+static uint32_t read_pixels(const void *t, uint32_t i, uint16_t x, uint16_t y, uint16_t w,
+                            uint16_t h, void *dst, uint64_t stride, uint64_t size, bool bgr)
 {
     const uint64_t bytes = (uint64_t)w * h * 4;
     VdFrame f;
@@ -282,9 +282,9 @@ static uint32_t read_rgb(const void *t, uint32_t i, uint16_t x, uint16_t y, uint
     if (!good) {
         frame_drop(at);
         if (vd_once(VD_ONCE_RGBA_REGION)) {
-            O2N_ERR("vdec: ReadDecoderOutputImage%s: region %u,%u %ux%u stride %lu: only the "
-                    "picture's top left at a tight stride is served",
-                    bgr ? "Bgra" : "Rgba", x, y, w, h, (unsigned long)stride);
+            O2N_ERR("vdec: ReadDecoderOutputImageRgba or Bgra: region %u,%u %ux%u with stride %lu, "
+                    "size %lu is not served (only whole rows from the top left are)",
+                    x, y, w, h, (unsigned long)stride, (unsigned long)size);
         }
         return O2N_VD_RC_BAD_ARG;
     }
@@ -303,13 +303,13 @@ static uint32_t read_rgb(const void *t, uint32_t i, uint16_t x, uint16_t y, uint
 uint32_t vd_read_rgba(const void *t, uint32_t i, uint16_t x, uint16_t y, uint16_t w, uint16_t h,
                       void *dst, uint64_t stride, uint64_t size)
 {
-    return read_rgb(t, i, x, y, w, h, dst, stride, size, false);
+    return read_pixels(t, i, x, y, w, h, dst, stride, size, false);
 }
 
 uint32_t vd_read_bgra(const void *t, uint32_t i, uint16_t x, uint16_t y, uint16_t w, uint16_t h,
                       void *dst, uint64_t stride, uint64_t size)
 {
-    return read_rgb(t, i, x, y, w, h, dst, stride, size, true);
+    return read_pixels(t, i, x, y, w, h, dst, stride, size, true);
 }
 
 uint32_t vd_read_hdr(void)

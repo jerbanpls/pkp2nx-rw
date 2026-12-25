@@ -46,7 +46,7 @@ typedef struct {
 /* What the log tells about a file. */
 typedef struct {
     const char *name; /* its path in the image; late files are opened by it */
-    uint64_t reads, bytes;
+    uint64_t reads, bytes; /* by the game */
     uint8_t seen;     /* its first read was logged */
 } O2nRomfsNote;
 
@@ -99,7 +99,8 @@ extern struct O2nRomfsCounts {
     uint32_t late_opens, late_closes;
 } g_o2n_romfs;
 
-void o2n_romfs_io_report(void); /* file by file, to the log */
+/* Logs what the game has read of each file so far. */
+void o2n_romfs_io_report(void);
 /* Logs the last reads that wrote into [lo, hi) of the game's memory, and the
    latest of all. */
 void o2n_romfs_io_log_writers(uint64_t lo, uint64_t hi);
