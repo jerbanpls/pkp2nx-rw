@@ -58,6 +58,29 @@ static void wait_for_button(void)
     }
 }
 
+/* Text for the console of 80 x 45 characters: away from the edges, broken only
+   between words, an empty row after each, as its letters fill their rows. */
+static void write_text(const char *text)
+{
+    enum { MARGIN = 3, WIDTH = 74 };
+    while (*text) {
+        const size_t line = strcspn(text, "\n");
+        size_t take = line;
+        if (line > WIDTH) {
+            take = WIDTH;
+            while (take && text[take] != ' ')
+                take--;
+            if (!take) /* one long word, such as a path */
+                take = WIDTH;
+        }
+        if (take)
+            printf("%*s%.*s\n", MARGIN, "", (int)take, text);
+        printf("\n");
+        text += take;
+        text += *text == ' ' || *text == '\n';
+    }
+}
+
 /* A screen with a title, a message and where the log is, until a button. */
 static void tell_player(const char *title, const char *message)
 {
@@ -66,11 +89,16 @@ static void tell_player(const char *title, const char *message)
     if (!screen) /* no graphics; the settings app has the reason, in the run's summary */
         return;
     consoleClear();
-    printf("%s\n==============================================================================\n",
-           title);
+    printf("\n\n");
+    write_text(title);
+    write_text("--------------------------------------------------------------------------");
     char log[O2N_PATH_MAX];
     o2n_log_path(log, sizeof log, "last.log");
-    printf("%s\n\nLog: %s\n\nPress any button to close.\n", message, log);
+    write_text(message);
+    printf("\n");
+    write_text("Press any button to close.");
+    write_text("What happened is also in this file on the SD card:");
+    write_text(log);
     consoleUpdate(screen);
     wait_for_button();
     close_console();
@@ -110,10 +138,10 @@ static void report_no_game(uint64_t title_id)
 {
     char message[400];
     snprintf(message, sizeof message,
-             "No game files for this title (program ID %016lx).\n\n"
-             "No folder in %s has a %s with that title_id.\n"
-             "Upload the game with: scripts/sdftp.py push-game <profile>",
-             (unsigned long)title_id, O2N_GAMES_DIR, O2N_GAME_INFO_NAME);
+             "The game's files are not on the SD card.\n"
+             "Copy the game with Copy to the console in the PKP2NX app on your PC.\n"
+             "(No folder in %s has a %s with title_id %016lx.)",
+             O2N_GAMES_DIR, O2N_GAME_INFO_NAME, (unsigned long)title_id);
     tell_player("PKP2NX " O2N_VERSION, message);
 }
 

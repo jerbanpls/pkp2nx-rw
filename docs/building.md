@@ -114,4 +114,4 @@ packages are in `.github/workflows/release.yml`.
 | `hacbrewpack not found` | `./scripts/build-hacbrewpack.sh` |
 | `make game` cannot find your keys | the right path for `O2N_KEYS` in `.env` |
 | the installer does not get past "checking" | signature patches on the console |
-| "No game files for this title" on the console | the game is not on the card yet: `sdftp.py push-game` |
+| "The game's files are not on the SD card" on the console | the game is not on the card yet: Copy to the console, or `sdftp.py push-game` |

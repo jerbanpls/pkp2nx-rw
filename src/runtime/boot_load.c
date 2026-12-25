@@ -81,10 +81,10 @@ static bool check_romfs(void)
     const O2nDump *dump = &g_boot.dump;
     char beside[O2N_PATH_MAX], why[200];
     if (o2n_dump_mixed(dump)) {
-        return boot_fail("The game's program (version %u) and its files (version %u) on the SD "
-                         "card are of two different versions.\nCopy the game again with Copy to "
-                         "the console in the PKP2NX app on your PC.",
-                         dump->exefs_version, dump->romfs_version);
+        O2N_ERR("program of version %u, data of version %u", dump->exefs_version,
+                dump->romfs_version);
+        return boot_fail("The files on the SD card are of two versions of the game.\nCopy the "
+                         "game again with Copy to the console in the PKP2NX app on your PC.");
     }
     snprintf(beside, sizeof(beside), "%.*s/romfs",
              (int)(strrchr(dump->exefs, '/') - dump->exefs), dump->exefs);
