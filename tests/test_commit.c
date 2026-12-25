@@ -67,7 +67,7 @@ static void mapping(void)
     CHECK(got.rc==123 && got.chunk==B+2*C);
     CHECK(!c.fail_count);
     CHECK(o2n_commit_range(&c,B+2*C,1)==123);
-    o2n_commit_note_fail(&c,B+3*C,321);
+    o2n_commit_note_fail(&c,(O2nCommitTry){B+3*C,321});
     CHECK(c.fail_count==2 && c.fail_rc==123 && c.fail_addr==B+2*C);
     result=0;
     o2n_commit_set_holes(&c,holes); holes[0]=1;
@@ -90,6 +90,7 @@ static void mapping(void)
 }
 static uint64_t seen[8], spans[8];static unsigned runs;
 static void run(void *ctx,uint64_t a,uint64_t n){(void)ctx; if(runs<8){seen[runs]=a;spans[runs]=n;} ++runs;}
+static void fill(uint64_t a,uint64_t n){run(NULL,a,n);}
 static int all_zero(const void *a,size_t n){(void)n;return (uintptr_t)a==B+4096?-1:1;}
 static bool plain(uint64_t a,uint64_t n){return readable;}
 static uint32_t protect(uint64_t a,uint64_t n,bool rw){writable=rw;return 0;}
@@ -98,7 +99,7 @@ static void reclaims(void)
 {
     setup();o2n_commit_mark(&c,0);o2n_commit_mark(&c,2);
     runs=0;
-    CHECK(o2n_commit_zero_fill(&c,B+5,3*C-10,run,NULL)==1 && runs==2);
+    CHECK(o2n_commit_zero_fill(&c,B+5,3*C-10,fill)==1 && runs==2);
     CHECK(seen[0]==B+5 && spans[0]==C-5 && seen[1]==B+2*C && spans[1]==C-5);
     uint64_t cursor=1,at;
     O2nCommitWalk walk=o2n_commit_walk(&c,&cursor);
@@ -107,8 +108,9 @@ static void reclaims(void)
     CHECK(!o2n_commit_walk_next(&walk,&at));
     CHECK(o2n_commit_zero_pages(&c,B,4096,all_zero)==-1);
     runs=0;
-    CHECK(o2n_commit_zero_runs(&c,B,2,all_zero,run,NULL)==15 && runs==1 && seen[0]==B+8192);
-    CHECK(o2n_commit_zero_runs(&c,B+C,1,zero,run,NULL)==-1);
+    const O2nZeroSearch two={2,all_zero,run,NULL},one={1,zero,run,NULL};
+    CHECK(o2n_commit_zero_runs(&c,B,&two)==15 && runs==1 && seen[0]==B+8192);
+    CHECK(o2n_commit_zero_runs(&c,B+C,&one)==-1);
     O2nReclaimOps ops={plain,protect,unmap,zero};
     o2n_commit_set_holes(&c,holes);
     writable=true;

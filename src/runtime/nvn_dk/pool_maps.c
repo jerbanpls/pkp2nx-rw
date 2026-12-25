@@ -126,7 +126,7 @@ static bool map_wait(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_t size
             pieces++;
             continue;
         }
-        (void)o2n_commit_oom_wait(&g_o2n_commit); /* ended early or not: it is looked at again */
+        (void)o2n_commit_oom_wait(); /* ended early or not: it is looked at again */
         waits++;
     }
     static uint32_t told;

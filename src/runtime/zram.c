@@ -469,7 +469,7 @@ static uint32_t map_waiting(uint64_t at, uint64_t size) {
     uint32_t waits = 0u;
     uint32_t rc = o2n_commit_svc_map(at, size);
     while (o2n_commit_rc_waits(rc) && waits < O2N_COMMIT_OOM_TRIES) {
-        waits += o2n_commit_oom_wait(&g_o2n_commit);
+        waits += o2n_commit_oom_wait();
         rc = o2n_commit_svc_map(at, size);
     }
     return rc;
@@ -806,7 +806,7 @@ uint64_t o2n_zram_squeeze(uint64_t addr, bool fresh) {
     if (p == NO_PAGE)
         return stays(&c);
     const uint64_t saved = left(&c, store_write(p, pages));
-    o2n_commit_oom_freed(&g_o2n_commit);
+    o2n_commit_oom_freed();
     g_n.squeezed++;
     g_n.cold += !had;
     return saved;

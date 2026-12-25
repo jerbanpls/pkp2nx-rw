@@ -119,11 +119,11 @@ static ChunkRange shared(const O2nCommit *c,uint64_t a,uint64_t n)
     return (ChunkRange){offset>>c->shift,1+((offset+n-1)>>c->shift)};
 }
 
-void o2n_commit_note_fail(O2nCommit *c,uint64_t chunk,uint32_t rc)
+void o2n_commit_note_fail(O2nCommit *c,O2nCommitTry failed)
 {
     uint32_t expect=0;
-    if (__atomic_compare_exchange_n(&c->fail_rc,&expect,rc,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
-        PUT(&c->fail_addr,chunk);
+    if (__atomic_compare_exchange_n(&c->fail_rc,&expect,failed.rc,false,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))
+        PUT(&c->fail_addr,failed.chunk);
     ADD(&c->fail_count,1);
 }
 
@@ -176,7 +176,7 @@ O2nCommitTry o2n_commit_try_range(O2nCommit *c,uint64_t addr,uint64_t size)
 uint32_t o2n_commit_range(O2nCommit *c,uint64_t addr,uint64_t size)
 {
     O2nCommitTry t=o2n_commit_try_range(c,addr,size);
-    if(t.rc)o2n_commit_note_fail(c,t.chunk,t.rc);
+    if(t.rc)o2n_commit_note_fail(c,t);
     return t.rc;
 }
 uint64_t o2n_commit_unmapped(const O2nCommit *c,uint64_t addr,uint64_t size)
@@ -247,35 +247,35 @@ int32_t o2n_commit_zero_pages(const O2nCommit *c,uint64_t addr,uint32_t page,O2n
     }
     return count;
 }
-int32_t o2n_commit_zero_runs(const O2nCommit *c,uint64_t addr,uint32_t min_pages,
-                             O2nAllZeroFn all_zero,O2nCommitRunFn cb,void *ctx)
+int32_t o2n_commit_zero_runs(const O2nCommit *c,uint64_t addr,const O2nZeroSearch *search)
 {
     if(!o2n_commit_mapped(c,addr))return -1;
     uint64_t a=c->base+(index_of(c,addr)<<c->shift);
     uint64_t n=chunk_size(c)/O2N_COMMIT_PAGE,start=0,length=0;
     int32_t count=0;
     for(uint64_t i=0;i<=n;++i) {
-        if(i<n&&all_zero((const void *)(uintptr_t)(a+i*O2N_COMMIT_PAGE),O2N_COMMIT_PAGE)==1) {
+        if(i<n&&search->all_zero((const void *)(uintptr_t)(a+i*O2N_COMMIT_PAGE),O2N_COMMIT_PAGE)==1) {
             if(!length)start=i;
             ++length;++count;
         } else if(length) {
-            if(length>=min_pages)cb(ctx,a+start*O2N_COMMIT_PAGE,length*O2N_COMMIT_PAGE);
+            if(length>=search->min_pages)
+                search->found(search->ctx,a+start*O2N_COMMIT_PAGE,length*O2N_COMMIT_PAGE);
             length=0;
         }
     }
     return count;
 }
 uint64_t o2n_commit_zero_fill(const O2nCommit *c,uint64_t addr,uint64_t size,
-                              O2nCommitFillFn fill,void *ctx)
+                              O2nCommitFillFn fill)
 {
     if(!size)return 0;
     uint64_t limit=LOAD(&c->limit),chunk=chunk_size(c),mask=chunk-1;
     if(addr<c->base || addr-c->base>=limit || size>limit-(addr-c->base)) {
-        fill(ctx,addr,size);return 0;
+        fill(addr,size);return 0;
     }
     uint64_t start=addr-c->base,end=start+size;
     uint64_t first=(start>>c->shift)+!!(start&mask),last=end>>c->shift;
-    if(first>=last){fill(ctx,addr,size);return 0;}
+    if(first>=last){fill(addr,size);return 0;}
     uint64_t pending=start,skipped=0;
     for(uint64_t i=first;i<last;++i) {
         uint64_t want=part(i,last);
@@ -283,10 +283,10 @@ uint64_t o2n_commit_zero_fill(const O2nCommit *c,uint64_t addr,uint64_t size,
         if(!gone) {i=next_word(i)-1;continue;}
         i=(i&~UINT64_C(63))+(uint64_t)__builtin_ctzll(gone);
         uint64_t a=i<<c->shift;
-        if(a>pending)fill(ctx,c->base+pending,a-pending);
+        if(a>pending)fill(c->base+pending,a-pending);
         pending=a+chunk;++skipped;
     }
-    if(end>pending)fill(ctx,c->base+pending,end-pending);
+    if(end>pending)fill(c->base+pending,end-pending);
     return skipped;
 }
 O2nCommitWalk o2n_commit_walk(const O2nCommit *c,uint64_t *cursor)

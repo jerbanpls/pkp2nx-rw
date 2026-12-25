@@ -350,6 +350,7 @@ static void heap_scan(void)
 {
     const O2nCommit *c = &g_o2n_commit;
     O2nCommitWalk walk = o2n_commit_walk(c, &g_heap_cursor);
+    static const O2nZeroSearch search = {RUN_MIN_PAGES, scan_page, list_add, &g_runs};
     uint64_t chunk;
     while (g_scan.chunks < SCAN_CHUNKS && g_runs.n < g_runs.room && g_runs.bytes < g_scan.want &&
            o2n_commit_walk_next(&walk, &chunk)) {
@@ -357,8 +358,7 @@ static void heap_scan(void)
             g_scan.pooled++;
             continue;
         }
-        const int32_t pages =
-            o2n_commit_zero_runs(c, chunk, RUN_MIN_PAGES, scan_page, list_add, &g_runs);
+        const int32_t pages = o2n_commit_zero_runs(c, chunk, &search);
         g_scan.zero_pages += pages > 0 ? (uint32_t)pages : 0;
         g_scan.chunks++;
     }
@@ -1173,7 +1173,7 @@ static bool give_and_wake(Job *j)
     const uint64_t before = j->got;
     const bool ok = pause_and_give(j);
     if (j->got != before) {
-        o2n_commit_oom_freed(&g_o2n_commit);
+        o2n_commit_oom_freed();
     }
     return ok;
 }
@@ -1302,7 +1302,7 @@ static uint64_t pass(const Request *ask)
         g_stat.yielded += must_yield(background);
     }
     if (j.got) {
-        o2n_commit_oom_freed(&g_o2n_commit);
+        o2n_commit_oom_freed();
     }
     g_stat.passes++;
     g_stat.bytes += j.got;

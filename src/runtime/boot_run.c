@@ -261,7 +261,7 @@ static void rounds(Handle game_thread)
        limit is 0). The thread that stopped the game waits, so it can. */
     while (!stopped()) {
         const uint64_t wait = o2n_stall_wait_ns();
-        if (o2n_commit_oom_wake()) {
+        if (g_o2n_oom_wake) {
             wait_main_thread(&game_thread, 0);
             wait_for_want(wait);
         } else {

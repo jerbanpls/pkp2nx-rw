@@ -35,9 +35,8 @@
 typedef uint32_t (*O2nCommitMapFn)(uint64_t addr, uint64_t size);
 /* below 0: could not be read */
 typedef int (*O2nAllZeroFn)(const void *p, size_t n);
-/* a range to fill with zeros, and a run of zero pages */
-typedef void (*O2nCommitFillFn)(void *ctx, uint64_t addr, uint64_t size);
-typedef void (*O2nCommitRunFn)(void *ctx, uint64_t addr, uint64_t size);
+/* a part that has memory, to be filled with zeros */
+typedef void (*O2nCommitFillFn)(uint64_t addr, uint64_t size);
 
 /* what reclaiming needs from the system */
 typedef struct {
@@ -139,7 +138,7 @@ O2N_COMMIT_AT(zrec, 0x870);
 #undef O2N_COMMIT_AT
 
 extern O2nCommit g_o2n_commit;
-extern uint8_t g_o2n_oom_wake;   /* set_oom_wake() */
+extern uint8_t g_o2n_oom_wake;   /* 1: waiters and reclaim signal each other instead of polling */
 extern uint64_t g_o2n_oom_woken; /* waits ended by a wake */
 
 static inline bool o2n_commit_rc_waits(uint32_t rc) {
@@ -168,7 +167,7 @@ typedef struct {
 /* Back a range with memory; range also notes a failure for the reports. */
 O2nCommitTry o2n_commit_try_range(O2nCommit *c, uint64_t addr, uint64_t size);
 uint32_t o2n_commit_range(O2nCommit *c, uint64_t addr, uint64_t size);
-void o2n_commit_note_fail(O2nCommit *c, uint64_t chunk, uint32_t rc);
+void o2n_commit_note_fail(O2nCommit *c, O2nCommitTry failed);
 /* count a chunk that was just mapped; false if it was counted */
 bool o2n_commit_mark(O2nCommit *c, uint64_t idx);
 /* unmap the chunk at addr */
@@ -179,11 +178,9 @@ O2nReclaimResult o2n_commit_reclaim(O2nCommit *c, uint64_t addr, uint64_t size,
 
 /* ---- waiting for memory ---- */
 
-bool o2n_commit_oom_wait(O2nCommit *c);
-void o2n_commit_oom_freed(O2nCommit *c);
-/* wake the waiters instead of letting them poll */
-void o2n_commit_set_oom_wake(bool on);
-bool o2n_commit_oom_wake(void);
+/* both on g_o2n_commit, the one heap that threads wait for */
+bool o2n_commit_oom_wait(void);
+void o2n_commit_oom_freed(void);
 
 /* ---- questions ---- */
 
@@ -204,12 +201,18 @@ int o2n_safe_copy(void *dst, const void *src, size_t n);
 /* zero pages in the chunk at addr, -1 if unknown */
 int32_t o2n_commit_zero_pages(const O2nCommit *c, uint64_t addr, uint32_t page,
                               O2nAllZeroFn all_zero);
-/* runs of at least min_pages zero pages in it */
-int32_t o2n_commit_zero_runs(const O2nCommit *c, uint64_t addr, uint32_t min_pages,
-                             O2nAllZeroFn all_zero, O2nCommitRunFn cb, void *ctx);
+/* what runs of zero pages are looked for, and who is told of one */
+typedef struct {
+    uint32_t min_pages;         /* shorter runs are not told */
+    O2nAllZeroFn all_zero;
+    void (*found)(void *ctx, uint64_t addr, uint64_t size);
+    void *ctx;
+} O2nZeroSearch;
+/* all zero pages of the chunk at addr, -1: it has no memory */
+int32_t o2n_commit_zero_runs(const O2nCommit *c, uint64_t addr, const O2nZeroSearch *search);
 /* zeroes the parts of a range that have memory */
 uint64_t o2n_commit_zero_fill(const O2nCommit *c, uint64_t addr, uint64_t size,
-                              O2nCommitFillFn fill, void *ctx);
+                              O2nCommitFillFn fill);
 
 /* A walk over the mapped chunks, each once: from *cursor to the end and round to
    there. *cursor is always where a later walk goes on. */

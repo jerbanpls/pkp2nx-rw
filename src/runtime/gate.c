@@ -782,7 +782,7 @@ static uint32_t map_with_patience(MapTry once, MapJob *job)
         if (!o2n_commit_rc_waits(rc) || waited >= O2N_COMMIT_OOM_TRIES) {
             return rc;
         }
-        waited += o2n_commit_oom_wait(&g_o2n_commit);
+        waited += o2n_commit_oom_wait();
     }
 }
 
@@ -821,7 +821,7 @@ static uint32_t map_lazy(uint64_t addr, uint64_t size)
     MapJob job = {addr, size, 0};
     const uint32_t rc = map_with_patience(try_lazy, &job);
     if (rc) {
-        o2n_commit_note_fail(&g_o2n_commit, job.failed_at, rc);
+        o2n_commit_note_fail(&g_o2n_commit, (O2nCommitTry){job.failed_at, rc});
     }
     return rc;
 }
@@ -1519,7 +1519,7 @@ static uint32_t phys_again(Call *c)
         if (__atomic_load_n(empty, __ATOMIC_ACQUIRE) - empty_before >= 2) {
             break;
         }
-        timed += o2n_commit_oom_wait(&g_o2n_commit);
+        timed += o2n_commit_oom_wait();
         o2n_memcpy(c->r, c->in, 8 * sizeof(uint64_t));
         pass_on(c);
         again++;

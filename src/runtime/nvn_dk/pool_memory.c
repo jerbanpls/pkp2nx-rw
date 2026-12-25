@@ -271,11 +271,11 @@ static uint64_t chunks_out(uint64_t addr, uint64_t size)
    comes back, and then it was no try (false). */
 static bool chunks_wait(void)
 {
-    const bool wakes = o2n_commit_oom_wake();
+    const bool wakes = g_o2n_oom_wake;
     if (!wakes) {
         svcSleepThread(O2N_COMMIT_OOM_WAIT_NS);
     }
-    return !wakes || o2n_commit_oom_wait(&g_o2n_commit);
+    return !wakes || o2n_commit_oom_wait();
 }
 
 /* Maps what is away in [addr, addr + size), in `tries` tries at most while
