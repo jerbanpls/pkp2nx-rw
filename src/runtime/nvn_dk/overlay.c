@@ -8,7 +8,7 @@
  * rates, memory, the end of the log. It is drawn by the CPU with libnx's
  * console font, into two buffers in turn, and copied by the GPU onto the
  * swapchain image once the game's picture is there. If no present comes for
- * OVL_STALL_NS, o2n_nvn_idle presents the old picture once more from the
+ * OVL_STALL_NS, o2n_nvn_show_stall presents the old picture once more from the
  * service thread, now with a banner that says the game has stalled. */
 #define OVL_LINES 8u
 #define OVL_LOG_LINES (OVL_LINES - 3u) /* below the status, rates and memory lines */
@@ -148,7 +148,8 @@ static void ovl_line(uint32_t *px, uint32_t row, const char *text, uint32_t ink,
     cells[OVL_COLS] = 0;
     memcpy(cells, text, o2n_strnlen(text, OVL_COLS));
     const uint32_t y = row * O2N_GLYPH_H;
-    o2n_draw_text(px, OVL_W, OVL_W, OVL_H, 0, y, cells, &g_ovl.font, ink, paper);
+    const O2nCanvas strip = {px, OVL_W, OVL_W, OVL_H};
+    o2n_draw_text(&strip, 0, y, cells, &g_ovl.font, ink, paper);
 }
 
 static void ovl_render(uint32_t *px, const NvnWinHost *w, uint64_t stall_ms, uint64_t now)
@@ -298,7 +299,8 @@ static void bisect_label(uint32_t *px, uint32_t phase)
     static uint32_t text[O2N_GLYPH_H][W];
     char t[BIS_COLS + 1];
     o2n_snprintf(t, sizeof(t), "P %-4u", phase);
-    o2n_draw_text(&text[0][0], W, W, O2N_GLYPH_H, 0, 0, t, &g_ovl.font, INK_WHITE, INK_BLACK);
+    const O2nCanvas label = {&text[0][0], W, W, O2N_GLYPH_H};
+    o2n_draw_text(&label, 0, 0, t, &g_ovl.font, INK_WHITE, INK_BLACK);
     for (uint32_t y = 0; y < BIS_H; y++) {
         for (uint32_t x = 0; x < BIS_W; x++) {
             if (y < BIS_TEXT_H) {
@@ -600,14 +602,14 @@ static int image_take(NvnQueueHost *q, NvnWinHost *w)
         (void)o2n_nvn_serve_early();
     }
     const int img = dkQueueAcquireImage(q->q, w->sc);
-    queue_sent(q->q);
+    queue_got_work(q);
     return img;
 }
 
 static void image_present(NvnQueueHost *q, NvnWinHost *w, int img)
 {
     dkQueuePresentImage(q->q, w->sc, img);
-    queue_sent(q->q);
+    queue_got_work(q);
 }
 
 /* The frame gen diag line's counts and times over its 600 frames. */

@@ -202,11 +202,10 @@ bool boot_check_profile(void)
         }
     }
     if (gi->gone_line) {
-        const char *why = "";
-        const char *key = o2n_config_gone(gi->gone_key, &why);
+        const O2nGoneKey *key = o2n_config_gone(gi->gone_key);
         return boot_fail("%s line %u: %s is gone: %s; remove the line from the profile and "
                          "upload it again",
-                         O2N_GAME_INFO_NAME, gi->gone_line, key, why);
+                         O2N_GAME_INFO_NAME, gi->gone_line, key->name, key->why);
     }
     const int clash = o2n_code_clash(&gi->code, gi->patch, gi->patch_count);
     if (clash >= 0) {
@@ -238,12 +237,11 @@ void boot_log_options(void)
     }
     for (uint32_t k = 0; k < gi->option_count; k++) {
         uint32_t patches = 0;
-        bool chosen;
-        const bool on = o2n_option_on(gi, g_boot.cfg, k, &chosen);
+        const O2nOptionState state = o2n_option_state(gi, g_boot.cfg, k);
         for (uint32_t i = 0; i < gi->patch_count; i++) {
             patches += gi->patch[i].option == k + 1;
         }
-        O2N_INFO("option %s: %s (%s), %u patch(es): %s", gi->option[k].name, on ? "on" : "off",
-                 chosen ? "settings" : "default", patches, gi->option[k].label);
+        O2N_INFO("option %s: %s (%s), %u patch(es): %s", gi->option[k].name, state.on ? "on" : "off",
+                 state.chosen ? "settings" : "default", patches, gi->option[k].label);
     }
 }

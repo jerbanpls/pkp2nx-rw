@@ -67,9 +67,13 @@ bool o2n_patch_branch(uint64_t site, uint64_t target, bool link, uint32_t *word)
 int o2n_patch_branches(O2nPatch *patches, uint32_t count,
                        O2nPatchTextFn text, void *ctx, char *err, size_t errsz);
 /* ---- writing: check every old word, then change the image ---- */
-int o2n_patch_apply(uint8_t *image, size_t text_size, size_t ro_off,
-                    size_t ro_size, const char *name,
-                    const O2nPatch *patches, uint32_t count,
+typedef struct {
+    const char *name;                /* patches of other modules are left out */
+    uint8_t *bytes;
+    size_t text_size;                /* code, from the start on */
+    size_t ro_off, ro_size;          /* constants */
+} O2nPatchImage;
+int o2n_patch_apply(const O2nPatchImage *image, const O2nPatch *patches, uint32_t count,
                     bool *applied, char *err, size_t errsz);
 /* ---- the cave ---- */
 uint32_t o2n_cave_need(const O2nCode *code, const O2nPatch *patches, uint32_t count);

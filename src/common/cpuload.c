@@ -63,15 +63,13 @@ uint64_t o2n_cpu_delta(O2nCpuTable *table, uint64_t tid, uint64_t cpu)
     return 0;
 }
 
-void o2n_top_add(O2nTopItem *top, uint32_t n, uint32_t *have, uint64_t id, uint64_t value,
-                 uint32_t extra)
+void o2n_top_add(O2nTopItem *top, uint32_t n, uint32_t *have, O2nTopItem item)
 {
-    if (!n || (*have == n && top[n-1].value >= value)) return;
+    /* Upwards from the end, so that equal values stay in the order they came. */
+    uint32_t at = *have;
+    for (; at && top[at-1].value < item.value; --at)
+        if (at < n) top[at] = top[at-1];
+    if (at >= n) return;
+    top[at] = item;
     if (*have < n) ++*have;
-    unsigned pos = *have-1;
-    while (pos && top[pos-1].value < value) {
-        top[pos] = top[pos-1];
-        --pos;
-    }
-    top[pos] = (O2nTopItem){id,value,extra};
 }

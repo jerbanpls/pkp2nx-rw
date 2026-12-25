@@ -119,31 +119,46 @@ const O2nNvnFormat *o2n_nvn_format(uint32_t n)
     return n<sizeof formats/sizeof formats[0]?formats+n:NULL;
 }
 
-uint32_t o2n_dk_format_block(uint32_t dk,uint32_t *bw,uint32_t *bh)
+/* deko3d's numbers of the ASTC formats: all block sizes, then all of them as sRGB. */
+enum { ASTC_SIZES=14, ASTC_FIRST=84, ASTC_LAST=ASTC_FIRST+2*ASTC_SIZES-1 };
+
+/* A block of texels: its size in memory, and its sides. No bytes: no format. */
+typedef struct { uint8_t bytes,w,h; } Block;
+
+/* The formats from the one after the row above up to last share a block, except that
+ * ASTC has a block of its own for each number. */
+static Block format_block(uint32_t dk)
 {
-    unsigned w=1,h=1,bytes=0;
-    if(!dk || dk>=DkImageFormat_Count) return 0;
-    if(dk>=84 && dk<=111) {
-        static const uint8_t dims[][2]={{4,4},{5,4},{5,5},{6,5},{6,6},{8,5},{8,6},{8,8},{10,5},{10,6},{10,8},{10,10},{12,10},{12,12}};
-        unsigned index=(dk-84)%14;
-        w=dims[index][0];h=dims[index][1];bytes=16;
-    } else if(dk>=56 && dk<=71) {
-        w=h=4;
-        bytes=(dk==56||dk==57||dk==60||dk==61||dk==64||dk==65)?8:16;
-    } else if(dk>=120) {
-        w=h=4;
-        bytes=(dk==122||dk==123||dk==126||dk==129)?16:8;
-    } else {
-        /* End of each consecutive group of equal uncompressed sizes. */
-        static const uint8_t groups[][2]={{4,1},{9,2},{12,4},{16,2},{21,4},{24,8},
-            {27,12},{31,4},{36,8},{39,16},{40,1},{41,2},{44,4},{45,8},{47,4},
-            {51,2},{55,4},{75,4},{80,8},{83,16},{115,2},{119,4}};
-        for(unsigned i=0;i<sizeof groups/sizeof groups[0];++i)
-            if(dk<=groups[i][0]) {bytes=groups[i][1];break;}
+    static const struct { uint8_t last; Block block; } rows[]={
+        {0,{0,1,1}},{4,{1,1,1}},{9,{2,1,1}},{12,{4,1,1}},{16,{2,1,1}},{21,{4,1,1}},{24,{8,1,1}},
+        {27,{12,1,1}},{31,{4,1,1}},{36,{8,1,1}},{39,{16,1,1}},{40,{1,1,1}},{41,{2,1,1}},
+        {44,{4,1,1}},{45,{8,1,1}},{47,{4,1,1}},{51,{2,1,1}},{55,{4,1,1}},
+        {57,{8,4,4}},{59,{16,4,4}},{61,{8,4,4}},{63,{16,4,4}},{65,{8,4,4}},{71,{16,4,4}},
+        {75,{4,1,1}},{80,{8,1,1}},{83,{16,1,1}},
+        {ASTC_LAST,{16,0,0}},{115,{2,1,1}},{119,{4,1,1}},
+        {121,{8,4,4}},{123,{16,4,4}},{125,{8,4,4}},{126,{16,4,4}},{128,{8,4,4}},{129,{16,4,4}},
+        {DkImageFormat_Count-1,{8,4,4}},
+    };
+    if(dk>=DkImageFormat_Count)return rows[0].block;
+    unsigned row=0;
+    while(dk>rows[row].last)++row;
+    Block block=rows[row].block;
+    if(rows[row].last==ASTC_LAST) {
+        static const uint8_t sides[ASTC_SIZES][2]={{4,4},{5,4},{5,5},{6,5},{6,6},{8,5},{8,6},
+            {8,8},{10,5},{10,6},{10,8},{10,10},{12,10},{12,12}};
+        const uint8_t *const side=sides[(dk-ASTC_FIRST)%ASTC_SIZES];
+        block.w=side[0];
+        block.h=side[1];
     }
-    if(bw)*bw=w;
-    if(bh)*bh=h;
-    return bytes;
+    return block;
+}
+
+uint32_t o2n_dk_format_block(uint32_t dk, uint32_t *bw, uint32_t *bh)
+{
+    const Block block=format_block(dk);
+    if(bw && block.bytes)*bw=block.w;
+    if(bh && block.bytes)*bh=block.h;
+    return block.bytes;
 }
 
 uint32_t o2n_nvn_dk_depth(uint32_t target,int32_t depth,bool *partial)
@@ -153,29 +168,40 @@ uint32_t o2n_nvn_dk_depth(uint32_t target,int32_t depth,bool *partial)
     return target==9?(d+5)/6:d;
 }
 
+/* The fields of a vertex attribute's word in which the GPU stops on a 0. */
+#define ATTRIB_SIZE (63u<<21)
+#define ATTRIB_TYPE (7u<<27)
+
 bool o2n_nvn_vattrib_bad(uint32_t word)
 {
-    return !(word & (63u<<21)) || !(word & (7u<<27));
-}
-uint32_t o2n_nvn_vattrib_fix(uint32_t word)
-{
-    return o2n_nvn_vattrib_bad(word) ? 0x3a400040u | (word&31) : word;
+    return (word&ATTRIB_SIZE)==0 || (word&ATTRIB_TYPE)==0;
 }
 
-bool o2n_nvn_tic_view_dims(uint32_t tic[8],uint32_t image_dk,uint32_t view_dk)
+uint32_t o2n_nvn_vattrib_fix(uint32_t word)
 {
-    unsigned iw,ih,vw,vh;
-    unsigned original=o2n_dk_format_block(image_dk,&iw,&ih);
-    unsigned view=o2n_dk_format_block(view_dk,&vw,&vh);
-    unsigned layout=(tic[2]>>21)&7;
-    if(!original || original!=view || (iw==vw && ih==vh) || (layout!=3 && layout!=4))return false;
-    uint32_t width=(tic[4]&65535)+1,height=(tic[5]&65535)+1;
-    width=((width+iw-1)/iw)*vw;
-    height=((height+ih-1)/ih)*vh;
-    if(width>65536)width=65536;
-    if(height>65536)height=65536;
-    tic[4]=(tic[4]&0xffff0000u)|((width-1)&65535);
-    tic[5]=(tic[5]&0xffff0000u)|((height-1)&65535);
+    /* A constant attribute instead, of the same stream. */
+    const uint32_t constant=0x3a400040u, stream=word&31;
+    return o2n_nvn_vattrib_bad(word)?constant|stream:word;
+}
+
+/* A side less one, in the low half of a descriptor's word: from texels of one block
+ * length to those of another. */
+static void rescale_side(uint32_t *word,unsigned from,unsigned to)
+{
+    const uint32_t texels=(*word&0xffff)+1, blocks=(texels+from-1)/from;
+    const uint32_t side=blocks*to<0x10000?blocks*to:0x10000;
+    *word=(*word&0xffff0000u)|(side-1);
+}
+
+bool o2n_nvn_tic_view_dims(uint32_t tic[8], uint32_t image_dk, uint32_t view_dk)
+{
+    enum { BLOCK_LINEAR=3, BLOCK_LINEAR_KEYED=4 }; /* the layouts in word 2 */
+    const unsigned layout=(tic[2]>>21)&7;
+    const Block image=format_block(image_dk), view=format_block(view_dk);
+    if(layout!=BLOCK_LINEAR && layout!=BLOCK_LINEAR_KEYED)return false;
+    if(!image.bytes || image.bytes!=view.bytes || (image.w==view.w && image.h==view.h))return false;
+    rescale_side(tic+4,image.w,view.w);
+    rescale_side(tic+5,image.h,view.h);
     return true;
 }
 

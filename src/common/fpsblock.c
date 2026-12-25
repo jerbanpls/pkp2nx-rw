@@ -5,8 +5,10 @@
 
 long o2n_fps_find(const uint8_t *mem, size_t len)
 {
-    for (size_t pos=0; len-pos >= O2N_FPS_BLOCK_SIZE; pos+=4)
-        if (o2n_rd32(mem+pos) == O2N_FPS_MAGIC) return (long)pos;
+    /* The magic alone is not enough: the whole block has to be there. */
+    const uint8_t *at = mem;
+    for (size_t left = len; left >= O2N_FPS_BLOCK_SIZE; left -= 4, at += 4)
+        if (o2n_rd32(at) == O2N_FPS_MAGIC) return at - mem;
     return -1;
 }
 
