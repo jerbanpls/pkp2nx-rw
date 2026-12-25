@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <functional>
 #include <string>
 #include <thread>
@@ -32,7 +33,10 @@ install::Wanted titleOf(const Game& game)
 {
     char name[O2N_NAME_MAX] = {};
     o2n_title_file_name(game.info->name, game.folder.c_str(), name, sizeof(name));
-    return {o2n_ui_root(), name, game.displayName(), game.info->title_id};
+    char runtime[64];
+    std::snprintf(runtime, sizeof(runtime), "sdmc:/atmosphere/contents/%016llX/exefs/main",
+                  static_cast<unsigned long long>(game.info->title_id));
+    return {o2n_ui_root(), name, game.displayName(), game.info->title_id, runtime};
 }
 
 install::Look lookFor(const Game& game)
@@ -177,9 +181,14 @@ void start(const Game& game, const Opener& open, Place back)
 
 } // namespace
 
+bool o2n::ui::titleWaits(const Game& game)
+{
+    return lookFor(game).offer == install::Offer::Ready;
+}
+
 Tile* o2n::ui::installTile(const Game& game, const Opener& open)
 {
-    if (lookFor(game).offer != install::Offer::Ready)
+    if (!titleWaits(game))
         return nullptr;
     auto* const tile = new Tile(color.main, [game, open] { start(game, open, Place::Home); });
     tile->addView(new ConsolePicture(230.0f, Scene::Hills));

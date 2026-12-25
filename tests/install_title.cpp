@@ -170,7 +170,8 @@ static void write(const fs::path& path, const std::string& text)
 }
 
 static const std::string NSP = "/install/Demo.nsp", RECEIPT = "/install/Demo.install.ini",
-                         NOTE = "/install/unfinished.txt";
+                         NOTE = "/install/unfinished.txt", RUNTIME = "/exefs/main",
+                         ASIDE = "/updates/runtime-before-install-0";
 
 static std::string receiptFor(const Bytes& nsp, uint64_t id = OURS)
 {
@@ -239,7 +240,7 @@ static void fresh()
 
 static const Wanted& wanted()
 {
-    static const Wanted title{card, "Demo", "Demo Game", OURS};
+    static const Wanted title{card, "Demo", "Demo Game", OURS, card + RUNTIME};
     return title;
 }
 
@@ -347,6 +348,7 @@ static void installs(const Start& start, const Made& fresher)
         fresh();
         start.before();
         copyToCard(nsp);
+        write(card + RUNTIME, "the updater's");
     };
     const auto new_starts = [&] { return starts(fresher, start.place); };
     const auto old_starts = [&] {
@@ -362,8 +364,10 @@ static void installs(const Start& start, const Made& fresher)
     CHECK(install() == INSTALLED);
     CHECK(new_starts() == (WHOLE | LISTED));
     CHECK(!fs::exists(card + NOTE));
+    CHECK(!fs::exists(card + RUNTIME) && fs::file_size(card + ASIDE) == 13);
     CHECK(offered() == Offer::Same);
     CHECK(bystandersAreWell());
+    write(card + RUNTIME, "a newer one"); // of an update since then: that one stays
     const Snapshot good = snapshot();
     for (const auto& [made, place] : start.old) // no old content is left over
         for (const auto& file : made->files)
@@ -371,6 +375,7 @@ static void installs(const Start& start, const Made& fresher)
                   !fs::exists(titles + "/" + std::to_string(place) + "/contents/" + file.first.substr(0, 32)));
     CHECK(install("fail 1") == SAME); // no step at all
     CHECK(snapshot() == good);
+    CHECK(fs::exists(card + RUNTIME));
 
     unsigned steps = 0, unlisted = 0;
     for (const char* fault : {"cut ", "crash ", "fail "})
@@ -398,6 +403,8 @@ static void installs(const Start& start, const Made& fresher)
             const bool isNew = state & WHOLE, isListed = state & LISTED, isOld = state & 4;
             const Offer offer = static_cast<Offer>(state >> 4);
             CHECK(isOld || isNew);
+            CHECK(!isNew || !fs::exists(card + RUNTIME));
+            CHECK(end != REFUSED || fs::exists(card + RUNTIME));
             CHECK(state & 8);
             if (!start.old.empty() && !isOld && !isListed)
                 ++unlisted; // between taking the old record away and the new one

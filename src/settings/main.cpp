@@ -12,6 +12,7 @@
 
 #ifdef PKP_SWITCH_UPDATE
 #include "update_ui.hpp"
+#include <algorithm>
 #endif
 
 #ifdef __SWITCH__
@@ -81,7 +82,10 @@ int main(int argc, char* argv[])
     brls::Application::setGlobalQuit(true);
     brls::Application::pushActivity(o2n::ui::mainActivity());
 #ifdef PKP_SWITCH_UPDATE
-    swupd::warnVersions();
+    // A title that waits to be installed brings the game to this app's version.
+    const auto& games = o2n::ui::games();
+    if (std::none_of(games.begin(), games.end(), o2n::ui::titleWaits))
+        swupd::warnVersions();
 #endif
     o2n::ui::script::start();
 

@@ -50,6 +50,7 @@ brls::View* makePictureChoice(const Game& game, const Opener& open);
 
 // The next step, for the first page. Null when no title waits.
 Tile* installTile(const Game& game, const Opener& open);
+bool titleWaits(const Game& game); // whether it would be offered
 // How it stands with the title, for Something wrong? Null when none was copied.
 brls::View* titleCard(const Game& game, const Opener& open);
 

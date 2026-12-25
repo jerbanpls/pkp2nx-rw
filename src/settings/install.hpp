@@ -20,6 +20,7 @@ struct Wanted
     std::string name;  // its files in install/, without the endings
     std::string shown; // the game's name for the player
     uint64_t id = 0;
+    std::string runtime; // where the console's own updater puts a runtime, which goes before the title's
 };
 
 enum class Offer

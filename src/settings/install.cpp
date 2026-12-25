@@ -8,6 +8,7 @@
 //   3. contents go to placeholders, hashed on the way        placeholders, which nothing uses
 //   4. a note names all contents, the old ones and the new
 //   5. placeholders become contents, and are read back       contents that no title uses
+//      a runtime of the console's own updater goes aside   the old title with its own runtime
 //   6. the title's list is set and committed                 <- the old title until here, then the
 //   7. the HOME Menu's record, when it is another               new one
 //   8. other versions of this title leave the lists
@@ -512,6 +513,8 @@ class Installer
         noGameRuns();
         progress.stage = Stage::Finishing;
         cancelPoint();
+        if (!isListed(before, contents))
+            setAside();
         switched = true;
         replace(meta);
         record(meta.key);
@@ -706,6 +709,29 @@ class Installer
         const std::string what = "The console could not change its list of games";
         done(o2n_store_set(store(), &meta.key, meta.listing.data(), meta.listing.size()), what);
         done(o2n_store_commit(store()), what);
+    }
+
+    static bool isListed(const std::vector<Installed>& before, const std::vector<Content>& contents)
+    {
+        return before.size() == 1 && before[0].ids.size() == contents.size() &&
+               std::all_of(contents.begin(), contents.end(),
+                           [&](const Content& content) { return isIn(before[0].ids, content.id); });
+    }
+
+    // The updater's runtime would run in place of the new title's. It is kept in updates/.
+    void setAside() const
+    {
+        struct stat info{};
+        if (wanted.runtime.empty() || stat(wanted.runtime.c_str(), &info))
+            return;
+        const std::string folder = wanted.root + "/updates";
+        mkdir(folder.c_str(), 0777);
+        std::string kept;
+        for (int n = 0; kept.empty() || !stat(kept.c_str(), &info); ++n)
+            kept = folder + "/runtime-before-install-" + std::to_string(n);
+        require(!std::rename(wanted.runtime.c_str(), kept.c_str()),
+                "The runtime of the last update on this console could not be put aside. Check that the "
+                "SD card has room and is not locked.");
     }
 
     // Mostly there is nothing to do: a title packed again has the key of the one before.
