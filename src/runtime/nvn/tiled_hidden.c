@@ -36,9 +36,9 @@
 /* All under g_hidden_lock. */
 static O2nSpin g_hidden_lock = O2N_SPIN_INIT;
 
-typedef struct {
+typedef struct HiddenRange {
     uint32_t pool, serial;
-    uint64_t off, end;
+    uint64_t off, end; /* in the pool */
 } HiddenRange;
 static HiddenRange g_hidden[HIDDEN_MAX];
 static uint32_t g_hidden_n;
@@ -47,8 +47,8 @@ static uint32_t g_hidden_back_pools;
 
 /* A texture with pending pages. Pages are those of the address space, so the
    first and the last may be partial; page i is bit i from word word0 on. */
-typedef struct {
-    uint8_t *base;
+typedef struct PendTex {
+    uint8_t *base; /* the storage, at off of the pool */
     uint64_t off, size;
     uint32_t id, tex, pool, serial;
     uint32_t word0, words;
@@ -91,17 +91,16 @@ static bool pend_bit(const PendTex *e, uint32_t i)
     return (g_pend_bits[e->word0 + i / 64] >> (i % 64)) & 1;
 }
 
-/* Entry i goes. Lock held. */
-static void pend_remove(uint32_t i)
+/* The entry goes, and the last one takes its place. Its words are free at once
+   if they are the last ones, else at the next pend_pack. Lock held. */
+static void pend_remove(PendTex *e)
 {
-    uint32_t word0 = g_pend[i].word0;
-    if (word0 + g_pend[i].words == g_pend_used) {
-        g_pend_used = word0;
-    }
-    g_pend[i] = g_pend[--g_pend_n];
-    if (!g_pend_n) {
+    if (g_pend_n == 1) {
         g_pend_used = 0;
+    } else if (g_pend_used == e->word0 + e->words) {
+        g_pend_used -= e->words;
     }
+    *e = g_pend[--g_pend_n];
 }
 
 /* Closes the gaps removed entries left in g_pend_bits. Entries move down in
@@ -113,12 +112,12 @@ static void pend_pack(void)
        removal puts the last one elsewhere. The lock guards this too; it is not
        on the stack, which is a thread's of the game. */
     static uint16_t order[PEND_MAX];
-    for (uint32_t i = 0; i < g_pend_n; i++) {
-        uint32_t at = i;
-        for (; at && g_pend[order[at - 1]].word0 > g_pend[i].word0; at--) {
+    for (uint32_t n = 0; n < g_pend_n; n++) {
+        uint32_t at = n;
+        for (; at && g_pend[order[at - 1]].word0 > g_pend[n].word0; at--) {
             order[at] = order[at - 1];
         }
-        order[at] = (uint16_t)i;
+        order[at] = (uint16_t)n;
     }
     uint64_t *to = g_pend_bits;
     for (uint32_t k = 0; k < g_pend_n; k++) {
@@ -170,12 +169,12 @@ static uint32_t pend_add(uint8_t *base, uint64_t off, uint64_t size, uint32_t po
 /* The entry with that id, NULL if it was removed. Lock held. */
 static PendTex *pend_find(uint32_t id)
 {
-    for (uint32_t i = 0; i < g_pend_n; i++) {
-        if (g_pend[i].id == id) {
-            return &g_pend[i];
-        }
+    PendTex *e = g_pend;
+    PendTex *const end = e + g_pend_n;
+    while (e < end && e->id != id) {
+        e++;
     }
-    return NULL;
+    return e < end ? e : NULL;
 }
 
 /* The texture of nocpu_convert's entry id got its slot; 0: it was not made,
@@ -190,7 +189,7 @@ static void nocpu_pend_bind(uint32_t id, uint32_t slot)
     if (e && slot) {
         e->tex = slot;
     } else if (e) {
-        pend_remove((uint32_t)(e - g_pend));
+        pend_remove(e);
     }
     o2n_spin_unlock(&g_hidden_lock);
 }
@@ -202,34 +201,39 @@ static void pend_stop(uint32_t tex, uint32_t pool, const uint32_t *serial, uint6
                       uint64_t hi)
 {
     for (uint32_t i = g_pend_n; i-- > 0;) {
-        const PendTex *e = &g_pend[i];
+        PendTex *e = &g_pend[i];
         if (tex ? e->tex == tex
                 : e->pool == pool && (!serial || e->serial == *serial) && lo < e->off + e->size &&
                       e->off < hi) {
             COUNT(g_pend_stat.stopped, 1);
-            pend_remove(i);
+            pend_remove(e);
         }
     }
 }
 
-/* The texture is finalized: its own pages stop being pending. Or the GPU
-   writes it (by_storage): those of every texture over its storage. */
-static void nocpu_pend_tex_gone(const NvnTex *t, bool by_storage)
+/* Whether there was ever anything pending: most games have none. */
+static bool pend_any(void)
 {
-    if (!t || !__atomic_load_n(&g_pend_any, __ATOMIC_RELAXED)) {
-        return;
+    return __atomic_load_n(&g_pend_any, __ATOMIC_RELAXED);
+}
+
+/* The texture is finalized: its own pages stop being pending. */
+static void nocpu_pend_tex_gone(const NvnTex *t)
+{
+    if (pend_any() && t->slot) {
+        o2n_spin_lock(&g_hidden_lock);
+        pend_stop(t->slot, 0, NULL, 0, 0);
+        o2n_spin_unlock(&g_hidden_lock);
     }
-    if (!by_storage) {
-        if (t->slot) {
-            o2n_spin_lock(&g_hidden_lock);
-            pend_stop(t->slot, 0, NULL, 0, 0);
-            o2n_spin_unlock(&g_hidden_lock);
-        }
-        return;
-    }
-    const NvnPoolHost *h = pool_host(t->pool);
+}
+
+/* The GPU writes the texture: the pages of every texture over its storage stop
+   being pending. */
+static void nocpu_pend_written(const NvnTex *t)
+{
+    const NvnPoolHost *const h = t && pend_any() ? pool_host(t->pool) : NULL;
     if (h && t->off >= 0) {
-        uint64_t off = (uint64_t)t->off;
+        const uint64_t off = (uint64_t)t->off;
         o2n_spin_lock(&g_hidden_lock);
         pend_stop(0, t->pool->slot, &h->serial, off, off + t->storage_size);
         o2n_spin_unlock(&g_hidden_lock);
@@ -240,7 +244,7 @@ static void nocpu_pend_tex_gone(const NvnTex *t, bool by_storage)
    memory, and the game may free it. */
 static void nocpu_pend_pool_gone(uint32_t pool)
 {
-    if (__atomic_load_n(&g_pend_any, __ATOMIC_RELAXED)) {
+    if (pend_any()) {
         o2n_spin_lock(&g_hidden_lock);
         pend_stop(0, pool, NULL, 0, UINT64_MAX);
         o2n_spin_unlock(&g_hidden_lock);
@@ -374,7 +378,7 @@ static bool pend_probe(PendTex *e)
     e->cursor = i + 1;
     uint64_t len;
     const uint8_t *p = pend_page(e, i, &len);
-    if (len < 128 || !page_mapped(p)) {
+    if (len < 128 || !page_mapped(p)) { /* no whole unit, or a read would map it */
         return false;
     }
     const uint64_t *unit = (const uint64_t *)(p + (uint64_t)(e->probes * 7u) % (len / 128) * 128);
@@ -441,16 +445,17 @@ static bool pend_turn(PendTex *e, uint64_t *budget)
 /* Service thread, at each submit, before its commands run. */
 void o2n_nvn_nocpu_sweep(void)
 {
-    if (!__atomic_load_n(&g_pend_any, __ATOMIC_RELAXED)) {
+    if (!pend_any()) {
         return;
     }
-    uint64_t budget = PEND_SWEEP_BYTES;
+    uint64_t budget = PEND_SWEEP_BYTES; /* of all entries together */
     o2n_spin_lock(&g_hidden_lock);
-    for (uint32_t i = 0; i < g_pend_n;) {
-        if (!g_pend[i].ready || pend_turn(&g_pend[i], &budget)) {
-            i++;
+    for (PendTex *e = g_pend; e < g_pend + g_pend_n;) {
+        const bool stays = !e->ready || pend_turn(e, &budget);
+        if (stays) {
+            e++;
         } else {
-            pend_remove(i);
+            pend_remove(e); /* and the one that is here now has its turn */
         }
     }
     o2n_spin_unlock(&g_hidden_lock);
@@ -470,7 +475,7 @@ static bool all_zero(const uint8_t *p, uint64_t n)
    pool the CPU cannot see, tiled for a Switch 2. */
 static bool hidden_wanted(const NvnTex *t, const NvnPoolHost *h, uint64_t skip, uint64_t size)
 {
-    const NvnPool *p = t->pool;
+    const NvnPool *const p = t->pool; /* h is its record */
     const uint32_t hidden = p->flags & (NVN_POOL_CPU_NO_ACCESS | NVN_POOL_VIRTUAL);
     if (!h || !p->mem || hidden != NVN_POOL_CPU_NO_ACCESS || !asset_tex(t) || !tiled_layout(t)) {
         return false;
@@ -570,7 +575,7 @@ static uint32_t pend_finish(uint32_t id, uint32_t left)
     o2n_spin_lock(&g_hidden_lock);
     PendTex *const e = pend_find(id);
     if (e && !left) {
-        pend_remove((uint32_t)(e - g_pend));
+        pend_remove(e);
         id = 0;
     } else if (e) {
         e->left = left;
@@ -638,7 +643,7 @@ static uint32_t nocpu_convert(const NvnTex *t, uint64_t skip, uint64_t size)
 static void tex_gpu_written(const NvnTex *t, const char *how)
 {
     tiled_drop(t, true);
-    nocpu_pend_tex_gone(t, true);
+    nocpu_pend_written(t);
     const WatchEvent ev = {.by = WATCH_OF_TEX, .id = t ? t->slot : 0};
     WatchTex *w = t && asset_tex(t) ? watch_next(NULL, &ev, WATCH_TEX_WRITE) : NULL;
     for (; w; w = watch_next(w, &ev, WATCH_TEX_WRITE)) {
@@ -649,7 +654,7 @@ static void tex_gpu_written(const NvnTex *t, const char *how)
 }
 
 /* Status thread: how the late data went, when there is news. */
-static void pend_summary(bool final)
+static void late_summary(bool final)
 {
     static uint64_t told; /* the counters' sum at the last line: they only grow */
     __typeof__(g_pend_stat) s;
@@ -678,7 +683,7 @@ static void pend_summary(bool final)
 }
 
 /* Status thread: what o2n_nvn_nocpu_pool_gone put back, when it did. */
-static void back_summary(bool final)
+static void put_back_summary(bool final)
 {
     static uint64_t seen;
     o2n_spin_lock(&g_hidden_lock);
@@ -694,6 +699,14 @@ static void back_summary(bool final)
     seen = bytes;
 }
 
+/* What the kernel says about this process; 0 if it says nothing. */
+static uint64_t process_info(u32 which)
+{
+    u64 value = 0;
+    svcGetInfo(&value, which, CUR_PROCESS_HANDLE, 0);
+    return value;
+}
+
 /* Whether the status thread may read game memory that could fault. Such a read
    goes into the exception entry, one thread at a time. A game thread in there
    that waits for memory waits for this thread to find some, and this thread
@@ -705,9 +718,8 @@ static bool memory_calm(uint64_t *waits)
     *waits = __atomic_load_n(&g_o2n_commit.oom_waits, __ATOMIC_ACQUIRE);
     const bool waited = *waits != seen;
     seen = *waits;
-    u64 used = 0, total = 0;
-    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-    svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
+    const uint64_t used = process_info(InfoType_UsedMemorySize);
+    const uint64_t total = process_info(InfoType_TotalMemorySize);
     return !waited && used + O2N_RPACE_LOW <= total;
 }
 
@@ -739,6 +751,6 @@ void o2n_nvn_pkg_status(bool final, int (*copy)(void *dst, const void *src, size
         watch_summary(final ? "at the stop" : "status");
     }
     tiled_summary(final);
-    pend_summary(final);
-    back_summary(final);
+    late_summary(final);
+    put_back_summary(final);
 }
