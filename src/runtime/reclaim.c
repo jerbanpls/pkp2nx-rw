@@ -1775,9 +1775,8 @@ static bool own_self_test(O2nGiveback *g)
     const bool works = ok && !unmapped && type_at(a) == MemType_Unmapped;
     if (!works) {
         __atomic_store_n(&g->own, 0, __ATOMIC_RELEASE); /* the entry and all others: not ours */
-        O2N_INFO("memory reclaim: own-memory self-test: its chunks unmapped at the end -> 0x%x "
-                 "(state 0x%x)",
-                 unmapped, type_at(a));
+        O2N_INFO("memory reclaim: own-memory self-test: its chunks unmapped at the end -> 0x%x",
+                 unmapped);
     }
     return works;
 }
