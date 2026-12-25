@@ -10,9 +10,9 @@
 #include "o2n/spin.h"
 
 /* sizes */
-#define O2N_SLAB_PAGE_SHIFT 16
-#define O2N_SLAB_PAGE       (1u << O2N_SLAB_PAGE_SHIFT)
-#define O2N_SLAB_MIN_SHIFT  4
+#define O2N_SLAB_MIN_SHIFT  4                /* 16 bytes */
+#define O2N_SLAB_PAGE_SHIFT 12
+#define O2N_SLAB_PAGE       ((size_t)1 << O2N_SLAB_PAGE_SHIFT)
 #define O2N_SLAB_CLASSES    (O2N_SLAB_PAGE_SHIFT - O2N_SLAB_MIN_SHIFT)
 #define O2N_SLAB_MAX_PAGES  8192u
 
