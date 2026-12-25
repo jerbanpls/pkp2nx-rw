@@ -72,7 +72,7 @@ static uint64_t range_call(uint32_t slot, uint64_t off, uint64_t size, uint32_t 
 static uint64_t slot_addr(uint32_t slot, int64_t off, uint64_t size, uint32_t who)
 {
     NvnPoolHost *const h = pool_at(slot);
-    if (!h || off < 0 || (uint64_t)off >= h->size) {
+    if (!h || off < 0) {
         return 0;
     }
     const uint64_t at = (uint64_t)off, bytes = size ? size : 1;
@@ -284,12 +284,18 @@ static CpuPlace cpu_place(uint64_t a, uint64_t n)
 }
 
 /* The info line about n bytes at a, a pointer into the memory of a pool that
-   a command was given and that was turned into gpu. With what the CPU reads
+   a command was given and that was turned into gpu, 0: into nothing. With what the CPU reads
    halfway in: a movie player fills its source just before the copy, so a GPU
    result that does not match this word means the GPU read other memory. */
 static void cpu_pointer_log(const char *what, uint64_t a, uint64_t n, const CpuPlace *at,
                             uint64_t gpu)
 {
+    if (!gpu) {
+        O2N_INFO("NVN: %s: 0x%lx is where the CPU sees pool %u, at + 0x%lx, and the GPU has no "
+                 "address for those 0x%lx bytes; the number is used as it is",
+                 what, (unsigned long)a, at->slot, (unsigned long)at->off, (unsigned long)n);
+        return;
+    }
 #define CPU_POINTER_LOG(more, ...)                                                                 \
     O2N_INFO("NVN: %s: 0x%lx is not a GPU address here but where the CPU sees pool %u, at + "      \
              "0x%lx (on a Switch 2 both are the same); 0x%lx is taken for it (0x%lx bytes" more,   \
@@ -339,7 +345,7 @@ static uint64_t buf_addr_lookup(uint64_t a, uint64_t n, const char *what, bool *
     if (at.slot) {
         const uint64_t gpu =
             slot_addr(at.slot, (int64_t)at.off, n, NVN_RANGE_DATA | NVN_RANGE_STANDIN);
-        if (gpu && !__atomic_exchange_n(noted, true, __ATOMIC_RELAXED)) {
+        if (!__atomic_exchange_n(noted, true, __ATOMIC_RELAXED)) {
             cpu_pointer_log(what, a, n, &at, gpu);
         }
         return gpu ? gpu : a;
