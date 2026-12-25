@@ -203,7 +203,7 @@ void ItemSlot::set_paint(const ItemPaint& p)
     }
     if ((p.pattern == 0 && p.color1 > kPaintColors) || (count > 1 && p.color2 > kPaintColors) ||
         (count > 2 && p.color3 > kPaintColors)) {
-        fail("Select a supported colour.");
+        fail("Select a supported color.");
     }
     uint32_t first = p.pattern == 0 ? p.color1 : uint32_t(p.pattern) + 31;
     uint32_t r = (raw_value() & ~0x001FE000u) | (first << 13);
@@ -745,9 +745,9 @@ bool CommonSave::catalogue_public(CatalogueType t, int i) const
 
 int CommonSave::catalogue_state(CatalogueType t, int i) const
 {
-    need(layout_->pokedex, "The catalogue");
+    need(layout_->pokedex, "The catalog");
     if (!catalogue_public(t, i)) {
-        fail("Select a catalogue entry.");
+        fail("Select a catalog entry.");
     }
     switch (t) {
     case CatalogueType::Pokedex: {
@@ -786,7 +786,7 @@ void CommonSave::unlock(CatalogueType t, int i, bool partial)
 
 void CommonSave::unlock_all(CatalogueType t)
 {
-    need(layout_->pokedex, "The catalogue");
+    need(layout_->pokedex, "The catalog");
     int count = t == CatalogueType::Pokedex   ? kPokedexCount
                 : t == CatalogueType::Habitats ? kHabitatCount
                 : t == CatalogueType::Crafting ? kRecipeCount
@@ -831,7 +831,7 @@ void CommonSave::unlock_ids(CatalogueType t, const std::vector<int>& ids, bool p
         case CatalogueType::Cooking: {
             auto v = cooking_variants(id);
             if (v.empty() || v[0] >= kCookingCount) {
-                fail("Select a catalogue entry.");
+                fail("Select a catalog entry.");
             }
             off = layout_->cooking + v[0];
             break;

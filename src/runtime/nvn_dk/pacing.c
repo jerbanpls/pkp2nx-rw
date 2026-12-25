@@ -392,8 +392,7 @@ static struct {
     bool start[DS_MARKS];   /* a submit's start */
     /* The frames read. */
     O2nDrawTable dt;
-    uint64_t marks_read; /* theirs, in this summary */
-    uint64_t dropped;    /* frames given up, as the GPU took too long */
+    uint64_t dropped; /* frames given up, as the GPU took too long */
 } g_ds;
 
 static void ds_put(NvnQueueHost *q, uint16_t ent, bool start)

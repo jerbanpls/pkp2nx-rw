@@ -27,13 +27,17 @@ typedef struct {
 const char *o2n_vmap_refusal(int64_t voff, uint64_t size, uint64_t vsize,
                              bool has_phys, int64_t poff, uint64_t psize);
 bool o2n_vmap_overlaps(const O2nVmapRun *r, uint64_t lo, uint64_t hi);
-uint32_t o2n_vmap_cut(const O2nVmapRun *r, uint64_t lo, uint64_t hi, O2nVmapRun out[2]);
+/* What is left of a run without [lo, hi). */
+typedef struct {
+    uint32_t n;
+    O2nVmapRun run[2];
+} O2nVmapRest;
+O2nVmapRest o2n_vmap_cut(const O2nVmapRun *r, uint64_t lo, uint64_t hi);
 uint32_t o2n_nvn_storage_class(uint32_t nvn_format, uint32_t tex_flags, uint32_t target);
 uint32_t o2n_nvn_raw_storage_class(uint32_t nvn_format, uint32_t tex_flags);
-uint32_t o2n_vmap_kind(int32_t storage_class, bool *known);
+bool o2n_nvn_class_known(int32_t storage_class); /* one that NVN gives out */
 uint32_t o2n_cpuaddr_in_pool(uint64_t a, uint64_t n,
                              uint64_t cpu, uint64_t size, uint64_t *off);
 uint64_t o2n_copy_extent(int32_t width, int32_t height, int32_t depth,
                          uint32_t bw, uint32_t bh, uint32_t bpb,
                          int64_t row, int64_t image);
-uint32_t o2n_nvn_dk_kind(uint32_t nvn_format, uint32_t tex_flags, uint32_t target);

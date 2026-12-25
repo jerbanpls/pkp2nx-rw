@@ -33,12 +33,9 @@ static void nvnCommandBufferClearBuffer(O2nNvnCmd *c, uint64_t dst, size_t n, ui
    copy strides or packed; 0 if they cannot be told. */
 static uint64_t region_bytes(const O2nNvnCmd *c, const NvnTex *t, const NvnCopyRegion *r)
 {
-    uint32_t bw = 0, bh = 0, block = 0;
     const O2nNvnFormat *f = t && t->magic == NVN_TEX_MAGIC ? o2n_nvn_format(t->format) : NULL;
-    if (f) {
-        block = o2n_dk_format_block(f->image, &bw, &bh);
-    }
-    return r ? o2n_copy_extent(r->width, r->height, r->depth, bw, bh, block, c->copy_row,
+    const O2nBlock b = o2n_dk_block(f ? f->image : 0);
+    return r ? o2n_copy_extent(r->width, r->height, r->depth, b.w, b.h, b.bytes, c->copy_row,
                                c->copy_image)
              : 0;
 }
@@ -77,23 +74,20 @@ static bool whole_level(const NvnTex *t, const NvnView *v, const NvnCopyRegion *
 
 /* Of two textures with the same compressed blocks, one is some levels larger
    than the other (texture_size), and the game copies a whole level to the
-   level of the same number: it has to go to the level of the same size
-   (o2n/levelshift.h). The answer: O2N_LS_ASIS, the copy is right as it is;
-   O2N_LS_DROP, there is no such level; else it goes *up levels on from
-   *level. */
-static int copy_shift(const NvnTex *s, const NvnTex *d, const RecCopyT2T *copy, uint32_t *level,
-                      uint32_t *up)
+   level of the same number: it has to go to the level of the same size. The
+   answer is o2n_level_shift's (o2n/levelshift.h), from *level on. */
+static int copy_shift(const NvnTex *s, const NvnTex *d, const RecCopyT2T *copy, uint32_t *level)
 {
     const uint32_t block = format_block(s->format);
     uint32_t dst_level;
     if (!copy->src.tex || !copy->dst.tex || copy->sr.depth != copy->dr.depth || block == 0x11 ||
         block != format_block(d->format) || !whole_level(s, &copy->src.view, &copy->sr, level) ||
         !whole_level(d, &copy->dst.view, &copy->dr, &dst_level) || *level != dst_level) {
-        return O2N_LS_ASIS;
+        return 0;
     }
-    return o2n_level_shift((uint32_t)s->width, (uint32_t)s->height, at_least_one(s->levels),
-                           (uint32_t)d->width, (uint32_t)d->height, at_least_one(d->levels),
-                           *level, up);
+    const O2nLevels from = {(uint32_t)s->width, (uint32_t)s->height, at_least_one(s->levels)};
+    const O2nLevels to = {(uint32_t)d->width, (uint32_t)d->height, at_least_one(d->levels)};
+    return o2n_level_shift(from, to, *level);
 }
 
 /* Records a copy between textures; d is the one it writes. */
@@ -113,18 +107,18 @@ static void nvnCommandBufferCopyTextureToTexture(O2nNvnCmd *c, const NvnTex *s, 
 {
     RecCopyT2T copy = {.src = target(s, sv), .dst = target(d, dv), .sr = *sr, .dr = *dr,
                        .flags = (uint32_t)flags, .mark = REC_T2T_COPY};
-    uint32_t level = 0, up = 0;
-    const int shift = copy_shift(s, d, &copy, &level, &up);
+    uint32_t level = 0;
+    const int shift = copy_shift(s, d, &copy, &level);
     if (shift == O2N_LS_DROP) {
         return;
     }
-    if (shift != O2N_LS_ASIS) {
+    if (shift) {
         copy.dst.view.set |= NVN_VIEW_LEVELS;
-        copy.dst.view.base_level = (uint8_t)(level + up);
+        copy.dst.view.base_level = (uint8_t)(level + (uint32_t)shift);
         copy.dst.view.nlevels = 1;
         copy.dr.width = sr->width;
         copy.dr.height = sr->height;
-        tex_skip(d, up);
+        tex_skip(d, (uint32_t)shift);
     }
     put_t2t(c, d, &copy);
 }

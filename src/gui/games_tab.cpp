@@ -129,7 +129,7 @@ void askBeforeRemoving(const std::shared_ptr<Removal>& removal, const std::strin
     if (!removal->pcIds.empty())
         lines.push_back("On this computer: " + joined(removal->pcTitles, ", "));
     if (lines.empty()) {
-        alert("Nothing removed", "Tick what should go first.");
+        alert("Nothing removed", "First select what to remove.");
         return;
     }
     const bool whole           = removal->uninstall;
@@ -1611,7 +1611,7 @@ class MovieStep : public GameStep
             l.note      = movies["text"].str();
             l.noteColor = color::warn();
             if (status == "missing") {
-                l.note += " Re-encode them: the game needs them to play right.";
+                l.note += " Re-encode them: the game needs them to run properly.";
             }
         } else if (status == "no_file") {
             l.note      = movies["text"].str();
@@ -1721,7 +1721,7 @@ class CopyStep : public GameStep
                                              : id);
         }
         if (!joined(lacks, "").empty()) {
-            lines.push_back("Without " + joined(lacks, " and ") + " the game does not run right.");
+            lines.push_back("Without " + joined(lacks, " and ") + ", the game does not run properly.");
         }
         if (g.needsConsole()) {
             lines.push_back("Needs the console connection.");
@@ -1941,7 +1941,7 @@ class GameList
     static std::optional<Notice> insteadOfGames(const Task& t, bool anyListed)
     {
         if (t.ran && !t.ok && t.trouble.code == "no_repo") { // a first start
-            return Notice{ "No checkout yet", "Choose the folder of a PKP2NX clone under Setup.",
+            return Notice{ "No checkout yet", "Choose the folder of a PKP2NX checkout under Setup.",
                            color::text(), "Open Setup", Screen::Setup, Kind::Primary };
         }
         if (t.ran && !t.ok) {

@@ -55,10 +55,8 @@ static void attribs_send(NvnReplayState *rs, DkCmdBuf cb, const uint32_t *words,
     rs->vtx.ok = 0; /* not checked against the buffers yet */
     bool mended = false;
     while (n--) {
-        const uint32_t word = words[n];
-        rs->vtx.attr_sent[n] = word;
-        rs->vtx.attr[n] = o2n_nvn_vattrib_fix(word);
-        mended |= o2n_nvn_vattrib_bad(word);
+        rs->vtx.attr[n] = rs->vtx.attr_sent[n] = words[n];
+        mended |= o2n_nvn_vattrib_mend(&rs->vtx.attr[n]);
     }
     if (mended) {
         ONCE("NVN: the game describes a vertex attribute with no size or no type (its first word "

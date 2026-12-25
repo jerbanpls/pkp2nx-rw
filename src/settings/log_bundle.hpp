@@ -55,7 +55,7 @@ inline string bundleLogs(const LogDirs &dirs, const string &version,
   size_t initial = body.size();
   body.reserve(cap);
   for (const auto &e : entries) {
-    require(!cancelled, "Cancelled.");
+    require(!cancelled, "Canceled.");
     size_t size = std::min<long>(e.size, 2 * 1024 * 1024);
     string line = "=== " + e.name + " " + std::to_string(size) + "\n";
     if (body.size() + line.size() + size > cap)

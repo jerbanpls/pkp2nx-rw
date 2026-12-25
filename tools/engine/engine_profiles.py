@@ -9,7 +9,7 @@ import engine_core as core
 
 # local.ini's icon after "Remove the icon": none at all, not even the dump's.
 NO_ICON_CHOSEN = "none"
-NO_ICON = ("No icon chosen: the home screen shows a grey \"?\" for this title. Choose an icon "
+NO_ICON = ("No icon chosen: the home screen shows a gray \"?\" for this title. Choose an icon "
            "before building it.")
 # Pictures a dump folder may bring, and how a JPEG and a PNG begin.
 DUMP_ICONS = ("icon.jpg", "icon.png")

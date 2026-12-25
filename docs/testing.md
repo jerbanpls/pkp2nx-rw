@@ -9,7 +9,7 @@ keys or dumps.
 ## The rule that matters most: no log, no useful report
 
 **Logs are off by default.** A report without a log tells us little, and the
-log of a run you did not record cannot be made afterwards. Before every test:
+log of a run you did not record cannot be made afterward. Before every test:
 
 **Testing tab (T10):** while **Testing features** is on, the game writes a
 Normal log by itself (PKP1.3.2 and newer). For every other test, turn the log

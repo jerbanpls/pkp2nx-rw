@@ -36,7 +36,7 @@ string response(const std::function<string()> &read, size_t limit,
                 const Sink &sink) {
   string buf;
   auto more = [&]() {
-    require(!cancelled, "Cancelled.");
+    require(!cancelled, "Canceled.");
     auto s = read();
     require(!s.empty(), bad);
     buf += s;
@@ -173,11 +173,11 @@ void waitNetwork(const Source &src, const string &phase,
                  const std::function<bool()> &progress) {
   auto end = std::min(src.deadline, Clock::now() + std::chrono::seconds(10));
   for (;;) {
-    require(!cancelled, "Cancelled.");
+    require(!cancelled, "Canceled.");
     require(Clock::now() < end,
             phase + " timed out. Check Wi-Fi and the certificate.");
     bool done = progress();
-    require(!cancelled, "Cancelled.");
+    require(!cancelled, "Canceled.");
     require(Clock::now() < end, phase + " timed out.");
     if (done)
       return;

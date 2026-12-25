@@ -112,7 +112,7 @@ All items above in `nvn.c`, `nvn_dk.c` and `nvn_priv.h` also wait because those 
 | Comments in `nvn_dk.c` that name files which do not exist | LEGACY | 3 | MED | none | deferred: the file is being rewritten |
 | `-Os` for the rescue app | REWRITTEN | - | MED | small | deferred: the `istringstream` item does more |
 | `-mcpu` instead of `-march` and `-mtune`, `--gc-sections` by hand | REWRITTEN | - | - | none | no change needed |
-| Link-time optimisation | REWRITTEN | - | HIGH | unknown | not recommended: flags for single files and assembler hooks could break unseen |
+| Link-time optimization | REWRITTEN | - | HIGH | unknown | not recommended: flags for single files and assembler hooks could break unseen |
 
 ## Looks like bloat, but the game needs it
 

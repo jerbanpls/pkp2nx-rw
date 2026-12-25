@@ -23,11 +23,18 @@
 #define LOAD_SLOT ((LOAD_BYTES + DK_MEMBLOCK_ALIGNMENT - 1) & ~(DK_MEMBLOCK_ALIGNMENT - 1))
 #define LOAD_LOOK_SIZE ((O2N_LOADING_GRID * GRID_STRIDE + 0xFFFu) & ~0xFFFu)
 
+/* Looks at the game's picture: samples of it in a grid, one look at a time. */
+typedef struct {
+    DkMemBlock mem;
+    Readback copy;
+} GridLook;
+
 static struct {
-    DkMemBlock mem, look;
+    DkMemBlock mem;
+    GridLook look;
     DkImage img[2];
-    DkFence fence[2], look_fence;
-    bool fenced[2], looking, started, failed;
+    DkFence fence[2];
+    bool fenced[2], started, failed;
     bool draws; /* it has a picture to show */
     uint32_t cur;
     O2nLoading state;
@@ -39,16 +46,22 @@ static struct {
     uint64_t first, presents, look_ms;
 } g_load;
 
+static void grid_fini(GridLook *l)
+{
+    block_free(&l->mem);
+    l->copy.under_way = false;
+}
+
 static void lscr_fini(void)
 {
     block_free(&g_load.mem);
-    block_free(&g_load.look);
+    grid_fini(&g_load.look);
     free(g_load.back);
     free(g_load.work);
     g_load.back = NULL;
     g_load.work = NULL;
     g_load.saved = NULL;
-    g_load.fenced[0] = g_load.fenced[1] = g_load.looking = false;
+    g_load.fenced[0] = g_load.fenced[1] = false;
 }
 
 /* The GPU is done with copy i. */
@@ -106,26 +119,26 @@ static bool lscr_make(void)
     return true;
 }
 
-/* Asks the GPU for the samples of t; look has room for them. */
-static void grid_ask(NvnQueueHost *q, const NvnTexHost *t, DkMemBlock look, DkFence *fence)
+/* Asks the GPU for the samples of t. */
+static void grid_ask(NvnQueueHost *q, const NvnTexHost *t, GridLook *l)
 {
     DkImageView v;
     dkImageViewDefaults(&v, &t->img);
-    memset(dkMemBlockGetCpuAddr(look), PROBE_FILL, LOAD_LOOK_SIZE);
-    const DkGpuAddr to = dkMemBlockGetGpuAddr(look);
+    memset(dkMemBlockGetCpuAddr(l->mem), PROBE_FILL, LOAD_LOOK_SIZE);
+    const DkGpuAddr to = dkMemBlockGetGpuAddr(l->mem);
     for (uint32_t i = 0; i < O2N_LOADING_GRID; i++) {
         texel_copy(q->cb, &v,
                    (2 * (i % O2N_LOADING_GRID_W) + 1) * t->width / (2 * O2N_LOADING_GRID_W),
                    (2 * (i / O2N_LOADING_GRID_W) + 1) * t->height / (2 * O2N_LOADING_GRID_H),
                    to + i * GRID_STRIDE);
     }
-    dkCmdBufSignalFence(q->cb, fence, true);
+    readback_send(q->cb, &l->copy);
 }
 
 /* Whether sample i of a look is there and not black. */
-static bool grid_lit(DkMemBlock look, uint32_t i)
+static bool grid_lit(const GridLook *l, uint32_t i)
 {
-    const volatile uint8_t *at = dkMemBlockGetCpuAddr(look);
+    const volatile uint8_t *at = dkMemBlockGetCpuAddr(l->mem);
     const uint32_t v = *(const volatile uint32_t *)(at + i * GRID_STRIDE);
     return v != PROBE_FILL * 0x01010101u && texel_sum(v) > 24;
 }
@@ -133,13 +146,12 @@ static bool grid_lit(DkMemBlock look, uint32_t i)
 /* What the look that was asked for has seen, once the GPU has written it. */
 static void lscr_seen(void)
 {
-    if (!g_load.looking || dkFenceWait(&g_load.look_fence, 0) != DkResult_Success) {
+    if (!readback_landed(&g_load.look.copy)) {
         return;
     }
-    g_load.looking = false;
     uint32_t lit = 0;
     for (uint32_t i = 0; i < O2N_LOADING_GRID; i++) {
-        lit += o2n_loading_counts(i) && grid_lit(g_load.look, i);
+        lit += o2n_loading_counts(i) && grid_lit(&g_load.look, i);
     }
     const bool was = g_load.state.up;
     o2n_loading_look(&g_load.state, lit > 2, g_load.look_ms);
@@ -152,11 +164,11 @@ static void lscr_seen(void)
 
 static void lscr_look(NvnQueueHost *q, const NvnTexHost *t, uint64_t ms)
 {
-    if (g_load.looking || g_load.presents % LOAD_LOOK_EVERY || !t->width || !t->height) {
+    if (g_load.look.copy.under_way || g_load.presents % LOAD_LOOK_EVERY || !t->width ||
+        !t->height) {
         return;
     }
-    grid_ask(q, t, g_load.look, &g_load.look_fence);
-    g_load.looking = true;
+    grid_ask(q, t, &g_load.look);
     g_load.look_ms = ms;
 }
 
@@ -225,11 +237,12 @@ static void lscr_draw(NvnQueueHost *q, const DkImageView *screen, const NvnWinHo
     ((O2N_STRIP_PIXELS * 4u + DK_MEMBLOCK_ALIGNMENT - 1) & ~(DK_MEMBLOCK_ALIGNMENT - 1))
 
 static struct {
-    DkMemBlock look, mem;
-    DkFence look_fence, fence[O2N_STRIP_SLOTS];
+    DkMemBlock mem;
+    GridLook look;
+    DkFence fence[O2N_STRIP_SLOTS];
     DkImage img[O2N_STRIP_SLOTS];
     uint32_t ms[O2N_STRIP_SLOTS];
-    bool looking, off, on;       /* on: the strip is there */
+    bool off, on;                /* on: the strip is there */
     uint32_t in, out, left_out;  /* pictures asked for, handed over, and without a free slot */
     uint64_t presents, first, last;
 } g_strip;
@@ -238,8 +251,8 @@ static void strip_fini(void)
 {
     o2n_striprec_stop();
     block_free(&g_strip.mem);
-    block_free(&g_strip.look);
-    g_strip.looking = g_strip.on = false;
+    grid_fini(&g_strip.look);
+    g_strip.on = false;
 }
 
 static bool strip_start(uint64_t now)
@@ -303,9 +316,20 @@ static void strip_copy(NvnQueueHost *q, const NvnTexHost *t, uint64_t now)
     g_strip.in++;
 }
 
-/* After the start, in q's commands after the game's picture t. */
-static void strip_record(NvnQueueHost *q, const NvnTexHost *t)
+/* A present, for what runs in a guard: its queue, whose commands so far copy
+   the game's picture t onto the screen of window w. t NULL: it has none. */
+typedef struct {
+    NvnQueueHost *q;
+    const DkImageView *screen;
+    const NvnWinHost *w;
+    const NvnTexHost *t;
+} LscrPresent;
+
+/* After the start. */
+static void strip_record(void *present)
 {
+    NvnQueueHost *const q = ((const LscrPresent *)present)->q;
+    const NvnTexHost *const t = ((const LscrPresent *)present)->t;
     const uint64_t now = armGetSystemTick();
     if (g_strip.on) {
         strip_give();
@@ -322,18 +346,17 @@ static void strip_record(NvnQueueHost *q, const NvnTexHost *t)
         }
         return;
     }
-    if (!g_strip.look && !(g_strip.look = probe_block(LOAD_LOOK_SIZE))) {
+    if (!g_strip.look.mem && !(g_strip.look.mem = probe_block(LOAD_LOOK_SIZE))) {
         g_strip.off = true;
         return;
     }
-    if (g_strip.looking) {
-        if (dkFenceWait(&g_strip.look_fence, 0) != DkResult_Success) {
+    if (g_strip.look.copy.under_way) {
+        if (!readback_landed(&g_strip.look.copy)) {
             return;
         }
-        g_strip.looking = false;
         bool lit[O2N_LOADING_GRID];
         for (uint32_t i = 0; i < O2N_LOADING_GRID; i++) {
-            lit[i] = grid_lit(g_strip.look, i);
+            lit[i] = grid_lit(&g_strip.look, i);
         }
         if (o2n_strip_grid(lit)) {
             g_strip.off = !strip_start(now);
@@ -341,81 +364,88 @@ static void strip_record(NvnQueueHost *q, const NvnTexHost *t)
         }
     }
     if (g_strip.presents++ % STRIP_LOOK_EVERY == 0) {
-        grid_ask(q, t, g_strip.look, &g_strip.look_fence);
-        g_strip.looking = true;
+        grid_ask(q, t, &g_strip.look);
     }
 }
 
-/* In q's commands after the game's picture t (NULL: it has none). */
+/* The first present: the reads ahead are counted from here on, and the screen
+   is made if there is to be one. */
+static void lscr_start(uint64_t now)
+{
+    g_load.started = true;
+    g_load.first = now;
+    o2n_loading_start(&g_load.state, o2n_start_reads_total());
+    g_load.failed = !(g_load.look.mem = probe_block(LOAD_LOOK_SIZE));
+    if (g_load.failed) {
+        o2n_start_reads_end(false);
+    }
+    g_load.draws = !g_load.failed && g_o2n_gfx.loading_screen < O2N_LOADING_OFF && lscr_make();
+    const bool ditto = g_o2n_gfx.loading_screen == O2N_LOADING_DITTO;
+    O2N_INFO("NVN: loading screen: %s%s, %s after %lu ms",
+             o2n_setting_word(O2N_WORDS_LOADING, (int)g_o2n_gfx.loading_screen),
+             ditto && !g_load.saved ? " (not saved yet: light)" : "",
+             g_load.draws ? "up" : "not shown",
+             LU(armTicksToNs(armGetSystemTick() - now) / 1000000u));
+}
+
+/* A present of the start. */
+static void lscr_step(void *present)
+{
+    const LscrPresent *const p = present;
+    const uint64_t now = armGetSystemTick();
+    if (!g_load.started) {
+        lscr_start(now);
+    }
+    if (g_load.failed) {
+        return;
+    }
+    const uint64_t ms = armTicksToNs(now - g_load.first) / 1000000u;
+    lscr_seen();
+    if (p->t) {
+        lscr_look(p->q, p->t, ms);
+    }
+    g_load.presents++;
+    const uint64_t bytes = __atomic_load_n(&g_o2n_romfs.bytes, __ATOMIC_RELAXED);
+    const uint32_t done = o2n_loading_progress(&g_load.state, bytes, ms);
+    __atomic_store_n(&g_o2n_gfx.starting, g_load.state.up, __ATOMIC_RELAXED);
+    if (g_load.state.up && g_load.draws) {
+        lscr_draw(p->q, p->screen, p->w, ms, done);
+    }
+}
+
+/* A present after the start. True: the strip's recorder wants to see it. */
+static bool lscr_over(const NvnTexHost *t)
+{
+    lscr_seen();
+    if (g_load.look.mem && !g_load.look.copy.under_way && lscr_idle(0) && lscr_idle(1)) {
+        O2N_INFO("NVN: loading screen: over, its memory is given back");
+        lscr_fini();
+        o2n_strip_drop();
+        o2n_start_reads_end(true);
+    }
+    return !g_load.look.mem && !g_strip.off && t && t->width && t->height &&
+           (g_strip.on || o2n_strip_wanted());
+}
+
+/* In q's commands after the game's picture t (NULL: it has none). An error ends
+   the loading screen, or the recording of the strip, and not the present. */
 static void lscr_record(NvnQueueHost *q, const DkImageView *screen, const NvnWinHost *w,
                         const NvnTexHost *t)
 {
+    LscrPresent now = {q, screen, w, t};
     if (g_load.failed) {
         return;
     }
     if (g_load.started && g_load.state.over) {
-        lscr_seen();
-        if (g_load.look && !g_load.looking && lscr_idle(0) && lscr_idle(1)) {
-            O2N_INFO("NVN: loading screen: over, its memory is given back");
-            lscr_fini();
-            o2n_strip_drop();
-            o2n_start_reads_end(true);
-        }
-        if (g_load.look || g_strip.off || !t || !t->width || !t->height ||
-            !(g_strip.on || o2n_strip_wanted())) {
-            return;
-        }
-        NvnGuard sg;
-        if (GUARD_TRY(&sg)) {
-            guard_log("the loading strip's recording");
+        if (lscr_over(t) && !guarded("the loading strip's recording", strip_record, &now)) {
             g_strip.off = true;
-            return;
         }
-        strip_record(q, t);
-        GUARD_END(&sg);
-        return;
-    }
-    NvnGuard g;
-    if (GUARD_TRY(&g)) {
-        guard_log("the loading screen");
+    } else if (!guarded("the loading screen", lscr_step, &now)) {
         O2N_ERR("NVN: loading screen: off after that error");
         g_load.failed = true;
         __atomic_store_n(&g_o2n_gfx.starting, false, __ATOMIC_RELAXED);
         o2n_start_reads_end(false);
-        return;
     }
-    const uint64_t now = armGetSystemTick();
-    if (!g_load.started) {
-        g_load.started = true;
-        g_load.first = now;
-        o2n_loading_start(&g_load.state, o2n_start_reads_total());
-        g_load.failed = !(g_load.look = probe_block(LOAD_LOOK_SIZE));
-        if (g_load.failed) {
-            o2n_start_reads_end(false);
-        }
-        g_load.draws = !g_load.failed && g_o2n_gfx.loading_screen < O2N_LOADING_OFF && lscr_make();
-        const bool ditto = g_o2n_gfx.loading_screen == O2N_LOADING_DITTO;
-        O2N_INFO("NVN: loading screen: %s%s, %s after %lu ms",
-                 o2n_setting_word(O2N_WORDS_LOADING, (int)g_o2n_gfx.loading_screen),
-                 ditto && !g_load.saved ? " (not saved yet: light)" : "",
-                 g_load.draws ? "up" : "not shown",
-                 LU(armTicksToNs(armGetSystemTick() - now) / 1000000u));
-    }
-    if (!g_load.failed) {
-        const uint64_t ms = armTicksToNs(now - g_load.first) / 1000000u;
-        lscr_seen();
-        if (t) {
-            lscr_look(q, t, ms);
-        }
-        g_load.presents++;
-        const uint64_t bytes = __atomic_load_n(&g_o2n_romfs.bytes, __ATOMIC_RELAXED);
-        const uint32_t done = o2n_loading_progress(&g_load.state, bytes, ms);
-        __atomic_store_n(&g_o2n_gfx.starting, g_load.state.up, __ATOMIC_RELAXED);
-        if (g_load.state.up && g_load.draws) {
-            lscr_draw(q, screen, w, ms, done);
-        }
-    }
-    GUARD_END(&g);
 }
 
 /* What one picture on the screen was made of. */

@@ -768,10 +768,10 @@ namespace
 std::optional<Trouble> refusal(const std::string& repo)
 {
     if (repo.empty())
-        return Trouble{"no_repo", "No Ounce2NX checkout is chosen.", "Choose its folder under Setup."};
+        return Trouble{"no_repo", "No PKP2NX checkout is chosen.", "Choose its folder under Setup."};
     if (enginePath(repo).empty())
         return Trouble{"repo_gone",
-                       repo + " is no longer an Ounce2NX checkout (it has no tools/engine/o2n_engine.py).",
+                       repo + " is no longer a PKP2NX checkout (it has no tools/engine/o2n_engine.py).",
                        "Choose its folder again under Setup, or another one."};
     if (!checkoutTrusted(repo))
         return Trouble{"untrusted",

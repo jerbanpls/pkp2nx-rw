@@ -8,7 +8,7 @@ released.
 
 **Building the shader pack no longer takes over your computer.** It leaves memory and
 processor time to your other programs, on every system, and there is nothing to
-switch on. After this update the shaders are translated once more; the finished ones
+turn on. After this update the shaders are translated once more; the finished ones
 are kept.
 
 ### Changed
@@ -18,7 +18,7 @@ are kept.
 - **Room for other programs.** A quarter of the memory, and 2 GB at least, stays free
   during a shader or movie build. With up to four processor threads the build uses half
   of them, with more it leaves two alone. Its programs run at low priority. **Threads**
-  and **Memory** in the Settings are now the most a build may use.
+  and **Memory** in Settings are now the most a build may use.
 - **Short of memory, the build waits.** It stops one of its own programs if it has to,
   says so on the Dump page, does the stopped work again later and speeds up again by itself after
   two quiet minutes. If there is no room for 30 minutes, it ends and keeps what
@@ -29,8 +29,8 @@ are kept.
 - **With little memory free, a build used all processor threads at once** and could bring
   the whole computer to a halt.
 - **Desktop app: the Activity page no longer shows the name of your home folder.** It says `~` there,
-  so a copied log does not tell your account name.
-- **Desktop app: on a small laptop screen the window fits above the task bar.** Its lowest buttons were
+  so a copied log does not reveal your account name.
+- **Desktop app: on a small laptop screen the window fits above the taskbar.** Its lowest buttons were
   hidden behind it.
 - **Desktop app: a missing tool of the app, such as ffmpeg, is put back** when the app
   starts, or with **Use it at this app's version** under Setup.
@@ -54,7 +54,7 @@ game data is included. Everyone else can stay on PKP1.3.2.
 
 ### Added
 
-- **A warning when the PKP2NX app and the game are two versions**, for example when
+- **A warning when the PKP2NX app and the game are different versions**, for example when
   only the app was replaced. **Check for update** then brings both to the same
   version; before, it stopped there. Tried on a Switch V2.
 - **Learn all moves** also teaches Strength, and Waterfall once you know Surf
@@ -78,8 +78,8 @@ game data is included. Everyone else can stay on PKP1.3.2.
 - **Desktop app: "Change the work folder…" offers the right folder.** It opened one
   level too deep; choosing that folder as it was made a half-built shader pack or
   movie pack seem lost.
-- **Desktop app: clear messages** for a console address that is none and for
-  "Remove…" with nothing ticked.
+- **Desktop app: clear messages** for a console address that is not valid and for
+  "Remove…" with nothing selected.
 - **Desktop app on Linux: Browse opens in your home folder** when nothing was
   chosen before, not in the app's own folder. The same for saving the activity.
 
@@ -141,8 +141,8 @@ stay on PKP1.3.2.
 
 **The rewrite.** PKP2NX has been written again for Pokopia only, as our own code:
 the runtime, the settings app, the desktop app and the tools. What still equals
-Ounce2NX's text is mostly names, addresses and licence texts that have to be the
-same; its credit and its licence notice stay. It should play as before. Anything
+Ounce2NX's text is mostly names, addresses and license texts that have to be the
+same; its credit and its license notice stay. It should play as before. Anything
 that does not is a bug we want to hear about.
 
 ### How to update
@@ -204,7 +204,7 @@ version back.
 
 ### Changed
 
-- **Complete the catalogue** (Testing tab) is four rows now: recipes, Pokedex,
+- **Complete the catalog** (Testing tab) is four rows now: recipes, Pokedex,
   habitats and cooking, each on its own (asked for in #4).
 - **Building time skip** moved from the Testing tab to the **Cheats** tab, after
   a player's report that it works.
@@ -253,7 +253,7 @@ Updates**. Start the desktop app and accept its update too, for the dump check.
   gift files".
 - **Two new testing rows** in the Testing tab (issue #4): **Unlock emotes and
   photo styles** (every emote, photo frame and filter) and **Complete the
-  catalogue** (recipes, Pokedex, habitats and cooking). Each sets only what the
+  catalog** (recipes, Pokedex, habitats and cooking). Each sets only what the
   game's own tables list, and emotes are learned through the game's own
   learner. Game 3.0.0 only. Back up your save first. Built, not yet run on a
   console.
@@ -270,7 +270,7 @@ Updates**. Start the desktop app and accept its update too, for the dump check.
 
 ### Changed
 
-- **Unlock all recipes** is now part of **Complete the catalogue**, so the
+- **Unlock all recipes** is now part of **Complete the catalog**, so the
   Testing tab fits on two pages.
 - **Learn all moves** (Testing tab) now also unlocks Jump, Liquid Absorption
   (after Water Gun), and Dive (after Surf), plus the food boosts of Leafage,
@@ -390,7 +390,7 @@ with any report.
 Everything from the test builds PKP1.3-pre1 and pre2 (full lists in
 CHANGELOG.md): the
 Testing tab, save editor additions (move and reaction wheels, Dive and food
-boosts, single catalogue entries), Building time skip for every started
+boosts, single catalog entries), Building time skip for every started
 building, the Mac ffmpeg fix (issue #3), and the old Y-Y building skip removed.
 
 ## PKP1.3-pre2
@@ -468,7 +468,7 @@ and what does not in the issues, and keep a backup of your save.
   and the food boosts, and learns one move at a time. A move or reaction already on a wheel swaps places.
   Wheel changes show as their own lines in the change list. Move names come from your game files.
   Game 3.0.0 saves; not yet tested on a console.
-- **Save editor: single catalogue entries.** Each catalogue list (Pokedex, Habitats, Recipes, Cooking) has
+- **Save editor: single catalog entries.** Each catalog list (Pokedex, Habitats, Recipes, Cooking) has
   a **choose single entries** screen that unlocks one entry at a time by name (Pokedex and Habitats can
   also mark one as seen or found only), with **Take back last unlock**. PokoHex has no way to lock one
   entry again, so there is none here. Not yet tested on a console.
@@ -516,12 +516,12 @@ You must own the game and supply your own dump. No game data is included.
 
 - **The game's own icon is used by itself.** When no icon is chosen, the title now takes the
   game's own icon from your dump: unpacking a NUP saves it next to the dump as `icon.jpg` (or
-  `icon.png`), and an `icon.jpg` you already keep beside your dump counts too. No more grey "?"
+  `icon.png`), and an `icon.jpg` you already keep beside your dump counts too. No more gray "?"
   for a title built without choosing a picture. A picture you chose yourself always wins.
 
 - **Copy what changed no longer takes the movie pack off the console when its file is gone from the PC**
   (for example after deleting the work folder). The console keeps its copy, and the step says it is
-  not on this PC any more but your Switch has it. Only a movie pack you stop using comes off.
+  not on this PC anymore but your Switch has it. Only a movie pack you stop using comes off.
 
 ### Improved
 
@@ -542,7 +542,7 @@ You must own the game and supply your own dump. No game data is included.
   settings app), for example after choosing a new icon, without touching the packs on the console.
 
 - **The title step warns when no icon is chosen.** PKP2NX brings no cover art, so a title built
-  without a picture shows a grey "?" on the home screen. The step now says so before you build.
+  without a picture shows a gray "?" on the home screen. The step now says so before you build.
 - **Game settings and icons survive a missing earlier app.** When the desktop app moves to a new
   version and the earlier version's files are gone, it takes the games' paths and icon from the
   newest other copy it downloaded, instead of starting empty.
@@ -551,7 +551,7 @@ You must own the game and supply your own dump. No game data is included.
 
 **Update if any of these is true:**
 
-- Your game shows a grey "?" instead of its picture on the Switch home screen.
+- Your game shows a gray "?" instead of its picture on the Switch home screen.
 - You want the desktop app to update itself from now on. PKP1.2.3 is the last version you download
   by hand.
 - You are new to PKP2NX.
@@ -559,7 +559,7 @@ You must own the game and supply your own dump. No game data is included.
 **You can skip it if** your game already shows its picture and everything works. The game itself did
 not change, and you can update any time later.
 
-**Fixing the grey "?" after updating:**
+**Fixing the gray "?" after updating:**
 
 1. In the desktop app, open your game and click **Build again** on the Title step.
 2. Click **Copy the title only**.
@@ -635,8 +635,8 @@ You must own the game and supply your own dump. No game data is included.
 ### Improved
 
 - **Windows: ffmpeg comes with the app.** The Windows download brings an unmodified ffmpeg (LGPL)
-  for the movie step and uses it before any other. Its licence and the source of every library in it
-  are in the app's licence folder.
+  for the movie step and uses it before any other. Its license and the source of every library in it
+  are in the app's license folder.
 
 - **A new movie guide** (`docs/movies.md`): getting ffmpeg and making the
   movie pack, click by click, for Windows, Linux and Mac.
@@ -808,7 +808,7 @@ PKP1.2 test build:** the Updates page offers it.
   handy bag and graphics quality; they show their own descriptions now.
 - Updates: after PKP2NX Rescue put the previous version back, the Updates page refused to update
   until the PC cleared it. It now shows "Previous installation restored." and can update again.
-- Updates: **Cancel download**, **Undo last update** and **Keep this update** are greyed out when
+- Updates: **Cancel download**, **Undo last update** and **Keep this update** are grayed out when
   there is nothing to cancel, undo or keep.
 
 ### Known limits
@@ -864,7 +864,7 @@ settings app (System → Updates).
   strength and reach rows are gone. Your `mods.ini` values are kept. The Water Gun area cheat is a
   slider too (the game's own, then 25 to 100 cells), set when you leave Settings.
 - **Action rows say what they do.** Cheat actions read **Not used | Use now**, Back to real time reads
-  **Travelled | Use now**, and each event reads its dates (or Now, Picked) | **Travel here**, instead
+  **Traveled | Use now**, and each event reads its dates (or Now, Picked) | **Travel here**, instead
   of the same word twice. Read-only rows show their value once.
 - **Descriptions on the second and third rows.** On the Mods, Cheats and Time tabs, the second and
   third rows showed the game's own texts about the handy bag and graphics quality. They now show
@@ -1077,7 +1077,7 @@ contains no game data.
     Simple Cheats (`Doker`, e.g., water gun, coins, PP, and bag cheats).
 - **Native Windows x64 build (`PKP2NX-windows-x86_64.zip` and
   `pkp2nx-toolkit-windows-x86_64.zip`):** ported from `P4rfa1t/Ounce2NX` (MIT),
-  including native Windows USB (MTP) support (`o2n-mtp.exe`) — **experimental**. WSL2 remains the dependable
+  including native Windows USB (MTP) support (`o2n-mtp.exe`), **experimental**. WSL2 remains the dependable
   Windows route.
 - **Documentation:** beginner Setup Guide with the verified Switch 1 /
   Atmosphère / Hekate / Horizon OC / `ldn_mitm` checklist, Cloud Islands
@@ -1104,7 +1104,7 @@ contains no game data.
   (avoiding Horizon's `cntvct_el0` EL0 trap), moved island-time HTTP calls onto
   non-blocking game sockets (`pkp_http`), hardened mod-hook/lazy-memory
   handling, and added standalone host tests (`net_http`, `win_mtp`).
-- **Licence & attribution:** adopted `GPL-3.0-or-later` (`LICENSE`) while
+- **License & attribution:** adopted `GPL-3.0-or-later` (`LICENSE`) while
   preserving Ounce2NX's MIT notice (`LICENSE.Ounce2NX`) and bundling all
   mod and Windows third-party notices.
 

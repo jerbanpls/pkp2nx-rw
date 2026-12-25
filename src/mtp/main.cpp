@@ -275,7 +275,7 @@ struct Com {
     Com()
     {
         if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)))
-            throw Failure("Windows does not start COM");
+            throw Failure("Windows could not start COM");
     }
     ~Com() { CoUninitialize(); }
 };

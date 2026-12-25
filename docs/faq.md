@@ -8,7 +8,7 @@ not know, the system calls and services that are new, and all of the graphics.
 
 ### Which games work?
 
-One: Pokopia, with its profile in [`games/`](../games/). For any other game look
+One: Pokopia, with its profile in [`games/`](../games/). For any other game, look
 at [Ounce2NX](https://github.com/traumzip/Ounce2NX), which PKP2NX comes from.
 
 ### Does it work on stock firmware?
@@ -31,8 +31,8 @@ goes on from there.
 ### The compile part counts very slowly. Is that normal?
 
 Yes. Part 3 (compiling) does the largest shaders first: they take the
-longest and need the most memory. The count starts slow and speeds up a lot
-later, so a slow start does not mean days of work. Once about 1% of the work
+longest and need the most memory. The count starts slowly and speeds up a
+lot later, so a slow start does not mean days of work. Once about 1% of the work
 is done, the progress line shows the time left; that estimate allows for the
 large shaders coming first.
 
@@ -43,7 +43,7 @@ In versions after PKP1.4-pre2, a build looks after your computer by itself:
 - It lets your other programs go first, and leaves them at least two processor
   threads (half of up to four) and a quarter of the memory (2 GiB at least).
 - It looks at the free memory every second. When other programs need it, the
-  build starts nothing new; when it gets really short, it stops one shader and
+  build starts nothing new; when it gets really low, it stops one shader and
   does it again later, with fewer at the same time. After two quiet minutes it
   tries one more at a time again.
 - When there is no room at all, it says **paused: this computer is short of
@@ -64,7 +64,7 @@ loses no work: it continues where it stopped.
 
 ### The work folder takes far more space than its files
 
-Up to PKP1.4-pre1, the desktop app kept its finished shaders in nearly 500,000
+Through PKP1.4-pre1, the desktop app kept its finished shaders in nearly 500,000
 small files. Drives formatted as exFAT give each of them a large block, so 8 GB of
 them could take 60 GB. From PKP1.4-pre2 they are in sixteen files, which take about
 8 GB on every drive. The next time you build the shader pack, the app puts the old
@@ -92,7 +92,7 @@ shows each click for Windows, Linux and Mac.
 Is the shader pack on the console? Without it the game runs, but nothing can be
 drawn. Build it in the desktop app and copy it.
 
-### The game shows a black screen and goes back to the Home menu.
+### The game shows a black screen and goes back to the HOME menu.
 
 The game files on the SD card may be incomplete, for example after a copy
 that stopped part way. From PKP1.2.1, the Switch says how many game files are
@@ -123,7 +123,7 @@ each setup: [Updating to PKP1.3](../README.md#updating-to-pkp13).
 Update to PKP1.3 and rebuild and install the title as above: before it, the save
 could not grow past 64 MiB. Back up the save with JKSV first.
 
-### The game shows a grey "?" instead of its icon.
+### The game shows a gray "?" instead of its icon.
 
 The title was built without an icon. From PKP1.2.3, the desktop app takes the
 game's own icon from your dump by itself: unpacking a `.nup` saves it next to
@@ -179,5 +179,5 @@ If it gives you trouble, the Linux app in WSL2 is the fallback
 ### Does it support piracy?
 
 No. It is for games you have bought, dumped by yourself, on your own console. You
-find no game files, keys or certificates here, and nobody will tell you where to
+will find no game files, keys or certificates here, and nobody will tell you where to
 download any.

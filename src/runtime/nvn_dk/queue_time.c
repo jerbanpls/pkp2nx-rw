@@ -35,7 +35,6 @@ typedef struct {
     uint32_t seq;    /* the number of its list */
     uint32_t gen;    /* g_shown_gen when it was recorded */
     uint8_t queue, use;
-    bool prog;       /* its list writes a progress report */
     bool old_ok;     /* old_ts could be read */
 } TsPending;
 
@@ -275,10 +274,10 @@ static void samples_read(const TsPending *e)
     g_sc.last[k].gen = e->gen;
 }
 
-/* q's open list ends as number seq, with f behind it, and with a progress
-   report if prog: the reports noted in it can now be asked after. They are
-   the queue's newest: behind the first one that has a fence there are none. */
-static void ts_list_ends(const NvnQueueHost *q, DkFence *f, uint32_t seq, bool prog)
+/* q's open list ends as number seq, with f behind it: the reports noted in it
+   can now be asked after. They are the queue's newest: behind the first one
+   that has a fence there are none. */
+static void ts_list_ends(const NvnQueueHost *q, DkFence *f, uint32_t seq)
 {
     const uint32_t qi = queue_index(q);
     for (uint32_t i = g_ts.head; i != g_ts.tail;) {
@@ -291,14 +290,13 @@ static void ts_list_ends(const NvnQueueHost *q, DkFence *f, uint32_t seq, bool p
         }
         e->fence = f;
         e->seq = seq;
-        e->prog = prog;
     }
 }
 
 /* Whether the GPU is past the list of e, a submitted report. */
 static bool ts_done(const TsPending *e)
 {
-    const ListState told = e->prog ? list_passed(&g_rings[e->queue], e->seq) : LIST_UNTOLD;
+    const ListState told = list_passed(&g_rings[e->queue], e->seq);
     if (told != LIST_UNTOLD) {
         g_passed_told.by_report++;
         return told == LIST_PASSED;

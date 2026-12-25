@@ -46,7 +46,7 @@ tools:
 | `handheld_clocks` | `retail`, `memory_1600` or `system`. Without the key: `retail` |
 
 `movie_size` and `movie_fps`, which older desktop apps wrote, have no effect
-any more.
+anymore.
 
 A patch fits one build of the code only. So the tools look at the build IDs in
 your dump, and refuse it if they are not those of the profile's `module_id`.
@@ -78,7 +78,7 @@ decides. Unpacked with an older version? This adds it:
 ## Keys of the game
 
 All others are for the runtime. `sdftp.py push-ini` writes them to the card as
-`game.ini`, and they count from the next start, with the title as it is.
+`game.ini`, and they take effect at the next start, with the title as it is.
 A misspelled key does not get lost on the way: `sdftp.py` names it and writes
 nothing.
 
@@ -86,13 +86,13 @@ They set how much memory the game gets and when (`memory = lazy` or `real`,
 `lazy_heap_mib`, `lazy_chunk_kib`), what the settings app starts with
 (`render`, `dynamic_floor`, `texture_size` and more, see
 `config/settings.ini.example`), and the patches, options, scene sizes, shader
-swaps and graphics switches. To see one at work, look into `games/pokopia/`;
+swaps and graphics switches. To see them at work, look in `games/pokopia/`;
 there is a comment at each. These need more words than fit there:
 
 | Key | Values | Effect |
 |---|---|---|
 | `gpu_render_condition` | `on` (default), `off` | the GPU gets the game's tests for what is hidden behind something else, and skips drawing it |
-| `gpu_swapchain_images` | `game` (default), `2`, `3`, `4` | how many pictures go round between game and screen. With fewer, a button press shows sooner, but a late picture means that the last one is shown twice |
+| `gpu_swapchain_images` | `game` (default), `2`, `3`, `4` | how many pictures circulate between the game and the screen. With fewer, a button press shows sooner, but a late picture means that the last one is shown twice |
 | `present_pacing` | `off` (default), `on` | where a frame would only wait for the screen at its end, it waits at its start instead: a button press shows sooner |
 | `nvn_command_min` | `512` (default), `1024`, `2048`, `4096`, `8192` | the least memory for GPU commands that the game asks for in one go |
 | `frame_steps` | `<module>+0x<offset> 0x<word> x<n> [max<k>]` | for a frame limit below the game's own rate: `n` steps of play for each picture, instead of pictures that nobody sees. It hooks into the game's code and mixes up the order of its logic, which can break a part of the game. Pokopia's profile leaves it out |
@@ -106,7 +106,7 @@ patch = <module>+0x<offset> 0x<old word> 0x<new word> [note]
 replaces 4 bytes in a module's code or constants. `<module>` is one of `main`,
 `rtld`, `sdk`, `subsdk0` ... `subsdk9`, or `nro<n>` for one that is loaded
 while the game runs. If `<old word>` is not what is there, the game does not
-start, and the log tells where.
+start, and the log says where.
 
 There is an empty module, `cave`, for code that needs more room. Jump to it
 and write it there:
@@ -122,8 +122,8 @@ More than a few lines are better written as assembly, in `asm/<name>.s`:
 python3 -I scripts/o2n_cave.py games/<folder>/asm/<name>.s
 ```
 
-makes `patches/<name>.ini` of it. Commit both; `make check-cave` tells when
-they are not the same any more.
+makes `patches/<name>.ini` from it. Commit both; `make check-cave` tells you when
+they are not the same anymore.
 
 ## Letting the player choose
 
@@ -156,8 +156,8 @@ option = aa:fxaa on Anti-aliasing: Forced FXAA
 scene_fxaa = @aa:fxaa on
 ```
 
-Does the game have an anti-aliasing of its own as well? Then let the same
-choice patch that away, or both will run.
+If the game also has its own anti-aliasing, let the same choice patch that
+away, or both will run.
 
 ## When threads climb
 
@@ -199,4 +199,4 @@ card, go on being used.
 It is public, so it must contain nothing of the game itself: no code, no data,
 no icon or other picture, no log. Names, IDs, offsets, single patch words,
 shader keys and short remarks are fine. `make check-public` finds pictures in
-`games/`, a `local.ini` that was added to git, and paths of your computer.
+`games/`, a `local.ini` that was added to git, and paths from your computer.

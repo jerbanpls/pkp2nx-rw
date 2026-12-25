@@ -25,14 +25,13 @@ static bool layer_rows(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r
 {
     const bool other = v && (v->set & NVN_VIEW_FORMAT);
     const O2nNvnFormat *const f = o2n_nvn_format(other ? v->format : t ? t->format : 0);
-    uint32_t bw = 1, bh = 1;
-    const uint32_t block = f && f->image ? o2n_dk_format_block(f->image, &bw, &bh) : 0;
-    if (!block || !r || r->width <= 0 || r->height <= 0) {
+    const O2nBlock b = o2n_dk_block(f ? f->image : 0);
+    if (!b.bytes || !r || r->width <= 0 || r->height <= 0) {
         return false;
     }
-    l->row_bytes = ((uint64_t)r->width + bw - 1) / bw * block;
-    l->rows = (uint32_t)(((uint64_t)r->height + bh - 1) / bh);
-    l->row_height = bh;
+    l->row_bytes = ((uint64_t)r->width + b.w - 1) / b.w * b.bytes;
+    l->rows = (uint32_t)(((uint64_t)r->height + b.h - 1) / b.h);
+    l->row_height = b.h;
     return true;
 }
 

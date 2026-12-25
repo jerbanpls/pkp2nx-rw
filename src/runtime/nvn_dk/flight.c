@@ -416,9 +416,8 @@ static void rb_copy(NvnQueueHost *q, const DkImageView *v, uint32_t x, uint32_t 
 static uint32_t texel_bytes(uint32_t format)
 {
     const O2nNvnFormat *f = o2n_nvn_format(format);
-    uint32_t bw = 0, bh = 0;
-    const uint32_t bytes = f ? o2n_dk_format_block(f->image, &bw, &bh) : 0;
-    return bw == 1 && bh == 1 ? bytes : 0;
+    const O2nBlock b = o2n_dk_block(f ? f->image : 0);
+    return b.w == 1 && b.h == 1 ? b.bytes : 0;
 }
 
 static uint32_t rb_crop_bytes(const RbEnt *e)

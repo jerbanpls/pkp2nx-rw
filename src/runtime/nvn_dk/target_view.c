@@ -7,14 +7,12 @@
 static bool view_format_fits(uint32_t image, uint32_t view, char *why, size_t n)
 {
     const O2nNvnFormat *fi = o2n_nvn_format(image), *fv = o2n_nvn_format(view);
-    uint32_t iw = 1, ih = 1, vw = 1, vh = 1;
-    const uint32_t ib = fi && fi->image ? o2n_dk_format_block(fi->image, &iw, &ih) : 0;
-    const uint32_t vb = fv && fv->image ? o2n_dk_format_block(fv->image, &vw, &vh) : 0;
-    if (!ib || !vb || (ib == vb && iw == vw && ih == vh)) {
+    const O2nBlock i = o2n_dk_block(fi ? fi->image : 0), v = o2n_dk_block(fv ? fv->image : 0);
+    if (!i.bytes || !v.bytes || (i.bytes == v.bytes && i.w == v.w && i.h == v.h)) {
         return true;
     }
-    snprintf(why, n, "format 0x%x (%u bytes a %ux%u block, the image's %u a %ux%u)", view, vb, vw,
-             vh, ib, iw, ih);
+    snprintf(why, n, "format 0x%x (%u bytes a %ux%u block, the image's %u a %ux%u)", view, v.bytes,
+             v.w, v.h, i.bytes, i.w, i.h);
     return false;
 }
 

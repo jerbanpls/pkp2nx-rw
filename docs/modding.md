@@ -12,7 +12,7 @@ build of PKP2NX from source ([building.md](building.md)).
   read from the player's own dump.
 - **Share source.** Code mods are built into the runtime, which is
   GPL-3.0-or-later where it includes `mods/pokopia`; share your mod's source
-  under a compatible licence.
+  under a compatible license.
 - **Pokopia 3.0.0 only.** The mod folder checks the game's main module and
   installs nothing on any other build.
 
@@ -140,5 +140,5 @@ folder, at any size: [language-packs.md](language-packs.md).
 ## Checks before you share
 
 - `make check-public` on your tree: no keys, game files or local paths.
-- Your mod's source, its licence, and what it changes, in plain words.
+- Your mod's source, its license, and what it changes, in plain words.
 - Tested on which console, firmware and game version.

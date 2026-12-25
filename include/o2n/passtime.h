@@ -117,6 +117,7 @@ typedef struct {
     /* the draw table */
     O2nDrawEnt e[O2N_DT_ENTRIES];
     uint64_t frames;                 /* frames summed */
+    uint64_t marks;                  /* time stamps in them */
     uint64_t busy;                   /* GPU time of them */
     uint64_t lost;                   /* draws without an entry */
 } O2nDrawTable;

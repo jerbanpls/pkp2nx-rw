@@ -23,13 +23,17 @@ typedef struct {
     uint8_t flags;                   /* O2N_FMT_* */
 } O2nNvnFormat;
 
+/* A block of texels: its size in memory, and its sides. Of what is no format: no bytes, 1x1. */
+typedef struct {
+    uint8_t bytes, w, h;
+} O2nBlock;
+
 /* ---- formats ---- */
 const O2nNvnFormat *o2n_nvn_format(uint32_t nvn);
-uint32_t o2n_dk_format_block(uint32_t dk, uint32_t *bw, uint32_t *bh);
+O2nBlock o2n_dk_block(uint32_t dk); /* of a DkImageFormat */
 uint32_t o2n_nvn_dk_depth(uint32_t target, int32_t depth, bool *partial);
-/* vertex attribute state words */
-uint32_t o2n_nvn_vattrib_fix(uint32_t word);
-bool o2n_nvn_vattrib_bad(uint32_t word);
+/* a vertex attribute's word that the GPU would stop on becomes one it takes; whether it was one */
+bool o2n_nvn_vattrib_mend(uint32_t *word);
 bool o2n_nvn_tic_view_dims(uint32_t tic[8], uint32_t image_dk, uint32_t view_dk); /* texture header of a view */
 /* ---- the device ---- */
 bool o2n_nvn_device_info(uint32_t item, int32_t *out);

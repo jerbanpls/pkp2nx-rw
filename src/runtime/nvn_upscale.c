@@ -748,8 +748,12 @@ static uint32_t check_pattern(const Image *src, const Image *dst, const Image *f
         d->test.back[i] = 0;
     }
     const CheckData at = CHECK_DATA(test);
-    return check_job(src, dst, at, pattern_job(fsr, false)) ? o2n_up_test_check(d->test.back, first)
-                                                            : CHECK_NOT_RUN;
+    if (!check_job(src, dst, at, pattern_job(fsr, false))) {
+        return CHECK_NOT_RUN;
+    }
+    const O2nUpCheck found = o2n_up_test_check(d->test.back);
+    *first = found.first;
+    return found.wrong;
 }
 
 /* EASU alone, on slanted edges: how many colour values are off, and the
@@ -814,8 +818,12 @@ static uint32_t check_fxaa(bool is_float, uint32_t *blended, uint32_t *first)
     uint32_t wrong = CHECK_NOT_RUN;
     if (check_job(&image[0], &image[1], at,
                   (Job){.crop = all, .dst = all, .tone_map = is_float, .fxaa_only = true})) {
-        wrong = is_float ? o2n_up_fxaa_hdr_check(d->fxaa.back, blended, first)
-                         : o2n_up_fxaa_check((const uint32_t *)d->fxaa.back, blended, first);
+        const O2nUpCheck found = is_float
+                                     ? o2n_up_fxaa_hdr_check(d->fxaa.back)
+                                     : o2n_up_fxaa_check((const uint32_t *)d->fxaa.back);
+        wrong = found.wrong;
+        *first = found.first;
+        *blended = found.blended;
     }
     check_free(mem);
     return wrong;
@@ -844,9 +852,13 @@ static uint32_t check_float(uint32_t *first)
     }
     const CheckData at = CHECK_DATA(hdr);
     const bool ran = check_job(&image[SRC], &image[DST], at, pattern_job(&image[FSR], true));
-    const uint32_t wrong = ran ? o2n_up_hdr_check(d->hdr.back, first) : CHECK_NOT_RUN;
+    O2nUpCheck found = {.wrong = CHECK_NOT_RUN};
+    if (ran) {
+        found = o2n_up_hdr_check(d->hdr.back);
+        *first = found.first;
+    }
     check_free(mem);
-    return wrong;
+    return found.wrong;
 }
 
 /* The images of the set-up's checks. */
@@ -1128,14 +1140,6 @@ static bool up_setup(uint32_t mode, bool fxaa)
     return true;
 }
 
-/* Whether to say something that one line is enough for. */
-static bool first_time(bool *told)
-{
-    const bool first = !*told;
-    *told = true;
-    return first;
-}
-
 /* For a caller whose guard caught an error out of here: no job and no other
    try from now on. What was made stays for o2n_up_fini. */
 void o2n_up_failed(void)
@@ -1156,12 +1160,10 @@ static bool up_possible(const char *what)
 #else
     /* The stock uam makes wrong code of shaders with many texture reads
        (app/Makefile). */
-    static bool told;
-    if (first_time(&told)) {
-        O2N_ERR("NVN: upscale: this build has no upscalers, as Ounce2NX's uam was missing (make "
-                "shader-tools); %s",
-                what);
-    }
+    ONCE_WITH(O2N_ERR,
+              "NVN: upscale: this build has no upscalers, as Ounce2NX's uam was missing (make "
+              "shader-tools); %s",
+              what);
     return false;
 #endif
 }
@@ -1356,12 +1358,12 @@ static bool up_ready_for(const NvnUpWork *w)
     if (g_up.state == UP_NOT_TRIED) {
         up_setup(w->mode, w->fxaa);
     }
-    static bool told;
     const bool can = up_is(w);
-    if (!can && up_usable() && first_time(&told)) {
-        O2N_ERR("NVN: upscale: the setting is %s, but at boot it was made ready for %s; pictures "
-                "are stretched or copied as the game does it",
-                o2n_up_passes(w->mode, w->fxaa), up_label());
+    if (!can && up_usable()) {
+        ONCE_WITH(O2N_ERR,
+                  "NVN: upscale: the setting is %s, but at boot it was made ready for %s; pictures "
+                  "are stretched or copied as the game does it",
+                  o2n_up_passes(w->mode, w->fxaa), up_label());
     }
     return can;
 }
@@ -1376,13 +1378,13 @@ bool o2n_up_wants(uint32_t mode, O2nUpRect src, O2nUpRect dst, uint32_t nvn_form
         return false;
     }
     /* RGBA8, RGBX8 and BGRA8, linear and sRGB. */
-    static bool told;
     const bool readable = colour_of(nvn_format) == COLOUR_BYTES || nvn_format == 0x6D ||
                           nvn_format == 0x37 || nvn_format == 0x9A || nvn_format == 0x9C;
-    if (!readable && first_time(&told)) {
-        O2N_INFO("NVN: upscale: the passes do not read window textures of format 0x%x; for "
-                 "those the 2D engine goes on stretching the present",
-                 nvn_format);
+    if (!readable) {
+        ONCE_WITH(O2N_INFO,
+                  "NVN: upscale: the passes do not read window textures of format 0x%x; for "
+                  "those the 2D engine goes on stretching the present",
+                  nvn_format);
     }
     return readable;
 }
@@ -1424,13 +1426,11 @@ bool o2n_up_scene_ready(const NvnUpWork *w)
         return false;
     }
     /* Both sides are RGBA8: the image between the passes loses nothing. */
-    static bool told;
     if (colour_of(to->format) != COLOUR_BYTES) {
-        if (first_time(&told)) {
-            O2N_INFO("NVN: upscale: the scene upscaler does not take the format 0x%x that the "
-                     "game stretches its scene into, and leaves that to the game",
-                     to->format);
-        }
+        ONCE_WITH(O2N_INFO,
+                  "NVN: upscale: the scene upscaler does not take the format 0x%x that the "
+                  "game stretches its scene into, and leaves that to the game",
+                  to->format);
         return false;
     }
     if (!up_ready_for(w) || !fsr_images(to->w, to->h)) {
@@ -1536,13 +1536,11 @@ bool o2n_up_dlss_ready(const NvnUpWork *w)
     }
     const Colour colour = colour_of(from->format);
     if (colour == COLOUR_OTHER || colour_of(to->format) != colour) {
-        static bool told;
-        if (first_time(&told)) {
-            O2N_INFO("NVN: upscale: the passes do not take a DLSS evaluation from format 0x%x to "
-                     "0x%x (only RGBA8 to RGBA8, and RGBA16F or RG11B10F to either); the filtered "
-                     "copy stays for it",
-                     from->format, to->format);
-        }
+        ONCE_WITH(O2N_INFO,
+                  "NVN: upscale: the passes do not take a DLSS evaluation from format 0x%x to "
+                  "0x%x (only RGBA8 to RGBA8, and RGBA16F or RG11B10F to either); the filtered "
+                  "copy stays for it",
+                  from->format, to->format);
         return false;
     }
     const bool is_float = colour == COLOUR_FLOAT;

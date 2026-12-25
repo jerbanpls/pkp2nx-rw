@@ -282,7 +282,7 @@ class ConsoleTab : public brls::Box
             std::string msg = "Reached the SD card. ";
             if (!cardT.result["ounce2nx"].truthy())
             {
-                msg += "Nothing of PKP2NX on it yet.";
+                msg += "No PKP2NX files on it yet.";
             }
             else if (cardT.result["games"].size() == 0)
             {

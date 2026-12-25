@@ -237,18 +237,6 @@ static SELDOM void read_log(const NvnReplayState *rs, const NvnShader *s, const 
     }
 }
 
-/* The shaders of the programs bound for graphics. */
-static SELDOM void skip_log_stages(const NvnQueueHost *q, const char *tag)
-{
-    const NvnReplayState *const rs = &q->rs;
-    for (uint32_t stage = 0; stage < DkStage_MaxGraphics; stage++) {
-        const NvnShader *const s = prog_stage_shader(rs->prog.gfx[stage], stage);
-        if (s) {
-            read_log(rs, s, tag);
-        }
-    }
-}
-
 /* Up to IDX_SHOWN indices at ib as text, each after a space. */
 #define IDX_SHOWN 12u
 #define IDX_TEXT (IDX_SHOWN * 11u + 1) /* " 4294967295" */
@@ -263,8 +251,8 @@ static void idx_text(char text[IDX_TEXT], const uint8_t *ib, uint32_t width, uin
     }
 }
 
-/* An indexed draw: its first indices, then its shaders. */
-static SELDOM void skip_log_idx(NvnQueueHost *q, const RecDrawIdx *r, const char *tag)
+/* An indexed draw, with its first indices. */
+static SELDOM void draw_log_indexed(const NvnQueueHost *q, const RecDrawIdx *r, const char *tag)
 {
     static const uint8_t k_width[] = {1, 2}; /* DkIdxFormat; what follows has 4 */
     const uint32_t width = r->type < 2 ? k_width[r->type] : 4;
@@ -278,16 +266,34 @@ static SELDOM void skip_log_idx(NvnQueueHost *q, const RecDrawIdx *r, const char
              "with %u, base vertex %d",
              tag, queue_index(q) + 1, r->count, r->type, LU(r->ib), *text ? text + 1 : "",
              r->instances, r->base_instance, r->base_vertex);
-    skip_log_stages(q, tag);
 }
 
-/* What was told of the work gpu_skip left out: a direct draw when its
-   vertices times instances are more than twice the most logged so far, which
-   shows whether the draws of a listed shader ever ask for far more work than
-   usual, and the first 8 dispatches. */
+/* A direct draw, and what the shaders of the programs bound for it read. */
+static SELDOM void draw_log(const NvnQueueHost *q, uint32_t op, const void *pl, const char *tag)
+{
+    if (op == OP_DRAW_IDX) {
+        draw_log_indexed(q, pl, tag);
+    } else {
+        const RecDraw *const r = pl;
+        O2N_INFO("NVN: %s: queue %u, a draw of %u instances (from %u) with %u vertices (from %u)",
+                 tag, queue_index(q) + 1, r->instances, r->base_instance, r->count, r->first);
+    }
+    for (uint32_t stage = 0; stage < DkStage_MaxGraphics; stage++) {
+        const NvnShader *const s = prog_stage_shader(q->rs.prog.gfx[stage], stage);
+        if (s) {
+            read_log(&q->rs, s, tag);
+        }
+    }
+}
+
+/* What was told of the work gpu_skip left out: the first 8 direct draws and
+   the first 8 dispatches; and of a later draw its size, when its vertices
+   times instances are more than twice the most logged so far, which shows
+   whether the draws of a listed shader ever ask for far more work than
+   usual. */
 static struct {
     uint64_t largest_draw;
-    uint32_t dispatches;
+    uint32_t draws, dispatches;
 } g_skip_told;
 
 static SELDOM void skip_big(const NvnQueueHost *q, uint32_t count, uint32_t inst)
@@ -300,6 +306,17 @@ static SELDOM void skip_big(const NvnQueueHost *q, uint32_t count, uint32_t inst
     O2N_INFO("NVN: gpu_skip: queue %u: no larger draw was left out until now than %u vertices in "
              "%u instances",
              queue_index(q) + 1, count, inst);
+}
+
+/* A direct draw was left out. */
+static SELDOM void skip_log_draw(const NvnQueueHost *q, uint32_t op, const void *pl)
+{
+    if (g_skip_told.draws < 8) {
+        g_skip_told.draws++;
+        draw_log(q, op, pl, "gpu_skip");
+    }
+    const RecDrawIdx *const x = pl; /* what both kinds of draws have, as in op_draw */
+    skip_big(q, x->count, x->instances);
 }
 
 /* groups NULL: indirect. */

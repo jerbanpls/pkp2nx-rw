@@ -92,8 +92,8 @@ Scaling. No DLL or generated shaders are included.
 ### Sending logs to a private receiver
 
 Sending is optional. No receiver is configured by default. The Switch button
-requires a build with the updater included. On configured systems, use **System → Logs → Send logs to developer** on Switch or
-**Console → Fetch logs → Send logs** on desktop. Check the server address
+requires a build with the updater included. On configured systems, use **System → Logs → Send logs to developer** on the Switch
+or **Console → Fetch logs → Send logs** in the desktop app. Check the server address
 in your private `logs.ini` before confirming. Text logs can contain addresses and serial numbers.
 The receiver returns a report ID. Keep the configuration and reports private.
 
@@ -119,7 +119,7 @@ installed. You still press Install; settings closes, swaps the files and keeps t
 - **Test builds on / off:** on, the check offers the newest test build (a pre-release, signed like a full
   release). Off, it offers the newest full release again, even when that is older than the test build you
   have; installing it replaces the test build.
-- **App and game are two versions:** the settings app and the game part belong together. If only one of them
+- **App and game are different versions:** the settings app and the game part belong together. If only one of them
   was replaced, for example by a homebrew store, the app says so when it opens and on this page. **Check for
   update** then installs what is missing. The app goes by the last start of the game, so after you install the
   game again the message can stay until you start it once.
@@ -155,7 +155,7 @@ How to set it up: the [guide Horizon OC's makers recommend](https://rentry.co/ho
 
 This is a **starting point, not a proven best**: we did not compare it with
 other clock settings. Stock clocks work. Overclocking is at your own risk, and
-how far memory goes differs per console. If the game crashes or the picture
+how far memory goes varies by console. If the game crashes or the picture
 glitches, go back to stock. The same card is in the app's **System** tab.
 
 ![System tab with the Recommended clocks card](img/settings-system-clocks.png)

@@ -85,8 +85,9 @@ static void dcache_flush(const void *addr, uint64_t size)
 #define ONCE(...) LOG_ONCE(O2N_ERR, __VA_ARGS__)       /* something is wrong or missing */
 #define NOTE_ONCE(...) LOG_ONCE(O2N_INFO, __VA_ARGS__) /* handled, but good to know */
 /* What an NVN function does first: the log shows how far a game came. */
-#define FIRST(name) LOG_ONCE(O2N_INFO, "NVN: first call of " name)
 #define FIRST_CALL() LOG_ONCE(O2N_INFO, "NVN: first call of %s", __func__) /* its name here is NVN's */
+/* For those where the name alone does not say it. */
+#define FIRST(what) LOG_ONCE(O2N_INFO, "NVN: first call of " what)
 /* The same for the first `most` times. */
 #define LOG_SOME(most, level, ...)                                                                 \
     do {                                                                                           \

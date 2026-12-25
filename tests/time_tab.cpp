@@ -123,17 +123,17 @@ int main(int argc, char** argv) {
 
     // The events, current and next first; "Now" by the local date (the 17th at UTC-5 is inside 11-26 Dec).
     assert(std::string(tab.label(3)) == "Delibird's Gift Swap" && value(3) == "Now");
-    assert(std::string(tab.label(4)) == "Delibird's Gift Swap Part 2" && value(4) == "26 Dec - 10 Jan");
-    assert(std::strstr(tab.desc(4), "Move to Travel here to pick it") && std::strstr(tab.desc(4), "26 Dec 2026 to 10 Jan 2027, from 05:00"));
+    assert(std::string(tab.label(4)) == "Delibird's Gift Swap Part 2" && value(4) == "Dec 26 - Jan 10");
+    assert(std::strstr(tab.desc(4), "Move to Travel here to pick it") && std::strstr(tab.desc(4), "Dec 26, 2026 to Jan 10, 2027, from 05:00"));
 
     // Picking an event: travel to its first day at 12:00 local, the row says Picked, the clock line and notes say what happens.
     press("Delibird's Gift Swap Part 2");
     assert(value("Delibird's Gift Swap Part 2") == "Picked");
-    assert(value("Game clock") == "Travel to 26 Dec 2026, 12:00");
-    assert(std::strstr(desc("Game clock"), "Close Settings and stay on the pause menu") && std::strstr(desc("Game clock"), "26 Dec 2026, 12:00 UTC-5"));
-    assert(std::strstr(desc("Delibird's Gift Swap Part 2"), "Picked. Close Settings and stay on the pause menu: the game saves, goes back to the title and continues on 26 Dec 2026, 12:00 UTC-5"));
+    assert(value("Game clock") == "Travel to Dec 26, 2026, 12:00");
+    assert(std::strstr(desc("Game clock"), "Close Settings and stay on the pause menu") && std::strstr(desc("Game clock"), "Dec 26, 2026, 12:00 UTC-5"));
+    assert(std::strstr(desc("Delibird's Gift Swap Part 2"), "Picked. Close Settings and stay on the pause menu: the game saves, goes back to the title and continues on Dec 26, 2026, 12:00 UTC-5"));
     assert(value("Day") == "26" && value("Hour") == "12" && value("Year") == "2026");
-    assert(value("Back to real time") == "Travelled" && tab.shape(0).use == Use::Rows);
+    assert(value("Back to real time") == "Traveled" && tab.shape(0).use == Use::Rows);
     {
         char b[96];
         assert(std::string(tab.value_text(0, 1, b, sizeof b)) == "Use now" && std::strstr(tab.desc(0), "Use now"));
@@ -144,8 +144,8 @@ int main(int argc, char** argv) {
 
     // Reopened: the travelled clock, Back to real time offered, nothing pending.
     tab.open(nullptr);
-    assert(value("Game clock") == "26 Dec 2026, 12:00" && value("Back to real time") == "Travelled" && !tab.changed());
-    assert(std::strstr(desc("Game clock"), "travelled clock"));
+    assert(value("Game clock") == "Dec 26, 2026, 12:00" && value("Back to real time") == "Traveled" && !tab.changed());
+    assert(std::strstr(desc("Game clock"), "time-travel clock"));
     close_settings();                                             // nothing changed: no reload
     assert(g_reloads == 1);
 
@@ -174,7 +174,7 @@ int main(int argc, char** argv) {
     // A custom date: moving a row means travelling there.
     tab.open(nullptr);
     press("Hour", 20);
-    assert(value("Game clock") == "Travel to 27 Dec 2026, 20:00" && tab.changed());
+    assert(value("Game clock") == "Travel to Dec 27, 2026, 20:00" && tab.changed());
     close_settings();
     assert(g_offset == posix_of(2026, 12, 27, 11, 0) - g_console && g_reloads == 2);   // 20:00 at UTC+9 = 11:00 UTC
 
@@ -194,8 +194,8 @@ int main(int argc, char** argv) {
     close_settings(false);
     assert(g_wait && g_offset == 0 && g_reloads == 3);
     tab.open(nullptr);
-    assert(value("Game clock") == "Waiting: 26 Dec 2026, 12:00" && value("Back to real time") == "Travelled" && !tab.changed());
-    assert(std::strstr(desc("Game clock"), "Waiting for the pause menu") && std::strstr(desc("Game clock"), "26 Dec 2026, 12:00 UTC+9"));
+    assert(value("Game clock") == "Waiting: Dec 26, 2026, 12:00" && value("Back to real time") == "Traveled" && !tab.changed());
+    assert(std::strstr(desc("Game clock"), "Waiting for the pause menu") && std::strstr(desc("Game clock"), "Dec 26, 2026, 12:00 UTC+9"));
     close_settings(false);                                        // nothing changed: it still waits, same target
     assert(g_wait && g_wait_target == part2 && g_reloads == 3);
     // Back to real time cancels a waiting travel: nothing to reload.
@@ -301,14 +301,14 @@ int main(int argc, char** argv) {
     assert(options_detail::time_of_day(&ctx, 6) && g_wait && g_offset == 0);      // 03:00 UTC -> 06:00 the same day, waits for the pause menu
     assert(g_wait_target == 3 * 3600);
     tab.open(nullptr);                                                            // the Time tab shows the waiting travel (time zone 5.5)
-    assert(value("Game clock") == "Waiting: 18 Dec 2026, 11:30" && !tab.changed());
+    assert(value("Game clock") == "Waiting: Dec 18, 2026, 11:30" && !tab.changed());
     close_settings();                                                             // the Time tab commits first and keeps it; the pause menu
     assert(g_offset == 3 * 3600 && g_reloads == 7);
     game_clock();
     assert(!options_detail::time_of_day(&ctx, 6) && !g_wait);                     // already 6:00
     assert(options_detail::time_of_day(&ctx, 0) && g_wait_target == posix_of(2026, 12, 19, 0, 0) - g_console);   // 06:00 -> 0:00 next day
     tab.open(nullptr);
-    assert(value("Game clock") == "Waiting: 19 Dec 2026, 05:30");
+    assert(value("Game clock") == "Waiting: Dec 19, 2026, 05:30");
     assert(options_detail::time_of_day(&ctx, 6) && g_wait_target == posix_of(2026, 12, 19, 6, 0) - g_console);   // a waiting one: its day
     tab.revert();
     // A date picked in the Time tab in the same visit: the Time tab commits first, then Time of day sets the hour on that day.
@@ -321,7 +321,7 @@ int main(int argc, char** argv) {
     pause_menu();
     assert(g_offset == posix_of(2026, 12, 26, 21, 0) - g_console);
     tab.open(nullptr);
-    assert(value("Game clock") == "27 Dec 2026, 02:30" && value("Back to real time") == "Travelled");   // 21:00 UTC at UTC+5:30
+    assert(value("Game clock") == "Dec 27, 2026, 02:30" && value("Back to real time") == "Traveled");   // 21:00 UTC at UTC+5:30
     // The game's time unreadable (no stage data): nothing asked.
     std::memset(image.data() + layout::kCharaStatusRoot, 0, 8);
     assert(!options_detail::time_of_day(&ctx, 9) && !g_wait);

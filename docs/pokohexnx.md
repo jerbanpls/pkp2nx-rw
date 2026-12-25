@@ -28,7 +28,7 @@ The archive's entry count tells the game version apart.
 |---|---|---|
 | 11783 | 1.0.4 | item names |
 | 12298 | 2.0.1 | everything (PokoHex's numbers) |
-| 12897 | 3.0.0 | names, catalogue and item paint; map moves not yet known (off) |
+| 12897 | 3.0.0 | names, catalog and item paint; map moves not yet known (off) |
 
 Any other count is refused with its number in the message; table numbers are
 never guessed. The 3.0.0 numbers were found by table shape in a 3.0.0 dump and
@@ -45,7 +45,7 @@ A table the version does not have is left out.
 | `KEY ` | the build key (text) |
 | `LANG` | the language code (`jp en fr it de es zht ko zhs`) |
 | `ITEM` | strings: one per item id |
-| `PANT` | one paint byte per item id (bits 0-1 colours, bit 2 patterns) |
+| `PANT` | one paint byte per item id (bits 0-1 colors, bit 2 patterns) |
 | `MAPP` | 4096 rows of 8 bytes: base part u16, item u16, width, height, depth, movable |
 | `BLDG` | 128 rows of 6 bytes: item u16, floor variation u16, roof variation u16 |
 | `DEXR` | words: the dex table row of each Pokedex slot (0xFFFF: none) |

@@ -202,7 +202,7 @@ class _Push:
         changed = self.what == "changed"
         if not record.same_card(self.folder, record.card_id(sd, card)):
             core.emit("log", level="info",
-                      text="Another SD card than the last copy: the record starts over.")
+                      text="Not the same SD card as for the last copy: the record starts over.")
             self.before, self.removed_title = {}, None
             again = changed
         else:  # parts removed on the console go again

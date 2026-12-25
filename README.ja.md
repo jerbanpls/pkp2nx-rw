@@ -1,4 +1,4 @@
-<!-- i18n source: 0298d36a462bae3e9364b117fd9c927e3aac5b0b2690e3c01af5ae2862b260e4 -->
+<!-- i18n source: d10fe98822cf792e7eaa156efac5bfe43a783e96d2667dcbc968a4a2d74a1349 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -68,7 +68,7 @@ PKP1.3.2 は Switch 上（PKP2NX アプリの **System → Updates**）でも、
 - **Copy to the console が先にダンプを確認し**、コピーが最後まで終わらなかったダンプを断ります
   （[#2](../../issues/2)）。
 - **Testing タブ**（[#4](../../issues/4)）：Learn all moves が Jump、Dive、食べ物のブーストも解放します。
-  新しい行 **Unlock emotes and photo styles** と **Complete the catalogue**（レシピ、図鑑、生息地、料理）。
+  新しい行 **Unlock emotes and photo styles** と **Complete the catalog**（レシピ、図鑑、生息地、料理）。
   先にセーブデータをバックアップしてください。
 - 両方のアプリに Discord サーバーへの **コミュニティリンク**。
 
@@ -103,7 +103,7 @@ PKP1.3 では、セーブデータが 64 MiB で止まらず、ゲームが必�
   です。**Testing features** をオンにすると表示されます。Building time
   skip、Finish crafting now、Auto-stack、Weather、Text
   speed、Time of day、Faster walking、Complete item list、Learn all moves、
-  Max friendship、Unlock emotes and photo styles、Complete the catalogue、Longer days、Add an item。使う前に JKSV でバックアップし、
+  Max friendship、Unlock emotes and photo styles、Complete the catalog、Longer days、Add an item。使う前に JKSV でバックアップし、
   報告にはログ（`/switch/pkp2nx/games/pokopia/logs/last.log`）を添えてください。
 - **セーブエディター**：わざとリアクションのホイール、Dive と食べ物のブースト、
   カタログ項目の個別解放。

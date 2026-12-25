@@ -376,7 +376,7 @@ void gui::useBundled()
 std::string gui::useRepo(const std::string& path, std::function<void()> then)
 {
     if (enginePath(path).empty())
-        return path + " is not an Ounce2NX checkout (it has no tools/engine/o2n_engine.py).";
+        return path + " is not a PKP2NX checkout (it has no tools/engine/o2n_engine.py).";
 
     if (!sameFolder(path, settings().repo) || !checkoutTrusted(path))
     {

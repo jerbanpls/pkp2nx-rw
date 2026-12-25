@@ -180,7 +180,7 @@ constexpr Def kTestingDefs[] = {
     {"Complete the cooking list", Kind::Action, Key::Count, Key::Testing, &do_complete_cooking,
      "Testing cheat. Use now marks every real dish as cooked. Shows Done or No change. Keep a save backup."},
     {"Longer days", Kind::Days, Key::DayLength, Key::Testing, nullptr,
-     "Testing. The in-game clock runs slower, days last 1.5x to 3x (builds too). Off keeps the time reached. Off in Link Play."},
+     "Testing. The in-game clock runs slower; days last 1.5x to 3x (builds too). Off keeps the time reached. Off in Link Play."},
 };
 constexpr int kModDefs = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
 constexpr int kCheatCount = static_cast<int>(sizeof kCheatDefs / sizeof kCheatDefs[0]);

@@ -17,7 +17,7 @@
 //! option = shadow:off on Shadow map: Off
 //! note = shadow:half Shadows with half the detail
 //! note = shadow:small Shadows with a quarter of the detail
-//! note = shadow:off Nothing but the clouds throws a shadow
+//! note = shadow:off Nothing but the clouds casts a shadow
 //! patch = @shadow:half main+0x26b9308 0xf100037f b:{made_half} the map is made
 //! patch = @shadow:half main+0x22780cc 0xb86ad929 b:{chosen_half} a light's shadow is chosen
 //! patch = @shadow:half main+0x226f868 0xb9400123 b:{setup_half} the shadow is set up

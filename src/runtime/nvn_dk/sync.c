@@ -252,7 +252,7 @@ static bool stall_gpu_busy(const NvnWinHost *w, unsigned long ms)
 void o2n_nvn_show_stall(void)
 {
     uint64_t stalled;
-    if (!g_o2n_gfx.overlay || g_ovl.failed || !g_last_present.w || g_pp.n ||
+    if (!g_o2n_gfx.overlay || g_ovl.drawing.failed || !g_last_present.w || g_pp.n ||
         !__atomic_load_n(&g_nvn.device_up, __ATOMIC_ACQUIRE) || !stall_turn(&stalled)) {
         return;
     }
@@ -272,7 +272,7 @@ void o2n_nvn_show_stall(void)
     }
     NvnGuard guard;
     if (GUARD_TRY(&guard)) {
-        g_ovl.failed = true; /* deko3d faulted: no overlay from here on */
+        g_ovl.drawing.failed = true; /* deko3d faulted: no overlay from here on */
         guard_log("the overlay's stall present");
         return;
     }

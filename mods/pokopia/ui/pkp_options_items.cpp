@@ -96,7 +96,7 @@ public:
         if (add()) {
             if (i == 0) return "Testing. Move left or right to pick a page of item numbers (the game's own order). Keep a backup of your save.";
             if (i == 1) return "Testing. Move left or right to choose the item to add, by name.";
-            return "Testing. Move left or right for how many to add. They go into your bag when you leave Settings; None adds nothing.";
+            return "Testing. Move left or right to choose how many to add. They go into your bag when you leave Settings; None adds nothing.";
         }
         if (i == 0) return "Move left or right to choose a stack in your bag. The list is read when Settings opens.";
         return "Move left or right to set the stack's new count. It changes when you leave Settings; Keep changes nothing.";

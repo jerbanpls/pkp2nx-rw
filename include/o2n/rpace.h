@@ -12,6 +12,12 @@
 #define O2N_RPACE_SHORT (256ull << 20)
 #define O2N_RPACE_LOW (128ull << 20)
 
+/* Work done in rounds, with a sleep after each. */
+typedef struct {
+    uint32_t most;
+    uint64_t gap_ns;
+} O2nRpaceRounds;
+
 typedef struct {
     bool light;
     bool short_laps;
@@ -19,8 +25,7 @@ typedef struct {
     uint64_t probe_ns;
     uint32_t probe_step;
     uint64_t every_ns;
-    uint32_t zram_rounds;
-    uint64_t zram_gap_ns;
+    O2nRpaceRounds squeeze; /* of RAM compression, a background pass */
 } O2nRpace;
 
 /* How the supervisor works, by the memory left: enough, short, low. */
@@ -30,7 +35,7 @@ static inline O2nRpace o2n_rpace(uint64_t left, uint32_t probing, uint64_t last_
         const O2nRpace low = {
             .short_laps = true, .ignore_hold = true,
             .probe_ns = 1000u * ms, .probe_step = 4096u,
-            .every_ns = 250u * ms, .zram_rounds = 128u, .zram_gap_ns = 2u * ms,
+            .every_ns = 250u * ms, .squeeze = {128u, 2u * ms},
         };
         return low;
     }
@@ -40,14 +45,14 @@ static inline O2nRpace o2n_rpace(uint64_t left, uint32_t probing, uint64_t last_
         const O2nRpace tight = {
             .short_laps = true,
             .probe_ns = 2000u * ms, .probe_step = 2048u,
-            .every_ns = (worth_it ? 250u : 2000u) * ms, .zram_rounds = 64u, .zram_gap_ns = 5u * ms,
+            .every_ns = (worth_it ? 250u : 2000u) * ms, .squeeze = {64u, 5u * ms},
         };
         return tight;
     }
     const O2nRpace calm = {
         .light = left >= O2N_RPACE_LIGHT,
         .probe_ns = 4000u * ms, .probe_step = 1024u,
-        .every_ns = 2000u * ms, .zram_rounds = 32u, .zram_gap_ns = 25u * ms,
+        .every_ns = 2000u * ms, .squeeze = {32u, 25u * ms},
     };
     return calm;
 }

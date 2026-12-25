@@ -193,7 +193,7 @@ std::vector<LayoutCheck> check_layout(const CommonSave& save, const GameFacts& f
                 bad += !(i > 0 && facts.dex_row(i) != 0xFFFF && facts.dex_named(i));
             }
         }
-        add("Catalogue", bad == 0,
+        add("Catalog", bad == 0,
             "dex entries set: " + std::to_string(set) + ", on unknown ids: " + std::to_string(bad));
         bad = set = 0;
         for (int i = 0; i < kHabitatCount; i++) {
@@ -202,7 +202,7 @@ std::vector<LayoutCheck> check_layout(const CommonSave& save, const GameFacts& f
                 bad += !(i > 0 && facts.habitat_named(i));
             }
         }
-        add("Catalogue", bad == 0,
+        add("Catalog", bad == 0,
             "habitats set: " + std::to_string(set) + ", on unknown ids: " + std::to_string(bad));
         bad = 0;
         std::set<int> orders;
@@ -222,7 +222,7 @@ std::vector<LayoutCheck> check_layout(const CommonSave& save, const GameFacts& f
             }
         }
         bool unique = int(orders.size()) == learned && (orders.empty() || *orders.begin() >= 1);
-        add("Catalogue", bad == 0 && unique,
+        add("Catalog", bad == 0 && unique,
             "recipes learned: " + std::to_string(learned) + ", on unknown ids: " + std::to_string(bad) +
                 ", learned order unique: " + (unique ? "yes" : "no"));
     }
@@ -285,7 +285,7 @@ std::vector<EditSession::Group> EditSession::groups() const
         { "Villagers", common_->has_villagers() },
         { "Abilities", common_->has_abilities() },
         { "Function flags", common_->has_flags() },
-        { "Catalogue", common_->has_catalogue() },
+        { "Catalog", common_->has_catalogue() },
         { "Cooking", common_->has_catalogue() && l.cooking != 0 },
         { "Photo ops", common_->has_photo_history() },
     };
@@ -378,9 +378,9 @@ std::string EditSession::catalogue_text(CatalogueType t) const
 
 void EditSession::unlock_all(CatalogueType t)
 {
-    need_group(t == CatalogueType::Cooking ? "Cooking" : "Catalogue");
+    need_group(t == CatalogueType::Cooking ? "Cooking" : "Catalog");
     if (!names_.loaded()) {
-        throw SaveError("The catalogue needs the names from your game files.");
+        throw SaveError("The catalog needs the names from your game files.");
     }
     std::string before = catalogue_text(t);
     common_->unlock_all(t);
@@ -439,7 +439,7 @@ std::string EditSession::entry_state(CatalogueType t, int id) const
 
 bool EditSession::can_unlock_entry(CatalogueType t, int id, bool partial) const
 {
-    if (!available(t == CatalogueType::Cooking ? "Cooking" : "Catalogue") || !names_.loaded() ||
+    if (!available(t == CatalogueType::Cooking ? "Cooking" : "Catalog") || !names_.loaded() ||
         !common_->catalogue_public(t, id)) {
         return false;
     }
@@ -448,9 +448,9 @@ bool EditSession::can_unlock_entry(CatalogueType t, int id, bool partial) const
 
 void EditSession::unlock_entry(CatalogueType t, int id, bool partial)
 {
-    need_group(t == CatalogueType::Cooking ? "Cooking" : "Catalogue");
+    need_group(t == CatalogueType::Cooking ? "Cooking" : "Catalog");
     if (!names_.loaded()) {
-        throw SaveError("The catalogue needs the names from your game files.");
+        throw SaveError("The catalog needs the names from your game files.");
     }
     if (!common_->catalogue_public(t, id)) {
         throw SaveError("Choose an entry from the list.");

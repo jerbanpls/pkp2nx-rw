@@ -94,7 +94,7 @@ bool replaceAppImage(const std::string& file, const std::string& target, std::st
         fs::copy_file(t, prev, fs::copy_options::overwrite_existing, ec);
     }
     if (ec) {
-        why = "cannot keep the version before as " + prev.string() + " (" + ec.message() + ")";
+        why = "cannot keep the previous version as " + prev.string() + " (" + ec.message() + ")";
         std::error_code rm;
         fs::remove(fresh, rm);
         return false;

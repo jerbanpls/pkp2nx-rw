@@ -1141,12 +1141,13 @@ static void compress(Job *j, bool background, bool waiting)
     const bool alias = o2n_heap_alias_on();
     /* A background pass that needs no pauses goes by the pace. */
     const bool paced = alias && background;
-    const uint32_t rounds = paced ? g_pace.zram_rounds : URGENT_ROUNDS;
-    const uint64_t gap = paced ? g_pace.zram_gap_ns : j->tempo.gap_ns;
+    const O2nRpaceRounds rounds =
+        paced ? g_pace.squeeze : (O2nRpaceRounds){URGENT_ROUNDS, j->tempo.gap_ns};
     uint32_t probed = 0;
     j->what = GIVE_COPIES;
-    for (uint32_t r = 0; r < rounds && j->got < j->want && left_of(RESOURCE) > RESOURCE_SPARE &&
-                         (!background || g_pace.ignore_hold || !o2n_zram_on_hold());
+    for (uint32_t r = 0;
+         r < rounds.most && j->got < j->want && left_of(RESOURCE) > RESOURCE_SPARE &&
+         (!background || g_pace.ignore_hold || !o2n_zram_on_hold());
          r++) {
         g_stat.squeeze_rounds += paced;
         if (!alias) {
@@ -1161,7 +1162,7 @@ static void compress(Job *j, bool background, bool waiting)
         if (!alias_round(j, background, need, &probed)) {
             return;
         }
-        svcSleepThread((s64)gap);
+        svcSleepThread((s64)rounds.gap_ns);
     }
 }
 
@@ -1296,7 +1297,7 @@ static uint64_t pass(const Request *ask)
         g_o2n_reclaim_step = "compressing";
         const uint64_t rounds = g_stat.squeeze_rounds;
         compress(&j, background, ask->failed);
-        const uint64_t slept = (g_stat.squeeze_rounds - rounds) * g_pace.zram_gap_ns;
+        const uint64_t slept = (g_stat.squeeze_rounds - rounds) * g_pace.squeeze.gap_ns;
         const uint64_t took = since_ns(course.at[KEPT_DONE]);
         g_stat.squeeze_ns += took > slept ? took - slept : 0;
         g_stat.yielded += must_yield(background);

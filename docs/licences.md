@@ -1,11 +1,11 @@
-# Licences
+# Licenses
 
 PKP2NX is free software under the GPL, version 3 or later: [LICENSE](../LICENSE).
 It began as a copy of [Ounce2NX](https://github.com/traumzip/Ounce2NX), and what
-is still from there is under the MIT licence: [LICENSE.Ounce2NX](../LICENSE.Ounce2NX).
+is still from there is under the MIT license: [LICENSE.Ounce2NX](../LICENSE.Ounce2NX).
 
 What you download is more than our own code. This page says whose work is in
-it. The licences themselves are in every download, in a folder with a
+it. The licenses themselves are in every download, in a folder with a
 `README.txt` that lists them:
 
 | Download | Folder |
@@ -15,7 +15,7 @@ it. The licences themselves are in every download, in a folder with a
 | the AppImage | `usr/bin/resources/licenses/`, inside the file |
 | the toolkit | `build/licenses/`, in the zip |
 
-`scripts/collect-licenses.py` puts them there, by the list in
+`scripts/collect-licenses.py` puts them there, following the list in
 `scripts/licences.ini`. Most texts come with the source of the part they are
 for. The others are kept in [`third_party/licenses/`](../third_party/licenses/README.md).
 
@@ -35,7 +35,7 @@ for. The others are kept in [`third_party/licenses/`](../third_party/licenses/RE
   needs are **not** in any download. You make them from your own
   `Lossless.dll` with `tools/lsfg` (parts of it GPL-2.0-or-later). For that it
   downloads SPIRV-Cross (Apache-2.0) and PalindromicBreadLoaf's version of uam
-  (fincs' licence, like zlib's, and MIT for what is from Mesa)
+  (fincs' license, like zlib's, and MIT for what is from Mesa)
 
 **The settings app**:
 
@@ -61,7 +61,7 @@ also has
 - the shader translator, made of Ryujinx's shader library and additions from
   nxnative (both MIT), with the .NET runtime (MIT)
 - on Windows FFmpeg (LGPL-3.0), as others built it. `FFmpeg-LGPL-3.0.txt` has
-  the licence; `FFmpeg-Windows-sources.txt` says for each library in it where
+  the license; `FFmpeg-Windows-sources.txt` says for each library in it where
   the source is
 
 The server for Cloud Islands, `pkp2nx-cloud-server`, is in none of them. It is
@@ -76,7 +76,7 @@ made from `Raikaru/pokopia-cloud-server`, has a repository of its own
 - of the AppImage runtime and libfuse: `usr/share/ounce2nx/source/` in the
   AppImage
 
-## Where two licences had to fit
+## Where two licenses had to fit
 
 - Apache-2.0 code may be used in a program under the GPL-3.0, so borealis is
   no problem. One file of it, the notification manager, is under the GPL-3.0

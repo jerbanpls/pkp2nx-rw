@@ -100,7 +100,7 @@ class SystemPage : public Page
         addClocks();
         add({section("HOME menu icons"),
              card({note("Old icons or a stale wireless cache? Clearing affects every title. "
-                        "Restart afterwards. For an installed wireless ID mismatch, check the PC "
+                        "Restart afterward. For an installed wireless ID mismatch, check the PC "
                         "build instead.",
                         17.0f),
                    spaced(14.0f, row({button("Check icons", ButtonKind::Plain, checkIcons,
@@ -156,7 +156,7 @@ class SystemPage : public Page
             say(game->displayName(), "Changes to its settings apply after a restart.");
         else
             say("Another game or app",
-                "Title ID " + hex16(app.tid) + ". Not an Ounce2NX game.");
+                "Title ID " + hex16(app.tid) + ". Not a PKP2NX game.");
 
         // The focus must not stay on a button that goes.
         if (!game && brls::Application::getCurrentFocus() == end)
@@ -272,7 +272,7 @@ Page* aboutPage(const std::function<void()>& looksNew)
                           "Material icons: Apache 2.0\n"
                           "libnx: ISC\n"
                           "deko3d: zlib\n"
-                          "The full licence texts are in this app's romfs, in the folder licenses.",
+                          "The full license texts are in this app's romfs, in the folder licenses.",
                           17.0f)})});
     return page;
 }

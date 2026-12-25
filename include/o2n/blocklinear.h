@@ -38,26 +38,32 @@ static inline uint64_t o2n_bl_line(uint32_t y, uint32_t width_bytes, uint32_t ti
     return ((above << tile_h) + (gob_row & ((1u << tile_h) - 1u))) << 9;
 }
 
-/* bytes of a level: whole blocks */
-static inline uint64_t o2n_bl_size(uint32_t width_bytes, uint32_t rows, uint32_t tile_h)
+/* a level in that order: where it is, its size, and how high its blocks are */
+typedef struct {
+    const uint8_t *base;
+    uint32_t width_bytes, rows, tile_h;
+} O2nBlLevel;
+
+/* its bytes: whole blocks */
+static inline uint64_t o2n_bl_size(const O2nBlLevel *l)
 {
-    uint32_t shift = 3u + tile_h;
-    uint64_t high  = (rows >> shift) + ((rows & ((1u << shift) - 1u)) != 0u);
-    return (high * o2n_bl_row_gobs(width_bytes)) << (9u + tile_h);
+    uint32_t shift = 3u + l->tile_h;
+    uint64_t high  = (l->rows >> shift) + ((l->rows & ((1u << shift) - 1u)) != 0u);
+    return (high * o2n_bl_row_gobs(l->width_bytes)) << (9u + l->tile_h);
 }
 
 /* copies the rectangle x, y, w x h (bytes) out, line after line */
-static inline void o2n_bl_read(const uint8_t *base, uint32_t width_bytes, uint32_t tile_h,
-                               uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint8_t *out)
+static inline void o2n_bl_read(const O2nBlLevel *l, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                               uint8_t *out)
 {
     const uint32_t end = x + w;
     for (uint32_t line = y; line - y < h; line++) {
-        const uint8_t *gobs = base + o2n_bl_line(line, width_bytes, tile_h);
+        const uint8_t *gobs = l->base + o2n_bl_line(line, l->width_bytes, l->tile_h);
         for (uint32_t at = x, next; at < end; at = next) {
             next = (at | 15u) + 1u; /* the rest of this sector */
             if (next > end)
                 next = end;
-            memcpy(out, gobs + ((uint64_t)(at >> 6) << (9u + tile_h)) +
+            memcpy(out, gobs + ((uint64_t)(at >> 6) << (9u + l->tile_h)) +
                             o2n_bl_gob_offset(at % 64u, line % 8u), next - at);
             out += next - at;
         }

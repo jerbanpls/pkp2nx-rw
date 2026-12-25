@@ -220,7 +220,10 @@ void o2n_nvn_fault_report_wait(uint32_t ms);
 
 /* the Switch graphics driver's memory: status, and whether it ran out */
 uint32_t o2n_nv_status(O2nNvStatus *out); /* all zero when it fails */
-void o2n_nv_status_text(char *buf, size_t cap);
+typedef struct {
+    char s[96];
+} O2nNvText;
+O2nNvText o2n_nv_status_text(void); /* the status as log lines show it */
 bool o2n_nv_out_of_memory(const char *what);
 
 /* ---- NVN: hooks into the game ---- */

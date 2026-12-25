@@ -10,8 +10,8 @@
 ## Checklist
 
 - [ ] No game files, keys, saves, dumps, extracted assets or code taken from the game, a decompilation or a leak.
-- [ ] Third-party code keeps its licence and is listed in `docs/licences.md` and `scripts/licences.ini`.
+- [ ] Third-party code keeps its license and is listed in `docs/licences.md` and `scripts/licences.ini`.
 - [ ] `./scripts/check-public-tree.sh` passes.
-- [ ] I agree my contribution is licensed under the project's licence (GPL-3.0-or-later).
+- [ ] I agree my contribution is licensed under the project's license (GPL-3.0-or-later).
 
 Every pull request is reviewed and merged by the maintainer; CI on pull requests from forks runs after approval.

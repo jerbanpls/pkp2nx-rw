@@ -1,7 +1,7 @@
 # Complete Beginner Setup Guide (Start to Finish)
 
 This guide walks you through everything from a blank setup to playing Switch 2
-games natively on your Switch 1 — with zero guesswork.
+games natively on your Switch 1, with zero guesswork.
 
 ---
 
@@ -50,7 +50,7 @@ and can cause boot crashes if they are outdated.
 | **`ldn_mitm` sysmodule** (`4200000000000010`) | **Required for Link Play** | Link Play co-op was tested only through `ldn_mitm` over home Wi-Fi; local wireless without it is untested. Not needed for solo play |
 | **Private Cloud Islands Server** | **Optional (Cloud only)** | Self-hosted LAN Docker container (`pkp2nx-cloud-server`) + `cloud_ca.der` on SD card |
 | **`ffmpeg` on PC** | **Needed for Pokopia's movies** | Re-encodes videos faster than 30 fps or larger than 720p (Pokopia has two). How to get it: [movie guide](movies.md). On Windows, PKP1.2.2 and newer bring their own: skip this there |
-| **`emuiibo`, `MissionControl`, `sys-con`, extra overlays** | **NOT Needed** | Safe to disable or remove — frees RAM and avoids `boot2` crashes |
+| **`emuiibo`, `MissionControl`, `sys-con`, extra overlays** | **NOT Needed** | Safe to disable or remove; this frees RAM and avoids `boot2` crashes |
 
 ---
 
@@ -78,7 +78,7 @@ and can cause boot crashes if they are outdated.
 
 1. **Start the PKP2NX Desktop App** (`PKP2NX-x86_64.AppImage` on Linux/WSL2,
    `bin\pkp2nx-gui.exe` from `PKP2NX-windows-x86_64.zip` on Windows
-   [extracted to an ASCII path like `C:\PKP2NX`], `PKP2NX.app` from `PKP2NX-macos-arm64.zip` on Apple silicon Mac
+   [extracted to an ASCII path like `C:\PKP2NX`], `PKP2NX.app` from `PKP2NX-macos-arm64.zip` on an Apple silicon Mac
    [experimental; run `xattr -cr ~/Downloads/PKP2NX.app` in
    Terminal first], or `build/gui/pkp2nx-gui` built from source).
 2. **Open the `Setup` tab (top bar):**
@@ -89,23 +89,23 @@ and can cause boot crashes if they are outdated.
    - The page shows only what you need. **Dev** at the top right shows every
      part the app checks.
 3. **Open the `Console` tab (top bar):**
-   - Pick how to reach your Switch: **FTP** (start your FTP app on Switch and
+   - Pick how to reach your Switch: **FTP** (start your FTP app on the Switch and
      enter its IP + port, usually `5000`), **USB** (Linux and Windows; macOS
      uses FTP or an SD Card Folder), or **SD Card Folder**.
-   - Click **Test connection** to confirm your PC sees the Switch.
-   - Click **Upload settings app** so `PKP2NX` (`PKP2NX.nro`) is placed at
+   - Click **Test the connection** to confirm your PC sees the Switch.
+   - Click **Copy Settings and Rescue** so `PKP2NX` (`PKP2NX.nro`) is placed at
      `/switch/pkp2nx/PKP2NX.nro` on your SD card.
 4. **Open the `Dump` tab (top bar):**
    - Click your game (for example, **Pokopia**).
-   - **Step 1 — Game dump:** Choose your `.nup` file (**Extract a NUP…**) or
+   - **Step 1: Game dump.** Choose your `.nup` file (**Extract a NUP…**) or
      select your existing dump folder (`exefs/` + `romfs/`).
-   - **Step 2 — Title (NSP):** Click **Build the title**.
-   - **Step 3 — Shader pack:** Click **Build the pack**. (First-time shader
+   - **Step 2: Title (NSP).** Click **Build the title**.
+   - **Step 3: Shader pack.** Click **Build the pack**. (First-time shader
      translation takes a few minutes on your PC; you can stop and continue anytime.)
-   - **Step 4 — Movie pack**: Click **Re-encode movies**. It needs `ffmpeg`
+   - **Step 4: Movie pack.** Click **Re-encode movies**. It needs `ffmpeg`
      first: the [movie guide](movies.md) shows how, step by step. (On Windows,
      PKP1.2.2 and newer bring their own ffmpeg: skip getting it.)
-   - **Step 5 — Copy to the console:** Click **Copy what changed** to send the
+   - **Step 5: Copy to the console.** Click **Copy what changed** to send the
      `.nsp`, game files, shader pack, and movie pack to your Switch.
 
 ---
@@ -128,7 +128,7 @@ and can cause boot crashes if they are outdated.
   server is needed. (Tested this way only; local wireless without `ldn_mitm`
   is untested.) Every console that plays together needs the title built by
   the same PKP2NX release line: titles built before the Link Play network id
-  change (see CHANGELOG.md, Unreleased) do not see titles built after it.
+  change (see CHANGELOG.md, PKP1.4-pre1) do not see titles built after it.
 - **Private Cloud Islands:** Run `pkp2nx-cloud-server` on Docker or Unraid on
   your home network, copy `/certs/ca.der` to `sdmc:/switch/pkp2nx/cloud_ca.der`,
   and add the explicit NPLN lines **above** `127.0.0.1 *nintendo*` in

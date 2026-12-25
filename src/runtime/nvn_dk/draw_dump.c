@@ -348,8 +348,10 @@ typedef struct {
 static DdBlocks dd_tex_blocks(DdTexHdr *hd)
 {
     const O2nNvnFormat *const f = o2n_nvn_format(hd->fmt);
-    hd->bw = hd->bh = 1;
-    hd->bpb = f ? o2n_dk_format_block(f->image, &hd->bw, &hd->bh) : 0;
+    const O2nBlock b = o2n_dk_block(f ? f->image : 0);
+    hd->bw = b.w;
+    hd->bh = b.h;
+    hd->bpb = b.bytes;
     return (DdBlocks){(uint64_t)((hd->w + hd->bw - 1) / hd->bw) * hd->bpb,
                       (hd->h + hd->bh - 1) / hd->bh};
 }
