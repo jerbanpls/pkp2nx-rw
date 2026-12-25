@@ -87,10 +87,13 @@ class FtpWay(Card):
 
     def lost(self, error):
         if isinstance(error, error_temp):
-            return not str(error).startswith("452")  # 452: the card is full
+            return not self.no_room(error)
         return super().lost(error) or \
             isinstance(error, (EOFError, ConnectionError, TimeoutError, error_proto, error_reply)) or \
             isinstance(error, OSError) and error.errno in NETWORK
+
+    def no_room(self, error):
+        return isinstance(error, (error_temp, error_perm)) and str(error)[:3] in ("452", "552")
 
     def close(self):
         try:

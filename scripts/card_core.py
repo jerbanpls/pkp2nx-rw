@@ -33,6 +33,7 @@ MIB = 1 << 20
 PAUSES = (2, 5, 10, 20)  # seconds before each new connection
 BROKE = ("the connection to the console broke. Check that it is awake and has a good connection, "
          "then copy again: it goes on where it stopped")
+FULL = "the SD card is full. Make room on it, then copy again: what is done already stays done"
 SAMPLES = 8  # a quick check reads this many ranges of 1 MiB
 
 
@@ -165,6 +166,10 @@ class Card:
         """Whether an error means that the connection broke."""
         return isinstance(error, CardLost)
 
+    def no_room(self, error):
+        """Whether an error of a copy to the card means that the card has no room."""
+        return False
+
     def steady(self, step):
         """step(), and again on a new connection each time that one breaks: a
         console's Wi-Fi drops out for some seconds now and then."""
@@ -208,9 +213,17 @@ class Card:
         """Copies a local file (or `size` bytes of it from `base`) to path in
         the safe order above, and goes on with it when the connection breaks.
         full: checks every byte. done_before and total: the bytes of the larger
-        copy this file belongs to. Returns the size."""
-        return self.steady(lambda: self._put(local, path, full, base, size, done_before, total,
-                                             quiet))
+        copy this file belongs to. Returns the size. On a full card the half
+        file goes again: the game needs some room for its save."""
+        try:
+            return self.steady(lambda: self._put(local, path, full, base, size, done_before, total,
+                                                 quiet))
+        except Exception as e:
+            if not self.no_room(e):
+                raise
+            with contextlib.suppress(Exception):
+                self.remove(self.part_of(path))
+            raise CardError(FULL) from e
 
     def _put(self, local, path, full, base, size, done_before, total, quiet):
         path = self.owned(path)

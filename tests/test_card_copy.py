@@ -185,6 +185,18 @@ class Ftp(Case):
         self.assertEqual(self.sdftp("push-romfs", self.profile)[0], 0)
         self.assert_romfs_whole()
 
+    def test_a_full_card_keeps_the_old_file_and_no_half_one(self):
+        server = self.serve()
+        for answer in ("452 no space", "552 no space"):
+            server.refuse = {"STOR": answer}
+            code, said = self.sdftp("push-nsp", self.profile)
+            self.assertEqual((code, self.on_card(TITLE)), (1, b"the old title"))
+            self.assertIn("the SD card is full", said)
+        server.refuse, server.cut = {"APPE": "452 no space"}, [("STOR", 100000)]
+        code, said = self.sdftp("push-nsp", self.profile)
+        self.assertIn("the SD card is full", said)
+        self.assertIsNone(self.on_card(TITLE + ".part"))
+
     def test_an_empty_file(self):
         self.serve()
         self.write("dump/romfs/a/empty.bin", b"")
@@ -236,6 +248,15 @@ class Folder(Case):
             self.assertIn("refusing", said)
         self.assertEqual(self.on_card("/secret.txt"), b"mine")
         self.assertEqual(self.on_card("/switch/other.nro"), b"other")
+
+    def test_a_full_card(self):
+        self.write("card%s.part" % TITLE, b"half")
+        used = shutil.disk_usage(self.sd)
+        with patch.object(shutil, "disk_usage", return_value=used._replace(free=1000)):
+            code, said = self.sdftp("--via", self.sd, "push-nsp", self.profile)
+        self.assertEqual((code, self.on_card(TITLE)), (1, b"the old title"))
+        self.assertIn("the SD card is full", said)
+        self.assertIsNone(self.on_card(TITLE + ".part"))
 
     @unittest.skipIf(os.name == "nt", "links need rights on Windows")
     def test_a_link_out_of_the_card(self):

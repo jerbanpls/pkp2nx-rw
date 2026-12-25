@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PKP2NX contributors
 """The SD card in a card reader: a folder of this computer (card_core.py)."""
+import errno
 import ntpath
 import os
 import posixpath
@@ -110,7 +111,13 @@ class FolderWay(Card):
     def mkdirs(self, path):
         os.makedirs(self.own(path), exist_ok=True)
 
+    def no_room(self, error):
+        return isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT)
+
     def send(self, local, base, size, part, progress):
+        # Said before a long copy, not at its end. A half file there makes way for this one.
+        if shutil.disk_usage(self.root).free + (self.size(part) or 0) < size:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
         cut_out(local, base, size, self.own(part), progress)
 
     def rename(self, src, dst):
