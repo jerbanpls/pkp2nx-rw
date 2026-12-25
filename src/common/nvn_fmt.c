@@ -159,7 +159,7 @@ O2nTexelRows o2n_nvn_texel_rows(uint32_t nvn, int32_t w, int32_t h)
                           .rows=((uint32_t)h+b.h-1)/b.h, .block=b};
 }
 
-uint32_t o2n_nvn_dk_depth(uint32_t target,int32_t depth,bool *partial)
+uint32_t o2n_nvn_dk_depth(uint32_t target, int32_t depth, bool *partial)
 {
     unsigned d=depth>0?(unsigned)depth:1;
     if(partial)*partial=target==9 && d%6;
@@ -188,7 +188,7 @@ static void rescale_side(uint32_t *word,unsigned from,unsigned to)
     *word=(*word&0xffff0000u)|(side-1);
 }
 
-bool o2n_nvn_tic_view_dims(uint32_t tic[8], uint32_t image_dk, uint32_t view_dk)
+bool o2n_nvn_tic_view_dims(uint32_t *tic, uint32_t image_dk, uint32_t view_dk)
 {
     enum { BLOCK_LINEAR=3, BLOCK_LINEAR_KEYED=4 }; /* the layouts in word 2 */
     const unsigned layout=(tic[2]>>21)&7;
@@ -201,7 +201,7 @@ bool o2n_nvn_tic_view_dims(uint32_t tic[8], uint32_t image_dk, uint32_t view_dk)
 }
 
 O2nNvnDeviceAsk g_o2n_nvn_device={.api_minor=O2N_NVN_API_MINOR_DEFAULT,.command_min=512};
-bool o2n_nvn_device_info(uint32_t item,int32_t *out)
+bool o2n_nvn_device_info(uint32_t item, int32_t *out)
 {
     switch(item) {
     case 0: *out=O2N_NVN_API_MAJOR;break;
