@@ -58,11 +58,11 @@ bool needsAttention(const std::string& id, const json::Value& check)
            (id == "shader_python" && (python.running || (python.ran && !python.ok)));
 }
 
-// Whether PKP2NX can be built on this computer.
+// Whether PKP2NX can be built on this computer. Its programs for the console cannot be on Windows.
 bool canBuildApp()
 {
     static constexpr const char* kTools[] = {"devkitpro", "make", "cmake", "ninja"};
-    return protocolMinor() >= 3 && // older engines have no build-app
+    return protocolMinor() >= 3 && hello()["platform"].str() != "windows" &&
            std::all_of(std::begin(kTools), std::end(kTools), [](const char* tool) {
                return doctorCheck(tool)["status"].str() == "ok";
            });

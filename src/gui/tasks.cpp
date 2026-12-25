@@ -247,7 +247,6 @@ void gui::resetTasks()
 {
     abandonAll();
     g_tasks.clear();
-    g_watchedJobs.clear(); // nobody follows them now
     g_changed.tell("");
 }
 

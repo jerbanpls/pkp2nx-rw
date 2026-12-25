@@ -1244,6 +1244,7 @@ void Button::paintUnder(NVGcontext* vg, const Area& at)
 
 ButtonRow::ButtonRow(int count) : DrawnBox(brls::Axis::ROW), places(count)
 {
+    setAlignItems(brls::AlignItems::FLEX_START);
     YGNodeStyleSetFlexWrap(ygNode, YGWrapWrap);
     YGNodeStyleSetGap(ygNode, YGGutterAll, gap::s);
     keepLines(places > 0 ? 1 : 0);
@@ -1737,6 +1738,7 @@ Segmented::Segmented(const std::vector<std::string>& labels, int ch, std::functi
     setPadding(3.0f, 3.0f, 3.0f, 3.0f);
     // As wide as its parts, also in a column.
     setAlignSelf(brls::AlignSelf::FLEX_START);
+    setAlignItems(brls::AlignItems::CENTER);
 
     const float width = partWidth(labels);
     for (const auto& label : labels)
@@ -1934,6 +1936,7 @@ void Columns::paintUnder(NVGcontext*, const Area& at)
 
 Stack::Stack(const std::vector<brls::View*>& pages) : brls::Box(brls::Axis::COLUMN)
 {
+    setAlignItems(brls::AlignItems::STRETCH);
     for (brls::View* page : pages)
     {
         addView(page);
