@@ -448,7 +448,7 @@ static bool fp_make(uint32_t qslot)
 }
 
 /* The present that ends frame f, on the CPU: all totals up to here. */
-static void fp_note_present(FpFrame *f)
+static void fp_note_present(FpFrame *f, uint32_t group)
 {
     f->tick = armGetSystemTick();
     f->no = g_fp.frame;
@@ -466,9 +466,7 @@ static void fp_note_present(FpFrame *f)
     f->tb = g_target_barrier;
     f->cs = g_clear_skip;
     f->l2 = g_barrier_l2;
-    /* A frame of several steps of the game is no group of the gate's: its
-       times say nothing about k. */
-    f->group = g_present_steps ? 0 : g_present_group;
+    f->group = group;
     f->valid = true;
 }
 
@@ -495,8 +493,9 @@ static void fp_next_frame(void)
     }
 }
 
-/* A present of the game's: its frame ends here. */
-static void fp_present(uint32_t qslot)
+/* A present of the game's: its frame ends here. group: the present gate's
+   frames that end with it, 0 for none. */
+static void fp_present(uint32_t qslot, uint32_t group)
 {
     vp_scene_frame();
     const bool up = !g_fp.failed && (g_fp.marks.cpu || fp_make(qslot));
@@ -511,7 +510,7 @@ static void fp_present(uint32_t qslot)
         g_fp.cur = O2N_PT_NONE;
         g_fp.q = qslot;
     }
-    fp_note_present(fp_cur());
+    fp_note_present(fp_cur(), group);
     if (g_fp.frame > FP_LAG) { /* the GPU is through with that one, as a rule */
         const uint64_t done = g_fp.frame - FP_LAG;
         fp_read(done);
@@ -630,7 +629,7 @@ uint32_t o2n_nvn_health(void *ctx)
     /* The report also comes at set times while the game runs well: the dump is
        for no present in 10 s, and once. */
     static bool dumped;
-    const uint64_t last = dumped ? 0 : g_ovl.last_present;
+    const uint64_t last = dumped ? 0 : g_last_present.at;
     if (last && armTicksToNs(armGetSystemTick() - last) >= 10000000000ull) {
         dumped = true;
         stall_dump();

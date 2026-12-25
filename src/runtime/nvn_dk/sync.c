@@ -72,15 +72,7 @@ static bool present_valid(const NvnCall *c)
 /* An NC_PRESENT call run now. */
 static uint32_t present_run(const NvnCall *c)
 {
-    g_present_group = NVN_PRESENT_HOLD(c->a[3]);
-    g_present_steps = NVN_PRESENT_STEPS(c->a[3]);
-    if (!present_valid(c)) {
-        return k_fail;
-    }
-    int32_t crop[4];
-    present_crop(c, crop);
-    return present((uint32_t)c->a[0], (uint32_t)c->a[1], (uint32_t)c->a[2], crop,
-                   (int32_t)(uint32_t)(c->a[2] >> 32));
+    return present_valid(c) ? present(c) : k_fail;
 }
 
 /* Sets present c aside. False: no room, or nothing there to present to; it
@@ -206,20 +198,20 @@ static void pp_hazard(const NvnCall *c)
    every OVL_STALL_NS. */
 void o2n_nvn_idle(void)
 {
-    if (!g_o2n_gfx.overlay || g_ovl.failed || !g_ovl.have_last || pp_any() ||
+    if (!g_o2n_gfx.overlay || g_ovl.failed || !g_last_present.w || pp_any() ||
         !__atomic_load_n(&g_nvn.device_up, __ATOMIC_ACQUIRE)) {
         return;
     }
     const uint64_t now = armGetSystemTick();
-    const uint64_t stalled = armTicksToNs(now - g_ovl.last_present);
-    const bool shown = g_ovl.last_stall > g_ovl.last_present &&
-                       armTicksToNs(now - g_ovl.last_stall) < OVL_STALL_NS;
+    const uint64_t stalled = armTicksToNs(now - g_last_present.at);
+    const bool shown = g_last_present.repeat_at > g_last_present.at &&
+                       armTicksToNs(now - g_last_present.repeat_at) < OVL_STALL_NS;
     if (stalled < OVL_STALL_NS || shown) {
         return;
     }
-    NvnWinHost *const w = &g_nvn.wins[g_ovl.last_w - 1];
-    NvnQueueHost *const q = &g_nvn.queues[g_ovl.last_q - 1];
-    g_ovl.last_stall = now;
+    NvnWinHost *const w = &g_nvn.wins[g_last_present.w - 1];
+    NvnQueueHost *const q = &g_nvn.queues[g_last_present.q - 1];
+    g_last_present.repeat_at = now;
     if (!w->sc || !q->q) {
         return;
     }
@@ -233,13 +225,12 @@ void o2n_nvn_idle(void)
     /* With the last present still on the GPU, taking an image could hold the
        service thread. That is worth a note only: a long GPU frame (a first
        scene frame can take seconds); a GPU that stops is the watchdog's. */
-    const bool busy =
-        g_ovl.fenced[g_ovl.cur] && dkFenceWait(&g_ovl.fence[g_ovl.cur], 0) != DkResult_Success;
-    if (busy && !g_ovl.gpu_busy_logged) {
+    const bool busy = !ovl_idle(g_ovl.cur);
+    if (busy && !g_last_present.gpu_busy_logged) {
         O2N_INFO("NVN: the game's last present (frame %lu) is still on the GPU after %lu ms, so "
                  "the screen cannot show the stall",
                  LU(w->presents), ms);
-        g_ovl.gpu_busy_logged = true;
+        g_last_present.gpu_busy_logged = true;
     }
     if (busy) {
         return;
@@ -250,9 +241,9 @@ void o2n_nvn_idle(void)
         guard_log("the overlay's stall present");
         return;
     }
-    (void)present_frame(q, w, g_ovl.last_idx, ms, 0);
+    (void)present_frame(q, w, g_last_present.idx, ms, 0);
     GUARD_END(&guard);
-    const uint64_t n = ++g_ovl.stall_presents;
+    const uint64_t n = ++g_last_present.repeats;
     if (n <= 3 || !(n & (n - 1))) {
         O2N_INFO("NVN: for %lu ms the game has presented nothing after frame %lu: that picture is "
                  "shown once more, with the stall banner (time %lu)",
@@ -594,9 +585,7 @@ static void device_shaders_drop(void)
    from it (o2n_diagfile_busy): that memory is given up, not freed. */
 static void device_diag_drop(void)
 {
-    block_free(&g_probe);
-    block_free(&g_probe_grid);
-    g_probe_armed = g_probe_grid_armed = g_probe_failed = false;
+    probe_fini();
     block_free(&g_rb);
     if (g_rbc && !o2n_diagfile_busy(&g_rb_df)) {
         void *const heap = dkMemBlockGetCpuAddr(g_rbc); /* the runtime heap's, see rb_arm */

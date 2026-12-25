@@ -92,7 +92,7 @@ void o2n_nvn_channel_brief(char *out, size_t n)
 
 static void event_seen_log(uint32_t qi, bool signal)
 {
-    const EvSeen *v = &g_ev_seen[qi][signal];
+    const EventNote *const v = signal ? &g_events[qi].signal : &g_events[qi].wait;
     if (!v->gpu) {
         return;
     }
@@ -105,7 +105,7 @@ static void event_seen_log(uint32_t qi, bool signal)
     const char *how = signal ? (v->mode ? "add" : "write") : (v->mode ? "at least" : "exactly");
     O2N_ERR("NVN: watchdog: queue %u: the newest %s in what it ran (record %lu): %s %u at GPU "
             "0x%lx; found there: %u%s",
-            qi + 1, signal ? "signal" : "wait", UL(v->rec), how, v->value, UL(v->gpu), now,
+            qi + 1, signal ? "signal" : "wait", UL(v->record), how, v->value, UL(v->gpu), now,
             word ? "" : " (no CPU address)");
 }
 
@@ -349,7 +349,7 @@ static void service_guard_hit(NvnCall *c)
 {
     guard_log(c->op < NC_OPS && k_nc_names[c->op] ? k_nc_names[c->op] : "service call");
     if (c->op == NC_SUBMIT) {
-        /* The jump went past replay_list's end: without this every later list
+        /* The jump went past list_walk's end: without this every later list
            would be refused as one replayed inside another. */
         g_replaying = false;
         const uint32_t slot = (uint32_t)c->a[0];
