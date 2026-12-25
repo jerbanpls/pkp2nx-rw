@@ -10,7 +10,7 @@
 
 /* how many of each there are */
 #define O2N_HELD_VBUFS    16u
-#define O2N_HELD_ATTRIBS  16u
+#define O2N_HELD_ATTRIBS  32u
 #define O2N_HELD_TARGETS  8u
 #define O2N_HELD_SCISSORS 16u
 
