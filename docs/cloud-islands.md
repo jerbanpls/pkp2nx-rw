@@ -52,7 +52,8 @@ To route only private Cloud Islands traffic to your own server on your LAN
    (your server's IPv4 address; a host name does not work) and
    `cloud_time_port = 8080` in the game's `settings.ini`, and switch **Testing**
    on in the game's Settings. When the game goes online, its log then says
-   `island time:` and the server's answer.
+   `island time:` and the server's answer. This check needs game version 3.0.0:
+   2.0.1a has no **Testing** switch.
 
 ## Legal & Safety Notes
 
