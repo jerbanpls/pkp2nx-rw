@@ -177,7 +177,7 @@ bool o2n::ui::openWindow(const std::string& locale)
     brls::Platform::APP_LOCALE_DEFAULT = locale;
     if (!brls::Application::init())
     {
-        brls::Logger::error("borealis did not start");
+        brls::Logger::error("PKP2NX cannot open its window: borealis did not start");
         return false;
     }
     brls::Application::createWindow("PKP2NX");
@@ -312,12 +312,11 @@ brls::Button* o2n::ui::button(const std::string& label, ButtonKind kind,
 Page::Page()
 {
     content->setPadding(24.0f, SIDE, 40.0f, SIDE);
-    setContentView(content);
-
-    // borealis lets a scrolling frame take the focus itself, which a page with nothing to select
-    // needs to be scrolled. It is not seen.
-    setHideHighlight(true);
+    // The selected view is kept in the middle. The other way of borealis scrolls by itself, against
+    // goVertically. A page with nothing to select takes the focus itself, unseen, to be scrolled:
+    // every scrolling frame can.
     setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
+    setContentView(content);
 
     // No hints for these two, and they repeat while held.
     for (const bool down : {false, true})

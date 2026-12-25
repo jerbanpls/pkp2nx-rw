@@ -56,6 +56,8 @@ void logLine(const std::string& name, const std::string& line);
 uint64_t folderBytes(const std::string& dir, int depth = 32);
 // How many logs could not be deleted.
 int deleteLogs();
+// What the runtime wrote at the end of the latest run, the folder of its logs, and the game's name
+// (empty for the shared logs). False, with all three as they were, when nothing has run.
 bool lastRun(std::string& summary, std::string& dir, std::string& game);
 
 // ---- Writing numbers ----
