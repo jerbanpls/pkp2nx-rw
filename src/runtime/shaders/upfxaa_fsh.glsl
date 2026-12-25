@@ -38,13 +38,16 @@ const float LONE_PIXEL = 0.75;
 const int STRIDES = 12;
 const float STRIDE[STRIDES] = float[](1.0, 1.0, 1.0, 1.0, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0, 4.0, 8.0);
 
+// Linear light to 0..1. What is below 0, which signed floats can hold, is black, or
+// the divisor could be 0.
 vec3 mapped(vec3 c)
 {
 #ifdef O2N_TM
-    c = max(c, vec3(0.0));
-    c = c / (1.0 + max(max(c.r, c.g), c.b));
-#endif
+    vec3 light = max(c, 0.0);
+    return light / (1.0 + max(light.r, max(light.g, light.b)));
+#else
     return c;
+#endif
 }
 
 vec4 stored(vec2 at)
