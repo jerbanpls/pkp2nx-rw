@@ -326,23 +326,24 @@ static bool at_lowest(const O2nGameInfo *gi, const O2nConfig *cfg) {
     return o2n_render_choice(gi, cfg) + 1 >= sizes_of(gi, sz);
 }
 
+// What it does, or what keeps it from doing it.
 void o2n_dynamic_note(const O2nGameInfo *gi, const O2nConfig *cfg, char *out, size_t outsz) {
-    if (!outsz) return;
     O2nSceneChoice ch;
     o2n_scene_choice(gi, cfg, &ch);
-    if (!cfg->dynamic) {
-        put(out, outsz, "Lowers 3D resolution to hold the FPS limit");
-    } else if (cfg->fps_limit == 0) {
-        put(out, outsz, "Needs an FPS limit");
-    } else if (at_lowest(gi, cfg)) {
-        put(out, outsz, "Render resolution is already the lowest");
-    } else if (!ch.dyn) {
-        O2nSize sz[O2N_RENDER_SIZE_MAX];
-        sizes_of(gi, sz);
-        o2n_snprintf(out, outsz, "Lowest resolution must be below %ux%u", (unsigned)sz[o2n_render_choice(gi, cfg)].w,
-                     (unsigned)sz[o2n_render_choice(gi, cfg)].h);
-    } else {
-        o2n_snprintf(out, outsz, "Down to %ux%u to hold %u fps", (unsigned)ch.fw, (unsigned)ch.fh, (unsigned)cfg->fps_limit);
+    const char *s = "Lowers 3D resolution to hold the FPS limit";
+    if (cfg->dynamic && cfg->fps_limit == 0) s = "Needs an FPS limit";
+    else if (cfg->dynamic && at_lowest(gi, cfg)) s = "Render resolution is already the lowest";
+    else if (cfg->dynamic) s = NULL;
+
+    if (s) {
+        put(out, outsz, s);
+    } else if (outsz && ch.dyn) {
+        o2n_snprintf(out, outsz, "Down to %ux%u to hold %u fps", (unsigned)ch.fw, (unsigned)ch.fh,
+                     (unsigned)cfg->fps_limit);
+    } else if (outsz) {
+        char size[16];
+        o2n_size_text(gi, o2n_render_choice(gi, cfg), size, sizeof size);
+        o2n_snprintf(out, outsz, "Lowest resolution must be below %s", size);
     }
 }
 

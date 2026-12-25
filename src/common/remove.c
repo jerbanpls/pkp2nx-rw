@@ -310,13 +310,14 @@ int o2n_remove_plan(const O2nRemoveGame *game, uint32_t parts, O2nRemovePlan *pl
     Path folder;
     if (!game_folder(game, &folder))
         return o2n_refuse(err, errsz, "the card path is too long");
-    if (parts & O2N_RM_BIT(O2N_RM_GAME)) {
+    // All of the game is its title and its folder; the parts add nothing to that.
+    const bool all = parts >> O2N_RM_GAME & 1;
+    if (all) {
         plan_title(plan, O2N_RM_GAME, game);
         plan_add(plan, O2N_RM_GAME, &folder);
-    } else {
-        for (unsigned part = 0; part < O2N_RM_PARTS; ++part)
-            if (parts & O2N_RM_BIT(part)) plan_part(plan, part, game, &folder);
     }
+    for (unsigned part = 0; part < O2N_RM_PARTS && !all; ++part)
+        if (parts & O2N_RM_BIT(part)) plan_part(plan, part, game, &folder);
     if (!plan->full) return 0;
     return o2n_refuse(err, errsz, "more than %u things to remove", (unsigned)O2N_RM_TARGET_MAX);
 }
