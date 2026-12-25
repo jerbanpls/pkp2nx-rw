@@ -12,8 +12,8 @@ typedef struct {
 /* Tells RAM compression the range that is about to be mapped, which no pool
    shows yet (memory_status.c, o2n_nvn_gpu_hold). */
 static void gpu_pend_set(MemSpan block);
-static bool g_gpu_pools_on;       /* zram_pools: o2n_nvn_gpu_spans */
-static uint32_t g_gpu_map_waited; /* maps that had to wait for memory */
+static bool g_gpu_pools_on;       /* lazy memory waits for the GPU's first use of it */
+static uint32_t g_gpu_map_waited; /* maps that had to wait for free memory */
 static uint64_t g_blk_ticks;      /* in making blocks (range_get): the frame pacing report */
 /* gpu_map_quick (o2n/gpumap.h): the maps it made at once, and those the
    kernel then refused, so that they waited after all. */
@@ -284,7 +284,7 @@ uint32_t o2n_nvn_commit(NvnPoolHost *pool, uint32_t slot, uint64_t addr, uint64_
     return gpu_commit(pool, slot, addr, size);
 }
 
-static uint64_t g_nvn_blocks_made; /* partial blocks made so far, for the frame pacing report */
+static uint64_t g_nvn_blocks_made; /* blocks over a part of a pool, in the whole run */
 
 /* --- gpu_pool_premap (nvn_premap.h) ---------------------------------------------
  *
