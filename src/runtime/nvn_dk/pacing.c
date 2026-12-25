@@ -256,6 +256,7 @@ static struct {
     uint64_t tpm; /* GPU ticks in a CPU millisecond, 0 before the first window's end */
     uint64_t gap_r, gap_end; /* the frame the gaps were last read in, and its GPU end */
     FpWindow w;
+    bool untold; /* there was a window that the log did not keep (fp_window_untold) */
 } g_fp;
 
 /* The sets of render targets and compute shaders, and what was done with them. */

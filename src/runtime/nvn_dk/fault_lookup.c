@@ -9,6 +9,14 @@
  * order. "submits" is always o2n_nvn_submits_all at that time. Service thread,
  * but blocks can also come and go on others. */
 
+/* Does the log keep lines of this level (O2N_LOG_*)? What only such lines tell
+   need not be worked out otherwise. The level can go up during a run, never
+   down (o2n_log_force_info). */
+static inline bool log_keeps(int level)
+{
+    return o2n_log_get_level() >= level;
+}
+
 static inline uint32_t queue_index(const NvnQueueHost *q)
 {
     return (uint32_t)(q - g_nvn.queues);

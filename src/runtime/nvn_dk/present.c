@@ -388,7 +388,7 @@ static void fp_sum_up(uint64_t least, bool background)
                  "%lu frames since the last",
                  UL(frames));
     }
-    fp_window_log();
+    fp_window_end();
 }
 
 /* Shown frame b for the resolution controller, with its GPU time if it was
@@ -467,7 +467,7 @@ static void fp_read(uint64_t r)
         fp_scene_time(b, d, took, gpu_us, whole);
     }
     fp_gate_group(b, d, took_ns, gpu_us);
-    if (ms >= FP_HITCH_MS && w->hitches < FP_HITCH_LINES) {
+    if (ms >= FP_HITCH_MS && w->hitches < FP_HITCH_LINES && log_keeps(O2N_LOG_INFO)) {
         w->hitches++;
         fp_long_frame_log(a, b, d, gpu.read, gpu.busy, gpu.timed);
     }
