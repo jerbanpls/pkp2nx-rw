@@ -3,8 +3,8 @@
 
 /* The runtime's graphics side as the rest of the runtime sees it. One thread,
    the service thread, owns the screen; game threads hand it one operation at a
-   time through a mailbox and wait for the answer. The NVN layer's settings,
-   reports and hooks into the game are declared here too. */
+   time through a mailbox and wait for the answer. The NVN layer's reports and
+   hooks into the game are declared here too; its settings: o2n/nvn_profile.h. */
 
 #pragma once
 
@@ -20,7 +20,6 @@
 #define O2N_GFX_SHOW_TIMEOUT_MS 5000u  /* wait for a picture to be shown */
 #define O2N_GFX_OPEN_TIMEOUT_MS 5000u  /* wait for the layer to open */
 #define O2N_NVN_MAX_POOLS       8192   /* memory pools at once */
-#define O2N_SKIP_MAX            64u    /* gpu_skip shader keys */
 #define O2N_NVN_STUBS           1024   /* entries for NVN calls we lack */
 #define O2N_NVN_STUB_BYTES      8      /* code of each */
 #define O2N_NV_OUT_OF_MEMORY    0x1000u
@@ -75,12 +74,6 @@ typedef struct {
 
     bool nvn_window;            /* the NVN layer drives the window */
 } O2nGfxRuntime;
-
-/* scene_gpu_time: the limits of its over/under/hold rule. */
-typedef struct {
-    uint32_t over, under, hold; /* tenths of a percent */
-    uint32_t over_n, under_n;   /* frames in a row */
-} O2nSceneGpuHold;
 
 /* ---- data ---- */
 
@@ -181,8 +174,6 @@ typedef enum {
     O2N_GPU_HOLDS,     /* it must be left alone */
 } O2nGpuHold;
 O2nGpuHold o2n_nvn_gpu_hold(uint64_t addr, uint64_t size);
-/* count pools as held by the GPU, or not */
-void o2n_nvn_gpu_pools_on(bool on);
 
 /* ---- NVN: reports ---- */
 
@@ -208,66 +199,10 @@ bool o2n_nv_out_of_memory(const char *what);
 
 /* ---- NVN: hooks into the game ---- */
 
-/* Each hook has a setup and is then called with the game's register. */
-void o2n_nvn_pgate_setup(uint32_t fps_limit, uint32_t k_max, const uint64_t *keep, uint32_t n);
+/* Called with the game's register. */
 void o2n_nvn_present_gate(uint64_t *reg);
-void o2n_nvn_frame_steps_setup(uint32_t fps_limit, uint32_t k_max);
 void o2n_nvn_frame_steps(uint64_t *reg);
-void o2n_nvn_scene_gpu_time_setup(uint32_t fps_limit, uint32_t aim, const O2nSceneGpuHold *hold);
 void o2n_nvn_scene_gpu_time(uint64_t *reg);
 
-/* the render size the game reads while running, and where it may go */
-typedef struct {
-    uint32_t w, h;
-    uint32_t floor_w, floor_h, step_w, step_h;
-    bool dynamic;               /* else it stays */
-} O2nLiveRange;
-void o2n_nvn_live_setup(const O2nLiveRange *range);
+/* where the render size is that the game reads while running */
 uint64_t o2n_nvn_live_addr(void);
-
-/* ---- NVN: settings, from game.ini and settings.ini ---- */
-
-/* presenting */
-void o2n_nvn_set_swapchain_images(uint32_t n);
-void o2n_nvn_set_present_pacing(bool on);
-bool o2n_nvn_present_pacing(void);
-void o2n_nvn_set_present_wait(bool game);
-void o2n_nvn_set_frame_gen(bool on);
-void o2n_nvn_set_ahead(uint32_t sync, uint32_t frame); /* O2N_SYNC_AHEAD_*, O2N_FRAME_AHEAD_* */
-/* memory */
-void o2n_nvn_set_discard_pool(uint32_t slot);
-void o2n_nvn_set_premap(bool on);
-void o2n_nvn_set_cached_pools(uint32_t mode);
-void o2n_nvn_set_uncached_pools(uint32_t mode); /* gpu_uncached_pools */
-void o2n_nvn_set_map_headroom(uint32_t mib); /* gpu_map_headroom_mib */
-void o2n_nvn_set_map_quick(bool on);
-/* textures and shaders */
-void o2n_nvn_set_texture_size(uint32_t size);
-void o2n_nvn_set_max_anisotropy(uint32_t max);
-/* 0: off */
-void o2n_nvn_set_shader_prefetch(uint32_t mib);
-void o2n_nvn_set_shader_swaps(const uint64_t *from, const uint64_t *to, uint32_t n); /* shader_swap */
-void o2n_nvn_set_shader_depth_off(const uint64_t *keys, uint32_t n);
-/* command lists and barriers */
-void o2n_nvn_set_barrier_l2(uint32_t mode);
-void o2n_nvn_set_l2_wait(uint32_t mode);
-void o2n_nvn_set_target_barrier(uint32_t mode);
-void o2n_nvn_set_async_submit(bool on);
-void o2n_nvn_set_list_split(bool on); /* default on */
-void o2n_nvn_set_kick_split(bool on); /* default off */
-void o2n_nvn_set_dry_fence(bool on);
-void o2n_nvn_set_replay_rare(bool on);
-/* drawing */
-void o2n_nvn_set_render_cond(uint32_t mode);
-void o2n_nvn_set_clear_skip(uint32_t mode);
-void o2n_nvn_set_dither(uint32_t mode);
-void o2n_nvn_set_zcull(uint32_t mode);
-void o2n_nvn_set_serialize(uint32_t mode);
-void o2n_nvn_set_timestamps(uint32_t mode);
-/* tests */
-void o2n_nvn_set_bisect(const uint64_t *keys, uint32_t n, uint32_t phase_ms);
-/* leave these shaders out */
-void o2n_nvn_set_skip(const uint64_t *keys, uint32_t n);
-/* command marks and readback checks */
-void o2n_nvn_set_marks(bool on);
-void o2n_nvn_set_readback(bool on);

@@ -201,8 +201,6 @@ static struct {
     bool readback;
 } g_diag;
 
-BOOT_OPTION(o2n_nvn_set_readback, bool, g_diag.readback)
-
 /* Presents from the base to the n-th; -1: it is not known yet, n is before
    it, or there are no diagnostics. */
 static int64_t diag_since(uint64_t n)

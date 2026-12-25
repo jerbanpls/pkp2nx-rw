@@ -53,11 +53,6 @@ static struct {
     uint32_t image_wait; /* number of the last wait for an image that counted */
 } g_pace;
 
-void o2n_nvn_set_present_pacing(bool wanted)
-{
-    g_pace.on = wanted;
-}
-
 /* For the frame pacing report. */
 bool o2n_nvn_present_pacing(void)
 {
@@ -200,4 +195,18 @@ static void nvnQueuePresentTexture(NvnQueue *q, NvnWin *w, int idx)
     present_room();
     post_or_run(&c, NULL, 0, 3);
     present_pace();
+}
+
+/* --- what the boot hands over: the part of the game's side ------------------------------------ */
+
+void nvn_use_profile(const O2nNvnProfile *p)
+{
+    gate_use(p);
+    steps_use(p);
+    gpu_time_use(p);
+    live_use(p);
+    g_pace.on = p->game->present_pacing;
+    g_nvn_present_game = p->game->present_wait;
+    g_cached_pools = p->game->cached_pools;
+    g_tex_size = p->texture_size;
 }

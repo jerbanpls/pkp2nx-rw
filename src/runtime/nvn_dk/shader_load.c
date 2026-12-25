@@ -233,7 +233,8 @@ static bool load_scratch_ok(uint64_t key, bool compute, uint32_t scratch)
 static void load_depth_off(uint64_t key, uint8_t *mod, const O2nDkshHeader *dh)
 {
     static uint32_t done;
-    if (key_index(g_no_depth.key, g_no_depth.n, key) == g_no_depth.n) {
+    const uint32_t listed = g_profile->depth_offs;
+    if (key_index(g_profile->depth_off, listed, key) == listed) {
         return;
     }
     if (!o2n_dksh_drop_depth(mod, dh->control_size, mod + dh->control_size, dh->code_size)) {
@@ -420,10 +421,6 @@ static struct {
     C1Ent *table;     /* made with the first copy */
 } g_c1;
 
-static uint32_t g_dither; /* gpu_ordered_dither */
-
-BOOT_OPTION(o2n_nvn_set_dither, uint32_t, g_dither)
-
 /* The entry of key, or the free one for it (used is 0). NULL: the table is
    full, or there is no memory for it. */
 static C1Ent *c1_entry(uint64_t key)
@@ -493,7 +490,8 @@ static void c1_flatten(uint8_t *copy, uint32_t n)
 {
     static uint32_t told;
     uint32_t first = 0;
-    const uint32_t tables = g_dither == O2N_DITHER_FLAT ? o2n_dither_flatten(copy, n, &first) : 0;
+    const bool flat = g_profile->game->dither == O2N_DITHER_FLAT;
+    const uint32_t tables = flat ? o2n_dither_flatten(copy, n, &first) : 0;
     if (tables && told++ < 4) {
         O2N_INFO("NVN: gpu_ordered_dither flat: %u dither matrix(es) in a shader's constants made "
                  "even, beginning at +0x%x",
@@ -769,45 +767,31 @@ static void rast_bind(DkCmdBuf cb, const NvnReplayState *rs)
    shaders. The phase follows the uptime, whatever the frame rate, and is
    drawn as a number in the picture's top left corner (bisect_record), so
    that each frame of a recording tells its phase. */
-static uint64_t g_bisect_keys[O2N_BISECT_MAX];
 static uint32_t g_bisect_n, g_bisect_ms, g_bisect_phases, g_bisect_phase;
 static uint64_t g_bisect_left_out; /* draws */
-
-void o2n_nvn_set_bisect(const uint64_t *keys, uint32_t n, uint32_t phase_ms)
-{
-    g_bisect_n = keys_set(g_bisect_keys, O2N_BISECT_MAX, keys, n);
-    g_bisect_phases = o2n_bisect_phases(g_bisect_n);
-    g_bisect_ms = phase_ms;
-}
 
 /* Whether this phase leaves out what uses s. NvnShader.bisect: 0 not looked
    up yet, 1 not listed, else 2 + its index. */
 static bool bisect_shader(NvnShader *s)
 {
     if (!s->bisect) {
-        const uint32_t i = key_index(g_bisect_keys, g_bisect_n, s->key);
+        const uint32_t i = key_index(g_profile->game->bisect, g_bisect_n, s->key);
         s->bisect = (uint16_t)(i < g_bisect_n ? i + 2 : 1);
     }
     return s->bisect >= 2 && o2n_bisect_skips(g_bisect_phase, s->bisect - 2u);
 }
 
-/* gpu_skip (o2n/gfx.h): draws and dispatches with a listed shader are left
+/* gpu_skip: draws and dispatches with a listed shader are left
    out; the first few are logged with what they would have read. */
-static uint64_t g_skip_keys[O2N_SKIP_MAX];
 static uint32_t g_skip_n, g_skip_logged;
 static uint64_t g_skip_left_out, g_skip_draws_left_out; /* dispatches; draws */
 static bool g_skip_last; /* that is why draw_ready said no */
-
-void o2n_nvn_set_skip(const uint64_t *keys, uint32_t n)
-{
-    g_skip_n = keys_set(g_skip_keys, O2N_SKIP_MAX, keys, n);
-}
 
 /* NvnShader.skip: 0 not looked up yet, 1 not listed, 2 listed. */
 static bool skip_shader(NvnShader *s)
 {
     if (!s->skip) {
-        s->skip = key_index(g_skip_keys, g_skip_n, s->key) < g_skip_n ? 2 : 1;
+        s->skip = key_index(g_profile->game->skip, g_skip_n, s->key) < g_skip_n ? 2 : 1;
     }
     return s->skip == 2;
 }

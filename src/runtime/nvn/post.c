@@ -80,11 +80,6 @@ uint32_t o2n_nvn_feed_pick(uint64_t *ticks)
 NvnTimestamps g_nvn_ts;
 bool g_nvn_present_game;
 
-void o2n_nvn_set_present_wait(bool by_game)
-{
-    g_nvn_present_game = by_game;
-}
-
 /* gpu_present_wait = game: the newest window texture that a present has yet to
    free. What its thread queues before that present is held back in the replay
    (NvnPostEntry.need): some games never wait for the texture's sync, and

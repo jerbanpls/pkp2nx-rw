@@ -38,12 +38,6 @@ static inline void cs_drop(void)
     o2n_cs_reset(&g_cs.last);
 }
 
-void o2n_nvn_set_clear_skip(uint32_t mode)
-{
-    g_cs.option = alt_option(mode, O2N_CLEAR_SKIP_OFF);
-    cs_drop();
-}
-
 static void cs_disarm(uint32_t by)
 {
     g_cs.disarmed[OP_COUNT + by] += g_cs.last.armed;

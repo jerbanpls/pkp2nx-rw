@@ -16,6 +16,7 @@
 #include "o2n/held.h"
 #include "o2n/nvn_abi.h"
 #include "o2n/nvn_cmd.h"
+#include "o2n/nvn_profile.h"
 #include "o2n/pgate.h"
 #include "o2n/spanset.h"
 #include "o2n/spin.h"
@@ -1210,6 +1211,9 @@ int            o2n_nvn_gpu_pool(uint64_t gpu); /* its slot; 0 none, -1 cannot sa
 const uint8_t *o2n_nvn_gpu_to_cpu(uint64_t gpu, uint64_t bytes);
 void           o2n_nvn_block_size(uint32_t format, uint32_t *w, uint32_t *h);
 uint32_t       o2n_nvn_texture_size(void);
+bool           o2n_nvn_present_pacing(void);
+void           o2n_nvn_set_texture_size(uint32_t longest);
+void           nvn_use_profile(const O2nNvnProfile *p);
 bool           o2n_nvn_layout_cut(const NvnTex *t, DkImageLayout *out);
 bool           o2n_nvn_layout(const NvnTex *t, DkImageLayout *out);
 bool           o2n_nvn_premap_offer(void);

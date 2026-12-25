@@ -60,21 +60,9 @@ static PageInfo page_ask(uint64_t at)
     return p;
 }
 
-/* game.ini gpu_map_headroom */
-BOOT_OPTION(o2n_nvn_set_map_headroom, uint32_t, g_map_headroom_mib)
-
 static inline uint64_t map_headroom(void)
 {
     return MIB(g_map_headroom_mib);
-}
-
-void o2n_nvn_set_shader_prefetch(uint32_t mib)
-{
-    if (!mib) {
-        return;
-    }
-    g_pf_ents = PF_ENTS_MAX;
-    g_pf_bytes = mib << 20;
 }
 
 /* gpu_uncached_pools (o2n/config.h). True: pools that the game made
@@ -82,9 +70,6 @@ void o2n_nvn_set_shader_prefetch(uint32_t mib)
    holds writes back until the next submit, so a fence has to write it back
    (op_fence). False: they are mapped past it. */
 static bool g_pools_through_l2;
-_Static_assert(!O2N_CACHED_POOLS_UNCACHED && O2N_CACHED_POOLS_CACHED, "the mode is a yes or no");
-BOOT_OPTION(o2n_nvn_set_uncached_pools, uint32_t, g_pools_through_l2)
-
 bool o2n_nvn_pool_gpu_uncached(uint32_t flags)
 {
     return !g_pools_through_l2 && (flags & NVN_POOL_GPU_UNCACHED);

@@ -70,8 +70,6 @@ static struct {
     } last[SC_LAST];
 } g_sc;
 
-BOOT_OPTION(o2n_nvn_set_timestamps, uint32_t, g_ts.mode)
-
 /* For any thread: the mode is set once at boot. */
 uint32_t o2n_nvn_ts_mode(void)
 {

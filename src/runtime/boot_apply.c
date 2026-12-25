@@ -22,6 +22,7 @@
 #include "o2n/nro.h"
 #include "o2n/nvn_cmd.h"
 #include "o2n/nvn_fmt.h"
+#include "o2n/nvn_profile.h"
 #include "o2n/pgate.h"
 #include "o2n/reclaim.h"
 #include "o2n/stall.h"
@@ -215,6 +216,9 @@ void boot_apply_ipc(void)
 
 /* --- the profile: what the game shows, and when ---------------------------- */
 
+/* What the options below make for the NVN layer, which keeps looking at it. */
+static O2nNvnProfile g_nvn_profile;
+
 /* The rate frames can be shown at under the fps limit. With a present gate or
    frame steps a frame stays for whole refreshes, so it can be above the limit
    (20 with at most 2 refreshes: 30). */
@@ -235,30 +239,27 @@ static void apply_scene(void)
     const O2nGameInfo *gi = g_boot.gi;
     O2nSceneChoice sc = {0};
     const bool dynamic = o2n_scene_choice(gi, g_boot.cfg, &sc) && sc.dyn;
+    O2nNvnProfile *const to = &g_nvn_profile;
+    to->scene.aim = sc.aim;
+    if (dynamic && (gi->has_scene_gpu_time || o2n_scene_live(gi))) {
+        to->scene.fps = shown_fps(sc.fps);
+    }
     if (gi->has_scene_gpu_time) {
-        const O2nSceneGpuHold hold = {gi->scene_gpu_over, gi->scene_gpu_under, gi->scene_gpu_hold,
-                                      gi->scene_gpu_over_n, gi->scene_gpu_under_n};
-        o2n_nvn_scene_gpu_time_setup(dynamic ? shown_fps(sc.fps) : 0, sc.aim, &hold);
         PROFILE("scene GPU time at %s+0x%x (x%u): %s; hold: %s", gi->scene_gpu_time.module,
                 gi->scene_gpu_time.offset, gi->scene_gpu_time_reg,
                 dynamic ? "the game's resolution controller gets the GPU time of the shown frames"
                         : "left to the game (dynamic resolution is off)",
-                hold.over_n ? "after the frames the controller acts on" : "none");
+                gi->scene_gpu_over_n ? "after the frames the controller acts on" : "none");
     }
     if (!o2n_scene_live(gi)) {
         return;
     }
     /* The runtime's own controller: it starts at the render size, and the GPU
        time moves it. */
-    const O2nLiveRange range = {sc.rw, sc.rh, sc.fw, sc.fh, gi->scene_step_w, gi->scene_step_h,
-                                dynamic};
-    o2n_nvn_live_setup(&range);
+    to->live = (__typeof__(to->live)){true, sc.rw, sc.rh, sc.fw, sc.fh};
     if (!dynamic) {
         PROFILE("live scene size: %ux%u, fixed (dynamic resolution is off)", sc.rw, sc.rh);
         return;
-    }
-    if (!gi->has_scene_gpu_time) {
-        o2n_nvn_scene_gpu_time_setup(shown_fps(sc.fps), sc.aim, NULL);
     }
     PROFILE("live scene size: from %ux%u down to %ux%u in %ux%u steps, by the "
             "runtime from the GPU time of the shown frames (aiming for %u fps, %u%% of "
@@ -272,8 +273,6 @@ static void apply_frame_rate(void)
     const uint32_t limit = g_boot.cfg->fps_limit;
     if (gi->has_present_gate) {
         const uint32_t most = o2n_pgate_k_max(gi->present_gate_kmax);
-        o2n_nvn_pgate_setup(limit, gi->present_gate_kmax, gi->present_gate_keep,
-                            gi->present_gate_keep_n);
         PROFILE("present gate at %s+0x%x (w%u): the runtime picks the frames shown, 1 in "
                 "%u to 1 in %u (fps_limit %u)",
                 gi->present_gate.module, gi->present_gate.offset, gi->present_gate_reg,
@@ -287,7 +286,6 @@ static void apply_frame_rate(void)
     if (gi->has_frame_steps) {
         const uint32_t most = o2n_pgate_k_max(gi->frame_steps_kmax);
         const uint32_t least = o2n_pgate_k_min(limit, most);
-        o2n_nvn_frame_steps_setup(limit, gi->frame_steps_kmax);
         PROFILE("frame steps at %s+0x%x (x%u): the runtime gives each such frame its steps "
                 "of the game, %u to %u, and holds it for %u refresh(es) (fps_limit %u)",
                 gi->frame_steps.module, gi->frame_steps.offset, gi->frame_steps_reg, least, most,
@@ -309,12 +307,10 @@ static void apply_commands(void)
                 O2N_NVN_REMEMBER_MAX >> 10);
     }
     if (gi->swapchain_images) {
-        o2n_nvn_set_swapchain_images(gi->swapchain_images);
         PROFILE("gpu_swapchain_images: %u (screen images, whatever number of textures "
                 "the game's window has)",
                 gi->swapchain_images);
     }
-    o2n_nvn_set_present_pacing(gi->present_pacing);
     if (gi->present_pacing) {
         PROFILE("after each present the presenting thread sleeps while the present's wait "
                 "for a swapchain image allows it, so the next frame begins later "
@@ -343,19 +339,16 @@ static void apply_commands(void)
 static void apply_queues(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
-    o2n_nvn_set_async_submit(!gi->async_submit_off);
     if (gi->async_submit_off) {
         PROFILE("each submit, queue fence, queue wait and present waits for the service "
                 "thread (gpu_async_submit off)");
     }
-    o2n_nvn_set_render_cond(gi->render_cond);
     if (gi->render_cond != O2N_RENDER_COND_ON) {
         const bool off = gi->render_cond == O2N_RENDER_COND_OFF;
         PROFILE("the game's conditional rendering %s (gpu_render_condition %s)",
                 off ? "is off: everything is drawn" : "is on and off in turns (alternate)",
                 off ? "off" : "alternate");
     }
-    o2n_nvn_set_ahead(gi->sync_ahead, gi->frame_ahead);
     if (gi->sync_ahead != O2N_SYNC_AHEAD_OFF) {
         const bool on = gi->sync_ahead == O2N_SYNC_AHEAD_ON;
         PROFILE("sync waits of frames that are not shown are answered before the GPU "
@@ -368,14 +361,12 @@ static void apply_queues(void)
                 "passed the one before%s (gpu_frame_ahead %s)",
                 on ? "" : ", in turns (alternate)", on ? "on" : "alternate");
     }
-    o2n_nvn_set_clear_skip(gi->clear_skip);
     if (gi->clear_skip != O2N_CLEAR_SKIP_ON) {
         const bool off = gi->clear_skip == O2N_CLEAR_SKIP_OFF;
         PROFILE("repeated clears are %s (gpu_clear_skip %s)",
                 off ? "sent" : "left out in turns (alternate)", off ? "off" : "alternate");
     }
     if (gi->present_wait) {
-        o2n_nvn_set_present_wait(true);
         PROFILE("gpu_present_wait game: a present without a free swapchain image waits "
                 "while later work runs; the game waits for its window texture instead");
     }
@@ -385,7 +376,6 @@ static void apply_queues(void)
                 "GPU's L2 cache%s (gpu_barrier_l2 %s)",
                 on ? "" : ", in turns (alternate)", on ? "on" : "alternate");
     }
-    o2n_nvn_set_barrier_l2(gi->barrier_l2);
 }
 
 /* --- the profile: memory ---------------------------------------------------- */
@@ -394,27 +384,22 @@ static void apply_memory(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
     const char *cached = gi->cached_pools == O2N_CACHED_POOLS_CACHED ? "cached" : "uncached";
-    o2n_nvn_set_cached_pools(gi->cached_pools);
     PROFILE("the game's CPU-cached memory pools are %s for the CPU in their GPU memory "
             "blocks (gpu_cached_pools %s)",
             cached, cached);
-    o2n_nvn_set_uncached_pools(gi->uncached_pools);
     if (gi->uncached_pools == O2N_CACHED_POOLS_CACHED) {
         PROFILE("the game's GPU-uncached memory pools are mapped through the GPU's L2 "
                 "cache (gpu_uncached_pools cached)");
     }
-    o2n_nvn_set_map_headroom(gi->map_headroom_mib);
     if (gi->map_headroom_mib != 128) {
         O2N_INFO("memory: %u MiB kept free for the game when lazy memory is mapped for the GPU "
                  "(gpu_map_headroom_mib)",
                  gi->map_headroom_mib);
     }
-    o2n_nvn_set_map_quick(gi->map_quick);
     if (gi->map_quick) {
         O2N_INFO("memory: a small GPU map that fits above 4 MiB free is made at once instead of "
                  "waiting for the headroom (gpu_map_quick)");
     }
-    o2n_nvn_set_shader_prefetch(gi->shader_prefetch_mib);
     if (gi->shader_prefetch_mib) {
         O2N_INFO("NVN: the shader prefetch keeps up to %u MiB read ahead (shader_prefetch_mib)",
                  gi->shader_prefetch_mib);
@@ -442,8 +427,7 @@ static bool option_active(uint32_t number)
 static void apply_shaders(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
-    uint64_t from[O2N_SHADER_SWAP_MAX], to[O2N_SHADER_SWAP_MAX];
-    uint32_t n = 0;
+    O2nNvnProfile *const to = &g_nvn_profile;
     for (uint32_t k = 0; k < gi->shader_swap_count; k++) {
         const O2nShaderSwap *s = &gi->shader_swap[k];
         const bool on = option_active(s->option);
@@ -452,25 +436,20 @@ static void apply_shaders(void)
                 s->option ? " (option " : "", s->option ? gi->option[s->option - 1].name : "",
                 s->option ? ")" : "");
         if (on) {
-            from[n] = s->from;
-            to[n++] = s->to;
+            to->swap[to->swaps].from = s->from;
+            to->swap[to->swaps++].to = s->to;
         }
     }
-    o2n_nvn_set_shader_swaps(from, to, n);
     if (gi->shader_depth_off_count) {
-        uint64_t keys[O2N_SHADER_DEPTH_OFF_MAX];
-        n = 0;
         for (uint32_t k = 0; k < gi->shader_depth_off_count; k++) {
             if (option_active(gi->shader_depth_off[k].option)) {
-                keys[n++] = gi->shader_depth_off[k].key;
+                to->depth_off[to->depth_offs++] = gi->shader_depth_off[k].key;
             }
         }
         PROFILE("%u of %u pixel shaders (shader_depth_off) are loaded without their "
                 "depth output",
-                n, gi->shader_depth_off_count);
-        o2n_nvn_set_shader_depth_off(keys, n);
+                to->depth_offs, gi->shader_depth_off_count);
     }
-    o2n_nvn_set_dither(gi->dither);
     if (gi->dither == O2N_DITHER_FLAT) {
         PROFILE("ordered-dither tables in shader constants are flattened: screen-door "
                 "fades switch at half opacity (gpu_ordered_dither flat)");
@@ -490,13 +469,13 @@ static void apply_textures(void)
             option = gi->option[k].name;
         }
     }
-    o2n_nvn_set_max_anisotropy(aniso);
+    g_nvn_profile.max_anisotropy = aniso;
     if (aniso) {
         PROFILE("samplers get at most %ux anisotropic filtering (gpu_max_anisotropy%s%s)", aniso,
                 option ? ", option " : "", option ? option : "");
     }
     const uint32_t size = g_boot.cfg->texture_size;
-    o2n_nvn_set_texture_size(size);
+    g_nvn_profile.texture_size = size;
     if (size) {
         O2N_INFO("settings: textures with mip levels are drawn at most %u pixels on a side "
                  "(texture_size); the memory of their larger levels is given back",
@@ -534,22 +513,16 @@ static void apply_gpu_aids(void)
         "for the queue's own earlier work before each list",
     };
     const O2nGameInfo *gi = g_boot.gi;
-    o2n_nvn_set_discard_pool(gi->nvn_discard_pool);
     if (gi->nvn_discard_pool) {
         PROFILE("NVN pool %u discards textures that are not render targets (a diagnostic: "
                 "they are not drawn; nvn_discard_pool)",
                 gi->nvn_discard_pool);
     }
-    o2n_nvn_set_timestamps(gi->timestamps);
     if (gi->timestamps == O2N_TS_RAW) {
         PROFILE("GPU counter report timestamps stay in Switch 1 ticks, 614.4 a "
                 "microsecond (gpu_timestamps raw)");
     }
-    if (gi->bisect_n) {
-        o2n_nvn_set_bisect(gi->bisect, gi->bisect_n, gi->bisect_ms ? gi->bisect_ms : 2000);
-    }
     if (gi->readback) {
-        o2n_nvn_set_readback(true);
         PROFILE("gpu_readback: pass readback and periodic diagnostic frames (with "
                 "diagnostics)");
     }
@@ -559,17 +532,14 @@ static void apply_gpu_aids(void)
                 "longer do anything");
     }
     if (gi->marks) {
-        o2n_nvn_set_marks(true);
         PROFILE("gpu_marks: a GPU timestamp before each draw and dispatch");
     }
     if (gi->serialize) {
         const uint32_t last = O2N_ARRAY_SIZE(k_serialize);
-        o2n_nvn_set_serialize(gi->serialize);
         PROFILE("gpu_serialize: the graphics service thread waits for the GPU %s",
                 k_serialize[(gi->serialize < last ? gi->serialize : last) - 1]);
     }
     if (gi->target_barrier) {
-        o2n_nvn_set_target_barrier(gi->target_barrier);
         PROFILE("gpu_target_barrier: %s",
                 gi->target_barrier == O2N_TARGET_BARRIER_ALTERNATE
                     ? "alternate (the barrier at a change of render targets the game put none "
@@ -577,34 +547,27 @@ static void apply_gpu_aids(void)
                     : "off (no barrier at a change of render targets the game put none before)");
     }
     if (gi->zcull) {
-        o2n_nvn_set_zcull(gi->zcull);
         PROFILE("gpu_zcull: %s", gi->zcull == 1 ? "only the game's first queue has zcull"
                                                 : "no game queue has zcull");
     }
     if (gi->l2_wait) {
-        o2n_nvn_set_l2_wait(gi->l2_wait);
         PROFILE("gpu_l2_wait: SetReference before L2 cache flushes in lists%s",
                 gi->l2_wait & 2 ? " and at list ends" : "");
     }
     if (gi->list_split_off) {
-        o2n_nvn_set_list_split(false);
         PROFILE("gpu_list_split off: each game submit goes to the GPU as one list");
     }
     if (gi->dry_fence_off) {
-        o2n_nvn_set_dry_fence(false);
         PROFILE("gpu_dry_fence off: early lists go sooner on progress reports only");
     }
     if (gi->replay_rare_off) {
-        o2n_nvn_set_replay_rare(false);
         PROFILE("gpu_replay_rare off: every record runs the rare checks");
     }
     if (gi->kick_split_on) {
-        o2n_nvn_set_kick_split(true);
         PROFILE("gpu_kick_split on: the GPU driver gets command entries in parts of 512 "
                 "(can hang a game)");
     }
     if (gi->skip_n) {
-        o2n_nvn_set_skip(gi->skip, gi->skip_n);
         PROFILE("gpu_skip: the work of %u shader(s) is left out", gi->skip_n);
     }
 }
@@ -612,16 +575,17 @@ static void apply_gpu_aids(void)
 void boot_apply_profile(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
+    g_nvn_profile = (O2nNvnProfile){.game = gi, .fps_limit = g_boot.cfg->fps_limit};
     apply_probes();
     apply_scene();
     apply_frame_rate();
     if (g_boot.cfg->gpu_pool_premap) {
-        o2n_nvn_set_premap(true);
+        g_nvn_profile.premap = true;
         O2N_INFO("NVN: gpu_pool_premap on");
     }
     if (g_boot.cfg->frame_gen) {
         O2N_INFO("frame_gen on");
-        o2n_nvn_set_frame_gen(true);
+        g_nvn_profile.frame_gen = true;
     }
     const bool spin = gi->lock_spin == O2N_LOCK_SPIN_ON;
     g_o2n_lock_spin.mode = gi->lock_spin;
@@ -638,6 +602,7 @@ void boot_apply_profile(void)
     apply_shaders();
     apply_textures();
     apply_gpu_aids();
+    o2n_nvn_use_profile(&g_nvn_profile);
 }
 
 /* --- the gate ---------------------------------------------------------------- */

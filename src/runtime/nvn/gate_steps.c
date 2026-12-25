@@ -35,17 +35,20 @@ static void note_leave(uint32_t *note, uint32_t what)
     __atomic_store_n(note, what, __ATOMIC_RELEASE);
 }
 
-void o2n_nvn_pgate_setup(uint32_t fps_limit, uint32_t k_max, const uint64_t *keep, uint32_t n)
+static void gate_use(const O2nNvnProfile *p)
 {
-    NvnGate *const to = &g_nvn_gate;
-    /* The frame rates the game asks for that are left to it: what fits. */
-    to->nkeep = n < O2N_PGATE_KEEP_MAX ? n : O2N_PGATE_KEEP_MAX;
-    for (uint32_t i = 0; i < to->nkeep; i++) {
-        to->keep[i] = keep[i];
+    const O2nGameInfo *const gi = p->game;
+    if (!gi->has_present_gate) {
+        return;
     }
-    to->k_max = o2n_pgate_k_max(k_max);
+    NvnGate *const to = &g_nvn_gate;
+    /* The compute shaders that hidden frames run, too. */
+    _Static_assert(sizeof(to->keep) == sizeof(gi->present_gate_keep), "room for all");
+    to->nkeep = gi->present_gate_keep_n;
+    o2n_memcpy(to->keep, gi->present_gate_keep, sizeof(to->keep));
+    to->k_max = o2n_pgate_k_max(gi->present_gate_kmax);
     g_gate.on = true;
-    __atomic_store_n(&to->k, o2n_pgate_k_min(fps_limit, to->k_max), __ATOMIC_RELEASE);
+    __atomic_store_n(&to->k, o2n_pgate_k_min(p->fps_limit, to->k_max), __ATOMIC_RELEASE);
 }
 
 /* For the frame pacing report. */
@@ -169,10 +172,12 @@ static uint32_t steps_take(void)
     return g_steps.on ? note_take(&g_steps.to_present) : 0;
 }
 
-void o2n_nvn_frame_steps_setup(uint32_t fps_limit, uint32_t k_most)
+static void steps_use(const O2nNvnProfile *p)
 {
-    o2n_steps_init(&g_steps.sums, fps_limit, k_most);
-    g_steps.on = true;
+    g_steps.on = p->game->has_frame_steps;
+    if (g_steps.on) {
+        o2n_steps_init(&g_steps.sums, p->fps_limit, p->game->frame_steps_kmax);
+    }
 }
 
 /* A frame of several steps begins: how many it gets. presents: since the
@@ -315,9 +320,11 @@ NvnGpuTime g_nvn_gpu_time = {.aim = 100};
 /* What the game's controller does, as the line describes it, and what it was
    told so far. */
 static struct {
-    uint64_t over, under; /* ns: it acts on frames above, below */
-    uint32_t over_n, under_n;
-    uint64_t harmless; /* ns that it does nothing for; 0: there is no line */
+    struct {
+        uint64_t over, under; /* ns: it acts on frames above, below */
+        uint32_t over_n, under_n;
+        uint64_t harmless; /* ns that it does nothing for; 0: there is no line */
+    } line;
     O2nSgtCount count;
     uint64_t hold_to; /* until a frame from this present on is timed */
 } g_control;
@@ -330,28 +337,29 @@ static uint64_t refresh_ns(uint32_t thousandths)
     return whole * thousandths / 1000u;
 }
 
-void o2n_nvn_scene_gpu_time_setup(uint32_t fps_limit, uint32_t aim, const O2nSceneGpuHold *hold)
+static void gpu_time_use(const O2nNvnProfile *p)
 {
-    if (hold && hold->over_n && hold->under_n) {
-        g_control.over = refresh_ns(hold->over);
-        g_control.under = refresh_ns(hold->under);
-        g_control.over_n = hold->over_n;
-        g_control.under_n = hold->under_n;
-        g_control.harmless = refresh_ns(hold->hold);
+    const O2nGameInfo *const gi = p->game;
+    if (gi->has_scene_gpu_time && gi->scene_gpu_over_n && gi->scene_gpu_under_n) {
+        g_control.line = (__typeof__(g_control.line)){
+            .over = refresh_ns(gi->scene_gpu_over), .over_n = gi->scene_gpu_over_n,
+            .under = refresh_ns(gi->scene_gpu_under), .under_n = gi->scene_gpu_under_n,
+            .harmless = refresh_ns(gi->scene_gpu_hold)};
     }
+    const uint32_t aim = p->scene.aim;
     g_nvn_gpu_time.aim = aim >= 50 && aim <= 100 ? aim : 100;
-    __atomic_store_n(&g_nvn_gpu_time.fps, fps_limit, __ATOMIC_RELEASE); /* on: all of it is set */
+    __atomic_store_n(&g_nvn_gpu_time.fps, p->scene.fps, __ATOMIC_RELEASE); /* on: all of it is set */
 }
 
 /* The controller sees a frame of `of` that took ns. What it is told. */
 static uint64_t control_told(uint64_t of, uint64_t ns)
 {
-    if (!g_control.harmless) {
+    if (!g_control.line.harmless) {
         return ns;
     }
-    const uint64_t told = of < g_control.hold_to ? g_control.harmless : ns;
-    const int acts = o2n_sgt_step(&g_control.count, told, g_control.over, g_control.under,
-                                  g_control.over_n, g_control.under_n);
+    const uint64_t told = of < g_control.hold_to ? g_control.line.harmless : ns;
+    const int acts = o2n_sgt_step(&g_control.count, told, g_control.line.over, g_control.line.under,
+                                  g_control.line.over_n, g_control.line.under_n);
     if (acts >= 0) {
         /* The frame in the making may still have the old size: so from the
            present after the next one. */
@@ -393,12 +401,15 @@ uint64_t o2n_nvn_live_addr(void)
     return (uint64_t)(uintptr_t)&g_nvn_live.size;
 }
 
-void o2n_nvn_live_setup(const O2nLiveRange *r)
+static void live_use(const O2nNvnProfile *p)
 {
+    if (!p->live.on) {
+        return;
+    }
     /* One that stays has nowhere to go: its floor is where it starts. */
-    const O2nLiveDim largest = {r->w, r->h}, floor = {r->floor_w, r->floor_h};
-    const O2nLiveDim step = {r->step_w, r->step_h};
-    o2n_live_init(&g_live_ctl, largest, r->dynamic ? floor : largest, step);
+    const O2nLiveDim largest = {p->live.w, p->live.h}, floor = {p->live.floor_w, p->live.floor_h};
+    const O2nLiveDim step = {p->game->scene_step_w, p->game->scene_step_h};
+    o2n_live_init(&g_live_ctl, largest, p->scene.fps ? floor : largest, step);
     __atomic_store_n(&g_nvn_live.size, o2n_live_size(&g_live_ctl), __ATOMIC_RELEASE);
     __atomic_store_n(&g_nvn_live.on, g_live_ctl.steps != 0, __ATOMIC_RELEASE);
 }

@@ -244,9 +244,6 @@ static bool start_lazy_memory(const O2nGameInfo *gi)
     }
     o2n_reclaim_own();
     o2n_pin_start();
-    /* Needs the heap as aliases: there every chunk taken passes zram.c's look
-       at the GPU's blocks. */
-    o2n_nvn_gpu_pools_on(gi->zram_pools && gi->lazy_alias);
     return true;
 }
 

@@ -385,16 +385,6 @@ static struct {
     uint64_t by_op[NC_OPS]; /* the calls that made a frame settle, in this summary */
 } g_fa;
 
-/* gpu_sync_ahead and gpu_frame_ahead. On "alternate" both start off, and
-   fp_alternate turns them over. */
-void o2n_nvn_set_ahead(uint32_t sync, uint32_t frame)
-{
-    g_sa.mode = sync;
-    g_sa.on = sync == O2N_SYNC_AHEAD_ON;
-    g_fa.mode = frame;
-    __atomic_store_n(&g_nvn_fa.on, frame == O2N_FRAME_AHEAD_ON, __ATOMIC_RELAXED);
-}
-
 /* Which calls need not wait, for each of the two. They only add work behind
    the GPU's, touch no memory of it, or only compute; and setting up or
    finalizing a texture leaves alone the images queued commands use

@@ -759,6 +759,3 @@ static struct {
     bool shortcut;  /* gpu_replay_rare: rec_gate only for records that may need it */
 } g_replay_off;
 
-BOOT_SWITCH(o2n_nvn_set_list_split, g_replay_off.split)
-BOOT_SWITCH(o2n_nvn_set_dry_fence, g_replay_off.dry_fence)
-BOOT_SWITCH(o2n_nvn_set_replay_rare, g_replay_off.shortcut)
