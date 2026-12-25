@@ -29,7 +29,8 @@ _MAKE_ECHO = re.compile(r"\S*make(\[\d+\])?: \*\*\*")
 # --- memory -------------------------------------------------------------------------
 
 def total_memory():
-    """Bytes of RAM, or None."""
+    """Of this computer, in bytes, or of the container this runs in; None when
+    the system does not tell."""
     seen = guard.memory()
     return seen[0] if seen else None
 
@@ -102,7 +103,7 @@ def _translator():
     uam = core.shbuild_mod().uam_path(core.REPO)
     xlate = core.repo_path("external", "xlate", "o2n_xlate.dll")
     has_uam, has_xlate = os.path.isfile(uam), os.path.isfile(xlate)
-    # The one that is missing is named: a found compiler alone reads as done.
+    # Both are named when they are there, else what is missing.
     if has_uam and has_xlate:
         detail = ", ".join((uam, xlate))
     elif has_uam:
@@ -231,7 +232,7 @@ def cmd_build_nsp(args):
     # On the disk before a copy: WSL may stop as soon as the app closes.
     getattr(os, "sync", lambda: None)()
     core.progress("nsp", 1, 1, "steps", "Packed")
-    return {"nsp": nsp, "size": os.path.getsize(nsp)}
+    return {"nsp": nsp}
 
 
 # --- build-app ----------------------------------------------------------------------
