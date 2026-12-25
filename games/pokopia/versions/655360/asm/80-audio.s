@@ -7,8 +7,10 @@
 // instruction of the game's own.
 
 //! base = 0x430
-//! option = audio:game off Audio filters: Game's code
-//! option = audio:fast on Audio filters: Faster
+//! option = audio:game off Sound effects code: The game's
+//! option = audio:fast on Sound effects code: Faster
+//! note = audio:game The game's own code for echo and muffled sound. Only to compare
+//! note = audio:fast The same sound with less work for the processor
 //! patch = @audio:fast main+0x120ec24 0xbc424d00 b:{one_channel} a voice with one channel
 //! patch = @audio:fast main+0x120f264 0x91009008 b:{side_by_side} channels side by side
 

@@ -35,8 +35,11 @@ typedef struct {
     bool swaps;           /* the options swap shaders */
 } O2nRow;
 
+/* Room for two or three short sentences. */
+#define O2N_ROW_TEXT_MAX 240
+
 typedef struct {
-    char s[O2N_OPTION_NOTE_MAX];
+    char s[O2N_ROW_TEXT_MAX];
 } O2nText;
 
 typedef struct {

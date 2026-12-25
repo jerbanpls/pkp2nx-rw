@@ -141,9 +141,9 @@ needs, the next copy brings it back.
 
 How shader packs are built:
 
-- **Threads**: how many shaders are worked on at the same time, at most. If you do
+- **Processor threads**: how many shaders are worked on at the same time, at most. If you do
   not choose, two fewer than your processor has, or one fewer if it has four or fewer.
-- **Memory**: how many GiB they may use together, at most. If you do not choose,
+- **Most memory**: how many GiB they may use together, at most. If you do not choose,
   what is free, minus a quarter of your memory (2 GiB at least).
 
   Whatever you choose, a build leaves room for your other programs, and pauses
@@ -151,12 +151,12 @@ How shader packs are built:
 - **Best of two**: every shader is compiled in two ways, and the faster one is
   taken. The build takes far longer and the game gets a little faster. Normally
   off.
-- **Rebuilds**: when some shaders of a finished pack are new, should all of it be
-  written again (**Full pack**, the default), or only the new ones, into a
-  small file next to it, `shaders.fix.pack` (**Fix pack**)? The small one is copied faster,
+- **After a change**: when some shaders of a finished pack are new, should all of it be
+  written again (**Whole pack**, the default), or only the new ones, into a
+  small file next to it, `shaders.fix.pack` (**Small pack**)? The small one is copied faster,
   but the old shaders stay on the card and take room.
 
-**Experimental** shows or hides games whose profile is not finished. They are
+**Unfinished games** shows or hides games whose profile is not finished. They are
 shown by default.
 
 **Updates** is there if you downloaded a release:

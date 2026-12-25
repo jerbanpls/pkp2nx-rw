@@ -84,6 +84,7 @@ brls::Box* numberRow(const std::string& label, bool first, const std::string& pl
 struct TwoWays
 {
     const char* label;
+    const char* about;
     std::string Settings::*kept;
     const char* names[2];
     const char* texts[2];
@@ -114,11 +115,27 @@ brls::Box* choiceRow(const TwoWays& ways, bool first, const std::function<void()
     return row;
 }
 
-constexpr TwoWays BEST_OF_TWO{"Best of two", &Settings::bestOfTwo, {"On", "Off"}, {"on", ""}, 1};
-constexpr TwoWays REBUILDS{"Rebuilds", &Settings::fixPack, {"Full pack", "Fix pack"}, {"", "on"}, 0};
-constexpr TwoWays EXPERIMENTAL{"Experimental", &Settings::experimental, {"Hidden", "Shown"}, {"off", "on"}, 1};
-constexpr TwoWays CHECK_AT_START{"Check at start", &Settings::autoUpdate, {"Off", "On"}, {"off", "on"}, 0};
-constexpr TwoWays TEST_BUILDS{"Test builds", &Settings::testBuilds, {"Off", "On"}, {"", "on"}, 0};
+// Such a row, and under it what it does.
+void addChoice(brls::Box* panel, const TwoWays& ways, bool first, const std::function<void()>& then = {})
+{
+    panel->addView(choiceRow(ways, first, then));
+    desk::add(panel, desk::body(ways.about), desk::gap::xs);
+}
+
+constexpr TwoWays BEST_OF_TWO{"Best of two",
+                              "Makes each shader in two ways and keeps the better one. Takes far longer, for very little "
+                              "gain in the game.",
+                              &Settings::bestOfTwo, {"On", "Off"}, {"on", ""}, 1};
+constexpr TwoWays REBUILDS{"After a change",
+                           "Whole pack: the shader file is written and copied again. Small pack: only the changed shaders "
+                           "go into a small extra file, so there is less to copy.",
+                           &Settings::fixPack, {"Whole pack", "Small pack"}, {"", "on"}, 0};
+constexpr TwoWays EXPERIMENTAL{"Unfinished games", "Shows games whose support is not finished yet.",
+                               &Settings::experimental, {"Hidden", "Shown"}, {"off", "on"}, 1};
+constexpr TwoWays CHECK_AT_START{"Check at start", "Asks GitHub for a new full release each time this app opens.",
+                                 &Settings::autoUpdate, {"Off", "On"}, {"off", "on"}, 0};
+constexpr TwoWays TEST_BUILDS{"Test builds", "\"Check for updates\" also names early versions for testers.",
+                              &Settings::testBuilds, {"Off", "On"}, {"", "on"}, 0};
 
 // A part of the page under its heading; gives the panel for what is in it.
 brls::Box* section(const desk::Page& page, const std::string& title)
@@ -139,11 +156,11 @@ class SettingsTab : public brls::Box
         section(page, "This app")->addView(lookRow());
         addPages(section(page, "Setup and steps"));
         addShaderPacks(section(page, "Shader packs"));
-        section(page, "Games")->addView(choiceRow(EXPERIMENTAL, true, gamesChanged));
+        addChoice(section(page, "Games"), EXPERIMENTAL, true, gamesChanged);
         // Only what brings a version of its own can update itself.
         if (!payload().repo.empty())
             addUpdates(section(page, "Updates"));
-        addLsfg(section(page, "Set up experimental LSFG"));
+        addLsfg(section(page, "Frame generation files (experimental)"));
         listener = tasksChanged().listen([this](const std::string& key) {
             if (updateStatus && (key.empty() || key == "updates"))
                 refreshUpdates();
@@ -181,12 +198,17 @@ class SettingsTab : public brls::Box
     static void addShaderPacks(brls::Box* panel)
     {
         const int cores = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
-        panel->addView(numberRow("Threads", true, std::to_string(std::max(1, cores - 2)), "", 1, cores,
+        panel->addView(desk::body("How this PC builds the shader file."));
+        panel->addView(numberRow("Processor threads", false, std::to_string(std::max(1, cores - (cores <= 4 ? 1 : 2))), "", 1, cores,
                                  "1 to " + std::to_string(cores), &settings().threads));
         panel->addView(
-            numberRow("Memory", false, "Auto", "GiB", 1, 4096, "Whole GiB", &settings().memory));
-        panel->addView(choiceRow(BEST_OF_TWO, false));
-        panel->addView(choiceRow(REBUILDS, false));
+            numberRow("Most memory", false, "Auto", "GiB", 1, 4096, "Whole GiB", &settings().memory));
+        desk::add(panel,
+                  desk::body("More threads and more memory finish sooner and leave less for your other programs. "
+                             "Auto keeps a quarter of this PC's memory free."),
+                  desk::gap::xs);
+        addChoice(panel, BEST_OF_TWO, false);
+        addChoice(panel, REBUILDS, false);
     }
 
     void addUpdates(brls::Box* updPanel)
@@ -197,8 +219,9 @@ class SettingsTab : public brls::Box
                        "that each download is signed by PKP2NX. It asks GitHub for a newer "
                        "version only when you press the button, or at each start if you "
                        "turn that on."));
-        updPanel->addView(choiceRow(CHECK_AT_START, false));
+        addChoice(updPanel, CHECK_AT_START, false);
         updPanel->addView(testBuildsRow());
+        desk::add(updPanel, desk::body(TEST_BUILDS.about), desk::gap::xs);
 
         auto* btnRow = desk::hbox();
         btnRow->setMarginTop(desk::gap::m);
@@ -235,10 +258,16 @@ class SettingsTab : public brls::Box
 
     void addLsfg(brls::Box* p)
     {
-        p->addView(desk::body("720p performance, 2x, FP32, HDR off. Preview only. Nothing is "
-                              "uploaded, installed or enabled. Generation requires Linux and your "
-                              "licensed DLL."));
+        p->addView(desk::body("Frame generation shows a computed picture between two real ones. It needs files "
+                              "made from Lossless.dll, a part of the program Lossless Scaling, which you must "
+                              "own. Checking changes nothing on your Switch, and nothing is sent to anyone else. "
+                              "Turn the feature on in the PKP2NX app on the Switch: Extras, Experimental."));
+#ifndef __linux__
+        desk::add(p, desk::body("Making the files works on Linux only. Here you can check and copy finished ones."),
+                  desk::gap::s);
+#endif
 
+#ifdef __linux__
         auto* dllBtn = desk::button("Choose Lossless.dll", desk::Kind::Secondary, []() {
             const auto check = [](const std::string& path) {
                 if (!path.empty())
@@ -249,9 +278,10 @@ class SettingsTab : public brls::Box
         });
         dllBtn->setMarginTop(desk::gap::s);
         p->addView(dllBtn);
+#endif
 
-        auto* impBtn = desk::button("Import prepared cache", desk::Kind::Secondary, []() {
-            pick(Pick::Folder, "Choose the folder containing manifest.bin", "",
+        auto* impBtn = desk::button("Choose finished files", desk::Kind::Secondary, []() {
+            pick(Pick::Folder, "Choose the folder with manifest.bin", "",
                  [](const std::string& path) {
                      if (!path.empty())
                          startTask("lsfg-preview", {"lsfg-preview", "cache", path});
@@ -263,7 +293,7 @@ class SettingsTab : public brls::Box
         if (!pickersAvailable())
             p->addView(desk::body("Install zenity or kdialog to select files and folders."));
 
-        lsfgShowBtn = desk::button("Show validated cache", desk::Kind::Secondary, []() {
+        lsfgShowBtn = desk::button("Show the files", desk::Kind::Secondary, []() {
             std::string dir = task("lsfg-preview").result["dir"].str();
             if (!dir.empty())
                 openFolder(dir);
@@ -271,7 +301,7 @@ class SettingsTab : public brls::Box
         lsfgShowBtn->setMarginTop(desk::gap::s);
         p->addView(lsfgShowBtn);
 
-        lsfgInstallBtn = desk::button("Install validated cache", desk::Kind::Secondary, []() {
+        lsfgInstallBtn = desk::button("Copy the files to the Switch", desk::Kind::Secondary, []() {
             const Task& prev = task("lsfg-preview");
             if (!prev.ok || prev.running || cardBusy())
                 return;
@@ -292,12 +322,12 @@ class SettingsTab : public brls::Box
                 target = "the SD card folder " + settings().via;
             }
             desk::confirm(
-                "Install the LSFG cache?",
-                "Copy the validated cache to " + target +
-                    " (lsfg/cache/ in /switch/pkp2nx, or /switch/ounce2nx on older setups)? The "
-                    "current cache there is kept until the new one is checked. Close the game "
+                "Copy the frame generation files?",
+                "They go to " + target +
+                    " (lsfg/cache/ in /switch/pkp2nx, or /switch/ounce2nx on older setups). The "
+                    "files there now are kept until the new ones are checked. Close the game "
                     "first.",
-                "Install", [dir]() { startTask("lsfg-install", {"lsfg-install", dir}); }, desk::Care::Think);
+                "Copy", [dir]() { startTask("lsfg-install", {"lsfg-install", dir}); }, desk::Care::Think);
         });
         lsfgInstallBtn->setMarginTop(desk::gap::s);
         p->addView(lsfgInstallBtn);
@@ -317,7 +347,7 @@ class SettingsTab : public brls::Box
         lsfgShowBtn->setEnabled(prevT.ran && prevT.ok && !prevT.running);
         lsfgInstallBtn->setEnabled(prevT.ran && prevT.ok && !prevT.running && !instT.running && !busy && ready);
         if (instT.running || !instT.trouble.text.empty() || (instT.ran && instT.ok))
-            updateTaskNote(instT, lsfgSt, lsfgProb, "Installed to lsfg/cache/ in the PKP2NX folder.");
+            updateTaskNote(instT, lsfgSt, lsfgProb, "Copied to lsfg/cache/ in the PKP2NX folder.");
         else
             updateTaskNote(prevT, lsfgSt, lsfgProb, prevT.result["preview"].str());
     }

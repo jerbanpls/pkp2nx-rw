@@ -41,8 +41,8 @@ are kept.
   processor threads. Every shader comes out as before.
 - **Room for other programs.** A quarter of the memory, and 2 GB at least, stays free
   during a shader or movie build. With four processor threads the build uses three
-  of them, with more it leaves two alone. Its programs run at low priority. **Threads**
-  and **Memory** in Settings are now the most a build may use.
+  of them, with more it leaves two alone. Its programs run at low priority. **Processor
+  threads** and **Most memory** in Settings are now the most a build may use.
 - **Short of memory, the build waits.** It stops one of its own programs if it has to,
   says so in the app, does the stopped work again later and speeds up again by itself after
   two quiet minutes. If there is no room for 30 minutes, it ends and keeps what

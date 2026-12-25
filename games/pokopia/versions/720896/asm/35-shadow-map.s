@@ -11,13 +11,14 @@
 // two parts.) Switching off only one part made shadows appear suddenly.
 
 //! base = 0xd0
-//! option = shadow:full off Shadow map: 2048 (the game's)
-//! option = shadow:half off Shadow map: 1024
-//! option = shadow:small off Shadow map: 512
-//! option = shadow:off on Shadow map: Off
-//! note = shadow:half Shadows with half the detail
-//! note = shadow:small Shadows with a quarter of the detail
-//! note = shadow:off Nothing but the clouds casts a shadow
+//! option = shadow:full off Shadows: High (the game's)
+//! option = shadow:half off Shadows: Medium
+//! option = shadow:small off Shadows: Low
+//! option = shadow:off on Shadows: Off
+//! note = shadow:full Sharp shadows. Speed: costs 2 to 3 fps in busy places
+//! note = shadow:half Softer shadows. Speed: costs 2 to 3 fps in busy places
+//! note = shadow:small Rough shadows. Speed: costs 2 to 3 fps in busy places, like High
+//! note = shadow:off People and things cast no shadow, only the clouds do. Speed: the fastest choice
 //! patch = @shadow:half main+0x26b9308 0xf100037f b:{made_half} the map is made
 //! patch = @shadow:half main+0x22780cc 0xb86ad929 b:{chosen_half} a light's shadow is chosen
 //! patch = @shadow:half main+0x226f868 0xb9400123 b:{setup_half} the shadow is set up
