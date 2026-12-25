@@ -35,7 +35,7 @@ _Static_assert(sizeof(RecRenderTargets) <= O2N_CS_TARGETS_MAX, "clear skip targe
 /* Nothing is armed any more, for a reason that is not counted. */
 static inline void cs_drop(void)
 {
-    o2n_cs_reset(&g_cs.last);
+    g_cs.last.armed = false;
 }
 
 static void cs_disarm(uint32_t by)

@@ -26,13 +26,13 @@ int main(int argc, char **argv)
     CHECK(!s.armed && !o2n_cs_clear(&s,&t,4,&v,4,(O2nClearArea){5,10,21,20}));
     ++v;
     CHECK(!o2n_cs_clear(&s,&t,4,&v,4,(O2nClearArea){5,10,21,20}));
-    o2n_cs_reset(&s);
+    s.armed=false;
     CHECK(!s.armed);
     CHECK(!o2n_cs_clear(&s,&t,257,&v,4,(O2nClearArea){0,0,1,1}) && !s.armed);
     CHECK(!o2n_cs_clear(&s,&t,4,&v,33,(O2nClearArea){0,0,1,1}) && !s.armed);
     CHECK(!o2n_cs_clear(&s,&t,4,&v,4,(O2nClearArea){UINT32_MAX,0,8,8}));
     CHECK(o2n_cs_clear(&s,&t,4,&v,4,(O2nClearArea){UINT32_MAX,0,8,8}));
-    o2n_cs_reset(&s);
+    s.armed=false;
     CHECK(!s.armed);
     if (failures) return 1;
     puts("CLEARSKIP_PASS");
