@@ -97,9 +97,9 @@ def try_update(room, archive, root):
 
 def test(archive, folder):
     root = folder / "app"
-    with zipfile.ZipFile(archive) as packed:
-        # With the checks that a player's download gets.
-        bundle.o2n_fetch.unpack(packed, bundle.o2n_fetch.check_entries(packed), root)
+    # With the checks that a player's download gets.
+    with bundle.o2n_fetch.Archive(archive) as packed:
+        packed.put_into(root, packed.contents())
     app, payload = root / "bin", root / "share/ounce2nx/payload"
     need(app, "pkp2nx-gui.exe", "engine/o2n_fetch.py", "engine/apply-update.ps1")
     licences = app / "resources/licenses"
