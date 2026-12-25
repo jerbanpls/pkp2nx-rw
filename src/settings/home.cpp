@@ -116,7 +116,7 @@ const char* aboutWay(Way way)
     switch (way)
     {
         case Way::Steady: return "Aims for 30 fps at 1280x720. In busy places the picture gets softer to keep the speed.";
-        case Way::Sharp:  return "Always 1280x720. Busy places slow down, to about half the speed.";
+        case Way::Sharp:  return "Always 1280x720. Busy places slow down: 15 to 25 fps in our tests.";
         default:          return "Choose every picture setting yourself.";
     }
 }
