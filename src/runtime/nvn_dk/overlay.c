@@ -182,7 +182,7 @@ static void ovl_status(uint32_t *px, uint64_t frame, uint64_t stall_ms, uint64_t
     const uint64_t run = first ? armTicksToNs(now - first) / 1000000000ull : 0;
     const uint32_t fps = g_ovl_nums.fps10, draws = g_ovl_nums.draws10;
     ovl_row(px, ROW_STATUS, INK_WHITE, PAPER_STATUS,
-            " Ounce2NX %lu:%02lu  frame %lu  %u.%u fps  %u.%u draws/frame  GPU errors %u",
+            " PKP2NX %lu:%02lu  frame %lu  %u.%u fps  %u.%u draws/frame  GPU errors %u",
             LU(run / 60), LU(run % 60), LU(frame), fps / 10, fps % 10, draws / 10, draws % 10,
             g_dk_errors);
 }
