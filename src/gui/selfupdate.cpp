@@ -12,6 +12,7 @@
 #include "appupdate.hpp"
 #include "desk.hpp"
 #include "engine.hpp"
+#include "paths.hpp"
 #include "tasks.hpp"
 
 #ifdef _WIN32
@@ -28,25 +29,6 @@ using namespace o2n::desk;
 
 namespace
 {
-fs::path u8(const std::string& s)
-{
-#if defined(_WIN32) && defined(__cpp_char8_t)
-    return fs::path(std::u8string(s.begin(), s.end()));
-#else
-    return fs::u8path(s);
-#endif
-}
-
-std::string str(const fs::path& p)
-{
-#if defined(__cpp_char8_t)
-    auto s = p.u8string();
-    return std::string(s.begin(), s.end());
-#else
-    return p.u8string();
-#endif
-}
-
 #if defined(_WIN32) || defined(__APPLE__)
 std::string pidText()
 {
@@ -62,7 +44,7 @@ fs::path engineFile(const char* name)
 {
     std::string fetch = helperFile("o2n_fetch.py");
     std::error_code ec;
-    fs::path p = fetch.empty() ? fs::path() : u8(fetch).parent_path() / name;
+    fs::path p = fetch.empty() ? fs::path() : fromUtf8(fetch).parent_path() / name;
     return !p.empty() && fs::is_regular_file(p, ec) ? p : fs::path();
 }
 
@@ -75,10 +57,10 @@ bool stage(const fs::path& script, const std::string& file, fs::path& s, fs::pat
     fs::path dir = fs::temp_directory_path(ec) / "pkp2nx-update";
     fs::create_directories(dir, ec);
     s = dir / script.filename();
-    z = dir / u8(file).filename();
+    z = dir / fromUtf8(file).filename();
     if (!fs::copy_file(script, s, fs::copy_options::overwrite_existing, ec) ||
-        !fs::copy_file(u8(file), z, fs::copy_options::overwrite_existing, ec)) {
-        why = "cannot copy the update to " + str(dir) + " (" + ec.message() + ")";
+        !fs::copy_file(fromUtf8(file), z, fs::copy_options::overwrite_existing, ec)) {
+        why = "cannot copy the update to " + toUtf8(dir) + " (" + ec.message() + ")";
         return false;
     }
     return true;
@@ -129,8 +111,8 @@ void install(const std::string& file, int waits = 0)
     std::string ps = std::string(sys ? sys : "C:\\Windows") +
                      "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
     argv = { ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File",
-             str(s), "-AppPid", pidText(), "-Zip", str(z), "-Root",
-             str(u8(appDir()).parent_path()) };
+             toUtf8(s), "-AppPid", pidText(), "-Zip", toUtf8(z), "-Root",
+             toUtf8(fromUtf8(appDir()).parent_path()) };
 #elif defined(__APPLE__)
     fs::path script = engineFile("apply-update.sh"), s, z;
     if (script.empty()) {
@@ -140,12 +122,12 @@ void install(const std::string& file, int waits = 0)
         return failed(why);
     }
     // <bundle>/Contents/MacOS/<exe>
-    fs::path bundle = u8(appDir()).parent_path().parent_path();
+    fs::path bundle = fromUtf8(appDir()).parent_path().parent_path();
     if (access(bundle.parent_path().c_str(), W_OK) != 0) {
         return failed("macOS does not let the app change the folder it is in. Close PKP2NX, move it "
                       "to your Applications folder in the Finder, open it from there and update again");
     }
-    argv = { "/bin/sh", str(s), pidText(), str(z), str(bundle) };
+    argv = { "/bin/sh", toUtf8(s), pidText(), toUtf8(z), toUtf8(bundle) };
 #else
     const char* image = std::getenv("APPIMAGE");
     if (!image || !*image) {
@@ -221,7 +203,7 @@ void downloadAppUpdate(bool test)
         return;
     }
     std::vector<std::string> args = { "app-update", payload().repo, O2N_UI_VERSION,
-                                      str(u8(dataDir()) / "updates") };
+                                      toUtf8(fromUtf8(dataDir()) / "updates") };
     if (test) {
         args.push_back("--testing");
     }

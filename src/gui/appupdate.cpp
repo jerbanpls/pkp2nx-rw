@@ -1,5 +1,7 @@
 #include "appupdate.hpp"
 
+#include "paths.hpp"
+
 #include <cerrno>
 #include <cstring>
 #include <filesystem>
@@ -20,27 +22,7 @@ namespace o2n::gui::appupdate
 {
 namespace
 {
-fs::path u8(const std::string& s)
-{
-#if defined(_WIN32) && defined(__cpp_char8_t)
-    return fs::path(std::u8string(s.begin(), s.end()));
-#else
-    return fs::u8path(s);
-#endif
-}
-
 #ifdef _WIN32
-std::wstring wide(const std::string& s)
-{
-    if (s.empty()) {
-        return {};
-    }
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
-    std::wstring w(n, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
-    return w;
-}
-
 // One argument as CommandLineToArgvW reads it back.
 std::wstring quoted(const std::wstring& a)
 {
@@ -65,7 +47,7 @@ bool replaceAppImage(const std::string& file, const std::string& target, std::st
 {
     std::error_code ec;
     // A link to the AppImage: the file it names is the one replaced.
-    fs::path t = fs::canonical(u8(target), ec);
+    fs::path t = fs::canonical(fromUtf8(target), ec);
     if (ec) {
         why = "cannot find " + target + " (" + ec.message() + ")";
         return false;
@@ -74,7 +56,7 @@ bool replaceAppImage(const std::string& file, const std::string& target, std::st
     fresh += ".new";
     prev += ".previous";
     fs::remove(fresh, ec);
-    if (!fs::copy_file(u8(file), fresh, fs::copy_options::overwrite_existing, ec)) {
+    if (!fs::copy_file(fromUtf8(file), fresh, fs::copy_options::overwrite_existing, ec)) {
         why = "cannot write " + fresh.string() + " (" + ec.message() + ")";
         return false;
     }
@@ -119,9 +101,9 @@ bool startDetached(const std::vector<std::string>& argv, std::string& why,
 #ifdef _WIN32
     std::wstring cmd;
     for (const std::string& a : argv) {
-        cmd += (cmd.empty() ? L"" : L" ") + quoted(wide(a));
+        cmd += (cmd.empty() ? L"" : L" ") + quoted(fromUtf8(a).wstring());
     }
-    std::wstring app = wide(argv[0]);
+    std::wstring app = fromUtf8(argv[0]).wstring();
     STARTUPINFOW si = {};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi = {};
@@ -162,9 +144,10 @@ bool startDetached(const std::vector<std::string>& argv, std::string& why,
     env.push_back(nullptr);
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
-    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
-    posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+    // Nobody reads or answers it once the app is gone.
+    for (const int stream : {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO}) {
+        posix_spawn_file_actions_addopen(&fa, stream, "/dev/null", O_RDWR, 0);
+    }
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
 #ifdef POSIX_SPAWN_SETSID
