@@ -30,7 +30,6 @@ constexpr Row kRows[] = {
     {"save_now", true, 1, 0, 1, false, "A Save prompt in the pause menu that keeps you in the world."},
     {"craft_range", true, 0, 0, 1, true, "Crafting uses every storage box at any distance."},
     {"cheats", true, 0, 0, 1, true, "On shows the cheats below. Use now rows act at once; Add coins and Water Gun area apply when you leave Settings. Single player."},
-    {"link_interact_everywhere", true, 1, 0, 1, false, "Link Play: build and interact in every area (on by default). Both players need it on."},
     {"skip_build", true, 0, 0, 1, true, "Retired (2026-12-20): the Y-Y skip is gone; Cheats > Building time skip replaces it. Kept so old mods.ini files still read."},
     {"time_zone", false, 0, -12, 14, false, "Time travel's time zone, hours from UTC (7, 5.5, -3)."},
     {"testing", true, 0, 0, 1, true, "On shows the Testing tab: new mods and cheats that need reports (cheats: single player). While on, the game also writes a log."},
@@ -40,6 +39,9 @@ constexpr Row kRows[] = {
     {"title_skip", true, 0, 0, 1, true, "After the game starts, the title screen continues your save by itself. The title still waits for A after Save and Quit."},
 };
 static_assert(sizeof(kRows) / sizeof(kRows[0]) == static_cast<size_t>(Key::Count));
+
+// Settings that are gone: an old file's line is skipped, and is not written again.
+constexpr const char* kGone[] = {"link_interact_everywhere"};   // always on: a stray off broke building in Link Play
 
 constexpr size_t kN = static_cast<size_t>(Key::Count);
 double g_val[kN];
@@ -124,6 +126,7 @@ void load(const char* game_dir) {
         char* v = eq + 1;
         while (*v == ' ' || *v == '\t') ++v;
         bool found = false;
+        for (const char* gone : kGone) found |= !std::strcmp(p, gone);
         for (size_t i = 0; i < kN; ++i) {
             if (std::strcmp(p, kRows[i].name)) continue;
             found = true;

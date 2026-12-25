@@ -58,7 +58,8 @@ bool complete_catalogue(::Ctx* c, Catalogue list, bool on = false);
 // not met are never touched; on Cloud Island it refuses. True when any creature changed.
 bool max_friendship(::Ctx* c, bool on = false);
 
-// Sets the weather: id 1..4 holds that weather (kSetWeather, lock 1); 0 gives it back to the game (only after one was set). True when the
+// Sets the weather: id 1..4 holds that weather (kSetWeather, lock 1); 0 gives it back to the game (only after one was set; in Link
+// Play too, and by itself when a session opens). True when the
 // game was called. weather_choice() is the last id set (0 = the game's own).
 bool set_weather(::Ctx* c, int id, bool on = false);
 int weather_choice();

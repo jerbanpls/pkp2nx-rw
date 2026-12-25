@@ -140,7 +140,7 @@ static int md_get(const void *md, const char *key) {
 
 /* What the client's pictures look like: NV12, both planes without gaps. */
 static void md_describe(const O2nMovieDec *d, void *md) {
-    const MvSize s = mv_size(d);
+    const O2nMvSize s = mv_size(d);
     const int matrix = d->colours.bt709 ? 3 : 1; /* and 1 more for the full range */
     const MdNumber picture[] = {{"width", s.w}, {"height", s.h}};
     const MdNumber planes[] = {
@@ -457,42 +457,28 @@ static void hk_dtor(Client *self) {
 
 /* --- setting up and control ------------------------------------------------ */
 
-/* While it is not settled, the size may come from Configure or from the first
-   key frame. These three are called between mv_enter and mv_leave. */
-static bool size_offer(O2nMovieDec *d, MvSize s) {
-    const bool taken = !d->settled && s.w > 0 && s.h > 0;
-    if (taken) d->size = s;
-    return taken;
-}
-
+/* The size from the movie's first key frame, unless Configure told it. Between
+   mv_enter and mv_leave. */
 static bool size_learn(O2nMovieDec *d, const O2nMvPacket *p) {
-    MvSize s = {0, 0};
-    if (d->size.w || p->in < 0 || p->in >= O2N_MV_NIN || p->off < 0 || p->size <= 0 ||
-        (uint32_t)p->off + (uint32_t)p->size > MV_INCAP)
+    O2nMvSize s = {0, 0};
+    if (!o2n_mv_size_open(&d->format) || p->in < 0 || p->in >= O2N_MV_NIN || p->off < 0 ||
+        p->size <= 0 || (uint32_t)p->off + (uint32_t)p->size > MV_INCAP)
         return false;
     return o2n_key_frame_size(d->codec == MV_CODEC_VP9, d->in[p->in] + p->off, (size_t)p->size,
                               &s.w, &s.h) &&
-           size_offer(d, s);
-}
-
-/* True: it was open until now, and the client has to be told. */
-static bool size_settle(O2nMovieDec *d) {
-    const bool open = !d->settled;
-    if (open) d->size = mv_size(d);
-    d->settled = true;
-    return open;
+           o2n_mv_size_offer(&d->format, s);
 }
 
 static uint32_t hk_configure(Client *self, void *md) {
     O2nMovieDec *const d = dec_of(self);
     if (!d) return O2N_MV_NO_IMPL;
-    MvSize s = {0, 0};
+    O2nMvSize s = {0, 0};
     if (md) {
         s.w = md_get(md, "width");
         s.h = md_get(md, "height");
     }
     mv_enter(d);
-    size_offer(d, s);
+    o2n_mv_size_configure(&d->format, s);
     mv_leave(d);
     TRACE(d, CALL_CONFIGURE, "Configure: width %d height %d", s.w, s.h);
     return 0u;
@@ -521,6 +507,7 @@ static uint32_t hk_start(Client *self) {
     O2nMovieDec *const d = dec_of(self);
     if (!d) return RC_START;
     o2n_mv_run(mv_enter(d), true); /* buffers can be taken from here on */
+    d->format.stopped = false;
     mv_leave(d);
     TRACE(d, CALL_START, "Start");
     tell_soon(d, (O2nMvNews){.input = true}, vpx_now());
@@ -548,11 +535,11 @@ static uint32_t control(Client *self, const Control *c) {
         events_drop(d);
     ask_worker(d, c->req);
     events_drop(d);
-    if (c->new_size) {
-        mv_enter(d);
-        d->settled = false;
-        mv_leave(d);
-    }
+    mv_enter(d);
+    d->format.stopped |= c->stops;
+    if (c->new_size)
+        o2n_mv_size_anew(&d->format);
+    mv_leave(d);
     return 0u;
 }
 
@@ -612,8 +599,8 @@ static uint32_t hk_input_send(Client *self, int32_t i, int32_t off, int32_t len,
     O2nMvCore *const core = mv_enter(d);
     const bool learned = size_learn(d, &packet);
     const O2nMvSent sent = o2n_mv_send(core, &packet);
-    const bool first = sent == O2N_MV_ACCEPTED && size_settle(d);
-    const MvSize size = d->size;
+    const bool first = sent == O2N_MV_ACCEPTED && o2n_mv_size_settle(&d->format);
+    const O2nMvSize size = mv_size(d);
     const int waiting = o2n_mv_waiting(core);
     const bool work = mv_leave(d);
 
@@ -691,7 +678,7 @@ static uint32_t hk_output_size(Client *self, int32_t *bytes, int32_t *mode) {
     O2nMovieDec *const d = dec_of(self);
     if (!d) return O2N_MV_NO_IMPL;
     if (!bytes || !mode) return O2N_MV_BAD_ARG;
-    const MvSize s = mv_size(d);
+    const O2nMvSize s = mv_size(d);
     *mode = d->mode;
     *bytes = (int32_t)o2n_nv12_bytes(s.w, s.h).all;
     TRACE(d, CALL_SIZE, "GetOutputBufferSize -> %d (%d x %d)", *bytes, s.w, s.h);
@@ -742,7 +729,7 @@ static bool target_bgr(O2nMovieDec *d, uint32_t format) {
    both took go to us[]. False: no memory for that. */
 static bool target_draw(O2nMovieDec *d, const uint8_t *nv12, const O2nNvnTarget *t, bool bgr,
                         uint64_t us[2]) {
-    const MvSize s = mv_size(d);
+    const O2nMvSize s = mv_size(d);
     const int w = t->w < s.w ? t->w : s.w, h = t->h < s.h ? t->h : s.h;
     if (w <= 0 || h <= 0) return true;
     if (!o2n_movie_room(&d->rgba, (uint32_t)w * (uint32_t)h * 4u)) {
@@ -782,7 +769,7 @@ static bool output_to_texture(O2nMovieDec *d, int32_t i, const void *buf) {
     O2nNvnTarget t;
     if (!target_of(d, buf, &t)) return false;
     const bool bgr = target_bgr(d, t.format);
-    const MvSize s = mv_size(d);
+    const O2nMvSize s = mv_size(d);
     const uint8_t *const nv12 = picture_of(d, i, o2n_nv12_bytes(s.w, s.h).all);
     uint64_t us[2] = {0, 0};
     if (nv12 && !target_draw(d, nv12, &t, bgr, us)) return false;
@@ -801,7 +788,7 @@ static bool output_to_texture(O2nMovieDec *d, int32_t i, const void *buf) {
 static bool output_to_memory(O2nMovieDec *d, int32_t i, void *buf) {
     buffer_used(buf, 0);
     const Memory m = buffer_memory(buf);
-    const MvSize s = mv_size(d);
+    const O2nMvSize s = mv_size(d);
     const O2nNv12Bytes need = o2n_nv12_bytes(s.w, s.h);
     const bool fits = m.at && m.size >= need.all;
     if (fits) {

@@ -188,7 +188,9 @@ static bool in_game_dir(char out[O2N_PATH_MAX], const char *name)
     return false;
 }
 
-static void start_romfs(void)
+/* False: the game has data that cannot be served. It would not find it anywhere
+   else and end itself, so it is not started. */
+static bool start_romfs(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
     const char *hidden[O2N_ROMFS_HIDE_MAX];
@@ -203,17 +205,26 @@ static void start_romfs(void)
                                .nhide = gi->romfs_hide_count,
                                .langpack = langpack,
                                .overlay = overlay};
-    if (o2n_romfs_start(&what) && g_boot.cfg->romfs_read_ahead) {
+    if (!o2n_romfs_start(&what)) {
+        return !what.dir[0] ||
+               boot_fail("The game files on the SD card are incomplete or cannot be read.\n"
+                         "Copy the game again with Copy to the console in the PKP2NX app on "
+                         "your PC.");
+    }
+    if (g_boot.cfg->romfs_read_ahead) {
         o2n_romfs_io_set_read_ahead(true);
         O2N_INFO("romfs: read ahead on (small sequential reads served from a 256 KiB window)");
     }
+    return true;
 }
 
-static void start_files(void)
+static bool start_files(void)
 {
     char path[O2N_PATH_MAX];
     uint64_t size, key;
-    start_romfs();
+    if (!start_romfs()) {
+        return false;
+    }
     if (o2n_romfs_io_image(&size, &key)) {
         o2n_start_reads_begin(g_boot.dir, size, key);
     }
@@ -224,6 +235,7 @@ static void start_files(void)
         o2n_aoc_start(path, g_boot.npdm.program_id);
     }
     o2n_logfile_pump();
+    return true;
 }
 
 /* Heap that takes memory only where the game writes. */
@@ -307,20 +319,24 @@ static void test_graphics(void)
 }
 
 /* The boot console shares the window with the graphics service, which needs the
-   applet and sm: so it starts between the ends of the two. */
-static void start_graphics(void (*release_display)(void))
+   applet and sm: so it starts between the ends of the two. False: a game would
+   end itself at its first call. */
+static bool start_graphics(void (*release_display)(void))
 {
     o2n_logfile_set_mirror(NULL);
     if (release_display) {
         release_display();
     }
     boot_apply_display();
-    if (o2n_gfx_service_start()) {
-        test_graphics();
+    if (!o2n_gfx_service_start()) {
+        return boot_fail("The console's graphics could not be started. Restart the console and "
+                         "try again.");
     }
+    test_graphics();
     if (g_boot.cfg->diagnostics) {
         o2n_stall_relief_self_test();
     }
+    return true;
 }
 
 /* libnx: 0 keeps an NSO's applet open until the process ends, 2 lets
@@ -510,7 +526,9 @@ static bool prepare(void)
 /* Does not come back once the game's thread is there. */
 static int enter_game(const O2nBootHooks *hooks)
 {
-    start_files();
+    if (!start_files()) {
+        return finish_failed();
+    }
     start_heap();
     o2n_logfile_pump();
     const Handle thread = make_thread();
@@ -521,7 +539,10 @@ static int enter_game(const O2nBootHooks *hooks)
     o2n_summary_write("Game entered but the runtime did not write a final report "
                       "(hang, or the app was closed). See last.log.");
     o2n_logfile_pump();
-    start_graphics(hooks->release_display);
+    if (!start_graphics(hooks->release_display)) {
+        svcCloseHandle(thread); /* it never ran */
+        return finish_failed();
+    }
     hand_over();
     run_game(thread);
 }

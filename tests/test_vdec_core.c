@@ -97,4 +97,18 @@ static void ends(void)
     o2n_vd_close(&c,&o);
     CHECK(o.ev==O2N_VD_EV_KEEP&&dropped(888)&&!c.buf[1].reg&&!c.epoch);
 }
-int main(void){buffers();queued();ends();if(failures)return 1;puts("VDEC_CORE_PASS");}
+/* What the game has and waits for. */
+static void awaited(void)
+{
+    o2n_vd_init(&c);
+    for(unsigned i=0;i<3;i++)reg(i);
+    CHECK(!o2n_vd_awaited(&c));
+    CHECK(submit(1));take(1);done(100);
+    CHECK(filled(0)&&!o2n_vd_awaited(&c));
+    CHECK(o2n_vd_acquire(&c,&t)&&t.buf==0&&!o2n_vd_awaited(&c));
+    CHECK(o2n_vd_acquire(&c,&t)&&t.buf==1&&o2n_vd_awaited(&c)==1);
+    o2n_vd_reset(&c,&o);
+    CHECK(o2n_vd_awaited(&c)==1);
+    CHECK(o2n_vd_unregister(&c,1,&o)&&!o2n_vd_awaited(&c));
+}
+int main(void){buffers();awaited();queued();ends();if(failures)return 1;puts("VDEC_CORE_PASS");}

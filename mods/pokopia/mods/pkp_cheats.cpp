@@ -67,7 +67,7 @@ constexpr uint32_t kMaxPp = 10000;
 
 uint64_t g_base = 0;
 int g_water = 0;       // the Water Gun area in cells; 0 = the game's own
-int g_pp_peak = 0;     // the highest PP seen while cheats are on
+int g_pp_peak = 0;     // the highest PP seen, with Cheats on or off
 int g_weather = 0;     // the weather chosen with set_weather; 0 = the game's own
 int8_t g_offsets[100][2];
 
@@ -158,9 +158,24 @@ int hook_water_next(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
-// Once a frame, on the game thread: the highest PP seen.
-void game_frame(::Ctx*) {
-    if (!enabled() || !offline_now()) return;
+// Gives a held weather back to the game: lock 0 with the id the save shows (cheats::set_weather). False when no world is there to ask.
+bool release_weather(::Ctx* c) {
+    const uint64_t save = guest::deref(g_base + layout::kSaveRoot), env = guest::deref(g_base + layout::kEnvironment);
+    if (!save || !env || !guest::ok(env + layout::kEnvWeather, 0x50) || !guest::ok(save + layout::kWeatherId, 1)) return false;
+    const uint8_t before = guest::rd<uint8_t>(save + layout::kWeatherId);
+    guest::call_nf<3, 2>(c, g_base + layout::kSetWeather, {env + layout::kEnvWeather, before, 0u}, {0.f, -1.f}, nullptr, guest::scratch(c));
+    // the release is a guess (set_weather), and the log says so for the console test
+    NXLOG_I(kTag, "weather: game's own: released with lock 0 and the id shown before (%u), a GUESS not yet checked; kWeatherId now %u",
+            before, guest::rd<uint8_t>(save + layout::kWeatherId));
+    __atomic_store_n(&g_weather, 0, __ATOMIC_RELAXED);
+    return true;
+}
+
+// Once a frame, on the game thread: a held weather ends when a session opens (single player only), and the highest PP seen. The PP is
+// watched with Cheats off too: who turns it on after using PP can refill as well.
+void game_frame(::Ctx* c) {
+    if (g_weather && (guest::call(c, g_base + layout::kIsOnline, 0) & 1)) release_weather(c);
+    if (!offline_now()) return;
     const uint64_t save = guest::deref(g_base + layout::kSaveRoot);
     uint16_t pp[2] = {0, 0};
     if (!save || !guest::read(save + layout::kSaveSkills + layout::kSkillPP, pp, sizeof pp)) return;
@@ -663,22 +678,17 @@ bool max_friendship(::Ctx* c, bool on) {
 // released with lock 0 (the bridge's other documented call shape; what the game does with lock 0 is a guess to check on the console).
 bool set_weather(::Ctx* c, int id, bool on) {
     if (id < 0 || id > 5) return false;
-    if (!id && !g_weather) return false;
+    if (!id) return g_weather && release_weather(c);   // always allowed, in Link Play too
     const uint64_t save = save_if_allowed(c, "weather", testing(on));
     if (!save) return false;
     const uint64_t env = guest::deref(g_base + layout::kEnvironment);
     if (!env || !guest::ok(env + layout::kEnvWeather, 0x50) || !guest::ok(save + layout::kWeatherId, 1)) return false;
     const uint8_t before = guest::rd<uint8_t>(save + layout::kWeatherId);
-    const uint64_t use = id ? static_cast<uint64_t>(id) : before;
-    guest::call_nf<3, 2>(c, g_base + layout::kSetWeather, {env + layout::kEnvWeather, use, id ? 1u : 0u}, {0.f, -1.f}, nullptr,
+    guest::call_nf<3, 2>(c, g_base + layout::kSetWeather, {env + layout::kEnvWeather, static_cast<uint64_t>(id), 1u}, {0.f, -1.f}, nullptr,
                          guest::scratch(c));
     const uint8_t after = guest::rd<uint8_t>(save + layout::kWeatherId);
-    if (id)
-        NXLOG_I(kTag, "weather: asked id %d (lock 1), kWeatherId was %u, now %u", id, before, after);
-    else   // the release is a guess (above), and the log says so for the console test
-        NXLOG_I(kTag, "weather: game's own asked: released with lock 0 and the id shown before (%u), a GUESS not yet checked; kWeatherId now %u",
-                before, after);
-    g_weather = id;
+    NXLOG_I(kTag, "weather: asked id %d (lock 1), kWeatherId was %u, now %u", id, before, after);
+    __atomic_store_n(&g_weather, id, __ATOMIC_RELAXED);
     return true;
 }
 int weather_choice() { return __atomic_load_n(&g_weather, __ATOMIC_RELAXED); }

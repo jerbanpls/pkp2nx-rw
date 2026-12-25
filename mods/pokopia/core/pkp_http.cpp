@@ -13,6 +13,7 @@
 #include "core/pkp_feature.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
+#include "core/pkp_settings.h"
 #include "nxrt/host.h"
 #include "nxrt/log.h"
 #include "o2n/net_http.h"
@@ -79,6 +80,8 @@ size_t put_int(char* d, size_t n, int64_t v) {
 uint8_t g_connect_ip[4] = {};
 uint16_t g_connect_port = 8080;
 
+bool have_host() { return g_host && g_host->cloud_host && g_host->cloud_host[0]; }
+
 bool parse_ipv4(const char* s, uint8_t out[4]) {
     if (!s || !s[0]) return false;
     for (int part = 0; part < 4; ++part) {
@@ -101,7 +104,10 @@ bool parse_ipv4(const char* s, uint8_t out[4]) {
 bool resolve() {
     if (g_fn.tried) return g_fn.ok;
     g_fn.tried = true;
-    if (!g_host || !g_host->sdk_symbol) return false;
+    if (!g_host || !g_host->sdk_symbol) {
+        NXLOG_W(kTag, "the runtime cannot look up the game's socket functions");
+        return false;
+    }
     auto sym = [](const char* n) { return g_host->sdk_symbol(n); };
     g_fn.socket = sym("_ZN2nn6socket6SocketEiii");
     g_fn.connect = sym("_ZN2nn6socket7ConnectEiPK8sockaddrj");
@@ -138,9 +144,13 @@ void finish(::Ctx* c, bool ok, int64_t now, int64_t off, uint32_t ver, const cha
 }
 
 bool begin(IslandTimeCb cb, void* user, bool put, int64_t offset) {
-    if (g_st != St::Idle || !cb || !resolve()) return false;
+    if (g_st != St::Idle || !cb || !have_host()) return false;
     uint8_t ip[4] = {};
-    if (!g_host || !g_host->cloud_host || !parse_ipv4(g_host->cloud_host, ip)) return false;
+    if (!parse_ipv4(g_host->cloud_host, ip)) {
+        NXLOG_W(kTag, "cloud_host = %s is not an IPv4 address such as 192.0.2.10: the island time is not asked for", g_host->cloud_host);
+        return false;
+    }
+    if (!resolve()) return false;
     const uint16_t port = g_host->cloud_time_port ? g_host->cloud_time_port : 8080;
     std::memcpy(g_connect_ip, ip, 4);
     g_connect_port = port;
@@ -260,7 +270,8 @@ void step(::Ctx* c) {
     finish(c, false, 0, 0, 0, pr == O2N_HTTP_STATUS ? "server status" : "reply", pr == O2N_HTTP_STATUS ? status : pr);
 }
 
-// Temporary diagnostic: one island time GET each time a session goes online (kIsOnline 0 -> 1, sampled once a second).
+// With Testing on and a cloud_host: one island time GET each time a session goes online (kIsOnline 0 -> 1, sampled once a second), for
+// the log. Not for everyone: it takes a socket just when the game opens its own.
 bool g_was_online = false, g_diag_pending = false;
 uint64_t g_last_sample = 0;
 
@@ -285,7 +296,7 @@ void game_frame(::Ctx* c) {
     if (g_base && t - g_last_sample >= 19200000ull) {
         g_last_sample = t;
         const bool online = guest::call(c, g_base + layout::kIsOnline, 0) & 1;
-        if (online && !g_was_online) { g_diag_pending = true; g_diag_try = 0; g_diag_retry_at = 0; }
+        if (online && !g_was_online && have_host() && settings::get_bool(settings::Key::Testing)) { g_diag_pending = true; g_diag_try = 0; g_diag_retry_at = 0; }
         g_was_online = online;
     }
     if (g_diag_retry_at && g_st == St::Idle && t >= g_diag_retry_at) {
@@ -295,7 +306,7 @@ void game_frame(::Ctx* c) {
     if (g_diag_pending && g_st == St::Idle) {
         g_diag_pending = false;
         ++g_diag_try;
-        if (!get_island_time(&diag_cb, nullptr)) NXLOG_I(kTag, "island time: unavailable (game socket functions not found, 0)");
+        get_island_time(&diag_cb, nullptr);   // says itself why it cannot start
     }
 }
 

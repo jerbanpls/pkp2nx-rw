@@ -22,7 +22,7 @@ Questions about privacy: open an issue on this repository.
 | Console update check and download | `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `github-releases.githubusercontent.com` | Only when you press Check for update or Download, with Updates on | Updates is off until you turn it on (System → Updates) |
 | Desktop app update check | `api.github.com` | Only when you press **Check for updates** in Settings, or at each start if you switched **Check at start** on | **Check at start** is off until you turn it on (Settings → Updates) |
 | Desktop app update download | `github.com` release files | Only after you say Update now | Do not accept the offer |
-| Island time | Your own Cloud Islands server (`cloud_host`) | When the game goes online, if `cloud_host` is set | Leave `cloud_host` empty (the default) |
+| Island time | Your own Cloud Islands server (`cloud_host`) | When the game goes online, if `cloud_host` is set and Testing is on | Leave `cloud_host` empty (the default) |
 | Send logs | Your own log receiver (`logs.ini`) | Only when you press Send logs and confirm | Do not install `logs.ini` (absent by default) |
 | Discord link | `discord.pkp2nx.com` in your browser | Only when you press Join the Discord | Do not press it |
 
@@ -48,13 +48,12 @@ Questions about privacy: open an issue on this repository.
 - Source: `src/gui/selfupdate.cpp`, `src/gui/settings_tab.cpp`, `src/gui/engine.cpp`, `tools/engine/o2n_fetch.py`
 
 ## Island time
-- What it is for: keeping the island's time offset in step with your own Cloud Islands server.
-- When: when the game goes online, if `cloud_host` is set in the game's `settings.ini`; and when the time offset is
-  changed, which is stored on that server.
-- What is sent: `GET /pkp/island-time`, or `PUT /pkp/island-time` with the offset in seconds, to the address you
-  set (`cloud_host`, port `cloud_time_port`, default 8080). Plain HTTP on your own network.
+- What it is for: checking that your own Cloud Islands server can be reached; its island time goes to the game's log.
+- When: when the game goes online, if `cloud_host` is set in the game's `settings.ini` and **Testing** is on in the
+  game's Settings.
+- What is sent: `GET /api/v1/island-time`, to the address you set (`cloud_host`, port `cloud_time_port`, default 8080). Plain HTTP on your own network.
 - Who runs it: you, on your own server (`pkp2nx-cloud-server`).
-- What is kept, and for how long: the offset, on your server, until you change it.
+- What is kept, and for how long: only what your server logs of its own requests.
 - Turn it off: leave `cloud_host` empty (the default).
 - Source: `mods/pokopia/core/pkp_http.cpp`, `src/common/config.c`, `src/runtime/modhook.c`
 

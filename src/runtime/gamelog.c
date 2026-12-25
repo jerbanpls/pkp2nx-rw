@@ -228,7 +228,7 @@ static void format_line(char *out, size_t size, const char *format, const uint64
     };
     __builtin_va_list args;
     o2n_memcpy(&args, &list, sizeof(args));
-    o2n_vsnprintf(out, size, format, args);
+    o2n_vsnprintf_checked(out, size, format, args, o2n_gate_readable);
     for (char *end = out + o2n_strlen(out); end > out && (end[-1] == '\n' || end[-1] == '\r');) {
         *--end = '\0';
     }

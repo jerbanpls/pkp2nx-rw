@@ -152,6 +152,7 @@ void vd_event_set(void *ev, int what);
 bool vd_event_dec(VdDec *d, int ev, bool sdk);
 bool vd_event_filled(const VdDec *d, uint32_t buffer, bool sdk);
 void vd_event_dec_gone(const VdDec *d);
+void vd_event_buffer_gone(const VdDec *d, uint32_t buffer);
 bool vd_sync_trywait(const VdSync *s);
 void vd_sync_wait(const VdSync *s);
 bool vd_sync_timedwait(const VdSync *s, int64_t ns);

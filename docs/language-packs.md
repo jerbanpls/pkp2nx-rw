@@ -48,6 +48,8 @@ The game starts with its own files and the log says why:
   2.0.1 does not work on 3.0.0, and the other way around.
 - **No file the game has.** The files are not laid out as in the `romfs`
   folder: copy the contents of the pack's `romfs` folder.
+- **An unfinished copy.** An archive's index (`.IDX`) or its data (`.BIN`) is
+  missing or cut short. Copy the pack again.
 - **An empty file** or **more than 64 files** in the pack.
 
 Files in the pack that the game does not have are left out. Emulator-only
@@ -72,4 +74,6 @@ does not support yet.
 ## For pack authors
 
 The runtime code is `src/runtime/romfs_list.c` (`romfs_list_langpack`). A file is
-replaced whole and may have any size. Up to 64 files.
+replaced whole and may have any size. An archive's index and its data
+(`LI_<name>.IDX` with `LD_<name>.BIN`, `LINKDATA.IDX` with `LINKDATA.BIN`) go
+together, unless only the data changes and keeps its size. Up to 64 files.

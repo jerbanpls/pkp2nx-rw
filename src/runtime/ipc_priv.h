@@ -149,6 +149,8 @@ uint32_t ipc_sess_shared(uint32_t handle);
 uint32_t ipc_sess_sm(void);
 /* The session became a domain: its token, a new one the first time. */
 uint32_t ipc_domain_make(uint32_t handle);
+/* Whether a session of it is left; 0 is no domain. */
+bool ipc_domain_open(uint32_t domain);
 void ipc_domain_share(uint32_t parent, uint32_t clone);
 
 bool ipc_local_id(uint32_t id);

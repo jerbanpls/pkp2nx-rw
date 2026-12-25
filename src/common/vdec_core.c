@@ -172,6 +172,14 @@ bool o2n_vd_reached(const O2nVdCore *c, O2nVdTicket t)
     return !b || (is_filled(b) && b->gen >= t.gen);
 }
 
+uint32_t o2n_vd_awaited(const O2nVdCore *c)
+{
+    uint32_t empty = c->empties.count;
+    for (uint32_t k = 0; k < c->offers.count; k++)
+        empty -= !is_filled(&c->buf[c->offered[(c->offers.head + k) % O2N_VD_FIFO]]);
+    return empty;
+}
+
 const O2nVdPicture *o2n_vd_picture(const O2nVdCore *c, uint32_t i)
 {
     const bool there = i < O2N_VD_BUFS && c->buf[i].reg && is_filled(&c->buf[i]);

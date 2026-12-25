@@ -97,6 +97,22 @@ static void fallback(O2nDump *game, const char *root)
         o2n_strlcpy(game->romfs, path, sizeof game->romfs);
 }
 
+/* How much of a path is the folder it is in. */
+static size_t folder_length(const char *path)
+{
+    const char *slash = strrchr(path, '/');
+    return slash ? (size_t)(slash - path) : 0;
+}
+
+bool o2n_dump_mixed(const O2nDump *game)
+{
+    const size_t data = folder_length(game->romfs), program = folder_length(game->exefs);
+    char root[O2N_PATH_MAX];
+    if (!data || !o2n_path_join(root, sizeof root, game->dir, "updates")) return false;
+    const bool of_update = data > strlen(root) && !strncmp(game->romfs, root, strlen(root));
+    return of_update && (data != program || strncmp(game->romfs, game->exefs, data));
+}
+
 static int missing(char *err, size_t cap, const char *path, const char *what)
 {
     if (err && cap) o2n_snprintf(err, cap, "%s: %s", path, what);

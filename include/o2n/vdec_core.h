@@ -108,6 +108,8 @@ typedef struct {
 bool o2n_vd_acquire(O2nVdCore *c, O2nVdTicket *t);
 /* Whether its picture came; also true for a buffer that cannot be. */
 bool o2n_vd_reached(const O2nVdCore *c, O2nVdTicket t);
+/* How many buffers the game acquired whose pictures have not come. */
+uint32_t o2n_vd_awaited(const O2nVdCore *c);
 /* What is in buffer i; NULL: nothing yet, or there is no such buffer. */
 const O2nVdPicture *o2n_vd_picture(const O2nVdCore *c, uint32_t i);
 

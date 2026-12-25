@@ -46,6 +46,18 @@ static void compare(const char *format, ...)
     }
 }
 
+/* Every address but the number 7 that a wrong format would take for a text. */
+static bool not_seven(uint64_t addr, uint64_t size) { return size && addr != 7; }
+
+static int checked(char *to, size_t size, const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    const int len = o2n_vsnprintf_checked(to, size, format, args, not_seven);
+    va_end(args);
+    return len;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "bench")) { bench(); return 0; }
@@ -79,6 +91,12 @@ int main(int argc, char **argv)
     compare("%ld %lld %zu %zx %llu %lx %llX", LONG_MIN, LLONG_MIN, (size_t)99,
             (size_t)66, ULLONG_MAX, 17ul, 123ull);
     compare("%d %.*s %.*s", INT_MIN, 0, "abc", -1, "def");
+    compare("%#x %#X %#x %#010x|%-#8x|%s", 0xabcu, 0xabcu, 0u, 0x12u, 0x3u, "after");
+    compare("% d % d %+d % 6d %s", 5, -5, 5, 42, "after");
+    compare("%hd %hhd %hu %hhu %hx %s", 70000, 300, 70000, 300, 0x12345, "after");
+    compare("%jd %ju %td %jx %s", INTMAX_MIN, UINTMAX_MAX, (ptrdiff_t)-3, (uintmax_t)255, "after");
+    CHECK(checked(a, sizeof a, "%s|%s|%.2s", "text", (const char *)7, "abc") == 20);
+    CHECK(!strcmp(a, "text|(unreadable)|ab"));
     CHECK(o2n_snprintf(NULL, 0, "%s", "abc") == 3);
     /* Black-box conventions: null pointers print 0x0, short joins leave dst intact. */
     CHECK(o2n_snprintf(a, sizeof a, "%p %p", (void *)123, (void *)0) == 8);

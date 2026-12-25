@@ -30,6 +30,7 @@
 #define PACKET_MAX   (16ull << 20) /* no real packet comes near it */
 #define SUBMIT_TRIES 4
 #define ANSWER_LATE  5 /* s without an answer, after which it is worth a line */
+#define FORGET_SAID  8 /* lines about a Stop or Flush */
 #define REFUSED_SAID 4 /* players run into a full queue all the time */
 
 _Static_assert(VD_MAX_DEC < 0xff, "a key's low byte is the place, from 1");
@@ -274,11 +275,18 @@ static uint32_t start(VdType *type)
 /* Stop and Flush: what waits is forgotten, the buffers stay registered. */
 static uint32_t forget(VdType *type)
 {
+    static uint32_t said;
     VdDec *d = vd_enter(type);
     if (d) {
         O2nVdOutcome led;
         o2n_vd_reset(&d->core, &led);
+        const uint32_t out = o2n_vd_awaited(&d->core);
         finish(d, &led);
+        if (out && __atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < FORGET_SAID) {
+            O2N_INFO("vdec: decoder %u: Stop or Flush while the game has %u buffer(s) whose "
+                     "picture has not come; their handles stay unreached",
+                     vd_number(d), out);
+        }
     }
     return 0;
 }
@@ -391,6 +399,7 @@ static uint32_t unregister_buffer(VdType *type, uint32_t i)
     if (d) {
         O2nVdOutcome led;
         known = o2n_vd_unregister(&d->core, i, &led);
+        vd_event_buffer_gone(d, i);
         finish(d, &led);
     }
     return accepted(known);

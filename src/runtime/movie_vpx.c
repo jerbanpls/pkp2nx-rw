@@ -330,7 +330,7 @@ static unsigned long heap_kib(void) {
     return (unsigned long)(mallinfo().uordblks >> 10);
 }
 
-static bool codec_open(const O2nMovieDec *d, O2nVpxCodec *c, MvSize s) {
+static bool codec_open(const O2nMovieDec *d, O2nVpxCodec *c, O2nMvSize s) {
     const unsigned long heap = heap_kib();
     const O2nVpxStream stream = {.who = "movie", .number = mv_index(d),
                                  .vp9 = d->codec == MV_CODEC_VP9, .w = s.w, .h = s.h};
@@ -341,7 +341,7 @@ static bool codec_open(const O2nMovieDec *d, O2nVpxCodec *c, MvSize s) {
 }
 
 /* Puts a picture into output buffer `out`, as NV12 of size s. */
-static bool picture_store(O2nMovieDec *d, const vpx_image_t *img, int32_t out, MvSize s) {
+static bool picture_store(O2nMovieDec *d, const vpx_image_t *img, int32_t out, O2nMvSize s) {
     if (img->fmt != VPX_IMG_FMT_I420) {
         if (mv_first(d, VPX_TOLD_LAYOUT))
             MV_ERR(d, "%s pictures of libvpx format 0x%x cannot be converted (only 8-bit 4:2:0 "
@@ -374,7 +374,7 @@ static void report(const O2nMovieDec *d, const O2nVpxCodec *c) {
 }
 
 /* Decodes the job's packet into its output buffer. False: no picture. */
-static bool decode(O2nMovieDec *d, O2nVpxCodec *c, const O2nMvJob *job, MvSize s) {
+static bool decode(O2nMovieDec *d, O2nVpxCodec *c, const O2nMvJob *job, O2nMvSize s) {
     const O2nMvPacket *const p = &job->packet;
     const vpx_image_t *img;
     if (p->size <= 0 || (!c->open && !codec_open(d, c, s))) return false;
@@ -393,7 +393,7 @@ static bool pump_one(O2nMovieDec *d, O2nVpxCodec *c) {
     O2nMvJob job;
     O2nMvCore *const core = mv_enter(d);
     const bool ready = d->key && !vpx_asked(&d->ask) && d->in[0] && o2n_mv_take(core, &job);
-    const MvSize size = mv_size(d);
+    const O2nMvSize size = mv_size(d);
     mv_leave(d);
     if (!ready) return false;
 

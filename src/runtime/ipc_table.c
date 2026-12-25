@@ -233,6 +233,17 @@ uint32_t ipc_sess_domain(uint32_t handle)
     return domain;
 }
 
+bool ipc_domain_open(uint32_t domain)
+{
+    bool open = false;
+    lock();
+    for (uint32_t k = 0; k < SESS_MAX && domain && !open; k++) {
+        open = g_handle[k] && g_sess[k].domain == domain;
+    }
+    unlock();
+    return open;
+}
+
 uint32_t ipc_domain_make(uint32_t handle)
 {
     uint32_t domain = 0;
