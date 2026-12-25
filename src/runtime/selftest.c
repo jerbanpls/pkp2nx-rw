@@ -84,7 +84,6 @@ static bool load(Test *t)
     if (!t->self) {
         return test_fail(t, "own process handle: 0x%x", rc);
     }
-    O2N_INFO("selftest: own process handle ok");
     rc = o2n_heap_set_extra(O2N_HEAP_ALIGN);
     if (R_FAILED(rc)) {
         return test_fail(t, "heap extend: 0x%x", rc);
@@ -172,7 +171,7 @@ static bool run(Test *t)
         return test_fail(t, "the rewritten code did not return within 5 s");
     }
     threadClose(&thread);
-    if (__atomic_load_n(&g_o2n_stop.reason, __ATOMIC_ACQUIRE) == O2N_STOP_CRASH) {
+    if (__atomic_load_n(&g_o2n_stop.reason, __ATOMIC_ACQUIRE) != O2N_STOP_NONE) {
         return test_fail(t, "the rewritten code crashed (crash report above)");
     }
     return true;
@@ -204,7 +203,7 @@ static bool check(const Test *t, uint64_t before, uint64_t after)
     const char *failed = NULL;
     for (size_t k = 0; k < O2N_ARRAY_SIZE(checks); k++) {
         if (!checks[k].good) {
-            O2N_ERR("selftest: %s FAILED", checks[k].what);
+            O2N_ERR("selftest: wrong result: %s", checks[k].what);
             failed = failed ? failed : checks[k].what;
         }
     }
@@ -222,7 +221,7 @@ static bool undo(const Test *t)
         rc = svcUnmapProcessCodeMemory(t->self, t->dst, t->src, BYTES);
     }
     if (R_FAILED(rc)) {
-        O2N_ERR("selftest: unmap: 0x%x", rc);
+        O2N_ERR("selftest: its code could not be unmapped (0x%x); the heap under it stays", rc);
     } else if (t->heap) {
         o2n_heap_set_extra(0);
     }
@@ -241,7 +240,7 @@ int o2n_selftest(char *err, size_t errsz)
         test_fail(t, "needs the installed NSP (this is the NRO build)");
         return -1;
     }
-    o2n_gate_reset();
+    o2n_gate_reset(); /* then: a game that may make every call */
     memset(g_o2n_gate.svc_allowed, 0xFF, sizeof(g_o2n_gate.svc_allowed));
     g_o2n_gate.scale_ticks = true;
     g_o2n_gate.trace.svc = O2N_TRACE_ALL;
@@ -257,7 +256,7 @@ int o2n_selftest(char *err, size_t errsz)
         good = false;
     }
     if (!good) {
-        O2N_ERR("selftest: %s", err);
+        O2N_ERR("selftest: failed: %s", err);
     }
     o2n_logfile_pump();
     return good ? 0 : -1;

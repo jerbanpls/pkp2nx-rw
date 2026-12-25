@@ -51,7 +51,7 @@ static struct {
 
 /* Maps a chunk; without memory for it, waits for reclaim passes. */
 static uint32_t map_wait(uint64_t chunk, uint64_t size) {
-    O2nCommit *c = &g_o2n_commit;
+    O2nCommit *const c = &g_o2n_commit;
     O2nOomPatience patience = {0};
     uint32_t rc = c->map(chunk, size);
     while (o2n_commit_rc_waits(rc) && o2n_commit_oom_again(&patience))
