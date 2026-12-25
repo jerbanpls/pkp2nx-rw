@@ -17,12 +17,13 @@
 
 /* ---- limits ---- */
 
-#define O2N_GFX_SHOW_TIMEOUT_MS 5000u  /* wait for a picture to be shown */
-#define O2N_GFX_OPEN_TIMEOUT_MS 5000u  /* wait for the layer to open */
-#define O2N_NVN_MAX_POOLS       8192   /* memory pools at once */
-#define O2N_NVN_STUBS           1024   /* entries for NVN calls we lack */
-#define O2N_NVN_STUB_BYTES      8      /* code of each */
-#define O2N_NV_OUT_OF_MEMORY    0x1000u
+/* How long a call may take before the service thread counts as stuck. */
+#define O2N_GFX_OPEN_TIMEOUT_MS 10000u /* the layer, or the vsync event */
+#define O2N_GFX_SHOW_TIMEOUT_MS 10000u /* a solid color, on top of its fade */
+/* Stubs in hook_asm.s: NVN functions the game can ask for and not get. */
+#define O2N_NVN_STUBS 1024u
+#define O2N_NVN_STUB_BYTES 8u /* two instructions */
+#define O2N_NV_OUT_OF_MEMORY 0x1000u /* O2nNvStatus.error */
 
 /* the SDK function that ties a kernel event to the game's event object */
 #define O2N_SDK_ATTACH_EVENT \
@@ -33,8 +34,8 @@
 /* Operations of the mailbox. */
 enum {
     O2N_GFX_OP_NONE,       /* nothing waiting */
-    O2N_GFX_OP_SHOW,       /* show a picture */
-    O2N_GFX_OP_OPEN_LAYER, /* open the game's layer */
+    O2N_GFX_OP_OPEN_LAYER, /* the game's window, if it is not there yet */
+    O2N_GFX_OP_SHOW,       /* a solid color: arg[0] 0xRRGGBB, arg[1] fade in ms */
     O2N_GFX_OP_RUN         /* call an O2nGfxFn */
 };
 
@@ -103,7 +104,7 @@ typedef struct {
     uint64_t present_show_cpu;  /* and within shown frames */
     uint64_t present_tid;       /* the thread that presents */
 
-    bool nvn_window;            /* the NVN layer drives the window */
+    bool nvn_window;            /* the game's window belongs to deko3d */
 } O2nGfxRuntime;
 
 /* ---- data ---- */
@@ -112,17 +113,17 @@ extern O2nGfxRuntime g_o2n_gfx;
 
 extern O2nGfxSdk g_o2n_gfx_sdk;
 
-/* the entries for missing NVN calls, and what they jump to */
-extern const uint8_t o2n_nvn_missing_stubs[];
+/* code in hook_asm.s that ends the game with the name of what is missing */
 void o2n_hook_missing_entry(void);
+extern const uint8_t o2n_nvn_missing_stubs[]; /* O2N_NVN_STUBS of them */
 
 /* ---- the service thread ---- */
 
-bool o2n_gfx_service_start(void);
+bool o2n_gfx_service_start(void); /* at boot; false: there will be no graphics */
 uint32_t o2n_gfx_service_handle(void);
 
 /* The window goes to deko3d; whether it has a free image within ns. */
-void *o2n_gfx_take_window(void);
+void *o2n_gfx_take_window(void); /* NULL: it could not be opened */
 bool o2n_gfx_image_wait(uint64_t ns);
 
 /* The display's vsync event (*out: handle). */
@@ -151,7 +152,7 @@ bool o2n_gfx_wait_bell(uint32_t seen, uint64_t timeout_ns);
 
 /* Raise the caller's priority while it waits, and put it back. With own set,
    the caller keeps the raised priority until the mailbox is free again. */
-int32_t o2n_gfx_boost(void);
+int32_t o2n_gfx_boost(void); /* what o2n_gfx_unboost needs */
 void o2n_gfx_unboost(int32_t prio);
 void o2n_gfx_set_caller_priority(bool own);
 
@@ -162,28 +163,28 @@ void o2n_gfx_set_caller_priority(bool own);
    queued work if that has no say in the answer. False: there was nothing to
    do, and a request is to be served now. */
 bool o2n_nvn_work(bool asked);
-bool o2n_nvn_post_busy(void);        /* is any queued work left */
-bool o2n_nvn_presents_pending(void); /* not yet shown */
-bool o2n_nvn_serve_early(void);
-void o2n_nvn_ts_serve(void);          /* sync time reports wanted */
+bool o2n_nvn_serve_early(void);       /* only that answer; also between two draws */
+void o2n_nvn_ts_serve(void);          /* timestamps a game thread waits for */
+bool o2n_nvn_presents_pending(void);  /* presents are set aside */
+bool o2n_nvn_post_busy(void);         /* calls are queued; any thread may ask */
 void o2n_nvn_show_stall(void);        /* the last picture again, if the game stalls */
 /* the game left the foreground: a last summary; not 0: it was not made in time */
 uint32_t o2n_nvn_left_foreground(uint32_t wait_ms);
 
 /* ---- NVN: start and lookup ---- */
 
-void *o2n_nvn_lookup(const char *name); /* our function of an NVN name */
-unsigned o2n_nvn_implemented(void);     /* how many there are */
+void *o2n_nvn_lookup(const char *name); /* NULL: the runtime has no such function */
+unsigned o2n_nvn_implemented(void);     /* how many it has */
 /* at start */
-void o2n_nvn_selftest(void); /* logged */
-void o2n_nvn_clocks_open(void);
+void o2n_nvn_clocks_open(void); /* while sm still answers the launcher */
+void o2n_nvn_selftest(void);
 
 /* ---- NVN: movies ---- */
 
 /* Is t->tex a texture, and then its size and format; put a w x h picture of
    4-byte texels into it; signal a sync. */
 bool o2n_nvn_movie_texture(O2nNvnTarget *t);
-uint32_t o2n_nvn_movie_write(const void *p, const void *rgba, int w, int h); /* from rgba */
+uint32_t o2n_nvn_movie_write(const void *tex, const void *rgba, int w, int h);
 uint32_t o2n_nvn_movie_signal(void *sync);
 
 /* ---- NVN: memory held by the GPU ---- */
@@ -203,10 +204,11 @@ O2nGpuHold o2n_nvn_gpu_hold(uint64_t addr, uint64_t size);
 
 /* ---- NVN: reports ---- */
 
-uint32_t o2n_nvn_health(void *ctx);      /* the watchdog's part */
+/* summaries; final: the game is over. copy reads memory that may be gone (NULL:
+   such memory is not read) */
 void o2n_nvn_mem_status(bool final);
-void o2n_nvn_lsfg_status(bool ended); /* frame generation's record for Settings */
 void o2n_nvn_pkg_status(bool final, int (*copy)(void *dst, const void *src, size_t n));
+void o2n_nvn_lsfg_status(bool ended); /* frame generation's record for Settings */
 size_t o2n_nvn_lows_text(char *out, size_t outsz); /* frame times of the run */
 void o2n_nvn_premap_stats(uint64_t *made, uint64_t *used, uint64_t *dropped);
 
@@ -216,6 +218,7 @@ void o2n_nvn_channel_brief(char *out, size_t n);
 /* hangs: stall count (every 500 ms), probe, report, and waiting for it */
 uint32_t o2n_nvn_gpu_stall_ticks(void);
 void o2n_nvn_stall_probe(void *arg); /* a thread's main function */
+uint32_t o2n_nvn_health(void *ctx);  /* an O2nGfxFn */
 void o2n_nvn_hang_report(void);
 void o2n_nvn_fault_report_wait(uint32_t ms);
 
@@ -230,9 +233,9 @@ bool o2n_nv_out_of_memory(const char *what); /* true: used up by `what`, the gam
 /* ---- NVN: hooks into the game ---- */
 
 /* Called with the game's register. */
-void o2n_nvn_present_gate(uint64_t *reg);
-void o2n_nvn_frame_steps(uint64_t *reg);
-void o2n_nvn_scene_gpu_time(uint64_t *reg);
+void o2n_nvn_present_gate(uint64_t *reg);   /* is this frame to be shown? */
+void o2n_nvn_scene_gpu_time(uint64_t *reg); /* the GPU time the game scales by */
+void o2n_nvn_frame_steps(uint64_t *reg);    /* the length of the game's step */
 
 /* where the render size is that the game reads while running */
 uint64_t o2n_nvn_live_addr(void);

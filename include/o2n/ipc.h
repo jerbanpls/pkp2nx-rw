@@ -15,14 +15,19 @@
 #define O2N_IPC_AOC_MAX 16 /* add-ons */
 
 /* results of the file system service (module 2) */
-#define O2N_FS_RC(desc) (2u | ((uint32_t)(desc) << 9))
+#define O2N_FS_RC(description) (2u | (description) << 9)
 #define O2N_FS_RC_TARGET_NOT_FOUND O2N_FS_RC(1002)
-#define O2N_FS_RC_OUT_OF_RANGE O2N_FS_RC(3005)
+#define O2N_FS_RC_OUT_OF_RANGE   O2N_FS_RC(3005)
 #define O2N_FS_RC_INVALID_OFFSET O2N_FS_RC(6061)
-#define O2N_FS_RC_NULLPTR_ARGUMENT O2N_FS_RC(6063)
+#define O2N_FS_RC_NULL_POINTER   O2N_FS_RC(6063)
 
-#define O2N_IPC_LOCAL_ID_BASE 0x4F320000u /* ids of sessions we serve */
-#define O2N_IPC_KERNEL_SESSION_CLOSED 0xf601u /* the other end is gone */
+/* 2010-0221, what a CMIF server says to a command it lacks; and the kernel's
+   2001-0123, for a session that the service has closed. */
+#define O2N_IPC_RC_UNKNOWN_COMMAND   (10u | 221u << 9)
+#define O2N_IPC_KERNEL_SESSION_CLOSED (1u | 123u << 9)
+/* Objects of the runtime's own are numbered from here, far from what a service
+   gives out: those count from 1. */
+#define O2N_IPC_LOCAL_ID_BASE 0x4F320000u
 
 /* The name a session goes by in the log: its service's, and for a session that a command
    returned the number of that command after it. */
@@ -156,8 +161,11 @@ bool o2n_ipc_parse_request(const void *msg, size_t cap, O2nIpcMsg *out);
 bool o2n_ipc_parse_answer(const void *msg, size_t cap, bool tipc, O2nIpcMsg *out);
 void o2n_ipc_set_recv_size(void *msg, const O2nIpcMsg *m, uint64_t size);
 bool o2n_ipc_trim_file_read(uint32_t handle, void *msg, size_t cap); /* shorten a read */
-int o2n_ipc_buffers(const void *msg, size_t cap,
-                    void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx);
+/* Calls fn for each buffer of the message that is not empty, in the order the kernel has
+   them; returns how many those were, or -1 if the message is cut short. */
+typedef void O2nIpcBufferFn(void *ctx, uint64_t addr, uint64_t size);
+int o2n_ipc_buffers(const void *msg, size_t cap, O2nIpcBufferFn *fn, void *ctx);
+
 /* ---- the game's sessions ---- */
 void o2n_ipc_opened(uint32_t handle, const char *name);
 /* The game closes a handle. False: other references of it are left (clones of the file

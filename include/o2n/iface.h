@@ -7,11 +7,10 @@
 #include <stdint.h>
 
 /* Which service object a message goes to, so that its command number means something. */
-#define O2N_IPC_RC_UNKNOWN_COMMAND 0x1BA0Au
-
 /* the interfaces followed */
 typedef enum {
     O2N_IF_NONE = 0, /* not one of them */
+    /* am */
     O2N_IF_AM_SERVICE,
     O2N_IF_AM_PROXY,
     O2N_IF_AM_COMMON_STATE,
@@ -20,16 +19,18 @@ typedef enum {
     O2N_IF_AM_AUDIO,
     O2N_IF_AM_DISPLAY,
     O2N_IF_AM_WINDING,
-    O2N_IF_AM_APPLET_CREATOR,
     O2N_IF_AM_APP_FUNCS,
     O2N_IF_AM_DEBUG,
     O2N_IF_AM_PERFORMANCE,
     O2N_IF_AM_GFX_SCALING,
-    O2N_IF_FS_PROXY,
-    O2N_IF_FS_ROM_STORAGE,
+    /* its library applets */
+    O2N_IF_AM_APPLET_CREATOR,
     O2N_IF_AM_LA_ACCESSOR,
     O2N_IF_AM_STORAGE,
     O2N_IF_AM_STORAGE_ACCESSOR,
+    /* fsp-srv */
+    O2N_IF_FS_PROXY,
+    O2N_IF_FS_ROM_STORAGE,
     O2N_IF_LDN_CREATOR,
     O2N_IF_LDN_USER,
     O2N_IF_ACC_ROOT,
@@ -69,4 +70,4 @@ typedef struct {
 
 const O2nIfaceDesc *o2n_iface(O2nIface k); /* never NULL */
 O2nIfaceCmd o2n_iface_cmd(O2nIface k, uint32_t cmd);
-O2nIface o2n_iface_root(const char *service); /* by the service's whole name */
+O2nIface o2n_iface_root(const char *service); /* by the service's name */
