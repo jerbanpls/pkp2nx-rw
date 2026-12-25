@@ -5,6 +5,7 @@
 shaders starts job-run apart from itself and returns once that holds
 <work folder>/job.lock. The job holds the lock for all its life, so "running"
 means "the lock is held"; only the holder writes job.json meanwhile."""
+import glob
 import json
 import os
 import re
@@ -20,6 +21,7 @@ import engine_profiles as profiles
 import engine_tools as tools
 import engine_work as work
 
+PACK_WITHOUT_SOME = 3  # o2n_shbuild.py's exit status for a pack that lacks failed shaders
 LOG_KEEP = 20 << 20  # a longer job log becomes job.log.1 at the next build
 # The dump the job builds from: the one chosen at its start, whatever is
 # chosen while it gets going.
@@ -216,7 +218,8 @@ def _progress_of(line):
     return None
 
 
-def run_tool(folder, step, argv):
+def run_tool(folder, step, argv, good=(0,)):
+    """Runs one tool of the build. good: the exit statuses to go on with."""
     work.write_job(folder, step=step)
     words = (os.path.basename(a) if os.path.isabs(a) and a.endswith(".py") else a for a in argv)
     core.say("%s: %s" % (step, " ".join(words)))
@@ -233,7 +236,7 @@ def run_tool(folder, step, argv):
         pause = core.pause_said(line)
         if shown and pause is not None:
             core.progress(*shown[0], **({"left": pause} if pause else shown[1]))
-    if program.code:
+    if program.code not in good:
         raise core.Failure("tool_failed", core.redact("%s stopped (exit %d): %s" %
                                                       (step, program.code, last)),
                            core.SEE_ACTIVITY)
@@ -261,6 +264,13 @@ def summary_skipped(path):
     return found
 
 
+def _extractor_hash(extractor):
+    """The extractor by content: the program and the readers of each engine's
+    files, which find the shaders."""
+    readers = glob.glob(os.path.join(glob.escape(os.path.dirname(extractor)), "shaderfind", "*.py"))
+    return " ".join(str(work.file_hash(path)) for path in [extractor, *sorted(readers)])
+
+
 def _extraction_kept(info, stamp_file, want):
     """Whether the extraction there is of this dump by this extractor."""
     had = core.read_json(stamp_file)
@@ -279,7 +289,7 @@ def _extract(folder, info, stamp, extract_dir):
     extractor, _builder, python = tool_paths()
     if not os.path.isfile(python):
         python = sys.executable
-    want = {"dump": stamp, "extractor": work.file_hash(extractor)}
+    want = {"dump": stamp, "extractor": _extractor_hash(extractor)}
     stamp_file = os.path.join(extract_dir, "stamp.json")
     if _extraction_kept(info, stamp_file, want):
         core.emit("log", level="info",
@@ -331,7 +341,7 @@ def _build(folder, info):
     builder = tool_paths()[1]
     run_tool(folder, "build", core.python_argv(
         sys.executable, builder, "--profile", profiles.profile_dir(folder), "--pack", pack,
-        *build_options(), extract_dir, build_dir))
+        *build_options(), extract_dir, build_dir), good=(0, PACK_WITHOUT_SOME))
     failed = _count_failed(build_dir)
     dumps.choose_pack(folder, "shader_pack", pack)
     ended = time.time()

@@ -37,7 +37,8 @@ options:
   --one-version     build one way only (the default)
   --host FILE       JSON object of host answers for the translator
 
-Exit status 0 when every shader has a module; failed.txt names the others.
+Exit status 0 when every shader has a module; failed.txt names the others,
+and the status is then 3 when --pack has written its pack without them, else 1.
 
 A work dir is stamped with the tools that made it (tools.json). Another
 translator translates everything again, and can be stopped and resumed.
@@ -72,6 +73,7 @@ from o2n_shb_tools import (CREATE_NO_WINDOW, ROOT, UamChanges, file_hash,  # noq
 from o2n_shb_translate import (finish_translation, load_fails, translate,  # noqa: E402
                                translation_plan)
 
+PACK_WITHOUT_SOME = 3  # exit status: the pack is written, but some shaders failed
 SHPACK = os.path.join(ROOT, "tools", "host", "o2n_shpack.py")
 GSFOLD = os.path.join(ROOT, "tools", "shaders", "o2n_gsfold.py")
 
@@ -253,7 +255,9 @@ def build(opts):
     # with its last program gone) would leave new files empty.
     if hasattr(os, "sync"):
         os.sync()
-    return 0 if complete else 1
+    if complete:
+        return 0
+    return PACK_WITHOUT_SOME if opts.pack else 1
 
 
 if __name__ == "__main__":
