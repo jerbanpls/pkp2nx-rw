@@ -10,8 +10,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools", "engine"))
+import engine_core as core  # noqa: E402
+
 ENGINE = os.path.join(ROOT, "tools", "engine", "o2n_engine.py")
 
 EXTRACTOR = """import os, sys
@@ -85,6 +89,40 @@ class Job(unittest.TestCase):
         self.build()
         self.build()
         self.assertEqual(self.extractions(), 2)
+
+
+class ReplaceText(unittest.TestCase):
+    """As Windows does it: no move over a file that a reader has open."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder, self.path = folder.name, os.path.join(folder.name, "job.json")
+        core.replace_text(self.path, "old")
+
+    def write(self, refusals):
+        """What the file holds after a write that is refused so many times."""
+        move, left = os.replace, [None] * refusals
+
+        def busy(part, path):
+            if left:
+                left.pop()
+                raise PermissionError(13, "in use")
+            move(part, path)
+
+        with mock.patch.object(core.os, "replace", busy), mock.patch.object(core.os, "name", "nt"), \
+                mock.patch.object(core, "READER_DONE_IN", 0.2):
+            core.replace_text(self.path, "new")
+
+    def test_a_reader_is_waited_for(self):
+        self.write(3)
+        with open(self.path) as f:
+            self.assertEqual(f.read(), "new")
+
+    def test_one_that_stays_is_an_error_and_leaves_no_file(self):
+        with self.assertRaises(PermissionError):
+            self.write(1000)
+        self.assertEqual(os.listdir(self.folder), ["job.json"])
 
 
 if __name__ == "__main__":
