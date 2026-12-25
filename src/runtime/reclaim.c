@@ -1440,23 +1440,23 @@ static void log_scan(void)
         O2N_INFO("memory reclaim: own memory was not scanned: more than %d separate pools",
                  MAX_SPANS);
     } else if (g_own_scan.read || g_own_scan.pooled || g_own_scan.out) {
-        O2N_INFO("memory reclaim: last scan of what the game maps itself: %lu MiB read, %lu MiB in "
-                 "pools, %lu MiB given back before, %lu MiB gone meanwhile, %lu memory queries; %lu MiB "
-                 "of zero chunks (%s)",
-                 LU(g_own_scan.read >> 20), LU(g_own_scan.pooled >> 20), LU(g_own_scan.out >> 20),
-                 LU(g_own_scan.unread >> 20), LU(g_own_scan.queries), LU(g_own_scan.zero >> 20),
-                 g_own.on ? "own-memory reclaims: given back" : "counted, not given back");
+        O2N_INFO_LONG("memory reclaim: last scan of what the game maps itself: %lu MiB read, %lu MiB in "
+                      "pools, %lu MiB given back before, %lu MiB gone meanwhile, %lu memory queries; %lu MiB "
+                      "of zero chunks (%s)",
+                      LU(g_own_scan.read >> 20), LU(g_own_scan.pooled >> 20), LU(g_own_scan.out >> 20),
+                      LU(g_own_scan.unread >> 20), LU(g_own_scan.queries), LU(g_own_scan.zero >> 20),
+                      g_own.on ? "own-memory reclaims: given back" : "counted, not given back");
     }
     if (!g_own.on) {
         return;
     }
     const Tally *t = &g_stat.own;
-    O2N_INFO("memory reclaim: own memory: %lu MiB given back in %lu runs; left: %lu in use, %lu "
-             "written meanwhile, %lu failed, %lu in a pool or named by SVCs, %lu as not all users were "
-             "known; %lu chunks touched again",
-             LU(g_stat.own_bytes >> 20), LU(t->n[O2N_RECLAIM_DONE]), LU(t->n[O2N_RECLAIM_BUSY]),
-             LU(t->n[O2N_RECLAIM_NOT_ZERO]), LU(t->n[O2N_RECLAIM_FAILED]), LU(t->passed_over),
-             LU(g_stat.own_refused), LU(__atomic_load_n(&g_o2n_gb.faults, __ATOMIC_RELAXED)));
+    O2N_INFO_LONG("memory reclaim: own memory: %lu MiB given back in %lu runs; left: %lu in use, %lu "
+                  "written meanwhile, %lu failed, %lu in a pool or named by SVCs, %lu as not all users were "
+                  "known; %lu chunks touched again",
+                  LU(g_stat.own_bytes >> 20), LU(t->n[O2N_RECLAIM_DONE]), LU(t->n[O2N_RECLAIM_BUSY]),
+                  LU(t->n[O2N_RECLAIM_NOT_ZERO]), LU(t->n[O2N_RECLAIM_FAILED]), LU(t->passed_over),
+                  LU(g_stat.own_refused), LU(__atomic_load_n(&g_o2n_gb.faults, __ATOMIC_RELAXED)));
     log_kept();
 }
 
