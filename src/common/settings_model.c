@@ -21,8 +21,8 @@ static const char *label_split(const char *label) {
 
 // The part of `name` after its group's ':' (the whole name if it has none).
 static const char *name_value(const char *name) {
-    size_t g = o2n_option_group_len(name);
-    return g ? name + g + 1 : name;
+    const char *colon = strchr(name, ':');
+    return colon ? colon + 1 : name;
 }
 
 static void put(char *out, size_t size, const char *s) {
@@ -38,8 +38,7 @@ static void choice_text(const O2nOption *o, char *out, size_t size) {
 // ------------------------------------------------------------------ option rows
 
 static bool in_upscale_group(const O2nGameInfo *gi, const char *name) {
-    size_t g = o2n_option_group_len(name);
-    return g && strlen(gi->upscale_group) == g && strncmp(name, gi->upscale_group, g) == 0;
+    return o2n_option_value(name, gi->upscale_group) != NULL;
 }
 
 // Whether option k has a patch or a shader swap of its own.
@@ -55,10 +54,6 @@ static bool has_swap(const O2nGameInfo *gi, uint32_t k) {
     for (uint32_t i = 0; i < gi->shader_swap_count; ++i)
         if (gi->shader_swap[i].option == k + 1) return true;
     return false;
-}
-
-static bool same_row(const O2nGameInfo *gi, uint32_t a, uint32_t b) {
-    return a == b || o2n_option_same_group(gi->option[a].name, gi->option[b].name);
 }
 
 // Option k takes its place in the row. The first member of a group that changes
@@ -79,13 +74,13 @@ uint32_t o2n_option_rows(const O2nGameInfo *gi, O2nOptionRow *rows, uint32_t cap
     for (uint32_t k = 0; k < gi->option_count && n < cap; ++k) {
         if (in_upscale_group(gi, gi->option[k].name)) continue;
         uint32_t first = 0, size = 0;
-        while (!same_row(gi, first, k)) ++first;
+        while (!o2n_option_same_choice(gi, first, k)) ++first;
         if (first < k) continue;
-        for (uint32_t j = k; j < gi->option_count; ++j) size += same_row(gi, j, k);
+        for (uint32_t j = k; j < gi->option_count; ++j) size += o2n_option_same_choice(gi, j, k);
         O2nOptionRow *row = &rows[n++];
-        *row = (O2nOptionRow){.group = o2n_option_group_len(gi->option[k].name) > 0};
+        *row = (O2nOptionRow){.group = strchr(gi->option[k].name, ':') != NULL};
         for (uint32_t j = k; j < gi->option_count; ++j)
-            if (same_row(gi, j, k)) row_take(gi, row, j, size == 1);
+            if (o2n_option_same_choice(gi, j, k)) row_take(gi, row, j, size == 1);
     }
     return n;
 }
@@ -123,7 +118,7 @@ void o2n_option_row_title(const O2nGameInfo *gi, const O2nOptionRow *row, char *
     const O2nOption *head = &gi->option[row->member[0]];
     const char *value = label_split(head->label);
     if (row->group && value) put_part(out, outsz, head->label, (size_t)(value - head->label));
-    else if (row->group) put_part(out, outsz, head->name, o2n_option_group_len(head->name));
+    else if (row->group) put_part(out, outsz, head->name, strcspn(head->name, ":"));
     else put(out, outsz, head->label[0] ? head->label : head->name);
 }
 
@@ -179,11 +174,13 @@ void o2n_config_prune_options(O2nConfig *cfg, const O2nGameInfo *gi) {
 // ------------------------------------------------------------------ graphics
 
 bool o2n_graphics_rows(const O2nGameInfo *gi) {
-    return gi->scene_site_count > 0;
+    return gi->scene_word_count > 0;
 }
 
 static uint32_t sizes_of(const O2nGameInfo *gi, O2nSize *sz) {
-    return o2n_render_sizes(gi, sz, O2N_RENDER_SIZE_MAX);
+    const O2nSizeList offered = o2n_sizes_offered(gi);
+    memcpy(sz, offered.size, sizeof offered.size);
+    return offered.count;
 }
 
 static void put_size(char *out, size_t size, O2nSize s) {
@@ -191,16 +188,16 @@ static void put_size(char *out, size_t size, O2nSize s) {
 }
 
 uint32_t o2n_render_choice(const O2nGameInfo *gi, const O2nConfig *cfg) {
-    return o2n_render_size_index(gi, cfg->render_w, cfg->render_h);
+    const O2nSizeList offered = o2n_sizes_offered(gi);
+    return o2n_size_within(&offered, cfg->render);
 }
 
 void o2n_render_set(const O2nGameInfo *gi, O2nConfig *cfg, uint32_t choice) {
     O2nSize sz[O2N_RENDER_SIZE_MAX];
     uint32_t n = sizes_of(gi, sz);
     if (choice >= n) choice = n - 1;
-    cfg->render_w = sz[choice].w;
-    cfg->render_h = sz[choice].h;
-    cfg->render_set = true;
+    cfg->render = sz[choice];
+    cfg->chosen |= O2N_CHOSE_RENDER;
 }
 
 void o2n_size_text(const O2nGameInfo *gi, uint32_t index, char *out, size_t outsz) {
@@ -209,15 +206,14 @@ void o2n_size_text(const O2nGameInfo *gi, uint32_t index, char *out, size_t outs
     put_size(out, outsz, sz[index < n ? index : n - 1]);
 }
 
-static bool full_size(uint16_t w, uint16_t h) {
-    return w == O2N_OUTPUT_WIDTH && h == O2N_OUTPUT_HEIGHT;
+static bool full_size(O2nSize s) {
+    return s.w == O2N_OUTPUT_WIDTH && s.h == O2N_OUTPUT_HEIGHT;
 }
 
 void o2n_render_note(const O2nGameInfo *gi, const O2nConfig *cfg, char *out, size_t outsz) {
-    O2nSceneChoice ch;
-    o2n_scene_choice(gi, cfg, &ch);
+    const O2nScene ch = o2n_scene(gi, cfg);
     const char *s = "Text gets stretched too";
-    if (ch.on && full_size(ch.pw, ch.ph)) s = full_size(ch.rw, ch.rh) ? "Lower: lighter, blurrier" : "3D only, text stays sharp";
+    if (ch.on && full_size(ch.picture)) s = full_size(ch.scene) ? "Lower: lighter, blurrier" : "3D only, text stays sharp";
     put(out, outsz, s);
 }
 
@@ -241,7 +237,7 @@ uint32_t o2n_upscale_choices(const O2nGameInfo *gi) {
 
 uint32_t o2n_upscale_choice(const O2nGameInfo *gi, const O2nConfig *cfg) {
     if (!own_upscalers(gi)) return o2n_up_from_name(cfg->upscaling);
-    int m = o2n_upscaling_member(gi, cfg);
+    int m = o2n_smoothing(gi, cfg).member;
     if (m < 0) return 0;
     uint32_t idx[O2N_OPTION_MAX];
     uint32_t n = upscale_members(gi, idx, O2N_OPTION_MAX);
@@ -260,7 +256,7 @@ void o2n_upscale_set(const O2nGameInfo *gi, O2nConfig *cfg, uint32_t choice) {
         if (choice >= 1 && choice <= n) name = name_value(gi->option[idx[choice - 1]].name);
     }
     o2n_strlcpy(cfg->upscaling, name, sizeof cfg->upscaling);
-    cfg->upscaling_set = true;
+    cfg->chosen |= O2N_CHOSE_UPSCALING;
 }
 
 void o2n_upscale_value(const O2nGameInfo *gi, uint32_t choice, char *out, size_t outsz) {
@@ -276,28 +272,28 @@ void o2n_upscale_value(const O2nGameInfo *gi, uint32_t choice, char *out, size_t
 
 // Whether an upscaler is chosen: the game's own member, or one of the runtime's.
 static bool upscaler_chosen(const O2nGameInfo *gi, const O2nConfig *cfg) {
-    return o2n_upscaling_member(gi, cfg) >= 0 || o2n_present_upscale(gi, cfg) != O2N_UP_NONE;
+    const O2nSmoothing s = o2n_smoothing(gi, cfg);
+    return s.member >= 0 || s.picture != O2N_UP_NONE;
 }
 
 void o2n_upscale_note(const O2nGameInfo *gi, const O2nConfig *cfg, char *out, size_t outsz) {
-    O2nSceneChoice ch;
-    o2n_scene_choice(gi, cfg, &ch);
-    bool full = ch.on && full_size(ch.rw, ch.rh);
+    const O2nScene ch = o2n_scene(gi, cfg);
+    bool full = ch.on && full_size(ch.scene);
     bool own = own_upscalers(gi);
-    int member = own ? o2n_upscaling_member(gi, cfg) : -1;
+    int member = own ? o2n_smoothing(gi, cfg).member : -1;
     const char *s;
     if (member >= 0) {
         const char *own_note = gi->option[member].note;
         if (gi->upscale_always && ch.on) s = own_note[0] ? own_note : "Upscales the 3D";
-        else if (full && !ch.dyn) s = "No effect at 1280x720";
+        else if (full && !ch.dynamic) s = "No effect at 1280x720";
         else s = own_note[0] ? own_note : "3D only, text stays sharp";
     } else if (own) {
         if (!full) s = "Plain stretch, text too";
-        else if (ch.dyn) s = "Drops get a plain stretch";
+        else if (ch.dynamic) s = "Drops get a plain stretch";
         else s = gi->upscale_always ? "Plain stretch" : "No effect at 1280x720";
     } else {
-        uint32_t mode = o2n_present_upscale(gi, cfg);
-        if (full) s = mode == O2N_UP_NONE && gi->upscale_always && !ch.dyn ? "Plain stretch" : "No effect at 1280x720";
+        uint32_t mode = o2n_smoothing(gi, cfg).picture;
+        if (full) s = mode == O2N_UP_NONE && gi->upscale_always && !ch.dynamic ? "Plain stretch" : "No effect at 1280x720";
         else if (mode == O2N_UP_SHARP) s = "Lighter than FSR 1";
         else if (mode == O2N_UP_FSR1) s = "Sharpest, heaviest";
         else s = "Plain stretch, text too";
@@ -306,19 +302,18 @@ void o2n_upscale_note(const O2nGameInfo *gi, const O2nConfig *cfg, char *out, si
 }
 
 bool o2n_upscale_inactive(const O2nGameInfo *gi, const O2nConfig *cfg) {
-    O2nSceneChoice ch;
-    o2n_scene_choice(gi, cfg, &ch);
-    if (!ch.on || !upscaler_chosen(gi, cfg) || !full_size(ch.rw, ch.rh)) return false;
+    const O2nScene ch = o2n_scene(gi, cfg);
+    if (!ch.on || !upscaler_chosen(gi, cfg) || !full_size(ch.scene)) return false;
     // A game's own upscaler still has something to upscale under dynamic
     // resolution, and with upscale_always at every size.
-    return !(own_upscalers(gi) && (ch.dyn || gi->upscale_always));
+    return !(own_upscalers(gi) && (ch.dynamic || gi->upscale_always));
 }
 
 // Dynamic resolution and the lowest resolution.
 
 bool o2n_dynamic_rows(const O2nGameInfo *gi) {
     O2nSize sz[O2N_RENDER_SIZE_MAX];
-    return o2n_graphics_rows(gi) && sizes_of(gi, sz) > 1 && o2n_scene_dynamic(gi);
+    return o2n_graphics_rows(gi) && sizes_of(gi, sz) > 1 && o2n_scene(gi, NULL).can_change;
 }
 
 static bool at_lowest(const O2nGameInfo *gi, const O2nConfig *cfg) {
@@ -328,8 +323,7 @@ static bool at_lowest(const O2nGameInfo *gi, const O2nConfig *cfg) {
 
 // What it does, or what keeps it from doing it.
 void o2n_dynamic_note(const O2nGameInfo *gi, const O2nConfig *cfg, char *out, size_t outsz) {
-    O2nSceneChoice ch;
-    o2n_scene_choice(gi, cfg, &ch);
+    const O2nScene ch = o2n_scene(gi, cfg);
     const char *s = "Lowers 3D resolution to hold the FPS limit";
     if (cfg->dynamic && cfg->fps_limit == 0) s = "Needs an FPS limit";
     else if (cfg->dynamic && at_lowest(gi, cfg)) s = "Render resolution is already the lowest";
@@ -337,8 +331,8 @@ void o2n_dynamic_note(const O2nGameInfo *gi, const O2nConfig *cfg, char *out, si
 
     if (s) {
         put(out, outsz, s);
-    } else if (outsz && ch.dyn) {
-        o2n_snprintf(out, outsz, "Down to %ux%u to hold %u fps", (unsigned)ch.fw, (unsigned)ch.fh,
+    } else if (outsz && ch.dynamic) {
+        o2n_snprintf(out, outsz, "Down to %ux%u to hold %u fps", (unsigned)ch.floor.w, (unsigned)ch.floor.h,
                      (unsigned)cfg->fps_limit);
     } else if (outsz) {
         char size[16];
@@ -348,9 +342,7 @@ void o2n_dynamic_note(const O2nGameInfo *gi, const O2nConfig *cfg, char *out, si
 }
 
 bool o2n_dynamic_inactive(const O2nGameInfo *gi, const O2nConfig *cfg) {
-    O2nSceneChoice ch;
-    o2n_scene_choice(gi, cfg, &ch);
-    return cfg->dynamic && !ch.dyn;
+    return cfg->dynamic && !o2n_scene(gi, cfg).dynamic;
 }
 
 uint32_t o2n_floor_choices(const O2nGameInfo *gi) {
@@ -360,7 +352,8 @@ uint32_t o2n_floor_choices(const O2nGameInfo *gi) {
 }
 
 uint32_t o2n_floor_choice(const O2nGameInfo *gi, const O2nConfig *cfg) {
-    uint32_t at = o2n_render_size_index(gi, cfg->floor_w, cfg->floor_h);
+    const O2nSizeList offered = o2n_sizes_offered(gi);
+    uint32_t at = o2n_size_within(&offered, cfg->floor);
     return at ? at - 1 : 0;
 }
 
@@ -368,50 +361,46 @@ void o2n_floor_set(const O2nGameInfo *gi, O2nConfig *cfg, uint32_t choice) {
     O2nSize sz[O2N_RENDER_SIZE_MAX];
     uint32_t n = sizes_of(gi, sz);
     uint32_t at = choice < n - 1 ? choice + 1 : n - 1;
-    cfg->floor_w = sz[at].w;
-    cfg->floor_h = sz[at].h;
-    cfg->floor_set = 1;
+    cfg->floor = sz[at];
+    cfg->chosen |= O2N_CHOSE_FLOOR;
 }
 
 void o2n_floor_note(const O2nGameInfo *gi, const O2nConfig *cfg, char *out, size_t outsz) {
-    O2nSceneChoice ch;
-    o2n_scene_choice(gi, cfg, &ch);
+    const O2nScene ch = o2n_scene(gi, cfg);
     const char *s = "";
     if (!cfg->dynamic) s = "Dynamic resolution is off";
     else if (cfg->fps_limit == 0) s = "Dynamic resolution needs an FPS limit";
     else if (at_lowest(gi, cfg)) s = "Render resolution is already the lowest";
-    else if (!ch.dyn) s = "Must be below the render resolution";
+    else if (!ch.dynamic) s = "Must be below the render resolution";
     put(out, outsz, s);
 }
 
 bool o2n_floor_inactive(const O2nGameInfo *gi, const O2nConfig *cfg) {
-    O2nSceneChoice ch;
-    o2n_scene_choice(gi, cfg, &ch);
-    return !ch.dyn;
+    return !o2n_scene(gi, cfg).dynamic;
 }
 
 // ------------------------------------------------------------------ texture size
 
 uint32_t o2n_texture_choices(void) {
-    return 1 + O2N_TEXTURE_SIZE_COUNT;
+    return O2N_TEXTURE_CHOICES;
 }
 
 uint32_t o2n_texture_choice(const O2nConfig *cfg) {
     if (cfg->texture_size == 0) return 0;
     // the largest step not above the size (the smallest when it is below all)
-    for (uint32_t i = 0; i < O2N_TEXTURE_SIZE_COUNT; ++i)
-        if (o2n_texture_sizes[i] <= cfg->texture_size) return i + 1;
-    return O2N_TEXTURE_SIZE_COUNT;
+    for (uint32_t c = 1; c < O2N_TEXTURE_CHOICES; ++c)
+        if (o2n_texture_size(c) <= cfg->texture_size) return c;
+    return O2N_TEXTURE_CHOICES - 1;
 }
 
 void o2n_texture_set(O2nConfig *cfg, uint32_t choice) {
-    cfg->texture_size = choice >= 1 && choice <= O2N_TEXTURE_SIZE_COUNT ? o2n_texture_sizes[choice - 1] : 0;
-    cfg->texture_size_set = true;
+    cfg->texture_size = o2n_texture_size(choice);
+    cfg->chosen |= O2N_CHOSE_TEXTURE_SIZE;
 }
 
 void o2n_texture_value(uint32_t choice, char *out, size_t outsz) {
-    if (choice >= 1 && choice <= O2N_TEXTURE_SIZE_COUNT) {
-        if (outsz) o2n_snprintf(out, outsz, "%u", (unsigned)o2n_texture_sizes[choice - 1]);
+    if (o2n_texture_size(choice)) {
+        if (outsz) o2n_snprintf(out, outsz, "%u", (unsigned)o2n_texture_size(choice));
     } else {
         put(out, outsz, "Full");
     }
@@ -431,8 +420,8 @@ const char *o2n_fps_note(const O2nGameInfo *gi, const O2nConfig *cfg) {
 // The kmax of a game's way of showing 60 / k frames a second, or -1 for none.
 static int rate_steps(const O2nGameInfo *gi) {
     if (!gi) return -1;
-    if (gi->has_present_gate) return gi->present_gate_kmax;
-    if (gi->has_frame_steps) return gi->frame_steps_kmax;
+    if (gi->present_gate.on) return gi->present_gate.kmax;
+    if (gi->frame_steps.on) return gi->frame_steps.kmax;
     return -1;
 }
 

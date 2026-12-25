@@ -71,7 +71,7 @@ int clearFiles(const std::string& path)
 Game::Game(const std::string& name) : folder(name), dir(onCard("games/"+name))
 {
     auto read=std::make_shared<O2nGameInfo>();
-    if(o2n_game_info_load(read.get(),(dir+"/"+O2N_GAME_INFO_NAME).c_str()))info=read;
+    if(o2n_profile_load(read.get(),(dir+"/"+O2N_GAME_INFO_NAME).c_str()))info=read;
 }
 
 std::string Game::displayName() const

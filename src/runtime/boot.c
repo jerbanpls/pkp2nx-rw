@@ -418,12 +418,12 @@ static void NX_NORETURN run_game(Handle thread)
 
 /* The probe veneers: game.ini's probes, then its other places that lead into
    the runtime. */
-static uint32_t probe_slot(bool there, const O2nPatch *at)
+static uint32_t probe_slot(const O2nGameHook *hook)
 {
-    if (!there) {
+    if (!hook->on) {
         return O2N_PROBE_SLOTS;
     }
-    g_boot.probes[g_boot.probe_n] = *at;
+    g_boot.probes[g_boot.probe_n] = hook->place;
     return g_boot.probe_n++;
 }
 
@@ -432,9 +432,9 @@ static void set_probes(void)
     const O2nGameInfo *gi = g_boot.gi;
     memcpy(g_boot.probes, gi->probe, gi->probe_count * sizeof(gi->probe[0]));
     g_boot.probe_n = gi->probe_count;
-    g_boot.gate_slot = probe_slot(gi->has_present_gate, &gi->present_gate);
-    g_boot.load_slot = probe_slot(gi->has_scene_gpu_time, &gi->scene_gpu_time);
-    g_boot.steps_slot = probe_slot(gi->has_frame_steps, &gi->frame_steps);
+    g_boot.gate_slot = probe_slot(&gi->present_gate);
+    g_boot.load_slot = probe_slot(&gi->scene_gpu_time);
+    g_boot.steps_slot = probe_slot(&gi->frame_steps);
 }
 
 /* The mod folder can ask for a log at Normal for this run (Pokopia: its Testing
@@ -472,7 +472,7 @@ static bool open_log(O2nLogPrint mirror)
     if (level != g_boot.cfg->log_level) {
         O2N_INFO("log: Normal for this run because Testing features is on in the game; Log "
                  "detail is %s and stays so in the settings",
-                 o2n_level_name(g_boot.cfg->log_level));
+                 o2n_setting_word(O2N_WORDS_LOG_LEVEL, g_boot.cfg->log_level));
     }
     o2n_logfile_pump(); /* the header is on the card, whatever comes */
     return true;

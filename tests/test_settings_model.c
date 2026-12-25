@@ -103,8 +103,8 @@ static void build_options_game(void) {
     add_opt(&G, "nn:x", false, "Norm: X", "", false);                              // 14
     add_opt(&G, "nn:y", false, "Norm: Y", "", false);                              // 15
     add_opt(&G, "gz:lone", false, "Lonely: Group", "", true);                      // 16
-    G.shader_swap[0].from = 1;
-    G.shader_swap[0].to = 2;
+    G.shader_swap[0].key = 1;
+    G.shader_swap[0].instead = 2;
     G.shader_swap[0].option = 12;  // option 11 + 1
     G.shader_swap_count = 1;
     snprintf(G.upscale_group, sizeof G.upscale_group, "up");
@@ -114,34 +114,37 @@ static void fresh_cfg(void) { o2n_config_defaults(&C); }
 
 static O2nGameInfo GA, GB, GC, GD, GE;
 
-static void scene_site(O2nGameInfo *gi, unsigned mode) {
-    O2nSceneSite *s = &gi->scene_site[gi->scene_site_count++];
+static uint32_t sizes_into(const O2nGameInfo *gi, O2nSize *out) {
+    const O2nSizeList offered = o2n_sizes_offered(gi);
+    memcpy(out, offered.size, sizeof offered.size);
+    return offered.count;
+}
+
+static void scene_word(O2nGameInfo *gi, O2nSceneValue value) {
+    O2nSceneWord *s = &gi->scene_word[gi->scene_word_count++];
     memset(s, 0, sizeof *s);
-    snprintf(s->site.module, sizeof s->site.module, "main");
-    s->site.offset = 0x2000 + 4 * gi->scene_site_count;
-    s->site.old_word = 0x52800000;
-    s->site.new_word = 0x52800000;
-    s->mode = (uint8_t)mode;
+    snprintf(s->place.module, sizeof s->place.module, "main");
+    s->place.offset = 0x2000 + 4 * gi->scene_word_count;
+    s->place.old_word = 0x52800000;
+    s->place.new_word = 0x52800000;
+    s->value = value;
 }
 
 static void build_graphics_games(void) {
     memset(&GA, 0, sizeof GA);                       // no scene sites
     memset(&GB, 0, sizeof GB);                       // sites, no step, nothing dynamic
-    scene_site(&GB, O2N_SCENE_HANDHELD);
+    scene_word(&GB, O2N_SCENE_WIDTH);
     memset(&GC, 0, sizeof GC);                       // step, a dyn site
-    scene_site(&GC, O2N_SCENE_HANDHELD);
-    scene_site(&GC, O2N_SCENE_DYN);
-    GC.scene_step_w = 128;
-    GC.scene_step_h = 72;
+    scene_word(&GC, O2N_SCENE_WIDTH);
+    scene_word(&GC, O2N_SCENE_DYN);
+    GC.scene_step = (O2nSize){128, 72};
     memset(&GD, 0, sizeof GD);                       // step, nothing dynamic
-    scene_site(&GD, O2N_SCENE_HANDHELD);
-    GD.scene_step_w = 128;
-    GD.scene_step_h = 72;
+    scene_word(&GD, O2N_SCENE_WIDTH);
+    GD.scene_step = (O2nSize){128, 72};
     memset(&GE, 0, sizeof GE);                       // GC with an upscale group
-    scene_site(&GE, O2N_SCENE_HANDHELD);
-    scene_site(&GE, O2N_SCENE_DYN);
-    GE.scene_step_w = 128;
-    GE.scene_step_h = 72;
+    scene_word(&GE, O2N_SCENE_WIDTH);
+    scene_word(&GE, O2N_SCENE_DYN);
+    GE.scene_step = (O2nSize){128, 72};
     add_opt(&GE, "up:fsr1", true, "Upscaler: FSR1", "", true);
     add_opt(&GE, "up:sharp", false, "Upscaler: Sharp", "", true);
     add_opt(&GE, "up:plain", false, "Plain stretch", "", true);
@@ -374,11 +377,11 @@ static void test_render_rows(void) {
     CHECK(!o2n_graphics_rows(&GA) && o2n_graphics_rows(&GB) && o2n_graphics_rows(&GC));
     CHECK(!o2n_dynamic_rows(&GA) && !o2n_dynamic_rows(&GB));
     CHECK(o2n_dynamic_rows(&GC) && !o2n_dynamic_rows(&GD) && o2n_dynamic_rows(&GE));
-    CHECK(o2n_scene_dynamic(&GC) && !o2n_scene_dynamic(&GD));
+    CHECK(o2n_scene(&GC, NULL).can_change && !o2n_scene(&GD, NULL).can_change);
     // render sizes: 1280x720 only without a step
-    INT_IS(o2n_render_sizes(&GB, (O2nSize[4]){{0, 0}}, 4), 1);
+    INT_IS(o2n_sizes_offered(&GB).count, 1);
     O2nSize sz[O2N_RENDER_SIZE_MAX];
-    INT_IS(o2n_render_sizes(&GC, sz, O2N_RENDER_SIZE_MAX), 6);
+    INT_IS(sizes_into(&GC, sz), 6);
     static const char *const kSizes[] = {"1280x720", "1152x648", "1024x576", "768x432", "640x360", "512x288"};
     for (uint32_t i = 0; i < 6; ++i) {
         o2n_size_text(&GC, i, b, sizeof b);
@@ -392,16 +395,16 @@ static void test_render_rows(void) {
     for (uint32_t i = 0; i < 6; ++i) {
         fresh_cfg();
         o2n_render_set(&GC, &C, i);
-        CHECK(C.render_set);
-        CHECK(C.render_w == sz[i].w && C.render_h == sz[i].h);
+        CHECK(C.chosen & O2N_CHOSE_RENDER);
+        CHECK(C.render.w == sz[i].w && C.render.h == sz[i].h);
         INT_IS(o2n_render_choice(&GC, &C), i);
     }
     fresh_cfg();
-    C.render_w = 1000;
-    C.render_h = 560;  // not a size: the largest not above it
+    C.render.w = 1000;
+    C.render.h = 560;  // not a size: the largest not above it
     INT_IS(o2n_render_choice(&GC, &C), 3);
-    C.render_w = 300;
-    C.render_h = 200;  // below all: the smallest
+    C.render.w = 300;
+    C.render.h = 200;  // below all: the smallest
     INT_IS(o2n_render_choice(&GC, &C), 5);
     fresh_cfg();
     INT_IS(o2n_render_choice(&GC, &C), 0);
@@ -423,8 +426,8 @@ static void test_render_rows(void) {
     for (uint32_t c = 0; c < 5; ++c) {
         fresh_cfg();
         o2n_floor_set(&GC, &C, c);
-        CHECK(C.floor_set);
-        CHECK(C.floor_w == sz[c + 1].w && C.floor_h == sz[c + 1].h);
+        CHECK(C.chosen & O2N_CHOSE_FLOOR);
+        CHECK(C.floor.w == sz[c + 1].w && C.floor.h == sz[c + 1].h);
         INT_IS(o2n_floor_choice(&GC, &C), c);
     }
     fresh_cfg();
@@ -440,7 +443,7 @@ static void test_render_rows(void) {
         STR_IS(b, kUp[c]);
         fresh_cfg();
         o2n_upscale_set(&GE, &C, c);
-        CHECK(C.upscaling_set && strcmp(C.upscaling, kUpName[c]) == 0);
+        CHECK((C.chosen & O2N_CHOSE_UPSCALING) && strcmp(C.upscaling, kUpName[c]) == 0);
         INT_IS(o2n_upscale_choice(&GE, &C), c);
     }
     CUTS(o2n_upscale_value(&GE, 1, OUT, SZ));
@@ -539,7 +542,7 @@ static void grid_num(const char *tag, long long v) {
 static void grid_game(const char *name, const O2nGameInfo *gi) {
     static const uint32_t kFps[] = {0, 20, 30, 45, 60};
     O2nSize sz[O2N_RENDER_SIZE_MAX];
-    uint32_t ns = o2n_render_sizes(gi, sz, O2N_RENDER_SIZE_MAX);
+    uint32_t ns = sizes_into(gi, sz);
     uint32_t nu = o2n_upscale_choices(gi);
     uint32_t nf = o2n_floor_choices(gi);
     char b[200];
@@ -608,24 +611,24 @@ static void test_grid(void) {
 
 static void test_texture(void) {
     char b[100];
-    INT_IS(o2n_texture_choices(), 1 + O2N_TEXTURE_SIZE_COUNT);
+    INT_IS(o2n_texture_choices(), O2N_TEXTURE_CHOICES);
     o2n_texture_value(0, b, sizeof b);
     STR_IS(b, "Full");
-    for (uint32_t i = 0; i < O2N_TEXTURE_SIZE_COUNT; ++i) {
+    for (uint32_t i = 0; i + 1 < O2N_TEXTURE_CHOICES; ++i) {
         char want[16];
-        snprintf(want, sizeof want, "%u", o2n_texture_sizes[i]);
+        snprintf(want, sizeof want, "%u", o2n_texture_size(i + 1));
         o2n_texture_value(i + 1, b, sizeof b);
         STR_IS(b, want);
         fresh_cfg();
         o2n_texture_set(&C, i + 1);
-        CHECK(C.texture_size == o2n_texture_sizes[i] && C.texture_size_set);
+        CHECK(C.texture_size == o2n_texture_size(i + 1) && (C.chosen & O2N_CHOSE_TEXTURE_SIZE));
         INT_IS(o2n_texture_choice(&C), i + 1);
         o2n_texture_note(&C, b, sizeof b);
         STR_IS(b, "Less memory, blurrier textures");
     }
     fresh_cfg();
     o2n_texture_set(&C, 0);
-    CHECK(C.texture_size == 0 && C.texture_size_set);
+    CHECK(C.texture_size == 0 && (C.chosen & O2N_CHOSE_TEXTURE_SIZE));
     INT_IS(o2n_texture_choice(&C), 0);
     o2n_texture_note(&C, b, sizeof b);
     STR_IS(b, "");
@@ -671,8 +674,8 @@ static void test_fps_choices(void) {
         for (int kind = 0; kind < 3; ++kind) {  // gate, steps, both (the gate decides)
             O2nGameInfo gi;
             memset(&gi, 0, sizeof gi);
-            if (kind != 1) { gi.has_present_gate = true; gi.present_gate_kmax = kGate[t].kmax; }
-            if (kind != 0) { gi.has_frame_steps = true; gi.frame_steps_kmax = kind == 2 ? 2 : kGate[t].kmax; }
+            if (kind != 1) { gi.present_gate.on = true; gi.present_gate.kmax = kGate[t].kmax; }
+            if (kind != 0) { gi.frame_steps.on = true; gi.frame_steps.kmax = kind == 2 ? 2 : kGate[t].kmax; }
             INT_IS(o2n_fps_choice_count(&gi), kGate[t].n);
             for (uint32_t i = 0; i < kGate[t].n; ++i) INT_IS(o2n_fps_choice_value(&gi, i), kGate[t].val[i]);
             // a limit between the rates is the rate it gives: the next rate down
@@ -691,8 +694,8 @@ static void test_fps_choices(void) {
     // the examples of the header: k up to 2 gives off, 30, 60 and a limit of 40 is 30
     O2nGameInfo two;
     memset(&two, 0, sizeof two);
-    two.has_present_gate = true;
-    two.present_gate_kmax = 2;
+    two.present_gate.on = true;
+    two.present_gate.kmax = 2;
     INT_IS(o2n_fps_choice_count(&two), 3);
     INT_IS(o2n_fps_choice_value(&two, o2n_fps_choice_index(&two, 40)), 30);
     // the note under the FPS row

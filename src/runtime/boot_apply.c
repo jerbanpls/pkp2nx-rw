@@ -221,11 +221,11 @@ void boot_apply_ipc(void)
 static uint32_t shown_fps(uint32_t limit)
 {
     const O2nGameInfo *gi = g_boot.gi;
-    if (gi->has_present_gate) {
-        return 60 / o2n_pgate_k_min(limit, gi->present_gate_kmax);
+    if (gi->present_gate.on) {
+        return 60 / o2n_pgate_k_min(limit, gi->present_gate.kmax);
     }
-    if (gi->has_frame_steps) {
-        return 60 / o2n_pgate_k_min(limit, gi->frame_steps_kmax);
+    if (gi->frame_steps.on) {
+        return 60 / o2n_pgate_k_min(limit, gi->frame_steps.kmax);
     }
     return limit;
 }
@@ -233,50 +233,51 @@ static uint32_t shown_fps(uint32_t limit)
 static void apply_scene(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
-    O2nSceneChoice sc = {0};
-    const bool dynamic = o2n_scene_choice(gi, g_boot.cfg, &sc) && sc.dyn;
-    if (gi->has_scene_gpu_time) {
+    const O2nScene sc = o2n_scene(gi, g_boot.cfg);
+    const bool dynamic = sc.dynamic;
+    if (gi->scene_gpu_time.on) {
         const O2nSceneGpuHold hold = {gi->scene_gpu_over, gi->scene_gpu_under, gi->scene_gpu_hold,
                                       gi->scene_gpu_over_n, gi->scene_gpu_under_n};
         o2n_nvn_scene_gpu_time_setup(dynamic ? shown_fps(sc.fps) : 0, sc.aim, &hold);
-        PROFILE("scene GPU time at %s+0x%x (x%u): %s; hold: %s", gi->scene_gpu_time.module,
-                gi->scene_gpu_time.offset, gi->scene_gpu_time_reg,
+        PROFILE("scene GPU time at %s+0x%x (x%u): %s; hold: %s", gi->scene_gpu_time.place.module,
+                gi->scene_gpu_time.place.offset, gi->scene_gpu_time.reg,
                 dynamic ? "the game's resolution controller gets the GPU time of the shown frames"
                         : "left to the game (dynamic resolution is off)",
                 hold.over_n ? "after the frames the controller acts on" : "none");
     }
-    if (!o2n_scene_live(gi)) {
+    if (!sc.live) {
         return;
     }
     /* The runtime's own controller: it starts at the render size, and the GPU
        time moves it. */
-    const O2nLiveRange range = {sc.rw, sc.rh, sc.fw, sc.fh, gi->scene_step_w, gi->scene_step_h,
-                                dynamic};
+    const O2nLiveRange range = {sc.scene.w, sc.scene.h, sc.floor.w, sc.floor.h,
+                                gi->scene_step.w, gi->scene_step.h, dynamic};
     o2n_nvn_live_setup(&range);
     if (!dynamic) {
-        PROFILE("live scene size: %ux%u, fixed (dynamic resolution is off)", sc.rw, sc.rh);
+        PROFILE("live scene size: %ux%u, fixed (dynamic resolution is off)", sc.scene.w, sc.scene.h);
         return;
     }
-    if (!gi->has_scene_gpu_time) {
+    if (!gi->scene_gpu_time.on) {
         o2n_nvn_scene_gpu_time_setup(shown_fps(sc.fps), sc.aim, NULL);
     }
     PROFILE("live scene size: from %ux%u down to %ux%u in %ux%u steps, by the "
             "runtime from the GPU time of the shown frames (aiming for %u fps, %u%% of "
             "each frame)",
-            sc.rw, sc.rh, sc.fw, sc.fh, gi->scene_step_w, gi->scene_step_h, sc.fps, sc.aim);
+            sc.scene.w, sc.scene.h, sc.floor.w, sc.floor.h, gi->scene_step.w, gi->scene_step.h,
+            sc.fps, sc.aim);
 }
 
 static void apply_frame_rate(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
     const uint32_t limit = g_boot.cfg->fps_limit;
-    if (gi->has_present_gate) {
-        const uint32_t most = o2n_pgate_k_max(gi->present_gate_kmax);
-        o2n_nvn_pgate_setup(limit, gi->present_gate_kmax, gi->present_gate_keep,
+    if (gi->present_gate.on) {
+        const uint32_t most = o2n_pgate_k_max(gi->present_gate.kmax);
+        o2n_nvn_pgate_setup(limit, gi->present_gate.kmax, gi->present_gate_keep,
                             gi->present_gate_keep_n);
         PROFILE("present gate at %s+0x%x (w%u): the runtime picks the frames shown, 1 in "
                 "%u to 1 in %u (fps_limit %u)",
-                gi->present_gate.module, gi->present_gate.offset, gi->present_gate_reg,
+                gi->present_gate.place.module, gi->present_gate.place.offset, gi->present_gate.reg,
                 o2n_pgate_k_min(limit, most), most, limit);
         if (gi->present_gate_keep_n) {
             PROFILE("frames not shown run only copies, synchronisation, state and the %u "
@@ -284,13 +285,14 @@ static void apply_frame_rate(void)
                     gi->present_gate_keep_n);
         }
     }
-    if (gi->has_frame_steps) {
-        const uint32_t most = o2n_pgate_k_max(gi->frame_steps_kmax);
+    if (gi->frame_steps.on) {
+        const uint32_t most = o2n_pgate_k_max(gi->frame_steps.kmax);
         const uint32_t least = o2n_pgate_k_min(limit, most);
-        o2n_nvn_frame_steps_setup(limit, gi->frame_steps_kmax);
+        o2n_nvn_frame_steps_setup(limit, gi->frame_steps.kmax);
         PROFILE("frame steps at %s+0x%x (x%u): the runtime gives each such frame its steps "
                 "of the game, %u to %u, and holds it for %u refresh(es) (fps_limit %u)",
-                gi->frame_steps.module, gi->frame_steps.offset, gi->frame_steps_reg, least, most,
+                gi->frame_steps.place.module, gi->frame_steps.place.offset, gi->frame_steps.reg, least,
+                most,
                 least, limit);
     }
 }
@@ -445,15 +447,15 @@ static void apply_shaders(void)
     uint64_t from[O2N_SHADER_SWAP_MAX], to[O2N_SHADER_SWAP_MAX];
     uint32_t n = 0;
     for (uint32_t k = 0; k < gi->shader_swap_count; k++) {
-        const O2nShaderSwap *s = &gi->shader_swap[k];
+        const O2nShaderRule *s = &gi->shader_swap[k];
         const bool on = option_active(s->option);
-        PROFILE("shader %016lx %s %016lx%s%s%s", LU(s->from),
-                on ? "is loaded as" : "stays; not swapped for", LU(s->to),
+        PROFILE("shader %016lx %s %016lx%s%s%s", LU(s->key),
+                on ? "is loaded as" : "stays; not swapped for", LU(s->instead),
                 s->option ? " (option " : "", s->option ? gi->option[s->option - 1].name : "",
                 s->option ? ")" : "");
         if (on) {
-            from[n] = s->from;
-            to[n++] = s->to;
+            from[n] = s->key;
+            to[n++] = s->instead;
         }
     }
     o2n_nvn_set_shader_swaps(from, to, n);
@@ -518,9 +520,9 @@ static void apply_probes(void)
     o2n_game_log_set_peeks(gi->stall_dump, gi->stall_dump_count);
     o2n_probe_set(g_boot.probes, g_boot.probe_n, gi->probe_if, gi->probe_if_count);
     o2n_probe_set_values(gi->probe_values, gi->probe_values_count);
-    o2n_probe_set_job(O2N_PROBE_GATE, g_boot.gate_slot, gi->present_gate_reg);
-    o2n_probe_set_job(O2N_PROBE_LOAD, g_boot.load_slot, gi->scene_gpu_time_reg);
-    o2n_probe_set_job(O2N_PROBE_STEPS, g_boot.steps_slot, gi->frame_steps_reg);
+    o2n_probe_set_job(O2N_PROBE_GATE, g_boot.gate_slot, gi->present_gate.reg);
+    o2n_probe_set_job(O2N_PROBE_LOAD, g_boot.load_slot, gi->scene_gpu_time.reg);
+    o2n_probe_set_job(O2N_PROBE_STEPS, g_boot.steps_slot, gi->frame_steps.reg);
 }
 
 static void apply_gpu_aids(void)
@@ -708,13 +710,14 @@ void boot_apply_display(void)
     gfx->loading_screen = cfg->loading_screen;
     gfx->fps_limit = cfg->fps_limit;
     gfx->docked_output = cfg->docked_output;
-    gfx->upscale = o2n_present_upscale(gi, cfg);
+    const O2nSmoothing smoothing = o2n_smoothing(gi, cfg);
+    gfx->upscale = smoothing.picture;
     if (gfx->upscale) {
         O2N_INFO("present: %s for pictures smaller than the screen (the runtime's upscaler; "
                  "the 2D engine's stretch if its self-check fails)",
                  o2n_up_label(gfx->upscale));
     }
-    gfx->scene_upscale = o2n_scene_upscale(gi, cfg);
+    gfx->scene_upscale = smoothing.scene;
     if (gfx->scene_upscale) {
         O2N_INFO("present: %s in place of the game's stretch of its scene to the picture "
                  "(the game's own stretch if the upscaler's self-check fails)",
@@ -727,7 +730,7 @@ void boot_apply_display(void)
         PROFILE("a game thread that waited for the graphics service gets the priority the "
                 "game gave it back (caller_priority own)");
     }
-    gfx->scene_fxaa = o2n_scene_fxaa(gi, cfg);
+    gfx->scene_fxaa = smoothing.fxaa;
     if (gfx->scene_fxaa) {
         const uint32_t option = gi->scene_fxaa_opt;
         O2N_INFO("present: the runtime's FXAA on the scene before its upscale, in the DLSS "

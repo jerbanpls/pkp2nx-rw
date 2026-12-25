@@ -441,8 +441,7 @@ class GameTab : public Page
         std::vector<std::string> sizes; // of the picture, from the largest
         if (sized)
         {
-            O2nSize known[O2N_RENDER_SIZE_MAX]{};
-            sizes = wordsFor(o2n_render_sizes(info, known, O2N_RENDER_SIZE_MAX), [this](uint32_t i) {
+            sizes = wordsFor(o2n_sizes_offered(info).count, [this](uint32_t i) {
                 return written([&](char* out, size_t room) { o2n_size_text(info, i, out, room); });
             });
             addRenderSize(sizes);
@@ -604,7 +603,7 @@ class GameTab : public Page
             },
             [this](uint32_t chosen) {
                 cfg.fourth_core     = CORE[chosen];
-                cfg.fourth_core_set = true; // or a game's own default would replace it
+                cfg.chosen |= O2N_CHOSE_FOURTH_CORE; // or a game's own default would replace it
             },
             always("Does: lets part of the game use the console's 4th CPU core, which a Switch 1 "
                    "game normally cannot. Runtime: the graphics helper only. Runtime + game: also "
@@ -620,7 +619,7 @@ class GameTab : public Page
             "Online events", [this] { return cfg.online_events; },
             [this](bool on) {
                 cfg.online_events     = on;
-                cfg.online_events_set = true;
+                cfg.chosen |= O2N_CHOSE_ONLINE_EVENTS;
             },
             always("The game sees a network and a checked clock; needed for online events and "
                    "self-hosted Cloud Islands"));
@@ -756,7 +755,7 @@ class GameTab : public Page
     void addTrace(const std::string& title, O2nTraceMode O2nConfig::*mode)
     {
         const auto word = [](uint32_t i) {
-            return capitalizeFirst(o2n_trace_name(static_cast<O2nTraceMode>(i)));
+            return capitalizeFirst(o2n_setting_word(O2N_WORDS_TRACE, static_cast<int>(i)));
         };
         addChoice(
             title, wordsFor(O2N_TRACE_ALL + 1, word),

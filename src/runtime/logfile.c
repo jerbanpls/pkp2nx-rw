@@ -137,7 +137,7 @@ bool o2n_log_force_info(const char *why)
     }
     o2n_log_set_level(O2N_LOG_INFO);
     O2N_INFO("log: Normal from now on for this run (%s); Log detail is %s and stays so in the "
-             "settings.%s", why ? why : "asked for", o2n_level_name(was),
+             "settings.%s", why ? why : "asked for", o2n_setting_word(O2N_WORDS_LOG_LEVEL, was),
              opened ? " This log starts here: the boot lines and frame pacing from the start "
                       "are missing (they come at the next game start)."
                     : "");

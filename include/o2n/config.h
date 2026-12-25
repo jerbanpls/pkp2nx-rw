@@ -45,8 +45,8 @@
 #define O2N_GAME_LOG_MAX         4    /* game_log lines */
 #define O2N_PROBE_MAX            8    /* probe lines of each sort */
 #define O2N_PROBE_SLOTS          (O2N_PROBE_MAX + 3) /* probes and three spares */
-#define O2N_SCENE_SITE_MAX       128  /* scene_size lines */
-#define O2N_PATCH_USE_MAX        (O2N_PATCH_MAX + O2N_SCENE_SITE_MAX)
+#define O2N_SCENE_WORD_MAX       128  /* scene_size lines */
+#define O2N_PATCH_USE_MAX        (O2N_PATCH_MAX + O2N_SCENE_WORD_MAX)
 #define O2N_SCENE_RANK_MAX       32
 #define O2N_RENDER_SIZE_MAX      12   /* render sizes offered */
 #define O2N_SHADER_SWAP_MAX      128
@@ -54,25 +54,28 @@
 
 /* ---- ranges and defaults of values ---- */
 
-#define O2N_CONFIG_VERSION          3
-#define O2N_RETRY_STOP_DEFAULT      0      /* 0: never stop */
-#define O2N_RETRY_STOP_MAX          100000
-/* fps_limit takes "off" or a number in this range */
-#define O2N_FPS_LIMIT_MIN           20u
-#define O2N_FPS_LIMIT_MAX           60u
+/* from lowest to highest */
+enum {
+    O2N_FPS_LIMIT_MIN = 20,
+    O2N_FPS_LIMIT_MAX = 60, /* and "off", which is 0 */
+    O2N_LAZY_HEAP_MIB_MIN = 512,
+    O2N_LAZY_HEAP_MIB_DEFAULT = 9728,
+    O2N_LAZY_HEAP_MIB_MAX = 30720,
+    O2N_LAZY_CHUNK_KIB_DEFAULT = 64
+};
 #define O2N_VIDEO_CAPTURE_BYTES     0x6000000ull /* held back for Capture */
-#define O2N_LAZY_HEAP_MIB_DEFAULT   9728u
-#define O2N_LAZY_HEAP_MIB_MIN       512u
-#define O2N_LAZY_HEAP_MIB_MAX       30720u
-#define O2N_LAZY_CHUNK_KIB_DEFAULT  64u
 #define O2N_OUTPUT_WIDTH            1280u  /* the handheld picture */
 #define O2N_OUTPUT_HEIGHT           720u
 #define O2N_OUTPUT_DOCKED_WIDTH     1920u  /* docked_output = 1080 */
 #define O2N_OUTPUT_DOCKED_HEIGHT    1080u
 
-/* The sizes texture_size accepts beside "full". */
-#define O2N_TEXTURE_SIZE_COUNT      5u
-extern const uint32_t o2n_texture_sizes[O2N_TEXTURE_SIZE_COUNT];
+/* What texture_size can be, by number: 0 is "full", then 2048 halves down to 128.
+   The size is 0 for full and for a number that is none of these. */
+enum { O2N_TEXTURE_CHOICES = 6 };
+static inline uint32_t o2n_texture_size(uint32_t choice)
+{
+    return choice && choice < O2N_TEXTURE_CHOICES ? 4096u >> choice : 0;
+}
 
 /* ---- the words a key takes ---- */
 
@@ -87,19 +90,31 @@ typedef enum { O2N_CLOCKS_RETAIL = 0, O2N_CLOCKS_MEMORY_1600, O2N_CLOCKS_SYSTEM 
 
 /* loading_screen, see o2n/loading.h */
 enum { O2N_LOADING_LIGHT, O2N_LOADING_DARK, O2N_LOADING_DITTO, O2N_LOADING_OFF, O2N_LOADING_CHOICES };
-extern const char *const o2n_loading_names[O2N_LOADING_CHOICES];
 
-/* What a scene_size line writes. */
-enum {
-    O2N_SCENE_FIXED,    /* its own word, always */
-    O2N_SCENE_HANDHELD, /* a size for handheld play */
-    O2N_SCENE_DOCKED,   /* a size for docked play */
-    O2N_SCENE_DYN,      /* used while dynamic resolution runs */
-    O2N_SCENE_FPS,      /* the frame rate or its budget */
-    O2N_SCENE_FLOOR,    /* half of the lowest size */
-    O2N_SCENE_LIVE,     /* half of the live size's address */
-    O2N_SCENE_INTERVAL  /* screen refreshes per frame */
-};
+/* The settings whose value is one word of a list. */
+typedef enum {
+    O2N_WORDS_LOG_LEVEL,
+    O2N_WORDS_TRACE,       /* both traces */
+    O2N_WORDS_BOOT_STOP,
+    O2N_WORDS_LOADING,
+    O2N_WORDS_FOURTH_CORE
+} O2nWordList;
+/* The word for a value as settings.ini has it; "?" for a value without one. */
+const char *o2n_setting_word(O2nWordList list, int value);
+
+/* What stands in a word that a scene_size line names. */
+typedef enum {
+    O2N_SCENE_FIXED,    /* the profile's own word, always */
+    O2N_SCENE_DYN,      /* the same, but only while dynamic resolution runs */
+    O2N_SCENE_WIDTH,    /* of the picture or of a step down from it */
+    O2N_SCENE_HEIGHT,
+    O2N_SCENE_FPS,      /* the frame rate, or as a float its budget */
+    O2N_SCENE_INTERVAL, /* screen refreshes per frame */
+    O2N_SCENE_FLOOR_LO, /* the lowest scale, a float in two halves */
+    O2N_SCENE_FLOOR_HI,
+    O2N_SCENE_LIVE_LO,  /* where the live size is kept, in two halves */
+    O2N_SCENE_LIVE_HI
+} O2nSceneValue;
 
 /* GPU and timing switches: the values of the members of the same name. A
    value named ALTERNATE takes turns between the other two, to compare them. */
@@ -126,11 +141,27 @@ enum { O2N_TS_NS, O2N_TS_RAW };
 
 /* ---- settings.ini ---- */
 
-/* The *_set flags tell a player's choice from a key that is not in the file,
-   where the profile decides. Each member is named after its key unless the
-   comment says otherwise. */
 typedef struct {
-    int version;
+    uint16_t w, h;      /* pixels */
+} O2nSize;
+
+/* The settings that the profile decides while the player has not: a bit is set in
+   O2nConfig.chosen once the setting is taken from settings.ini or changed. */
+enum {
+    O2N_CHOSE_RENDER = 1 << 0,
+    O2N_CHOSE_UPSCALING = 1 << 1,
+    O2N_CHOSE_DYNAMIC = 1 << 2,
+    O2N_CHOSE_FLOOR = 1 << 3,
+    O2N_CHOSE_TEXTURE_SIZE = 1 << 4,
+    O2N_CHOSE_RAM_COMPRESSION = 1 << 5,
+    O2N_CHOSE_FOURTH_CORE = 1 << 6,
+    O2N_CHOSE_ONLINE_EVENTS = 1 << 7,
+    O2N_CHOSE_ALL = (1 << 8) - 1
+};
+
+/* Each member is named after its key unless the comment says otherwise. */
+typedef struct {
+    uint32_t chosen;                /* O2N_CHOSE_* */
     int log_level;                  /* -1 off, then error, info, debug, trace */
     O2nTraceMode svc_trace;         /* system calls written to the log */
     O2nTraceMode ipc_trace;         /* service requests written to the log */
@@ -141,25 +172,17 @@ typedef struct {
     bool system_language;           /* tell the game the console's language */
     uint32_t loading_screen; /* O2N_LOADING_* */
     uint32_t fps_limit;
-    uint16_t render_w, render_h;    /* render = <width>x<height> */
-    bool render_set;
+    O2nSize render;                 /* <width>x<height> */
     char upscaling[O2N_OPTION_NAME_MAX]; /* empty: none */
-    bool upscaling_set;
     bool dynamic;                   /* dynamic resolution */
-    bool dynamic_set;
-    uint16_t floor_w, floor_h;      /* dynamic_floor */
-    bool floor_set;
+    O2nSize floor;                  /* dynamic_floor */
     uint32_t texture_size;          /* longest texture side kept, 0 = full */
-    bool texture_size_set;
     bool ram_compression;           /* keep idle memory compressed */
-    bool ram_compression_set;
     bool romfs_read_ahead;
     bool gpu_pool_premap;
     bool frame_gen;
     uint32_t fourth_core;           /* off, on, service */
-    bool fourth_core_set;
     bool online_events;
-    bool online_events_set;
     uint32_t clock_date;            /* date told to the game, 0 = real */
     char cloud_host[64];
     uint16_t cloud_time_port;
@@ -191,45 +214,27 @@ typedef struct {
 
 /* One scene_size line: an instruction or word that follows the render size. */
 typedef struct {
-    O2nPatch site;    /* where, and the word to fill in */
-    uint8_t mode;     /* O2N_SCENE_* */
-    uint8_t height;   /* 1: takes the height, not the width */
-    uint8_t as_float; /* the value goes in as a float */
-    uint8_t rank;     /* which of several targets */
-    uint8_t ranks;    /* and out of how many */
-    uint8_t half;     /* 1: the upper half of the value */
-} O2nSceneSite;
+    O2nPatch place;      /* and the word to fill in */
+    O2nSceneValue value;
+    bool as_float;       /* the value goes in as a float */
+    uint8_t rank, ranks; /* which of how many steps from the scene's size to the
+                            floor; 0 of 0: the picture's size */
+} O2nSceneWord;
 
-/* The sizes that follow from a profile and the player's settings. */
+/* An instruction that leads into the runtime (present_gate and its like). */
 typedef struct {
-    bool on;            /* the profile has scene_size lines */
-    uint16_t rw, rh;    /* the 3D scene */
-    uint16_t pw, ph;    /* the picture it is scaled to */
-    uint16_t fw, fh;    /* the floor of dynamic resolution */
-    bool upscaler;      /* an upscaler is picked */
-    uint16_t cap;       /* size_step steps from scene to picture */
-    uint16_t steps;     /* size_step steps from floor to picture */
-    uint16_t fps;       /* the frame limit */
-    uint8_t aim;        /* share of a frame to fill, percent */
-    float fps_budget;   /* fps over that share */
-    bool dyn;           /* dynamic resolution runs */
-} O2nSceneChoice;
+    bool on;             /* the profile has the line */
+    O2nPatch place;
+    uint8_t reg;         /* the register it works on */
+    uint8_t kmax;        /* max<k>, 0 without */
+} O2nGameHook;
 
-typedef struct {
-    uint16_t w, h;      /* pixels */
-} O2nSize;
-
-/* shader_swap: the shader with key `from` is drawn with `to` */
-typedef struct {
-    uint64_t from, to;  /* shader keys */
-    uint8_t option;     /* 0: always, else option index + 1 */
-} O2nShaderSwap;
-
-/* shader_depth_off */
+/* A shader that is not drawn as the game has it. */
 typedef struct {
     uint64_t key;
-    uint8_t option;     /* as above */
-} O2nShaderDepthOff;
+    uint64_t instead;    /* shader_swap: the key of the one to load */
+    uint8_t option;      /* 0: always, else option index + 1 */
+} O2nShaderRule;
 
 /* What can be wrong in game.ini: a key, or a few keys with one message. */
 typedef enum {
@@ -273,9 +278,9 @@ typedef struct {
     O2nCode code;                        /* code = lines */
 
     /* the scene's size */
-    O2nSceneSite scene_site[O2N_SCENE_SITE_MAX];
-    uint32_t scene_site_count;           /* entries of scene_site[] */
-    uint16_t scene_step_w, scene_step_h; /* size_step */
+    O2nSceneWord scene_word[O2N_SCENE_WORD_MAX];
+    uint32_t scene_word_count;           /* scene_size lines */
+    O2nSize scene_step;                  /* size_step */
     uint8_t scene_aim;                   /* 50 to 100, 0 = unset */
 
     /* memory */
@@ -326,8 +331,8 @@ typedef struct {
     uint8_t max_aniso_opt[O2N_OPTION_MAX]; /* the same, per option */
     uint32_t texture_size;               /* the profile's default */
     bool ram_compression;                /* the profile's default */
-    uint16_t render_w, render_h;         /* default render size */
-    uint16_t floor_w, floor_h;           /* default dynamic floor */
+    O2nSize render;                      /* default render size */
+    O2nSize floor;                       /* default dynamic floor */
     bool dynamic_off;                    /* dynamic = off */
     uint32_t dither;                     /* O2N_DITHER_* */
     uint32_t timestamps;                 /* O2N_TS_* */
@@ -367,17 +372,11 @@ typedef struct {
     uint32_t game_log_count;             /* game_log lines */
     O2nPatch probe[O2N_PROBE_SLOTS];     /* calls to count and print */
     uint32_t probe_count;                /* probe lines */
-    O2nPatch present_gate;               /* drop frames over the limit */
-    uint8_t present_gate_reg, present_gate_kmax; /* register, max<k> */
-    bool has_present_gate;
+    O2nGameHook present_gate;            /* drop frames over the limit */
     uint64_t present_gate_keep[O2N_PGATE_KEEP_MAX]; /* compute shaders kept */
     uint32_t present_gate_keep_n;        /* how many */
-    O2nPatch frame_steps;                /* several game steps per frame */
-    uint8_t frame_steps_reg, frame_steps_kmax; /* as above */
-    bool has_frame_steps;
-    O2nPatch scene_gpu_time;             /* tells the game the GPU time */
-    uint8_t scene_gpu_time_reg;          /* holds the value */
-    bool has_scene_gpu_time;
+    O2nGameHook frame_steps;             /* several game steps per frame */
+    O2nGameHook scene_gpu_time;          /* tells the game the GPU time */
     uint16_t scene_gpu_over, scene_gpu_under, scene_gpu_hold; /* 0.1 % */
     uint8_t scene_gpu_over_n, scene_gpu_under_n; /* frames in a row */
     O2nPeekCond probe_if[O2N_PROBE_MAX]; /* conditions of probes */
@@ -386,9 +385,9 @@ typedef struct {
     uint32_t probe_values_count;         /* probe_values lines */
 
     /* replaced shaders */
-    O2nShaderSwap shader_swap[O2N_SHADER_SWAP_MAX];
+    O2nShaderRule shader_swap[O2N_SHADER_SWAP_MAX];
     uint32_t shader_swap_count;          /* entries of shader_swap[] */
-    O2nShaderDepthOff shader_depth_off[O2N_SHADER_DEPTH_OFF_MAX];
+    O2nShaderRule shader_depth_off[O2N_SHADER_DEPTH_OFF_MAX];
     uint32_t shader_depth_off_count;     /* entries of the above */
 
     /* upscaling */
@@ -408,8 +407,9 @@ void o2n_config_defaults(O2nConfig *cfg);
 /* A missing file leaves the defaults and counts as success. */
 bool o2n_config_load(O2nConfig *cfg, const char *path);
 bool o2n_config_save(const O2nConfig *cfg, const char *path);
-/* False without a file, or without a title_id in it. */
-bool o2n_game_info_load(O2nGameInfo *gi, const char *path);
+/* Reads a profile and says whose it is: its title ID, or 0 for one that cannot be used
+   (no file, or no title_id in it). */
+uint64_t o2n_profile_load(O2nGameInfo *gi, const char *path);
 void o2n_update_load(O2nUpdateConfig *out, const char *path);
 bool o2n_update_save(const O2nUpdateConfig *cfg, const char *path);
 
@@ -430,15 +430,12 @@ static inline bool o2n_option_on(const O2nGameInfo *gi, const O2nConfig *cfg, ui
 {
     return o2n_option_state(gi, cfg, k).on;
 }
-/* The group in a "group:value" name: its length, and whether two share it. */
-size_t o2n_option_group_len(const char *name);
-bool o2n_option_same_group(const char *a, const char *b);
+/* Whether two options of the profile are one choice: the same one, or both of a group. */
+bool o2n_option_same_choice(const O2nGameInfo *gi, uint32_t a, uint32_t b);
+/* What an option's name says behind "<group>:", or NULL if it is not in that group. */
+const char *o2n_option_value(const char *name, const char *group);
 bool o2n_parse_date(const char *v, uint32_t *out);
 
-/* The words for the enum values, for logs. */
-const char *o2n_trace_name(O2nTraceMode m);
-const char *o2n_stop_name(O2nBootStop s);
-const char *o2n_level_name(int level);
 /* A key that profiles no longer have, and what took over. */
 typedef struct {
     const char *name;
@@ -448,30 +445,48 @@ const O2nGoneKey *o2n_config_gone(uint32_t key);
 
 /* ---- render size and upscaling ---- */
 
-/* The sizes offered, largest first; the count, and the index of a size. */
-uint32_t o2n_render_sizes(const O2nGameInfo *gi, O2nSize *out, uint32_t cap);
-uint32_t o2n_render_size_index(const O2nGameInfo *gi, uint32_t w, uint32_t h);
-/* The option of the upscale group that cfg->upscaling names, or -1. */
-int o2n_upscaling_member(const O2nGameInfo *gi, const O2nConfig *cfg);
-/* The upscaler of the finished picture, and of the 3D scene alone. */
-uint32_t o2n_present_upscale(const O2nGameInfo *gi, const O2nConfig *cfg);
-bool o2n_scene_fxaa(const O2nGameInfo *gi, const O2nConfig *cfg);
-uint32_t o2n_scene_upscale(const O2nGameInfo *gi, const O2nConfig *cfg);
+typedef struct {
+    uint32_t count; /* at least 1 */
+    O2nSize size[O2N_RENDER_SIZE_MAX]; /* the largest first */
+} O2nSizeList;
+O2nSizeList o2n_sizes_offered(const O2nGameInfo *gi);
+/* The number of the largest that is no wider or higher than this, else of the smallest. */
+uint32_t o2n_size_within(const O2nSizeList *offered, O2nSize room);
 
-/* What the profile's scene_size lines make possible. */
-bool o2n_scene_dynamic(const O2nGameInfo *gi);
-/* (sizes the game reads while running; a frame interval) */
-bool o2n_scene_live(const O2nGameInfo *gi);
-bool o2n_scene_interval(const O2nGameInfo *gi);
-/* Where the size is kept that live sites read. */
-void o2n_scene_set_live_addr(uint64_t addr);
-/* Fills *choice; false when the profile has no scene_size lines. */
-bool o2n_scene_choice(const O2nGameInfo *gi, const O2nConfig *cfg, O2nSceneChoice *choice);
-/* The words to write for that choice; -1 with err on a value that does not
-   fit. o2n_patch_plan() adds the profile's patches. */
-int o2n_scene_patches(const O2nGameInfo *gi, const O2nConfig *cfg,
-                      O2nSceneChoice *choice, O2nPatch *out, uint32_t cap,
-                      char *err, size_t errsz);
-int o2n_patch_plan(const O2nGameInfo *gi, const O2nConfig *cfg,
-                   O2nSceneChoice *choice, O2nPatch *out, uint32_t cap,
-                   uint32_t *scene_words, char *err, size_t errsz);
+/* What upscales and smooths a game with these settings. Without settings nothing is
+   chosen. */
+typedef struct {
+    int member;       /* the option of the game's upscale group that is picked, or -1 */
+    uint32_t picture; /* O2N_UP_*: the runtime's upscaler for the finished picture */
+    uint32_t scene;   /* the same for the 3D scene alone */
+    bool fxaa;        /* the runtime's FXAA on the scene */
+} O2nSmoothing;
+O2nSmoothing o2n_smoothing(const O2nGameInfo *gi, const O2nConfig *cfg);
+
+/* The sizes that follow from a profile and the settings (NULL: those the profile wants). */
+typedef struct {
+    bool on;          /* the profile has scene_size lines; without, all of this is 0 */
+    bool can_change;  /* the game can change its size while it runs */
+    bool live;        /* it reads the size from the runtime */
+    bool dynamic;     /* dynamic resolution runs */
+    bool upscaled;    /* an upscaler is picked */
+    O2nSize scene;    /* the 3D scene */
+    O2nSize picture;  /* what it is scaled to */
+    O2nSize floor;    /* the lowest dynamic resolution goes to */
+    uint16_t fps;     /* the frame limit */
+    uint8_t aim;      /* share of a frame to fill, percent */
+} O2nScene;
+O2nScene o2n_scene(const O2nGameInfo *gi, const O2nConfig *cfg);
+
+/* The words to write into the game's code: the profile's patches whose option is on, then
+   those that follow from the scene's sizes. */
+typedef struct {
+    O2nPatch *patch;
+    uint32_t room;        /* of patch[]; this and patch are the caller's */
+    uint32_t count;       /* all of them */
+    uint32_t scene_count; /* the last ones, from scene_size lines */
+} O2nPatchPlan;
+/* live_size: where the runtime keeps the size that the game reads. False, with err, when a
+   value does not fit its word, a word is written twice or there is no room. */
+bool o2n_patch_plan(const O2nGameInfo *gi, const O2nConfig *cfg, const O2nScene *scene,
+                    uint64_t live_size, O2nPatchPlan *plan, char *err, size_t errsz);

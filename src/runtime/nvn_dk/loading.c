@@ -396,7 +396,7 @@ static void lscr_record(NvnQueueHost *q, const DkImageView *screen, const NvnWin
         g_load.draws = !g_load.failed && g_o2n_gfx.loading_screen < O2N_LOADING_OFF && lscr_make();
         const bool ditto = g_o2n_gfx.loading_screen == O2N_LOADING_DITTO;
         O2N_INFO("NVN: loading screen: %s%s, %s after %lu ms",
-                 o2n_loading_names[g_o2n_gfx.loading_screen],
+                 o2n_setting_word(O2N_WORDS_LOADING, (int)g_o2n_gfx.loading_screen),
                  ditto && !g_load.saved ? " (not saved yet: light)" : "",
                  g_load.draws ? "up" : "not shown",
                  LU(armTicksToNs(armGetSystemTick() - now) / 1000000u));

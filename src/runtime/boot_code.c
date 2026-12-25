@@ -666,22 +666,22 @@ static bool make_cave(uint32_t **words)
     return true;
 }
 
-static void log_scene(const O2nSceneChoice *sc, uint32_t words)
+static void log_scene(const O2nScene *sc, uint32_t words)
 {
     const O2nGameInfo *gi = g_boot.gi;
     O2N_INFO("scene size: rendered at %ux%u, picture %ux%u (%s; the game's buffers "
              "are made for the picture), %u site word(s)",
-             sc->rw, sc->rh, sc->pw, sc->ph,
+             sc->scene.w, sc->scene.h, sc->picture.w, sc->picture.h,
              gi->upscale_always ? "the game upscales its scene to it, the runtime "
                                   "stretches it"
-             : sc->upscaler     ? "upscaled by the game"
+             : sc->upscaled     ? "upscaled by the game"
                                 : "stretched by the runtime",
              words);
-    if (sc->dyn) {
+    if (sc->dynamic) {
         O2N_INFO("scene size: dynamic, aiming for %u fps, down to %ux%u; the game's "
                  "resolution controller may fill %u%% of each frame (scene_aim)",
-                 sc->fps, sc->fw, sc->fh, (unsigned)sc->aim);
-    } else if (!o2n_scene_dynamic(gi)) {
+                 sc->fps, sc->floor.w, sc->floor.h, (unsigned)sc->aim);
+    } else if (!sc->can_change) {
         O2N_INFO("scene size: fixed (the profile has no way to change it while the game "
                  "runs: no dyn site, no ranked size and no scene_gpu_time)");
     } else {
@@ -697,15 +697,12 @@ static bool apply_patches(uint32_t *cave)
     static O2nPatch use[O2N_PATCH_USE_MAX], later[O2N_PATCH_USE_MAX];
     const O2nGameInfo *gi = g_boot.gi;
     const uint32_t cave_bytes = g_boot.cave_bytes;
-    O2nSceneChoice sc = {0};
-    uint32_t scene_words = 0;
-    o2n_scene_set_live_addr(o2n_nvn_live_addr());
-    const int planned = o2n_patch_plan(gi, g_boot.cfg, &sc, use, O2N_PATCH_USE_MAX, &scene_words,
-                                       g_why, sizeof(g_why));
-    if (planned < 0) {
+    const O2nScene sc = o2n_scene(gi, g_boot.cfg);
+    O2nPatchPlan plan = {.patch = use, .room = O2N_PATCH_USE_MAX};
+    if (!o2n_patch_plan(gi, g_boot.cfg, &sc, o2n_nvn_live_addr(), &plan, g_why, sizeof(g_why))) {
         return false;
     }
-    uint32_t n = drop_prewritten(use, (uint32_t)planned);
+    uint32_t n = drop_prewritten(use, plan.count);
     /* Those of modules loaded later are applied by ldr:ro. */
     const int waiting = o2n_patch_split_nro(use, &n, later, O2N_PATCH_USE_MAX);
     if (waiting > 0) {
@@ -719,7 +716,7 @@ static bool apply_patches(uint32_t *cave)
                          use[clash].note);
     }
     if (sc.on) {
-        log_scene(&sc, scene_words);
+        log_scene(&sc, plan.scene_count);
     }
     if (o2n_patch_branches(use, n, boot_text, NULL, g_why, sizeof(g_why)) < 0) {
         return false;

@@ -174,7 +174,7 @@ static void benchmark(void)
     if (!o2n_config_load(&cfg,"input.ini")) exit(2);
     clock_t start=clock();
     for (unsigned i=0; i<1200; ++i)
-        if (!o2n_game_info_load(&game,"game.ini") || game.patch_count!=401) exit(2);
+        if (!o2n_profile_load(&game,"game.ini") || game.patch_count!=401) exit(2);
     clock_t loaded=clock();
     for (unsigned i=0; i<1200; ++i)
         if (!o2n_config_save(&cfg,"settings.ini")) exit(2);
@@ -187,13 +187,16 @@ static void preferences(void)
 {
     O2nConfig c, back;
     CHECK(o2n_config_load(&c,"missing.ini"));
-    CHECK(c.version==3 && c.log_level==O2N_LOG_OFF && c.boot_stop==O2N_STOP_RUN);
+    CHECK(!c.chosen && c.log_level==O2N_LOG_OFF && c.boot_stop==O2N_STOP_RUN);
     CHECK(c.system_language && c.dynamic && c.fps_limit==30 && !c.retry_stop);
     CHECK(c.loading_screen==O2N_LOADING_DITTO);
-    CHECK(c.render_w==1280 && c.render_h==720 && c.floor_w==640 && c.floor_h==360);
+    CHECK(c.render.w==1280 && c.render.h==720 && c.floor.w==640 && c.floor.h==360);
     CHECK(c.cloud_time_port==8080 && !c.cloud_host[0] && !c.option_count);
-    CHECK(!strcmp(o2n_level_name(2),"debug") && !strcmp(o2n_stop_name(1),"map"));
-    CHECK(!strcmp(o2n_trace_name(O2N_TRACE_ALL),"all"));
+    CHECK(!strcmp(o2n_setting_word(O2N_WORDS_LOG_LEVEL,2),"debug") &&
+          !strcmp(o2n_setting_word(O2N_WORDS_LOG_LEVEL,-1),"off") &&
+          !strcmp(o2n_setting_word(O2N_WORDS_LOG_LEVEL,-2),"?") &&
+          !strcmp(o2n_setting_word(O2N_WORDS_BOOT_STOP,1),"map"));
+    CHECK(!strcmp(o2n_setting_word(O2N_WORDS_TRACE,O2N_TRACE_ALL),"all"));
     uint32_t date;
     CHECK(o2n_parse_date("2024-02-29",&date) && date==20240229);
     CHECK(!o2n_parse_date("2023-02-29",&date) && !o2n_parse_date("2025-02-30",&date));
@@ -201,13 +204,12 @@ static void preferences(void)
     CHECK(o2n_config_load(&c,"settings.ini"));
     CHECK(c.log_level==2 && c.svc_trace==1 && c.ipc_trace==2 && c.boot_stop==1);
     CHECK(c.retry_stop==7 && c.overlay && c.video_capture && !c.system_language);
-    CHECK(c.fps_limit==45 && c.render_set && c.render_w==1024 && c.render_h==576);
-    CHECK(c.upscaling_set && !strcmp(c.upscaling,"sharp") && c.dynamic_set && !c.dynamic);
-    CHECK(c.floor_set && c.floor_w==512 && c.floor_h==288 && c.texture_size==256);
-    CHECK(c.texture_size_set && c.ram_compression_set && c.ram_compression);
+    CHECK(c.fps_limit==45 && c.render.w==1024 && c.render.h==576);
+    CHECK(!strcmp(c.upscaling,"sharp") && !c.dynamic && c.chosen==O2N_CHOSE_ALL);
+    CHECK(c.floor.w==512 && c.floor.h==288 && c.texture_size==256 && c.ram_compression);
     CHECK(c.loading_screen==O2N_LOADING_DARK);
     CHECK(c.romfs_read_ahead && c.gpu_pool_premap && c.frame_gen && c.fourth_core==2);
-    CHECK(c.fourth_core_set && c.online_events && c.online_events_set && c.clock_date==20240229);
+    CHECK(c.online_events && c.clock_date==20240229);
     CHECK(!strcmp(c.cloud_host,"demo.invalid") && c.cloud_time_port==1234);
     CHECK(c.docked_output==1080 && c.diagnostics && c.draw_timing && c.gpu_timing==2);
     CHECK(c.draw_dump_sticks && c.option_count==1 && !c.option_on[0]);
@@ -219,7 +221,7 @@ static void preferences(void)
     CHECK(o2n_config_save(&c,"settings.ini"));
     CHECK(o2n_config_load(&back,"settings.ini"));
     CHECK(back.fps_limit==45 && back.option_on[0] && back.cloud_time_port==1234);
-    CHECK(back.clock_date==20240229 && back.log_level==2 && back.render_w==1024);
+    CHECK(back.clock_date==20240229 && back.log_level==2 && back.render.w==1024);
     FILE *fp=fopen("settings.ini","r");
     if (!fp) exit(2);
     char line[512];
@@ -230,7 +232,7 @@ static void preferences(void)
     fprintf(fp,"cloud_host=%05000d\nfps_limit=100\nversion=2\nlog_level=info\n",1);
     fclose(fp);
     CHECK(o2n_config_load(&c,"long.ini") && !*c.cloud_host && c.fps_limit==30);
-    CHECK(c.version==3 && c.log_level==1);
+    CHECK(c.log_level==1);
     CHECK(!o2n_config_save(&c,"missing/path.ini"));
     CHECK(o2n_config_reset(&c,NULL,"absent.ini") && c.log_level==O2N_LOG_OFF);
     O2nUpdateConfig update={.enabled=true,.url="https://example.invalid/test"};
@@ -243,18 +245,18 @@ static void preferences(void)
 static void profile_fields(void)
 {
     O2nGameInfo *g=&game;
-    CHECK(!o2n_game_info_load(g,"missing.ini"));
+    CHECK(!o2n_profile_load(g,"missing.ini"));
     put("game.ini","name=No title\n");
-    CHECK(!o2n_game_info_load(g,"game.ini"));
+    CHECK(!o2n_profile_load(g,"game.ini"));
     put("game.ini","title_id=0x0100000000000123\n");
-    CHECK(o2n_game_info_load(g,"game.ini") && g->lazy_heap_mib==9728 && g->lazy_chunk_kib==64);
+    CHECK(o2n_profile_load(g,"game.ini") && g->lazy_heap_mib==9728 && g->lazy_chunk_kib==64);
     CHECK(g->lazy_alias && g->zram_pools && g->map_headroom_mib==128 && g->gs_fold==1);
     put("game.ini",profile);
-    CHECK(o2n_game_info_load(g,"game.ini"));
+    CHECK(o2n_profile_load(g,"game.ini"));
     CHECK(g->title_id==0x0100000000000123ULL && !strcmp(g->name,"Synthetic profile"));
     CHECK(!g->bad_line[O2N_BAD_OPTION] && g->option_count==3 && !strcmp(g->option[0].note,"Sample label"));
     CHECK(g->patch_count==1 && g->patch[0].option==1 && g->code.count==1);
-    CHECK(g->scene_site_count==6 && g->scene_step_w==32 && g->scene_aim==85);
+    CHECK(g->scene_word_count==6 && g->scene_step.w==32 && g->scene_aim==85);
     CHECK(g->memory==1 && g->lazy_heap_mib==4096 && g->lazy_chunk_kib==128);
     CHECK(!g->lazy_alias && !g->zram_pools && g->map_headroom_mib==256 && g->map_quick);
     CHECK(g->zram_hot_backoff && g->shader_prefetch_mib==8 && g->reclaim_urgent_below_mib==128);
@@ -265,7 +267,7 @@ static void profile_fields(void)
     CHECK(g->present_pacing && g->swapchain_images==3 && g->clear_skip==1 && g->async_submit_off);
     CHECK(g->sync_ahead==2 && g->frame_ahead==1 && g->render_cond==1 && g->tiled_cache==1);
     CHECK(g->cached_pools==1 && g->uncached_pools==1 && g->max_aniso==4);
-    CHECK(g->texture_size==512 && g->ram_compression && g->render_w==960 && g->floor_w==640);
+    CHECK(g->texture_size==512 && g->ram_compression && g->render.w==960 && g->floor.w==640);
     CHECK(!g->dynamic_off && g->dither==1 && g->timestamps==1 && g->bisect_n==2);
     CHECK(g->bisect_ms==500 && g->skip_n==1 && g->marks && g->fourth_core==2);
     CHECK(g->vibration_gain==150 && g->local_comm_id==0x123456789abcdef0ULL);
@@ -274,9 +276,9 @@ static void profile_fields(void)
     CHECK(g->serialize==1 && g->zcull==1 && g->target_barrier==2 && g->l2_wait==3);
     CHECK(g->list_split_off && g->kick_split_on && g->dry_fence_off && g->replay_rare_off);
     CHECK(g->game_log_count==1 && g->probe_count==1 && g->probe_values_count==1 && g->probe_if_count==1);
-    CHECK(g->has_present_gate && g->present_gate_kmax==2 && g->present_gate_keep_n==1);
-    CHECK(g->has_frame_steps && g->frame_steps_reg==3 && g->frame_steps_kmax==3);
-    CHECK(g->has_scene_gpu_time && g->scene_gpu_over==950 && g->scene_gpu_under_n==15);
+    CHECK(g->present_gate.on && g->present_gate.kmax==2 && g->present_gate_keep_n==1);
+    CHECK(g->frame_steps.on && g->frame_steps.reg==3 && g->frame_steps.kmax==3);
+    CHECK(g->scene_gpu_time.on && g->scene_gpu_over==950 && g->scene_gpu_under_n==15);
     CHECK(g->shader_swap_count==1 && g->shader_swap[0].option==1 && g->shader_depth_off_count==1);
     CHECK(g->scene_upscale && g->scene_fxaa && g->scene_fxaa_opt==1 && g->caller_prio_own);
 }
@@ -286,37 +288,38 @@ static void choices(void)
     O2nConfig c;
     o2n_config_defaults(&c);
     o2n_config_game_defaults(&c,&game);
-    CHECK(c.render_w==960 && c.floor_w==640 && c.texture_size==512 && c.fourth_core==2);
+    CHECK(c.render.w==960 && c.floor.w==640 && c.texture_size==512 && c.fourth_core==2);
     CHECK(!strcmp(c.upscaling,"fsr1") && c.online_events && c.ram_compression);
-    CHECK(o2n_option_same_group("up:a","up:b") && o2n_option_group_len("up:a")==2);
-    CHECK(!o2n_option_same_group("x","y") && !o2n_option_group_len("x"));
+    CHECK(o2n_option_same_choice(&game,1,2) && !o2n_option_same_choice(&game,0,1));
+    CHECK(o2n_option_same_choice(&game,0,0) && !o2n_option_value("x","") && !o2n_option_value("up:a","u"));
+    CHECK(!strcmp(o2n_option_value("up:a","up"),"a"));
     O2nOptionState state=o2n_option_state(&game,&c,0);
     CHECK(state.on && !state.chosen);
-    CHECK(o2n_upscaling_member(&game,&c)==2 && !o2n_present_upscale(&game,&c));
-    CHECK(o2n_scene_upscale(&game,&c)==O2N_UP_FSR1 && o2n_scene_fxaa(&game,&c));
-    CHECK(o2n_scene_live(&game) && o2n_scene_dynamic(&game) && o2n_scene_interval(&game));
-    O2nSize sizes[12];
-    CHECK(o2n_render_sizes(&game,sizes,12)==12 && sizes[11].w==416);
-    CHECK(o2n_render_size_index(&game,970,541)==3);
-    O2nSceneChoice ch;
-    CHECK(o2n_scene_choice(&game,&c,&ch) && ch.dyn && ch.rw==960 && ch.pw==1280);
+    O2nSmoothing s=o2n_smoothing(&game,&c);
+    CHECK(s.member==2 && !s.picture && s.scene==O2N_UP_FSR1 && s.fxaa);
+    O2nSizeList sizes=o2n_sizes_offered(&game);
+    CHECK(sizes.count==12 && sizes.size[11].w==416);
+    CHECK(o2n_size_within(&sizes,(O2nSize){970,541})==3);
+    O2nScene ch=o2n_scene(&game,&c);
+    CHECK(ch.on && ch.can_change && ch.live && ch.dynamic && ch.scene.w==960 && ch.picture.w==1280);
     char err[256];
-    uint32_t number=0;
-    o2n_scene_set_live_addr(UINT64_C(0x100000008));
-    CHECK(o2n_scene_patches(&game,&c,&ch,plan,1,err,sizeof err)==-1);
-    CHECK(o2n_patch_plan(&game,&c,&ch,plan,O2N_PATCH_USE_MAX,&number,err,sizeof err)==7);
-    CHECK(number==6 && plan[1].new_word==1280 && plan[2].new_word==720);
+    const uint64_t live=UINT64_C(0x100000008);
+    O2nPatchPlan p={.patch=plan,.room=2};
+    CHECK(!o2n_patch_plan(&game,&c,&ch,live,&p,err,sizeof err) && *err);
+    p.room=O2N_PATCH_USE_MAX;
+    CHECK(o2n_patch_plan(&game,&c,&ch,live,&p,err,sizeof err) && p.count==7);
+    CHECK(p.scene_count==6 && plan[1].new_word==1280 && plan[2].new_word==720);
     CHECK(plan[3].new_word==8 && plan[4].new_word==1 && plan[5].new_word==2);
     /* 30 fps at scene_aim 85 is 35.29 (0x420d2d2d): the word takes the high half, rounded down. */
     CHECK(plan[6].new_word==(0x52a00008u | 0x420du<<5));
     CHECK(o2n_config_set_option(&c,"quality",false));
     state=o2n_option_state(&game,&c,0);
-    CHECK(!state.on && state.chosen && !o2n_scene_fxaa(&game,&c));
-    CHECK(o2n_patch_plan(&game,&c,&ch,plan,O2N_PATCH_USE_MAX,&number,err,sizeof err)==6);
+    CHECK(!state.on && state.chosen && !o2n_smoothing(&game,&c).fxaa);
+    CHECK(o2n_patch_plan(&game,&c,&ch,live,&p,err,sizeof err) && p.count==6);
     put("bad.ini","title_id=0x0100000000000123\npatch=broken\ncode=broken\n"
                   "lazy_heap_mib=1\nlazy_chunk_kib=5\nsize=old\nreclaim_own=on\n"
                   "option=foo on First\noption=foo off Second\nromfs_hide=/wrong\n");
-    CHECK(o2n_game_info_load(&game,"bad.ini"));
+    CHECK(o2n_profile_load(&game,"bad.ini"));
     CHECK(game.patch_bad==1 && game.bad_line[O2N_BAD_PATCH]==2 && game.bad_line[O2N_BAD_CODE]==3);
     CHECK(game.bad_line[O2N_BAD_MEMORY]==4 && game.bad_line[O2N_BAD_SIZE_KEY]==6 && game.bad_line[O2N_BAD_GONE_KEY]==7);
     CHECK(game.bad_line[O2N_BAD_OPTION]==9 && game.bad_line[O2N_BAD_ROMFS_HIDE]==10);

@@ -48,7 +48,7 @@ static const Message k_faults[] = {
      "'<module>+0x<offset> 0x<old word> 0x<new word> fixed|dyn|fps[f]|handheld.w|"
      "handheld.h|docked.w|docked.h[f][-<rank>/<ranks>] [note]' (a movz shifted by 0, "
      "or by 16 with f, or 0 for a data word; at most %u)",
-     {O2N_SCENE_SITE_MAX}},
+     {O2N_SCENE_WORD_MAX}},
     {O2N_BAD_ROMFS_HIDE,
      "romfs_hide must be a path relative to the romfs folder ('dir/file', "
      "no leading or trailing '/', no '.' or '..'), under %u bytes, at most %u lines",

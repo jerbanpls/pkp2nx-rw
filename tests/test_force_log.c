@@ -17,8 +17,9 @@ static char g_dir[400];
 /* Stubs for what the two sources need from the rest of the runtime. */
 const char *o2n_sd_log_dir(void) { return g_dir; }
 const char *o2n_sd_games_dir(void) { return g_dir; }
-const char *o2n_level_name(int level)
+const char *o2n_setting_word(O2nWordList list, int level)
 {
+    (void)list;
     static const char *n[] = {"off", "error", "info", "debug", "trace"};
     return level >= -1 && level <= 3 ? n[level + 1] : "?";
 }
