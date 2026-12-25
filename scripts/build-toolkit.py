@@ -166,7 +166,7 @@ def add_licences(contents, system):
     done = subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "collect-licenses.py"),
                            *builds, "--out", str(folder)])
     if done.returncode:
-        die("the licence texts are incomplete (scripts/collect-licenses.py)")
+        die("the license texts are incomplete (scripts/collect-licenses.py)")
     contents.tree("build/licenses/", folder)
 
 

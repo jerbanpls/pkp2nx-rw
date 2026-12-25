@@ -215,7 +215,7 @@ def _first_notice(path):
     text = path.read_text(encoding="utf-8")
     found = re.compile(r"^/\*.*?\*/[^\S\n]*$", re.M | re.S).search(text, text.find("\n") + 1)
     if not found or "Permission" not in found.group():
-        die("%s starts with no licence notice" % path)
+        die("%s starts with no license notice" % path)
     return found.group()
 
 
@@ -236,7 +236,7 @@ PYTHON_LIBRARIES = ("bzip2", "expat", "libffi", "liblzma", "mpdecimal", "openssl
 # system: (packages, more libraries, where Python's own licence is, remarks for the index)
 PYTHONS = {
     "Windows": ("Lib/site-packages", (), "LICENSE.txt",
-                ("The CPython licence includes the Microsoft Distributable Code terms.",)),
+                ("The CPython license includes the Microsoft Distributable Code terms.",)),
     "macOS": ("lib/python3.12/site-packages", ("libedit", "ncurses"), None, ()),
 }
 
@@ -296,7 +296,7 @@ def collect(builds, out, gui_build, python_dir):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     # Paragraphs, with an empty line between them.
-    index = ["The licences of what this build of PKP2NX / Ounce2NX contains (%s).\n"
+    index = ["The licenses of what this build of PKP2NX / Ounce2NX contains (%s).\n"
              "Each text named here is in this folder." % ", ".join(builds)]
     for part in chosen_parts(builds):
         for name, file in part.texts.items():
