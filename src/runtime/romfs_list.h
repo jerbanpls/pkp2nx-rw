@@ -46,7 +46,8 @@ void romfs_list_free(O2nRomfsList *list);
    a file the game does not have is not added. The pack is refused as a whole
    when one of its archive indexes (a name ending in ".IDX") has another size
    than the game's: an index's size gives its entry count, so such a pack was
-   made for another game version. */
+   made for another game version; or when an archive's index or its data is
+   missing or cut short, as after a copy that stopped. */
 #define ROMFS_LANGPACK_FILES 64u
 /* Marks what the pack in the folder dir replaces, and takes the new sizes.
    Returns how many files; 0: none is used. */

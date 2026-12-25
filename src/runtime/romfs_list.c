@@ -265,12 +265,92 @@ static bool is_index(const char *path) {
     return len >= 4u && strcasecmp(path + len - 4u, ".idx") == 0;
 }
 
+/* A file of the game that the pack has, too. */
+typedef struct {
+    uint32_t entry;
+    uint64_t size;
+} PackFile;
+
+typedef struct {
+    PackFile at[ROMFS_LANGPACK_FILES];
+    uint32_t n;
+} PackFiles;
+
+static const PackFile *pack_file(const PackFiles *found, uint32_t entry) {
+    for (const PackFile *f = found->at; f < found->at + found->n; f++) {
+        if (f->entry == entry)
+            return f;
+    }
+    return NULL;
+}
+
+/* The entry of the data that an index belongs to: LI_<name>.IDX has LD_<name>.BIN,
+   and LINKDATA.IDX has LINKDATA.BIN. list->n: the game has none of that name. */
+static uint32_t data_of_index(const O2nRomfsList *list, const char *index) {
+    char name[O2N_ROMFS_PATH_MAX + 1u];
+    const size_t len = o2n_strlcpy(name, index, sizeof(name));
+    if (len >= sizeof(name))
+        return list->n;
+    char *const slash = strrchr(name, '/'), *const base = slash ? slash + 1 : name;
+    if (strncasecmp(base, "LI_", 3) == 0)
+        base[1] = 'D';
+    memcpy(name + len - 4u, ".BIN", 4);
+    uint32_t i = 0;
+    while (i < list->n && (list->e[i].dir || strcasecmp(list->e[i].path, name) != 0))
+        i++;
+    return i;
+}
+
+/* An index has 32 bytes for each entry: where its data starts, its length, its
+   length as stored, and whether it is compressed. Returns where the last data
+   ends; 0: not known. */
+static uint64_t index_end(const char *path) {
+    size_t len = 0;
+    uint8_t *const data = file_load(path, &len);
+    uint64_t last = 0;
+    for (size_t at = 0; data && len - at >= 32u; at += 32u) {
+        const uint64_t length = o2n_rd64(data + at + (o2n_rd64(data + at + 24) ? 16 : 8));
+        const uint64_t end = o2n_rd64(data + at) + length;
+        if (length && end >= length && end > last)
+            last = end;
+    }
+    free(data);
+    return last;
+}
+
+/* An index and its data are of one make. A copy of the pack that stopped has
+   only one of them, or the data cut short, and the game would read wrong places. */
+static bool pack_whole(const O2nRomfsList *list, const char *dir, const PackFiles *found) {
+    for (uint32_t i = 0; i < list->n; i++) {
+        const O2nRomfsEntry *const e = &list->e[i];
+        if (e->dir || !is_index(e->path))
+            continue;
+        const uint32_t of = data_of_index(list, e->path);
+        const PackFile *const index = pack_file(found, i);
+        const PackFile *const data = of < list->n ? pack_file(found, of) : NULL;
+        if (of == list->n || (!index && (!data || data->size == list->e[of].size)))
+            continue;
+        if (!index || !data) {
+            O2N_ERR("langpack: it has %s and not %s, which belongs to it: the copy of the pack is "
+                    "not complete; it is not used",
+                    index ? e->path : list->e[of].path, index ? list->e[of].path : e->path);
+            return false;
+        }
+        char full[ROMFS_CARD_PATH];
+        snprintf(full, sizeof(full), "%s/%s", dir, e->path);
+        const uint64_t end = index_end(full);
+        if (data->size < end) {
+            O2N_ERR("langpack: %s has 0x%lx bytes, its index names 0x%lx: the copy of the pack is "
+                    "not complete; it is not used",
+                    list->e[of].path, UL(data->size), UL(end));
+            return false;
+        }
+    }
+    return true;
+}
+
 uint32_t romfs_list_langpack(O2nRomfsList *list, const char *dir) {
-    struct {
-        uint32_t entry;
-        uint64_t size;
-    } found[ROMFS_LANGPACK_FILES];
-    uint32_t n = 0;
+    PackFiles found = {.n = 0};
     for (uint32_t i = 0; i < list->n; i++) {
         const O2nRomfsEntry *const e = &list->e[i];
         char full[ROMFS_CARD_PATH];
@@ -289,24 +369,26 @@ uint32_t romfs_list_langpack(O2nRomfsList *list, const char *dir) {
                     e->path, UL(size), UL(e->size));
             return 0;
         }
-        if (n == ROMFS_LANGPACK_FILES) {
+        if (found.n == ROMFS_LANGPACK_FILES) {
             O2N_ERR("langpack: more than %u files; the pack is not used", ROMFS_LANGPACK_FILES);
             return 0;
         }
-        found[n].entry = i;
-        found[n++].size = size;
+        found.at[found.n++] = (PackFile){.entry = i, .size = size};
     }
-    if (n == 0u)
+    if (found.n == 0u)
         O2N_ERR("langpack: %s has no file the game has (copy the contents of the pack's "
                 "romfs folder there); the game's own files are served",
                 dir);
+    if (!pack_whole(list, dir, &found))
+        return 0;
     /* All of them, now that none is refused. */
-    for (uint32_t k = 0; k < n; k++) {
-        O2nRomfsEntry *const e = &list->e[found[k].entry];
+    for (uint32_t k = 0; k < found.n; k++) {
+        const PackFile *const f = &found.at[k];
+        O2nRomfsEntry *const e = &list->e[f->entry];
         O2N_INFO("langpack: %s from the pack (0x%lx bytes; the game's 0x%lx)", e->path,
-                 UL(found[k].size), UL(e->size));
-        e->size = found[k].size;
-        list->stored[found[k].entry] = ROMFS_LANGPACK;
+                 UL(f->size), UL(e->size));
+        e->size = f->size;
+        list->stored[f->entry] = ROMFS_LANGPACK;
     }
-    return n;
+    return found.n;
 }
