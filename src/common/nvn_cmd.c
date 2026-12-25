@@ -31,14 +31,21 @@ static uint64_t entry(uint64_t kind, const void *p, uint64_t bytes)
     return kind << 62 | (bytes / WORD) << 44 | (uintptr_t)p / WORD;
 }
 
+/* What is left from `at` to `end`. A game may name a size with address 0 (no control memory,
+   or offset 0 of a pool the CPU does not see): that is no room, or records would go there. */
+static size_t room_between(const uint8_t *at, const uint8_t *end)
+{
+    return at ? (size_t)(end - at) : 0;
+}
+
 size_t o2n_nvn_cmd_command_free(const O2nNvnCmd *c)
 {
-    return (size_t)(c->end - c->cur);
+    return room_between(c->cur, c->end);
 }
 
 size_t o2n_nvn_cmd_control_free(const O2nNvnCmd *c)
 {
-    return (size_t)(c->ctl_end - c->ctl);
+    return room_between(c->ctl, c->ctl_end);
 }
 
 /* The whole words inside a block the game gave. */
