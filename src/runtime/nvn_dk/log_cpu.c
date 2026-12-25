@@ -2,51 +2,68 @@
 /* Copyright (C) 2026 PKP2NX contributors */
 /* A part of nvn_dk.c, which includes it. */
 
+/* The CPU, GPU and memory clocks (clkrst, 8.0.0 and later). The system sets
+   them, or a tool such as sys-clk; the runtime only chooses the handheld
+   performance configuration at boot (boot.c handheld_clocks). Runs at other
+   clocks do not compare, so summaries tell them. Opened at boot, as long as
+   the runtime has its sm session, and kept: a reading is three requests. */
+typedef struct Clocks {
+    ClkrstSession of[3]; /* CPU, GPU, memory */
+    uint32_t open;       /* of these sessions: all, or none */
+} Clocks;
+static Clocks g_clocks;
+
 /* In MHz, 0 for what cannot be read. */
-static void fp_clocks(uint32_t mhz[3])
+static void clocks_read(uint32_t mhz[3])
 {
     for (uint32_t i = 0; i < 3; i++) {
         u32 hz = 0;
-        if (!g_clk_open || R_FAILED(clkrstGetClockRate(&g_clk[i], &hz))) {
-            hz = 0;
-            mhz[i] = 0;
-            continue;
-        }
-        mhz[i] = (hz + 500000u) / 1000000u;
+        const bool read = i < g_clocks.open && R_SUCCEEDED(clkrstGetClockRate(&g_clocks.of[i], &hz));
+        mhz[i] = read ? (hz + 500000u) / 1000000u : 0;
     }
 }
 
-void o2n_nvn_clocks_open(void)
+/* Opens a session for each clock, or leaves none open and the service closed. */
+static Result clocks_start(Clocks *c)
 {
     static const PcvModuleId k_modules[3] = {PcvModuleId_CpuBus, PcvModuleId_GPU,
                                              PcvModuleId_EMC};
     Result rc = clkrstInitialize();
-    if (R_SUCCEEDED(rc)) {
-        uint32_t open = 0;
-        while (open < 3 && R_SUCCEEDED(rc = clkrstOpenSession(&g_clk[open], k_modules[open], 3))) {
-            open++;
-        }
-        if (R_FAILED(rc)) {
-            while (open > 0) {
-                clkrstCloseSession(&g_clk[--open]);
-            }
-            clkrstExit();
-        }
+    if (R_FAILED(rc)) {
+        return rc;
     }
+    while (c->open < 3) {
+        rc = clkrstOpenSession(&c->of[c->open], k_modules[c->open], 3);
+        if (R_FAILED(rc)) {
+            break;
+        }
+        c->open++;
+    }
+    if (R_FAILED(rc)) {
+        for (; c->open; c->open--) {
+            clkrstCloseSession(&c->of[c->open - 1]);
+        }
+        clkrstExit();
+    }
+    return rc;
+}
+
+/* At boot, on the launcher's thread: long before the first summary. */
+void o2n_nvn_clocks_open(void)
+{
+    const Result rc = clocks_start(&g_clocks);
     if (R_FAILED(rc)) {
         O2N_ERR("clocks: the frame pacing summaries leave them out, as clkrst failed (0x%x)", rc);
         return;
     }
-    uint32_t mhz[3];
-    g_clk_open = true;
-    fp_clocks(mhz);
+    uint32_t at_boot[3];
+    clocks_read(at_boot);
     O2N_INFO("clocks at boot: CPU %u MHz, GPU %u MHz, memory %u MHz (asked for by the system or a "
              "clock tool, not by the runtime)",
-             mhz[0], mhz[1], mhz[2]);
+             at_boot[0], at_boot[1], at_boot[2]);
 }
 
 /* The CPU's part of a summary (o2n/cpuload.h). */
-#define FP_CPU_TOP 8
 #define FP_CPU_GROUPS 16u
 
 /* The CPU ticks thread h has run; false if the kernel does not say. */
@@ -88,21 +105,21 @@ static Result cores_idle(uint64_t idle[4], bool *has3)
     return rc;
 }
 
-/* What the game's threads ran since the last report. */
+/* Game threads that may run on the same of the console's cores, and for which
+   the game wanted the same core (-1 stands for more than one). */
+typedef struct CoreGroup {
+    uint64_t mask, ticks;
+    int32_t asked;
+    uint32_t threads;
+} CoreGroup;
+
+/* What the game's threads ran since the last report; g_busiest has those that
+   ran most. */
 typedef struct {
     uint64_t ticks;
     uint32_t ran; /* threads that ran at all */
-    O2nTopItem top[FP_CPU_TOP];
-    uint32_t ntop;
-    /* Sorted by the console cores the thread is allowed on and the core the
-       game wanted for it (-1 stands for more than one). */
-    struct {
-        uint64_t mask;
-        int32_t asked;
-        uint32_t threads;
-        uint64_t ticks;
-    } by[FP_CPU_GROUPS];
     uint32_t nby;
+    CoreGroup by[FP_CPU_GROUPS]; /* sorted by mask, then by core */
     uint32_t uncounted;
 } GameCpu;
 
@@ -136,7 +153,7 @@ static void game_cpu_read(GameCpu *g)
     uint32_t threads[O2N_GATE_MAX_THREADS];
     const uint32_t n = o2n_gate_threads(threads, O2N_GATE_MAX_THREADS);
     g->ticks = 0;
-    g->ran = g->ntop = g->nby = 0;
+    g->ran = g->nby = g_busiest.n = 0;
     o2n_cpu_begin(&seen);
     for (uint32_t i = 0; i < n; i++) {
         u64 id = 0;
@@ -145,7 +162,7 @@ static void game_cpu_read(GameCpu *g)
             continue;
         }
         const uint64_t d = o2n_cpu_delta(&seen, id, total);
-        o2n_top_add(g->top, FP_CPU_TOP, &g->ntop, id, d, threads[i]);
+        o2n_top_add(g_busiest.e, FP_BUSIEST, &g_busiest.n, id, d, threads[i]);
         s32 ideal = 0;
         u64 mask = 0;
         if (!d) {
@@ -186,15 +203,16 @@ static void text_callers(Text *t, const uint64_t at[O2N_FW_DEPTH])
     }
 }
 
-/* Ticks by kind of SVC (O2N_FW_*) since last. */
-static uint64_t fw_grown(uint64_t *last, const uint64_t *total, uint64_t *by)
+/* What n counters of other threads grew by since last, and the sum of that. All
+   are brought up to date, printed or not. */
+static uint64_t all_grown(uint64_t *last, const uint64_t *total, uint64_t *by, uint32_t n)
 {
-    uint64_t all = 0;
-    for (uint32_t k = 0; k < O2N_FW_KINDS; k++) {
-        by[k] = grown_at(&last[k], &total[k]);
-        all += by[k];
+    uint64_t sum = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        by[i] = grown_at(&last[i], &total[i]);
+        sum += by[i];
     }
-    return all;
+    return sum;
 }
 
 /* The game thread that fences frames: its CPU ticks since the last report,
@@ -225,17 +243,6 @@ static bool feed_cpu(uint64_t *ran, uint64_t *wall)
     return false;
 }
 
-/* What bins of counters grew by, and the sum of that. */
-static uint64_t bins_grown(uint64_t *last, const uint64_t *total, uint64_t *by, uint32_t n)
-{
-    uint64_t all = 0;
-    for (uint32_t i = 0; i < n; i++) {
-        by[i] = grown_at(&last[i], &total[i]);
-        all += by[i];
-    }
-    return all;
-}
-
 /* The hand-off from the thread that fences the frames to the one that waits
    for them (NvnFeedStat): the sync waited for longest in the frames before,
    how soon the next fence came after a wait, and what the fencing thread did
@@ -250,10 +257,10 @@ static void fp_feed_log(uint64_t n)
     const uint64_t fences = grown_at(&last.fence.n, &g_nvn_feed.fence.n);
     const uint64_t gap_ticks = grown_at(&last.fence.gap_ticks, &g_nvn_feed.fence.gap_ticks);
     const uint64_t win_ticks = grown_at(&last.window.ticks, &g_nvn_feed.window.ticks);
-    (void)bins_grown(last.fence.gap_bins, g_nvn_feed.fence.gap_bins, gaps, 6);
-    const uint64_t win_waits = bins_grown(last.window.bins, g_nvn_feed.window.bins, win, 6);
-    const uint64_t ctl_waits = bins_grown(last.pair_bins, g_nvn_feed.pair_bins, ctl, 8);
-    const uint64_t in_svcs = fw_grown(fw_last, g_o2n_feed_waits.ticks, fw);
+    (void)all_grown(last.fence.gap_bins, g_nvn_feed.fence.gap_bins, gaps, 6);
+    const uint64_t win_waits = all_grown(last.window.bins, g_nvn_feed.window.bins, win, 6);
+    const uint64_t ctl_waits = all_grown(last.pair_bins, g_nvn_feed.pair_bins, ctl, 8);
+    const uint64_t in_svcs = all_grown(fw_last, g_o2n_feed_waits.ticks, fw, O2N_FW_KINDS);
     uint64_t ran, wall;
     const bool ran_known = feed_cpu(&ran, &wall);
     if (waits) {
@@ -324,25 +331,28 @@ static void fp_own_threads_log(uint64_t n, uint32_t count, const char *const *na
                   TENTHS(slept));
 }
 
-/* The busiest game threads of a report. */
-static void fp_game_threads_log(const GameCpu *g, uint64_t n)
+/* The busiest game threads, over n frames. One may have ended since: then its
+   priority reads -1 and its cores 0. */
+static void fp_busiest_log(uint64_t n, uint32_t uncounted)
 {
-    char line[O2N_LOG_LINE_MAX];
-    Text t = text_in(line, sizeof(line));
+    char list[O2N_LOG_LINE_MAX];
+    Text t = text_in(list, sizeof(list));
     text_add(&t, "frame pacing: the game's threads that ran most (id, priority, cores, ms a "
                  "frame):");
-    for (uint32_t i = 0; i < g->ntop && g->top[i].value; i++) {
-        s32 prio = -1, ideal = 0;
+    const O2nTopItem *thread;
+    for (uint32_t i = 0; (thread = busiest(i)) != NULL; i++) {
+        const Handle h = thread->extra;
+        s32 priority = -1, core = 0;
         u64 mask = 0;
-        svcGetThreadPriority(&prio, (Handle)g->top[i].extra);
-        svcGetThreadCoreMask(&ideal, &mask, (Handle)g->top[i].extra);
-        text_add(&t, "%s %lu %d 0x%lx %lu.%lu", i ? "," : "", UL(g->top[i].id), prio, UL(mask),
-                 TENTHS(ms10(g->top[i].value, n)));
+        svcGetThreadPriority(&priority, h);
+        svcGetThreadCoreMask(&core, &mask, h);
+        text_add(&t, "%s %lu %d 0x%lx %lu.%lu", i ? "," : "", UL(thread->id), priority, UL(mask),
+                 TENTHS(ms10(thread->value, n)));
     }
-    if (g->uncounted) {
-        text_add(&t, "; %u threads not counted (table full)", g->uncounted);
+    if (uncounted) {
+        text_add(&t, "; %u threads not counted (table full)", uncounted);
     }
-    O2N_INFO("%s", line);
+    O2N_INFO("%s", list);
 }
 
 /* CPU time in the last n frames: how busy the cores were and with what. The
@@ -357,11 +367,6 @@ static void fp_cpu_log(uint64_t n)
     const uint64_t wall = grown(&tick_last, armGetSystemTick());
     static GameCpu game;
     game_cpu_read(&game);
-    for (uint32_t i = 0; i < FP_FRAME_TOP; i++) {
-        const bool on = i < FP_CPU_TOP && i < game.ntop && game.top[i].value;
-        g_fp_top[i].h = on ? (Handle)game.top[i].extra : 0;
-        g_fp_top[i].id = on ? game.top[i].id : 0;
-    }
     (void)thread_ticks(CUR_THREAD_HANDLE, &ran);
     const uint64_t service = grown(&svc_last, ran);
 
@@ -369,8 +374,8 @@ static void fp_cpu_log(uint64_t n)
     static uint64_t fw_ticks_last[O2N_FW_KINDS], fw_calls_last[O2N_FW_KINDS];
     O2nFrameWaits *fw = &g_o2n_frame_waits;
     uint64_t fw_ticks[O2N_FW_KINDS], fw_calls[O2N_FW_KINDS];
-    const uint64_t fw_all = fw_grown(fw_ticks_last, fw->ticks, fw_ticks);
-    const uint64_t fw_all_calls = fw_grown(fw_calls_last, fw->calls, fw_calls);
+    const uint64_t fw_all = all_grown(fw_ticks_last, fw->ticks, fw_ticks, O2N_FW_KINDS);
+    const uint64_t fw_all_calls = all_grown(fw_calls_last, fw->calls, fw_calls, O2N_FW_KINDS);
     uint64_t call_at[O2N_FW_DEPTH], sleep_at[O2N_FW_DEPTH];
     const uint64_t longest = longest_take(&fw->longest, fw->longest_at, call_at);
     const uint32_t longest_svc = fw->longest_svc;
@@ -455,7 +460,7 @@ static void fp_cpu_log(uint64_t n)
                  game.nby ? buf : "none");
     }
     fp_own_threads_log(n, nown, own_names, own, &sleeps);
-    fp_game_threads_log(&game, n);
+    fp_busiest_log(n, game.uncounted);
 #define FW(k) o2n_fw_kind_name(k), TENTHS(ms10(fw_ticks[k], n)), TENTHS(fw_calls[k] * 10 / n)
     O2N_INFO("frame pacing: SVCs by the thread that presents, ms a frame (how many): %lu.%lu "
              "(%lu.%lu); %s %lu.%lu (%lu.%lu), %s %lu.%lu (%lu.%lu), %s %lu.%lu (%lu.%lu)",

@@ -2,8 +2,6 @@
 /* Copyright (C) 2026 PKP2NX contributors */
 /* A part of nvn_dk.c, which includes it. */
 
-/* --- frame pacing ------------------------------------------------------------ */
-
 /* What limits the frame rate, and what a long frame was busy with.
      The GPU: on the queue that presents, every submit has a timestamp before
    its commands and one after them. They go to a ring of FP_RING frames, and a
@@ -24,51 +22,70 @@
    frame in FP_CONTROL_EVERY goes without, and the summary has both figures.
    Without the setting the sets have their counts of draws, binds and shaders
    but no time. */
-#define FP_RING 16u
-#define FP_LAG 8u
-/* A long frame's line of profile probes begins this many frames earlier. */
-#define FP_PROBE_BACK 4u
+enum {
+    FP_LAG = 8,
+    FP_RING = 2 * FP_LAG, /* a power of two: blocks of marks are whole pages */
+    /* A long frame's line of profile probes begins this many frames earlier. */
+    FP_PROBE_BACK = FP_LAG / 2,
+    FP_WINDOW = 600,
+    FP_PARTIAL_MIN = 60, /* o2n_nvn_window_flush: fewer frames are not summed up */
+    FP_HITCH_MS = 100,
+    FP_HITCH_LINES = 16, /* long frames told in a window */
+    FP_CONTROL_EVERY = 16,
+    /* Timestamps a frame has room for: the first is enough for submits and
+       early lists, not for the binds and compute shaders of a busy frame. In
+       a frame that runs out, the rest is O2N_PT_LATE's. */
+    FP_MARKS = 256,
+    FP_MARKS_DIAG = 3 * FP_MARKS,
+    /* Binds of one shape that a frame tells apart: those past this many share
+       an entry, or one frame could fill the table. */
+    FP_NTH_MAX = 15,
+    FP_NTH_SHAPES = 48, /* shapes counted for that */
+};
 _Static_assert(FP_PROBE_BACK < FP_RING - FP_LAG, "the ring still has the probes of the frames "
                                                  "before a long one");
-/* Timestamps a frame has room for: 256 are enough for submits and early
-   lists, not for the binds and compute shaders of a busy frame. In a frame
-   that runs out, the rest is O2N_PT_LATE's. */
-#define FP_MARKS 256u
-#define FP_MARKS_DIAG 768u
 #define FP_REPORTS (1u + O2N_PT_CTRS) /* of each mark: the timestamp and the counters */
 #define FP_PASS_LINES 32u             /* sets and compute shaders in a summary */
-#define FP_NTH_MAX 15u                /* binds of one shape in a frame told apart */
-#define FP_NTH_SHAPES 48u             /* shapes counted for that */
-#define FP_CONTROL_EVERY 16u
 #define FP_NO_SET 0xFFu /* the set of a mark in a frame without pass timestamps */
-#define FP_WINDOW 600u
-#define FP_PARTIAL_MIN 60u /* o2n_nvn_window_flush: fewer frames are not summed up */
-#define FP_HITCH_MS 100u
-#define FP_HITCH_LINES 16u /* long frames told in a window */
-/* SVCs of the game counted by number: ArbitrateLock and Unlock, the address
-   waits under light events and job queues, and SleepThread for yields. */
-#define FP_SVC_KINDS 5u
-static const uint8_t k_fp_svc[FP_SVC_KINDS] = {0x1A, 0x1B, 0x34, 0x35, 0x0B};
+
+/* SVCs of the game counted by number: locks, the address waits under light
+   events and job queues, and SleepThread for yields. */
+enum { FP_SVC_LOCK, FP_SVC_UNLOCK, FP_SVC_WAIT, FP_SVC_SIGNAL, FP_SVC_SLEEP, FP_SVC_KINDS };
+static const uint8_t k_fp_svc[FP_SVC_KINDS] = {
+    [FP_SVC_LOCK] = 0x1A,   /* ArbitrateLock */
+    [FP_SVC_UNLOCK] = 0x1B, /* ArbitrateUnlock */
+    [FP_SVC_WAIT] = 0x34,   /* WaitForAddress */
+    [FP_SVC_SIGNAL] = 0x35, /* SignalToAddress */
+    [FP_SVC_SLEEP] = 0x0B,
+};
 
 /* What the GPU writes for a counter report. */
-typedef struct {
+typedef struct FpMark {
     uint64_t value, ts;
 } FpMark;
 
-/* A block for such reports, GPU cached and CPU uncached. */
+/* A block for such reports, GPU cached and CPU uncached. It is made when it is
+   first needed. */
 typedef struct {
-    volatile FpMark *cpu;
+    volatile FpMark *cpu; /* NULL: not made yet */
     DkGpuAddr gpu;
+    bool failed; /* there was no memory for it: it is not tried again */
 } MarkBlock;
 
-static bool marks_make(MarkBlock *b, uint32_t count)
+/* off: the line that says what is off without the block. */
+static bool marks_make(MarkBlock *b, uint32_t count, const char *off)
 {
+    if (b->failed) {
+        return false;
+    }
     const uint32_t size = count * (uint32_t)sizeof(FpMark);
     DkMemBlockMaker maker;
     dkMemBlockMakerDefaults(&maker, g_nvn.dev, size);
     maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
     DkMemBlock mem = memblock_create(&maker);
     if (!mem) {
+        b->failed = true;
+        O2N_ERR("%s", off);
         return false;
     }
     b->gpu = dkMemBlockGetGpuAddr(mem);
@@ -88,6 +105,15 @@ static void marks_clear(const MarkBlock *b, uint32_t first, uint32_t count)
 static inline void mark_report(NvnQueueHost *q, const MarkBlock *b, DkCounter what, uint32_t at)
 {
     dkCmdBufReportCounter(q->cb, what, b->gpu + (uint64_t)at * sizeof(FpMark));
+}
+
+/* Copies the timestamps, or the values, of n marks out of the uncached block. */
+static void marks_copy(uint64_t *to, const MarkBlock *b, uint32_t first, uint32_t n, bool stamps)
+{
+    const volatile FpMark *m = b->cpu + first;
+    for (uint32_t i = 0; i < n; i++, m++) {
+        to[i] = stamps ? m->ts : m->value;
+    }
 }
 
 /* The totals a present notes. Ticks are CPU ticks. */
@@ -137,29 +163,55 @@ enum {
     TOT_COUNT = TOT_NC + NC_OPS
 };
 
-/* The busiest game threads of the last CPU report (fp_cpu_log). Presents note
-   their CPU time, for the lines of a long frame. */
-enum { FP_FRAME_TOP = 8 };
+/* The busiest game threads of the last CPU report (fp_cpu_log), most first; a
+   thread's handle is in `extra`. Presents note their CPU time, for the lines
+   of a long frame. */
+enum { FP_BUSIEST = 8 };
 static struct {
-    Handle h;
-    uint64_t id; /* the thread's */
-} g_fp_top[FP_FRAME_TOP];
+    O2nTopItem e[FP_BUSIEST];
+    uint32_t n;
+} g_busiest;
 
-/* What a present notes of its frame. */
+/* The i-th of them, NULL if there are fewer that ran at all. */
+static const O2nTopItem *busiest(uint32_t i)
+{
+    return i < g_busiest.n && g_busiest.e[i].value ? &g_busiest.e[i] : NULL;
+}
+
+/* A dispatch on a queue that does not present, for the timing of those
+   (log_gpu.c). */
+enum { OQ_DISPATCHES = 64 }; /* timed in a frame */
 typedef struct {
+    uint64_t key;
+    uint8_t qn; /* the queue, from 1 */
+} OqWhat;
+
+/* A frame: what was recorded in it, and what the present at its end noted. */
+typedef struct FpFrame {
     uint64_t no;   /* the presents before it */
     uint64_t tick; /* its present on the CPU, when all below was noted */
     uint64_t tot[TOT_COUNT];
-    uint64_t topc[FP_FRAME_TOP]; /* ticks g_fp_top's threads ran, 0: not readable */
+    uint64_t topc[FP_BUSIEST]; /* ticks those threads ran, 0: not readable */
     uint32_t probe[O2N_PROBE_SLOTS]; /* the profile probes' hits so far */
-    /* The longest since the present before: a service call, a memory callback,
-       a request to a system service (o2n/ipc.h). Ticks. */
-    uint64_t wait_max, cb_max, ipc_long;
-    uint32_t ipc_handle, ipc_cmd;
-    uint32_t marks;  /* its timestamps */
+    /* The longest since the present before: a service call, a memory callback.
+       Ticks. */
+    uint64_t wait_max, cb_max;
+    struct { /* and a request to a system service (o2n/ipc.h) */
+        uint64_t ticks;
+        uint32_t handle, cmd;
+    } ipc;
     uint32_t group;  /* the frames it ended for the present gate, 0: none */
     bool l2, cs, tb; /* gpu_barrier_l2, gpu_clear_skip, gpu_target_barrier were on */
     bool valid;      /* presented */
+    /* Its timestamps. Of each: O2N_PT_ kind, the set or shader whose work it
+       ends, and for a submit's start where that came from. The last is for the
+       gaps report only, not for what the game's resolution controller is
+       told. */
+    uint32_t marks;
+    uint8_t mark_kind[FP_MARKS_DIAG], mark_set[FP_MARKS_DIAG], mark_from[FP_MARKS_DIAG];
+    /* Its timed dispatches on queues that do not present. */
+    uint32_t others;
+    OqWhat other[OQ_DISPATCHES];
 } FpFrame;
 
 /* The frames read since the last summary. */
@@ -176,6 +228,7 @@ typedef struct {
     uint64_t busy;    /* GPU ticks */
     uint64_t late;    /* frames without readable timestamps */
     uint64_t untimed; /* submits without room for theirs */
+    uint32_t hitches; /* long frames told */
     /* The busy ticks again, without [0] and with [1] pass timestamps. */
     uint64_t with_frames[2], with_busy[2];
     uint64_t gpu0, gpu1, tick0, tick1; /* first and last frame end on GPU and CPU */
@@ -193,25 +246,27 @@ typedef struct {
     uint64_t gap_n, gap_split, gap_split_un, gap_submit, edge_n, gap_edge;
 } FpWindow;
 
+/* The report. */
 static struct {
-    MarkBlock marks; /* FP_REPORTS x FP_RING x cap */
-    uint32_t cap;    /* a frame's marks: FP_MARKS or FP_MARKS_DIAG */
-    bool failed;     /* no memory for the block: no report */
-    uint32_t q;      /* the slot of the queue that presents */
-    uint64_t frame;  /* the frame being recorded */
-    FpFrame f[FP_RING];
+    const NvnQueueHost *queue; /* the one that presents, NULL before the first present */
+    MarkBlock marks;           /* FP_REPORTS x FP_RING x cap */
+    uint32_t cap;              /* a frame's marks: FP_MARKS or FP_MARKS_DIAG */
+    FpFrame ring[FP_RING];
     uint64_t tpm; /* GPU ticks in a CPU millisecond, 0 before the first window's end */
-    uint32_t hitches;
-    /* Of each mark: O2N_PT_ kind, the set or shader whose work it ends, and
-       for a submit's start where that came from. The last is for the gaps
-       report only, not for what the game's resolution controller is told. */
-    uint8_t kind[FP_RING][FP_MARKS_DIAG], shape[FP_RING][FP_MARKS_DIAG];
-    uint8_t from[FP_RING][FP_MARKS_DIAG];
+    uint64_t gap_r, gap_end; /* the frame the gaps were last read in, and its GPU end */
+    FpWindow w;
+} g_fp;
+
+/* The sets of render targets and compute shaders, and what was done with them. */
+static O2nPassTable g_passes;
+
+/* What is being recorded on the queue that presents. */
+static struct {
+    uint64_t frame;  /* the presents so far */
     bool open;       /* inside a timed submit */
     bool over;       /* it had no room for a bind's mark */
-    uint32_t cur;    /* the entry of pt that work goes to now: rt_cur or a compute shader */
+    uint32_t cur;    /* the entry that work goes to now: rt_cur or a compute shader */
     uint32_t rt_cur; /* the bound targets' entry */
-    O2nPassTable pt;
     /* This frame's binds of each shape, for O2nPassShape.nth. */
     struct {
         uint64_t frame;
@@ -219,215 +274,288 @@ static struct {
         O2nPassShape shape[FP_NTH_SHAPES];
         uint8_t n[FP_NTH_SHAPES];
     } nth;
-    uint64_t gap_r, gap_end; /* the frame the gaps were last read in, and its GPU end */
-    FpWindow w;
-} g_fp;
+} g_now;
 
-static FpFrame *fp_cur(void)
+/* The place of frame no in the ring. Another frame may have it by now. */
+static FpFrame *fp_frame(uint64_t no)
 {
-    return &g_fp.f[g_fp.frame % FP_RING];
+    return &g_fp.ring[no % FP_RING];
+}
+
+/* Where one report's marks of frame no begin in the block. */
+static uint32_t fp_marks_at(uint64_t no, uint32_t report)
+{
+    return (report * FP_RING + (uint32_t)(no % FP_RING)) * g_fp.cap;
 }
 
 /* The frame's turn to go without pass timestamps. */
-static bool fp_control_slot(uint64_t frame)
+static bool fp_bare_turn(uint64_t no)
 {
-    return (frame + 1) % FP_CONTROL_EVERY == 0;
+    return no % FP_CONTROL_EVERY == FP_CONTROL_EVERY - 1;
 }
 
-static bool fp_control(uint64_t frame)
+/* Has frame no timestamps at binds, and the counters? */
+static bool fp_detailed(uint64_t no)
 {
-    return fp_control_slot(frame) || !g_o2n_gfx.diagnostics;
+    return g_o2n_gfx.diagnostics && !fp_bare_turn(no);
 }
 
 /* Is q the queue that presents, with a report under way? */
-static bool fp_queue(const NvnQueueHost *q)
+static inline bool fp_on(const NvnQueueHost *q)
 {
-    return g_fp.marks.cpu && g_fp.q == (uint32_t)(q - g_nvn.queues) + 1;
+    return q == g_fp.queue;
 }
 
 /* Entries of the pass table used before this frame have no mark in the ring
    any more. */
 static uint64_t fp_keep_after(void)
 {
-    return g_fp.frame > FP_RING ? g_fp.frame - FP_RING : 0;
+    return g_now.frame > FP_RING ? g_now.frame - FP_RING : 0;
 }
 
-/* Whether a mark of this kind has its place in frame f, and is one to make: a
-   start and a bind leave room for the submit's end, and nothing is marked
-   between a submit without a start and the next. */
-static bool fp_mark_place(const FpFrame *f, uint32_t kind)
+/* Has a mark of this kind its place in frame f, and is it one to make? Nothing
+   is marked between a submit without a start and the next. */
+static bool fp_mark_place(const FpFrame *f, uint32_t kind, uint8_t from)
 {
-    const uint32_t after = f->marks + (kind == O2N_PT_SUBMIT_END ? 1 : 2);
-    const bool room = after <= g_fp.cap;
+    const uint32_t left = g_fp.cap - f->marks;
     if (kind == O2N_PT_SUBMIT_START) {
         /* The submit before may still be open, if deko3d failed in it. */
-        g_fp.open = room;
-        g_fp.over = false;
-        g_fp.w.untimed += !room;
-        return room;
+        g_now.over = false;
+        g_now.open = left >= 2; /* this one and the end */
+        g_fp.w.untimed += !g_now.open;
+        return g_now.open;
     }
-    const bool was_open = g_fp.open;
-    if (was_open && room && kind == O2N_PT_SUBMIT_END) {
-        g_fp.open = false;
+    if (!g_now.open) {
+        return false;
     }
-    if (was_open && !room && kind == O2N_PT_BIND) {
-        /* From here to the end of the submit the work is of several sets. */
-        g_fp.over = true;
+    if (kind == O2N_PT_BIND) {
+        /* If not, the work from here to the end of the submit is of several
+           sets. */
+        g_now.over |= left < 2;
+        return left >= 2;
     }
-    return was_open && room;
+    /* An early list goes on after its end: with a start, a bind and an end. */
+    g_now.open = left < (from == O2N_PT_FROM_SUBMIT ? 1 : 4);
+    return !g_now.open;
 }
 
 /* A timestamp on the queue that presents: a submit's start or end, or a bind
-   within. False without one. */
-static bool fp_mark(NvnQueueHost *q, uint32_t kind)
+   within. from: O2N_PT_FROM_*, for an early list's end and the start after it.
+   False without one. */
+static bool fp_mark(NvnQueueHost *q, uint32_t kind, uint8_t from)
 {
-    static const DkCounter k_counters[O2N_PT_CTRS] = {
-        [O2N_PT_CTR_CLIP_OUT] = DkCounter_ClipperOutputPrimitives,
-        [O2N_PT_CTR_CLIP_IN] = DkCounter_ClipperInputPrimitives,
-        [O2N_PT_CTR_PRIMS] = DkCounter_InputPrimitives,
-        [O2N_PT_CTR_VERTS] = DkCounter_InputVertices,
-        [O2N_PT_CTR_FS] = DkCounter_FragmentShaderInvocations,
-        [O2N_PT_CTR_VS] = DkCounter_VertexShaderInvocations,
+    static const DkCounter k_reports[FP_REPORTS] = {
+        DkCounter_Timestamp,
+        [1 + O2N_PT_CTR_CLIP_OUT] = DkCounter_ClipperOutputPrimitives,
+        [1 + O2N_PT_CTR_CLIP_IN] = DkCounter_ClipperInputPrimitives,
+        [1 + O2N_PT_CTR_PRIMS] = DkCounter_InputPrimitives,
+        [1 + O2N_PT_CTR_VERTS] = DkCounter_InputVertices,
+        [1 + O2N_PT_CTR_FS] = DkCounter_FragmentShaderInvocations,
+        [1 + O2N_PT_CTR_VS] = DkCounter_VertexShaderInvocations,
     };
-    if (!g_o2n_gfx.frame_timestamps || !fp_queue(q) || !fp_mark_place(fp_cur(), kind)) {
+    FpFrame *const f = fp_frame(g_now.frame);
+    if (!g_o2n_gfx.frame_timestamps || !fp_on(q) || !fp_mark_place(f, kind, from)) {
         return false;
     }
-    const uint32_t slot = (uint32_t)(g_fp.frame % FP_RING), k = fp_cur()->marks++;
-    const uint32_t at = slot * g_fp.cap + k;
-    const bool counters = !fp_control(g_fp.frame);
-    uint32_t set = FP_NO_SET;
-    if (counters) {
-        set = g_fp.over ? O2N_PT_LATE : g_fp.cur;
-    }
-    g_fp.shape[slot][k] = (uint8_t)set;
-    g_fp.kind[slot][k] = (uint8_t)kind;
-    g_fp.from[slot][k] =
-        (uint8_t)(O2N_PT_FROM_SUBMIT | (q->rs.unshown ? O2N_PT_FROM_UNSHOWN : 0));
-    g_fp.pt.e[g_fp.cur].last = g_fp.frame; /* named in the ring: not to be reused */
-    mark_report(q, &g_fp.marks, DkCounter_Timestamp, at);
-    for (uint32_t c = 0; counters && c < O2N_PT_CTRS; c++) {
-        mark_report(q, &g_fp.marks, k_counters[c], (c + 1) * FP_RING * g_fp.cap + at);
+    const bool detailed = fp_detailed(g_now.frame);
+    const uint32_t k = f->marks++;
+    f->mark_kind[k] = (uint8_t)kind;
+    f->mark_set[k] = (uint8_t)(!detailed ? FP_NO_SET : g_now.over ? O2N_PT_LATE : g_now.cur);
+    f->mark_from[k] = (uint8_t)(from | (q->rs.unshown ? O2N_PT_FROM_UNSHOWN : 0));
+    g_passes.e[g_now.cur].last = g_now.frame; /* named in the ring: not to be reused */
+    for (uint32_t i = 0; i < (detailed ? FP_REPORTS : 1); i++) {
+        mark_report(q, &g_fp.marks, k_reports[i], fp_marks_at(g_now.frame, i) + k);
     }
     return true;
 }
 
-/* Where the submit start just marked came from (O2N_PT_FROM_*). */
-static void fp_mark_from(uint8_t from)
+/* draw_timing (o2n/passtime.h): GPU time by draw. One frame in DS_EVERY has a
+   timestamp and the vertex and pixel shader counters before each draw on the
+   queue that presents, and wherever else the work changes. The tiled cache
+   flush of each report makes that frame slower than others: the summary says
+   how long it was. Here is what the replay does for it, draw_timing.c has the
+   rest. */
+enum {
+    DS_EVERY = FP_WINDOW / 4, /* so a summary has four */
+    DS_MARKS = 4096,          /* in one frame at most */
+    DS_REPORTS = 1 + O2N_DT_CTRS, /* at each mark */
+    DS_LINES = 24, /* a summary's lines of draws */
+    DS_PASS_LINES = 16, /* and of passes */
+};
+
+static struct {
+    MarkBlock marks; /* DS_REPORTS x DS_MARKS */
+    enum { DS_IDLE, DS_RECORDING, DS_RECORDED } state; /* of the frame below */
+    uint64_t frame;
+    bool open; /* inside one of its submits */
+    bool full; /* it has no room left: the draws to come are not timed */
+    uint32_t n;             /* its marks: */
+    uint16_t ent[DS_MARKS]; /* the draw entry whose work starts there */
+    bool start[DS_MARKS];   /* a submit's start */
+    /* The frames read. */
+    O2nDrawTable dt;
+    uint64_t marks_read; /* theirs, in this summary */
+    uint64_t dropped;    /* frames given up, as the GPU took too long */
+} g_ds;
+
+static void ds_put(NvnQueueHost *q, uint16_t ent, bool start)
 {
-    const uint32_t n = fp_cur()->marks;
-    if (n) {
-        uint8_t *last = &g_fp.from[g_fp.frame % FP_RING][n - 1];
-        *last = (uint8_t)((*last & O2N_PT_FROM_UNSHOWN) | from);
+    static const DkCounter k_reports[DS_REPORTS] = {
+        DkCounter_Timestamp,
+        [1 + O2N_DT_CTR_VS] = DkCounter_VertexShaderInvocations,
+        [1 + O2N_DT_CTR_FS] = DkCounter_FragmentShaderInvocations,
+    };
+    const uint32_t k = g_ds.n++;
+    g_ds.start[k] = start;
+    g_ds.ent[k] = ent;
+    for (uint32_t i = 0; i < DS_REPORTS; i++) {
+        mark_report(q, &g_ds.marks, k_reports[i], i * DS_MARKS + k);
     }
 }
 
-/* Ends the timed part of a submit at an early list, unless there is no room
-   for the next part's marks as well. */
-static bool fp_split_end(NvnQueueHost *q)
+/* In a timed frame, inside a submit: work of entry ent starts here
+   (O2N_DT_NONE: no draw's). Two marks stay free for the submit's end; the last
+   one before them ends the draw it follows, and nothing after it is timed. */
+static void ds_mark(NvnQueueHost *q, uint16_t ent)
 {
-    return fp_queue(q) && g_fp.open && fp_cur()->marks + 4 <= g_fp.cap &&
-           fp_mark(q, O2N_PT_SUBMIT_END);
+    if (g_ds.state != DS_RECORDING || !g_ds.open || g_ds.full) {
+        return;
+    }
+    g_ds.full = g_ds.n + 3 > DS_MARKS;
+    ds_put(q, g_ds.full ? O2N_DT_NONE : ent, false);
 }
 
-/* Nobody reads the pass table: no summary (info lines are off) and no pass
-   timestamps. Then draws, dispatches and binds are not entered in it, which
-   saves the service thread the time. */
-static bool fp_unread(void)
+/* The replay begins a submit on q, or is through with it. */
+static void ds_submit(NvnQueueHost *q, bool begins)
 {
-    return (__atomic_load_n(&g_rx.bits, __ATOMIC_RELAXED) & (RX_DIAG | RX_FR)) == 0;
+    if (g_ds.state != DS_RECORDING || !fp_on(q)) {
+        return;
+    }
+    if (begins) {
+        g_ds.full |= g_ds.n + 3 > DS_MARKS;
+        if (!g_ds.full) {
+            g_ds.open = true;
+            ds_put(q, O2N_DT_NONE, true);
+        }
+    } else if (g_ds.open) {
+        g_ds.open = false;
+        ds_put(q, O2N_DT_NONE, false);
+    }
+}
+
+/* A draw of the set of now with these shaders is next, or a dispatch (vs 0).
+   False: the frame is timed, but that is not. */
+static bool ds_work(NvnQueueHost *q, uint64_t vs, uint64_t ps)
+{
+    if (g_ds.state != DS_RECORDING) {
+        return true;
+    }
+    if (!g_ds.open || g_ds.full) {
+        return false;
+    }
+    const uint16_t e = o2n_dt_find(&g_ds.dt, (uint8_t)g_now.cur, vs, ps, g_now.frame);
+    ds_mark(q, e); /* also without an entry: it ends the draw before */
+    return e != O2N_DT_NONE;
+}
+
+/* Does anybody read the pass table: a summary (info lines are on), or pass
+   timestamps? If not, draws, dispatches and binds are not entered in it, which
+   saves the service thread the time. */
+static inline bool fp_read_by_any(void)
+{
+    return (__atomic_load_n(&g_rx.bits, __ATOMIC_RELAXED) & (RX_FR | RX_DIAG)) != 0;
 }
 
 /* How often this frame has bound targets of that shape already: passes that
    draw into targets of one shape get an entry each. */
 static uint32_t fp_nth(const O2nPassShape *shape)
 {
-    if (g_fp.nth.frame != g_fp.frame) {
-        g_fp.nth.frame = g_fp.frame;
-        g_fp.nth.used = 0;
+    if (g_now.nth.frame != g_now.frame) {
+        g_now.nth.frame = g_now.frame;
+        g_now.nth.used = 0;
     }
-    for (uint32_t i = 0; i < g_fp.nth.used; i++) {
-        if (memcmp(&g_fp.nth.shape[i], shape, sizeof(*shape)) == 0) {
-            const uint32_t before = g_fp.nth.n[i]++;
+    for (uint32_t i = 0; i < g_now.nth.used; i++) {
+        if (memcmp(&g_now.nth.shape[i], shape, sizeof(*shape)) == 0) {
+            const uint32_t before = g_now.nth.n[i]++;
             return before < FP_NTH_MAX ? before : FP_NTH_MAX;
         }
     }
-    if (g_fp.nth.used < FP_NTH_SHAPES) {
-        g_fp.nth.shape[g_fp.nth.used] = *shape;
-        g_fp.nth.n[g_fp.nth.used++] = 1;
+    if (g_now.nth.used < FP_NTH_SHAPES) {
+        g_now.nth.shape[g_now.nth.used] = *shape;
+        g_now.nth.n[g_now.nth.used++] = 1;
     }
     return 0;
 }
 
-/* The replay bound render targets on q: the work before was of others. */
-static void fp_bind(NvnQueueHost *q, const RecRenderTargets *r, uint32_t n, bool has_depth)
+/* Work goes to entry e from here on; what came before is ended by a mark. */
+static void fp_switch(NvnQueueHost *q, uint32_t e)
 {
-    const bool ours = fp_queue(q);
-    if (!ours) {
+    if (e == g_now.cur) {
+        return;
+    }
+    if (fp_detailed(g_now.frame)) {
+        (void)fp_mark(q, O2N_PT_BIND, O2N_PT_FROM_SUBMIT);
+    }
+    g_now.cur = e;
+}
+
+static uint32_t fp_entry(const O2nPassShape *shape)
+{
+    return o2n_pt_find(&g_passes, shape, g_now.frame, fp_keep_after());
+}
+
+/* The replay bound n colour targets on q, the first and the depth target of
+   these texture slots (0: none): the work before was of others. */
+static void fp_bind(NvnQueueHost *q, uint32_t n, uint32_t colour_slot, uint32_t depth_slot)
+{
+    if (!fp_on(q)) {
         return;
     }
     g_fp.w.binds++;
-    ds_mark(q, O2N_DT_NONE, DS_MID);
-    if (g_fp.open && !fp_control(g_fp.frame)) {
-        g_fp.w.binds_untimed += !fp_mark(q, O2N_PT_BIND);
+    ds_mark(q, O2N_DT_NONE);
+    /* Also if the same set is bound again: each bind is timed. */
+    if (g_now.open && fp_detailed(g_now.frame)) {
+        g_fp.w.binds_untimed += !fp_mark(q, O2N_PT_BIND, O2N_PT_FROM_SUBMIT);
     }
-    if (fp_unread()) {
+    if (!fp_read_by_any()) {
         return;
     }
-    const NvnTexHost *colour = n ? nvn_tex_host(r->color[0].tex) : NULL;
-    const NvnTexHost *depth = has_depth ? nvn_tex_host(r->depth.tex) : NULL;
+    const NvnTexHost *colour = nvn_tex_host(colour_slot);
+    const NvnTexHost *depth = nvn_tex_host(depth_slot);
     O2nPassShape shape = {.w = g_rt_w,
                           .h = g_rt_h,
                           .cfmt = colour ? colour->format : 0,
                           .dfmt = depth ? depth->format : 0,
                           .ncolor = n};
     shape.nth = fp_nth(&shape);
-    const uint32_t e = o2n_pt_find(&g_fp.pt, &shape, g_fp.frame, fp_keep_after());
-    g_fp.cur = g_fp.rt_cur = e;
-    g_fp.pt.e[e].binds++;
+    g_now.cur = g_now.rt_cur = fp_entry(&shape);
+    g_passes.e[g_now.cur].binds++;
 }
-
-/* Work goes to entry e from here on; what came before is ended by a mark. */
-static void fp_switch(NvnQueueHost *q, uint32_t e)
-{
-    if (e != g_fp.cur) {
-        if (g_fp.open && !fp_control(g_fp.frame)) {
-            (void)fp_mark(q, O2N_PT_BIND);
-        }
-        g_fp.cur = e;
-    }
-}
-
-static void ds_draw(NvnQueueHost *q, uint64_t vs, uint64_t ps);
-static void ds_dispatch(NvnQueueHost *q, uint64_t key);
 
 /* A dispatch on q of the shader with that key (0: not known). A compute shader
    has an entry as render targets do, for the dispatches up to the next draw,
    bind or other compute shader. */
 static void fp_dispatch(NvnQueueHost *q, uint64_t key, const uint32_t groups[3])
 {
-    const bool counted = fp_queue(q) && !fp_unread();
-    if (!counted) {
-        return;
+    if (fp_on(q) && fp_read_by_any()) {
+        const O2nPassShape shape = {.cs = key ? key : 1};
+        fp_switch(q, fp_entry(&shape));
+        (void)ds_work(q, 0, shape.cs);
+        const uint64_t slice = (uint64_t)groups[0] * groups[1];
+        o2n_pt_dispatch(&g_passes, g_now.cur, slice * groups[2]);
     }
-    const O2nPassShape shape = {.cs = key ? key : 1};
-    fp_switch(q, o2n_pt_find(&g_fp.pt, &shape, g_fp.frame, fp_keep_after()));
-    ds_dispatch(q, shape.cs);
-    o2n_pt_dispatch(&g_fp.pt, g_fp.cur, (uint64_t)groups[0] * groups[1] * groups[2]);
 }
 
-/* The key of the bound program's shader for graphics stage st, 0 if none. */
-static uint64_t fp_stage_key(const NvnQueueHost *q, uint32_t st)
+/* The key of a program's shader for a graphics stage, 0 if there is none. Of a
+   program's parts for one stage the last counts. */
+static uint64_t prog_stage_key(const NvnProgHost *p, uint32_t stage)
 {
-    const NvnProgHost *p = nvn_prog_host(q->rs.prog.gfx[st]);
-    if (!p || p->state != 1) {
-        return 0;
+    uint64_t key = 0;
+    for (uint32_t i = 0; p && p->state == 1 && i < p->n; i++) {
+        const NvnShader *const s = p->sh[i];
+        key = s && s->dk_stage == stage ? s->key : key;
     }
-    for (uint32_t i = p->n; i-- > 0;) {
-        if (p->sh[i] && p->sh[i]->dk_stage == st) {
-            return p->sh[i]->key;
-        }
-    }
-    return 0;
+    return key;
 }
 
 static inline uint32_t fp_round(float f)
@@ -438,30 +566,25 @@ static inline uint32_t fp_round(float f)
 /* A draw about to be recorded on q, with the shaders draw_ready found. */
 static void fp_draw(NvnQueueHost *q)
 {
-    if (!fp_queue(q) || fp_unread()) {
+    if (!fp_on(q) || !fp_read_by_any()) {
         return;
     }
-    const NvnReplayState *rs = &q->rs;
-    fp_switch(q, g_fp.rt_cur);
-    ds_draw(q, rs->prog.key_vs, rs->prog.key_ps);
-    o2n_pt_draw(&g_fp.pt, g_fp.cur, rs->prog.key_ps);
-    o2n_pt_draw_vs(&g_fp.pt, g_fp.cur, rs->prog.key_vs);
-    const DkViewport *const vp = &rs->view.port[0];
-    o2n_pt_draw_vp(&g_fp.pt, g_fp.cur, fp_round(vp->width), fp_round(vp->height));
+    fp_switch(q, g_now.rt_cur);
+    const uint64_t vs = q->rs.prog.key_vs, ps = q->rs.prog.key_ps;
+    g_ds.dt.lost += !ds_work(q, vs, ps);
+    o2n_pt_draw(&g_passes, g_now.cur, ps);
+    o2n_pt_draw_vs(&g_passes, g_now.cur, vs);
+    const DkViewport *const vp = &q->rs.view.port[0];
+    o2n_pt_draw_vp(&g_passes, g_now.cur, fp_round(vp->width), fp_round(vp->height));
 }
 
-/* A barrier with these NVN bits on q, or a dispatch. */
-static void fp_count(const NvnQueueHost *q, bool barrier, uint32_t bits)
+/* A barrier with these NVN bits on q. */
+static void fp_barrier(const NvnQueueHost *q, uint32_t bits)
 {
-    O2nPassEnt *const e = fp_queue(q) ? &g_fp.pt.e[g_fp.cur] : NULL;
-    if (!e) {
+    if (!fp_on(q)) {
         return;
     }
-    e->barriers += barrier;
-    e->dispatches += !barrier;
-    if (!barrier) {
-        return;
-    }
+    g_passes.e[g_now.cur].barriers++;
     const bool asked = (bits & NVN_BARRIER_INVALIDATE_L2_CACHE) != 0;
     const bool added =
         g_barrier_l2 && (bits & (NVN_BARRIER_INVALIDATE_TEXTURE | NVN_BARRIER_INVALIDATE_SHADER));
@@ -469,20 +592,22 @@ static void fp_count(const NvnQueueHost *q, bool barrier, uint32_t bits)
     g_fp.w.l2 += asked || added;
 }
 
-/* A clear or a copy about to be recorded on q. A clear is work of the bound
-   targets, as a draw is; a copy stays with what its GPU time is charged to. */
-static void fp_note(NvnQueueHost *q, bool copy)
+/* A clear about to be recorded on q: work of the bound targets, as a draw is. */
+static void fp_clear(NvnQueueHost *q)
 {
-    const bool ours = fp_queue(q);
-    if (!ours) {
-        return;
+    if (fp_on(q)) {
+        ds_mark(q, O2N_DT_NONE); /* the draw before ends here */
+        fp_switch(q, g_now.rt_cur);
+        g_passes.e[g_now.cur].clears++;
     }
-    ds_mark(q, O2N_DT_NONE, DS_MID); /* the draw before ends here */
-    if (copy) {
-        g_fp.pt.e[g_fp.cur].copies++;
-    } else {
-        fp_switch(q, g_fp.rt_cur);
-        g_fp.pt.e[g_fp.cur].clears++;
+}
+
+/* A copy: it stays with what its GPU time is charged to. */
+static void fp_copy(NvnQueueHost *q)
+{
+    if (fp_on(q)) {
+        ds_mark(q, O2N_DT_NONE);
+        g_passes.e[g_now.cur].copies++;
     }
 }
 
@@ -504,9 +629,10 @@ static uint64_t ms10(uint64_t ticks, uint64_t n)
     return ns_ms10(armTicksToNs(ticks), n);
 }
 
-static uint64_t fp_ms(uint64_t ticks)
+/* CPU ticks in whole milliseconds, for %lu. */
+static unsigned long fp_ms(uint64_t ticks)
 {
-    return armTicksToNs(ticks) / 1000000u;
+    return UL(ms10(ticks, 1) / 10);
 }
 
 /* What a running total grew by since the last call for it. */
@@ -522,11 +648,11 @@ static uint64_t grown_at(uint64_t *last, const uint64_t *total)
     return grown(last, __atomic_load_n(total, __ATOMIC_RELAXED));
 }
 
-/* GPU ticks in tenths of a millisecond; in tenths of 1000 ticks as long as no
-   window has given the rate. */
-static uint64_t fp_gpu_x10(uint64_t ticks)
+/* GPU ticks over n frames, in tenths of a millisecond a frame; in tenths of
+   1000 ticks as long as no window has given the rate. */
+static uint64_t gpu_ms10(uint64_t ticks, uint64_t n)
 {
-    return g_fp.tpm ? ticks * 10 / g_fp.tpm : ticks / 100;
+    return ticks / n * 10 / (g_fp.tpm ? g_fp.tpm : 1000);
 }
 
 /* GPU ticks over n frames, in hundredths of a millisecond a frame. */
@@ -572,11 +698,6 @@ static __attribute__((format(printf, 2, 3))) void text_add(Text *t, const char *
 static bool text_room(const Text *t, size_t n)
 {
     return t->len + n < t->size;
-}
-
-static const char *fp_op_name(uint32_t op)
-{
-    return op < NC_OPS && k_nc_names[op] ? k_nc_names[op] : "none";
 }
 
 /* The n call kinds with the most service time in ns[], most first, NC_OPS
@@ -629,6 +750,16 @@ static void fp_texel_site_line(const TexelUse *u, uint64_t frames)
              UL(__atomic_load_n(&e->calls_all, __ATOMIC_RELAXED)));
 }
 
+/* NvnTexelSite.state: a game thread fills a free site in and makes it ready. */
+enum { SITE_FREE, SITE_FILLING, SITE_READY };
+
+static void texel_site_free(NvnTexelSite *e)
+{
+    uint32_t from = SITE_READY;
+    (void)__atomic_compare_exchange_n(&e->state, &from, SITE_FREE, false, __ATOMIC_ACQ_REL,
+                                      __ATOMIC_RELAXED);
+}
+
 /* The game's calls to WriteTexels and ReadTexels by where they come from
    (nvn_priv.h NvnTexelSite): the busiest six of the window, and the counts
    start again.
@@ -641,14 +772,12 @@ static void fp_texel_sites_log(uint64_t frames)
     TexelUse top[LINES]; /* most calls first */
     uint32_t used = 0;
     for (NvnTexelSite *e = g_nvn_texel_sites; e < g_nvn_texel_sites + NVN_TEXEL_SITES; e++) {
-        uint32_t ready = 2;
-        if (__atomic_load_n(&e->state, __ATOMIC_ACQUIRE) != ready) {
-            continue; /* free, or being filled in */
+        if (__atomic_load_n(&e->state, __ATOMIC_ACQUIRE) != SITE_READY) {
+            continue;
         }
         TexelUse u = {.site = e, .calls = __atomic_exchange_n(&e->calls, 0, __ATOMIC_RELAXED)};
         if (!u.calls) {
-            __atomic_compare_exchange_n(&e->state, &ready, 0, false, __ATOMIC_ACQ_REL,
-                                        __ATOMIC_RELAXED);
+            texel_site_free(e);
             continue;
         }
         u.texels = __atomic_exchange_n(&e->texels, 0, __ATOMIC_RELAXED);
@@ -679,7 +808,7 @@ static void fp_texel_sites_log(uint64_t frames)
 /* The name of entry i of the pass table. */
 static void fp_pass_name(uint32_t i, char *name, size_t size)
 {
-    const O2nPassEnt *const e = &g_fp.pt.e[i];
+    const O2nPassEnt *const e = &g_passes.e[i];
     const O2nPassShape *const s = &e->shape;
     Text t = text_in(name, size);
     if (i == O2N_PT_NONE) {
@@ -707,211 +836,4 @@ static void fp_pass_name(uint32_t i, char *name, size_t size)
         }
         text_add(&t, " #%u", s->nth + 1);
     }
-}
-
-/* draw_timing (o2n/passtime.h): GPU time by draw. One frame in DS_EVERY has a
-   timestamp and the vertex and pixel shader counters before each draw on the
-   queue that presents, and wherever else the work changes. The tiled cache
-   flush of each report makes that frame slower than others: the summary says
-   how long it was. */
-#define DS_EVERY 150u
-#define DS_MARKS 4096u                /* in one frame at most */
-#define DS_REPORTS (1u + O2N_DT_CTRS) /* at each mark */
-enum { DS_LINES = 24, DS_PASS_LINES = 16 }; /* a summary's lines of draws and of passes */
-
-static struct {
-    MarkBlock marks; /* DS_REPORTS x DS_MARKS */
-    bool failed;
-    bool active;  /* the frame being recorded is timed */
-    bool open;    /* inside one of its submits */
-    bool full;    /* it has no room left: the draws to come are not timed */
-    bool pending; /* a frame is waiting to be read */
-    uint64_t frame;
-    uint32_t n;             /* its marks: */
-    uint16_t ent[DS_MARKS]; /* the draw entry whose work starts there */
-    bool start[DS_MARKS];   /* a submit's start */
-    uint64_t dropped;       /* frames given up, as the GPU took too long */
-    uint64_t marks_read;    /* marks of the frames in dt */
-    O2nDrawTable dt;
-} g_ds;
-
-/* In a timed frame: work of entry ent starts here (O2N_DT_NONE: no draw's).
-   Two marks stay free for the submit's end; the last one before them ends the
-   draw it follows, and nothing after it is timed. */
-static void ds_mark(NvnQueueHost *q, uint16_t ent, int kind)
-{
-    static const struct {
-        uint8_t report, counter;
-    } k_reports[] = {
-        {0, DkCounter_Timestamp},
-        {1 + O2N_DT_CTR_VS, DkCounter_VertexShaderInvocations},
-        {1 + O2N_DT_CTR_FS, DkCounter_FragmentShaderInvocations},
-    };
-    const bool starts = kind == DS_START;
-    if (!g_ds.active || !(starts || g_ds.open) || !fp_queue(q)) {
-        return;
-    }
-    if (kind != DS_END) {
-        const bool last = !g_ds.full && g_ds.n + 3 > DS_MARKS;
-        g_ds.full |= last;
-        if (g_ds.full && (starts || !last)) {
-            return;
-        }
-        ent = last ? O2N_DT_NONE : ent;
-    }
-    g_ds.open = kind != DS_END;
-    const uint32_t k = g_ds.n++;
-    g_ds.start[k] = starts;
-    g_ds.ent[k] = ent;
-    for (uint32_t i = 0; i < sizeof(k_reports) / sizeof(k_reports[0]); i++) {
-        mark_report(q, &g_ds.marks, (DkCounter)k_reports[i].counter,
-                    k_reports[i].report * DS_MARKS + k);
-    }
-}
-
-/* A draw with these shaders is next. */
-static void ds_draw(NvnQueueHost *q, uint64_t vs, uint64_t ps)
-{
-    const bool room = g_ds.open && !g_ds.full;
-    g_ds.dt.lost += g_ds.active && !room;
-    if (!g_ds.active || !room) {
-        return;
-    }
-    const uint16_t e = o2n_dt_find(&g_ds.dt, (uint8_t)g_fp.rt_cur, vs, ps, g_fp.frame);
-    g_ds.dt.lost += e == O2N_DT_NONE;
-    ds_mark(q, e, DS_MID); /* also without an entry: it ends the draw before */
-}
-
-/* A dispatch is next: a draw of the shader in fp_dispatch's entry. */
-static void ds_dispatch(NvnQueueHost *q, uint64_t key)
-{
-    const bool timed = g_ds.active && g_ds.open && !g_ds.full;
-    ds_mark(q, timed ? o2n_dt_find(&g_ds.dt, (uint8_t)g_fp.cur, 0, key, g_fp.frame) : O2N_DT_NONE,
-            DS_MID);
-}
-
-/* The block for a timed frame's marks, at the first one. */
-static bool ds_ready(void)
-{
-    if (g_ds.marks.cpu) {
-        return true;
-    }
-    if (!marks_make(&g_ds.marks, DS_REPORTS * DS_MARKS)) {
-        O2N_ERR("NVN: draw timing is off, as it got no memory block for its timestamps");
-        g_ds.failed = true;
-        return false;
-    }
-    O2N_INFO("NVN: draw timing is on: each draw of one frame in %u gets a timestamp (%u marks "
-             "at most), and the frame pacing summaries list those with the most GPU time",
-             DS_EVERY, DS_MARKS);
-    o2n_dt_init(&g_ds.dt);
-    return true;
-}
-
-/* Frame g_fp.frame starts: is it one to time? Not in the control slot, whose
-   GPU time stands for a frame without reports; the diagnostics setting is not
-   needed. */
-static void ds_begin(void)
-{
-    const uint64_t frame = g_fp.frame;
-    const bool turn = frame % DS_EVERY == DS_EVERY / 2 && !fp_control_slot(frame);
-    const bool can = g_o2n_gfx.draw_timing && !g_ds.pending && !g_ds.failed;
-    g_ds.active = turn && can && ds_ready();
-    if (g_ds.active) {
-        marks_clear(&g_ds.marks, 0, DS_REPORTS * DS_MARKS);
-        g_ds.pending = true;
-        g_ds.frame = frame;
-        g_ds.open = g_ds.full = false;
-        g_ds.n = 0;
-    }
-}
-
-/* At each present: adds up the timed frame when the GPU is done with it, or
-   gives it up. */
-static void ds_read(void)
-{
-    static uint64_t ts[DS_MARKS], values[O2N_DT_CTRS][DS_MARKS];
-    const uint64_t *counters[O2N_DT_CTRS];
-    const uint64_t age = g_ds.pending ? g_fp.frame - g_ds.frame : 0;
-    if (age < FP_LAG) {
-        return;
-    }
-    const uint32_t n = g_ds.n;
-    const volatile FpMark *m = g_ds.marks.cpu;
-    for (uint32_t i = 0; i < n; i++) {
-        ts[i] = m[i].ts;
-    }
-    for (uint32_t c = 0; c < O2N_DT_CTRS; c++) {
-        m += DS_MARKS; /* the reports of one counter after another */
-        for (uint32_t i = 0; i < n; i++) {
-            values[c][i] = m[i].value;
-        }
-        counters[c] = values[c];
-    }
-    uint64_t busy;
-    if (o2n_dt_charge(&g_ds.dt, ts, g_ds.ent, g_ds.start, n, counters, &busy)) {
-        g_ds.marks_read += n;
-        g_ds.pending = false;
-    } else if (age > FP_RING) {
-        g_ds.dropped++;
-        g_ds.pending = false;
-    }
-}
-
-/* The draws that took the most GPU time, then the passes: one with many pairs
-   of shaders (a G-buffer) is spread over many draw lines. */
-static void ds_log(void)
-{
-    const bool on = g_o2n_gfx.draw_timing && !g_ds.failed;
-    if (!on) {
-        return;
-    }
-    O2nDrawTable *const t = &g_ds.dt;
-    const uint64_t nf = t->frames;
-    if (!nf) {
-        O2N_INFO("frame pacing: GPU time by draw: no frame was timed and read since the last "
-                 "summary (%lu dropped so far)",
-                 UL(g_ds.dropped));
-        return;
-    }
-    O2N_INFO_LONG("frame pacing: GPU time by draw (draw_timing), most first, from %lu frames with "
-                  "a timestamp at each draw. They had %lu marks each, which slow them: the GPU "
-                  "was busy for %lu.%02lu ms a frame. %lu draws were not timed; dropped so far: "
-                  "%lu frames",
-                  UL(nf), UL(g_ds.marks_read / nf), HUNDREDTHS(gpu_ms100(t->busy, nf)), UL(t->lost),
-                  UL(g_ds.dropped));
-    char name[72];
-    uint16_t order[DS_LINES];
-    const uint32_t draws = o2n_dt_order(t, order, DS_LINES);
-    for (uint32_t i = 0; i < draws; i++) {
-        const O2nDrawEnt *const e = &t->e[order[i]];
-        const uint64_t part = t->busy ? e->ticks * 100 / t->busy : 0;
-        fp_pass_name(e->pass, name, sizeof(name));
-        O2N_INFO("frame pacing:   %lu.%02lu ms a frame (%lu%%) for %lu.%lu draws in %s, vs %016lx "
-                 "ps %016lx, with %luk vertex and %luk pixel shader invocations a frame",
-                 HUNDREDTHS(gpu_ms100(e->ticks, nf)), UL(part), TENTHS(e->draws * 10 / nf), name,
-                 UL(e->vs), UL(e->ps), UL(e->ctr[O2N_DT_CTR_VS] / nf / 1000),
-                 UL(e->ctr[O2N_DT_CTR_FS] / nf / 1000));
-    }
-    static O2nDrawPassSum passes[256];
-    uint64_t in_draws = 0;
-    const uint32_t np = o2n_dt_by_pass(t, passes, &in_draws);
-    const uint64_t rest = t->busy > in_draws ? t->busy - in_draws : 0;
-    O2N_INFO("frame pacing: GPU time by pass in the same frames, most first: all draws of a pass, "
-             "or a compute shader's dispatches as its draws. Clears, copies and other work took "
-             "%lu.%02lu ms a frame",
-             HUNDREDTHS(gpu_ms100(rest, nf)));
-    for (uint32_t i = 0; i < np && i < DS_PASS_LINES; i++) {
-        const O2nDrawPassSum *p = &passes[i];
-        fp_pass_name(p->pass, name, sizeof(name));
-        O2N_INFO("frame pacing:   %s took %lu.%02lu ms a frame (%lu%%) for %lu.%lu draws by %u "
-                 "shader pairs, which ran %luk times a frame for vertices and %luk times for "
-                 "pixels",
-                 name, HUNDREDTHS(gpu_ms100(p->ticks, nf)),
-                 UL(t->busy ? p->ticks * 100 / t->busy : 0), TENTHS(p->draws * 10 / nf),
-                 p->entries, UL(p->ctr[O2N_DT_CTR_VS] / nf / 1000),
-                 UL(p->ctr[O2N_DT_CTR_FS] / nf / 1000));
-    }
-    o2n_dt_reset(t, fp_keep_after());
-    g_ds.marks_read = 0;
 }

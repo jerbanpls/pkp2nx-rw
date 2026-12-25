@@ -219,6 +219,7 @@ static const Result k_fail = MAKERESULT(Module_Libnx, LibnxError_BadInput);
 #include "nvn_dk/loading.c"
 #include "nvn_dk/sync.c"
 #include "nvn_dk/pacing.c"
+#include "nvn_dk/draw_timing.c"
 #include "nvn_dk/log_gpu.c"
 #include "nvn_dk/log_cpu.c"
 #include "nvn_dk/log_frame.c"
