@@ -14,7 +14,7 @@
 #include <thread>
 
 extern "C" {
-#include "o2n/dump.h"
+#include "o2n/config.h"
 #include "o2n/version.h"
 }
 
@@ -83,6 +83,13 @@ void refreshButtons() {
   shade(cancelBtn, downloading());
   shade(undoBtn, !busy() && undoable());
   shade(keepBtn, !busy() && keepable());
+}
+
+// Releases are signed for one game version only.
+string otherVersion() {
+  return string("PC needed. Updates on the console are for game version ") +
+         updateGame + ". For another one, such as 2.0.1a, get the new PKP2NX "
+         "with the desktop app and copy the game to the console again.";
 }
 
 string statusLine() {
@@ -198,29 +205,16 @@ void preflight(const Paths &p) {
     require(stat(path.c_str(), &st) < 0 && errno == ENOENT,
             "PC needed. Conflicting override.");
   }
-  string g = p.root + "/games/pokopia";
-  auto info = std::make_unique<O2nGameInfo>();
-  O2nDump d{};
-  char errorText[128];
-  require(o2n_profile_load(info.get(), (g + "/game.ini").c_str()) &&
-              info->title_id == strtoull(updateTitle, nullptr, 16),
+  const auto game = installedGame(p);
+  require(game.title == updateTitle,
           "PC needed. Copy the game to the console again with the desktop app.");
-  // The game's files may be a merged dump or a base with an update beside it
-  // (games/pokopia/updates/<version>): the module ID below says which game
-  // version it is, whichever layout holds it.
-  require(!o2n_dump_discover(g.c_str(), &d, errorText, sizeof(errorText)) &&
-              d.romfs[0],
+  require(!game.module.empty() && game.data,
           "PC needed. Game files are missing: copy the game to the console "
           "again with the desktop app.");
-  require(first(g + "/shaders.pack", 0, 8) == "O2NSHPK1",
+  require(first(p.root + "/games/pokopia/shaders.pack", 0, 8) == "O2NSHPK1",
           "PC needed. The shader pack is missing: build it and copy it with "
           "the desktop app.");
-  string mod = first(string(d.exefs) + "/main", 64, 16), id;
-  for (unsigned char c : mod) {
-    id += "0123456789abcdef"[c >> 4];
-    id += "0123456789abcdef"[c & 15];
-  }
-  require(id == updateModule, "PC needed. Different game version.");
+  require(game.module == updateModule, otherVersion());
 }
 
 void space(size_t bytes) {
@@ -270,6 +264,13 @@ brls::Box *controls() {
     vn->setTextColor(color.warn);
     vn->setMarginBottom(10);
     box->addView(vn);
+  }
+  const string module = installedGame(paths).module;
+  if (!module.empty() && module != updateModule) {
+    auto other = note(otherVersion(), 17);
+    other->setTextColor(color.warn);
+    other->setMarginBottom(10);
+    box->addView(other);
   }
   auto state = note(config().enabled ? "Enabled. Checks are manual."
                                      : "Off. No automatic connections.",

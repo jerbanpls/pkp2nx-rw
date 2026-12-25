@@ -98,7 +98,8 @@ typedef enum {
     O2N_WORDS_TRACE,       /* both traces */
     O2N_WORDS_BOOT_STOP,
     O2N_WORDS_LOADING,
-    O2N_WORDS_FOURTH_CORE
+    O2N_WORDS_FOURTH_CORE,
+    O2N_WORDS_GPU_TIMING
 } O2nWordList;
 /* The word for a value as settings.ini has it; "?" for a value without one. */
 const char *o2n_setting_word(O2nWordList list, int value);
@@ -146,8 +147,9 @@ typedef struct {
     uint16_t w, h;      /* pixels */
 } O2nSize;
 
-/* The settings that the profile decides while the player has not: a bit is set in
-   O2nConfig.chosen once the setting is taken from settings.ini or changed. */
+/* The settings that the profile, or a better default of a later version, decides while the
+   player has not: a bit is set in O2nConfig.chosen once the setting is taken from
+   settings.ini or changed. Whoever changes one of them sets its bit, or it is not saved. */
 enum {
     O2N_CHOSE_RENDER = 1 << 0,
     O2N_CHOSE_UPSCALING = 1 << 1,
@@ -157,7 +159,8 @@ enum {
     O2N_CHOSE_RAM_COMPRESSION = 1 << 5,
     O2N_CHOSE_FOURTH_CORE = 1 << 6,
     O2N_CHOSE_ONLINE_EVENTS = 1 << 7,
-    O2N_CHOSE_ALL = (1 << 8) - 1
+    O2N_CHOSE_FPS_LIMIT = 1 << 8,
+    O2N_CHOSE_ALL = (1 << 9) - 1
 };
 
 /* Each member is named after its key unless the comment says otherwise. */
@@ -419,6 +422,8 @@ void o2n_config_defaults(O2nConfig *cfg);
 /* A missing file leaves the defaults and counts as success. False: there is one that cannot be
    read, and saving would lose what it says. */
 bool o2n_config_load(O2nConfig *cfg, const char *path);
+/* Changes the lines of the file and adds one for each setting that the player chose or that
+   is not at its default. All other lines stay, those this version does not know as well. */
 bool o2n_config_save(const O2nConfig *cfg, const char *path);
 /* Reads a profile and says whose it is: its title ID, or 0 for one that cannot be used
    (no file, or no title_id in it). */
@@ -428,7 +433,8 @@ bool o2n_update_save(const O2nUpdateConfig *cfg, const char *path);
 /* False when one of its lines is missing or cannot be read (the version may be missing). */
 bool o2n_receipt_load(O2nReceipt *out, const char *path);
 
-/* Settings as the profile wants them, and writing those over the file. */
+/* Fills in what the player left open as the profile wants it, which chooses nothing; and
+   settings without a file, so that all of them are open again. */
 void o2n_config_game_defaults(O2nConfig *cfg, const O2nGameInfo *gi);
 bool o2n_config_reset(O2nConfig *cfg, const O2nGameInfo *gi, const char *path);
 

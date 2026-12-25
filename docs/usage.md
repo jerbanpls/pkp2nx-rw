@@ -332,14 +332,16 @@ with your choices, `settings.ini`, and every row shows its default again. The
 game itself and its saves stay as they are.
 
 **Remove**, at the end of a game's page, makes room on the SD card. With **Remove
-files** you choose what goes: the game's data or code, the shader pack or its fix
+files** you choose what goes: the game's data (with its add-ons) or code, the shader pack or its fix
 pack, the movie pack, logs, settings, or the title file in `install/` with its
 receipt. **Uninstall game** takes all of it. The title on the home screen stays until you delete it in
 the console's own System Settings, under Data Management.
 
 Each game has its settings in a file, `sdmc:/switch/pkp2nx/games/<folder>/settings.ini`,
-which you can also edit. `config/settings.ini.example` explains every key. The
-main ones:
+which you can also edit. `config/settings.ini.example` explains every key. The app writes
+down what you chose; what is not in the file is at its default, which a new version can
+improve. Lines the app does not know stay as they are. A file from an older version names every
+key: **Reset to defaults** opens them again. The main ones:
 
 | Key | Values | Effect |
 |---|---|---|

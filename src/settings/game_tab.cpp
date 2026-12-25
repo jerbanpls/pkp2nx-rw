@@ -5,10 +5,8 @@
 
 #include "games.hpp"
 #include "kit.hpp"
+#include "langpack.hpp"
 #include "screens.hpp"
-
-#include <dirent.h>
-#include <sys/stat.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -119,74 +117,6 @@ bool testingOn(const std::string& dir)
     return on;
 }
 
-// The language pack folder as the runtime will take it at the next start
-// (src/runtime/romfs_list.c, docs/language-packs.md): its files that the
-// game has, or why it is not used.
-std::string langpackLine(std::string dir, const std::string& romfs)
-{
-    struct stat st{};
-    if (stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
-        return "Language pack: none";
-    }
-    std::string sub = dir + "/romfs";
-    if (stat(sub.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
-        dir = sub;
-    }
-    int used = 0;
-    std::string refused;
-    std::vector<std::string> todo{""};
-    while (!todo.empty() && refused.empty()) {
-        std::string rel = todo.back();
-        todo.pop_back();
-        DIR* d = opendir((dir + (rel.empty() ? "" : "/" + rel)).c_str());
-        if (!d) {
-            continue;
-        }
-        while (dirent* e = readdir(d)) {
-            std::string name = e->d_name;
-            if (name == "." || name == "..") {
-                continue;
-            }
-            std::string r = rel.empty() ? name : rel + "/" + name;
-            struct stat ps{}, gs{};
-            if (stat((dir + "/" + r).c_str(), &ps) != 0) {
-                continue;
-            }
-            if (S_ISDIR(ps.st_mode)) {
-                todo.push_back(r);
-                continue;
-            }
-            if (romfs.empty() || stat((romfs + "/" + r).c_str(), &gs) != 0) {
-                continue; // a file the game does not have is not added
-            }
-            size_t n = name.size();
-            bool idx = n >= 4 && name[n - 4] == '.' && (name[n - 3] | 0x20) == 'i' &&
-                       (name[n - 2] | 0x20) == 'd' && (name[n - 1] | 0x20) == 'x';
-            if (ps.st_size <= 0) {
-                refused = r + " is empty";
-            } else if (idx && ps.st_size != gs.st_size) {
-                refused = "made for another game version (" + r + ")";
-            } else {
-                used++;
-            }
-        }
-        closedir(d);
-    }
-    if (!refused.empty()) {
-        return "Language pack: not used, " + refused;
-    }
-    if (used > 64) { // ROMFS_LANGPACK_FILES in src/runtime/romfs_list.h
-        return "Language pack: not used, more than 64 files";
-    }
-    if (used == 0) {
-        return "Language pack: not used, it has no file the game has (copy the contents of "
-               "the pack's romfs folder into " + std::string(O2N_LANGPACK_DIR) + ")";
-    }
-    return "Language pack: " + std::to_string(used) +
-           " files replace the game's at the next start (community pack, not tested by "
-           "PKP2NX)";
-}
-
 std::string buildDetailsText(const Game& game)
 {
     std::string out = "Folder: " + game.folder;
@@ -212,7 +142,7 @@ std::string buildDetailsText(const Game& game)
     }
 
     const std::string pack =
-        "\n" + langpackLine(game.dir + "/" + O2N_LANGPACK_DIR, dump.romfs);
+        "\n" + langpackLine(game.info.get(), game.dir + "/" + O2N_LANGPACK_DIR, dump.romfs);
     std::string npdmPath = std::string(dump.exefs) + "/main.npdm";
     auto bytes           = readBinaryPrefix(npdmPath, 0x4000);
     if (bytes.empty())
@@ -350,7 +280,7 @@ class GameTab : public Page
         addSetting(cell, [cell, read](bool) { cell->setOn(read(), false); }, remarks);
     }
 
-    // For a switch that is no more than one flag of the settings.
+    // For a switch that is no more than one flag of the settings, without a bit in `chosen`.
     void addSwitch(const std::string& title, bool O2nConfig::*flag, Remarks remarks)
     {
         addSwitch(
@@ -478,7 +408,10 @@ class GameTab : public Page
         if (sized && o2n_row_state(info, &cfg, &floor).shown)
         {
             const O2nRow dynamic{O2N_ROW_DYNAMIC};
-            addSwitch("Dynamic resolution", &O2nConfig::dynamic, remarksOf(dynamic));
+            addSwitch(
+                "Dynamic resolution", [this] { return cfg.dynamic; },
+                [this, dynamic](bool on) { o2n_row_choose(info, &cfg, &dynamic, on); },
+                remarksOf(dynamic));
             addRow("Lowest resolution", floor);
         }
         addRow("Texture size", {O2N_ROW_TEXTURE});
@@ -523,10 +456,15 @@ class GameTab : public Page
     void addMemoryAndCpu()
     {
         add({section("Memory and CPU")});
-        addSwitch("RAM compression", &O2nConfig::ram_compression,
-                  always("Does: when memory runs short, packs away memory the game is not using, "
-                         "with short pauses. Does not: add memory, or change anything while memory "
-                         "is not short"));
+        addSwitch(
+            "RAM compression", [this] { return cfg.ram_compression; },
+            [this](bool on) {
+                cfg.ram_compression = on;
+                cfg.chosen |= O2N_CHOSE_RAM_COMPRESSION;
+            },
+            always("Does: when memory runs short, packs away memory the game is not using, "
+                   "with short pauses. Does not: add memory, or change anything while memory "
+                   "is not short"));
 
         // What the settings call them, in the order of the words.
         static constexpr uint32_t CORE[] = {0, 2, 1};
@@ -537,8 +475,8 @@ class GameTab : public Page
                 return at == std::end(CORE) ? 0u : static_cast<uint32_t>(at - CORE);
             },
             [this](uint32_t chosen) {
-                cfg.fourth_core     = CORE[chosen];
-                cfg.chosen |= O2N_CHOSE_FOURTH_CORE; // or a game's own default would replace it
+                cfg.fourth_core = CORE[chosen];
+                cfg.chosen |= O2N_CHOSE_FOURTH_CORE;
             },
             always("Does: lets part of the game use the console's 4th CPU core, which a Switch 1 "
                    "game normally cannot. Runtime: the graphics helper only. Runtime + game: also "
@@ -553,7 +491,7 @@ class GameTab : public Page
         addSwitch(
             "Online events", [this] { return cfg.online_events; },
             [this](bool on) {
-                cfg.online_events     = on;
+                cfg.online_events = on;
                 cfg.chosen |= O2N_CHOSE_ONLINE_EVENTS;
             },
             always("The game sees a network and a checked clock; needed for online events and "

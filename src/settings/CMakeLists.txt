@@ -109,10 +109,12 @@ set(O2N_SAVE_EDITOR container jksv_zip save_fields stage tables_build tables ses
 list(TRANSFORM O2N_SAVE_EDITOR REPLACE "^(.+)$" "${O2N_ROOT}/src/save_editor/\\1.cpp")
 add_executable(o2n-settings
     main.cpp kit.cpp drawings.cpp tiles.cpp
-    games.cpp home.cpp install.cpp install_page.cpp game_tab.cpp console_tab.cpp remove_page.cpp # the pages
+    games.cpp home.cpp install.cpp install_page.cpp game_tab.cpp langpack.cpp console_tab.cpp remove_page.cpp # the pages
     saves_page.cpp saves.cpp saves_restore.cpp save_tab.cpp
     ${O2N_SAVE_EDITOR}
+    "${O2N_ROOT}/src/runtime/romfs_list.c" # what the runtime takes of a language pack
     script.cpp)
+target_include_directories(o2n-settings PRIVATE "${O2N_ROOT}/src/runtime")
 add_dependencies(o2n-settings o2n_settings_resources)
 target_compile_definitions(o2n-settings PRIVATE O2N_UI_VERSION="${O2N_VERSION}")
 target_compile_options(o2n-settings PRIVATE
@@ -134,7 +136,7 @@ endif()
 # --- on the console: updates, the Rescue app, the .nro files --------------------------
 target_sources(o2n-settings PRIVATE platform_switch.c platform_switch_saves.c titles_switch.c
     "${BOREALIS_LIBRARY}/lib/platforms/switch/switch_wrapper.c"
-    rescue.cpp update.cpp update_http.cpp update_ui.cpp version_check.cpp)
+    rescue.cpp installed_game.cpp update.cpp update_http.cpp update_ui.cpp version_check.cpp)
 
 # The app installs only what is signed with the key in this header, for this repository. The
 # header is made from games/pokopia/swupd_key.h.in alone, never from a key on this computer, and
@@ -160,13 +162,13 @@ target_include_directories(o2n-settings PRIVATE "${SWUPD_DIR}" "${MONO}")
 target_compile_definitions(o2n-settings PRIVATE PKP_SWITCH_UPDATE=1)
 target_link_options(o2n-settings PRIVATE -Wl,--wrap=romfsUnmount)
 
-add_executable(pkp-rescue rescue_main.cpp rescue.cpp repair_flow.cpp repair_view.cpp
-    "${O2N_ROOT}/src/common/codec.c" "${O2N_ROOT}/src/common/sdroot.c" ${O2N_VERIFY})
+add_executable(pkp-rescue rescue_main.cpp rescue.cpp installed_game.cpp repair_flow.cpp repair_view.cpp
+    ${O2N_VERIFY})
 target_include_directories(pkp-rescue PRIVATE "${SWUPD_DIR}" "${MONO}" "${O2N_ROOT}/include"
     "${O2N_ROOT}/external/borealis/library/include/borealis/extern/nanovg") # stb_truetype.h
 target_compile_options(pkp-rescue PRIVATE -ffunction-sections -fdata-sections -Wall)
 target_link_options(pkp-rescue PRIVATE -Wl,--gc-sections,-Map=pkp-rescue.map)
-target_link_libraries(pkp-rescue PRIVATE nx)
+target_link_libraries(pkp-rescue PRIVATE o2n_common nx)
 
 set(O2N_ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg")
 set(O2N_RESCUE_NRO "${CMAKE_BINARY_DIR}/PKP2NX-Rescue.nro")

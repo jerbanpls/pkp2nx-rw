@@ -15,6 +15,7 @@
 
 #include "o2n/nvn_pack.h"
 #include "o2n/romfs.h"
+#include "o2n/romfs_expect.h"
 #include "o2n/util.h"
 
 /* A list the shader build can write next to the pack. The runtime does not
@@ -252,6 +253,8 @@ static void plan_folder_in(O2nRemovePlan *plan, unsigned part, Path *at, const c
 static void version_romfs(void *plan, unsigned part, Path *version) {
     plan_folder_in(plan, part, version, "romfs");
     plan_folder_in(plan, part, version, "romfs" O2N_ROMFS_PACK_SUFFIX);
+    // Last: as long as it is there, a half removed RomFS is known to be one.
+    plan_file_in(plan, part, version, "romfs" O2N_ROMFS_EXPECT_SUFFIX);
 }
 
 static void version_exefs(void *plan, unsigned part, Path *version) {
@@ -281,6 +284,7 @@ static void plan_part(O2nRemovePlan *plan, unsigned part, const O2nRemoveGame *g
     switch (part) {
     case O2N_RM_ROMFS:
         each_version(folder, version_romfs, plan, part);
+        plan_folder_in(plan, part, folder, "aoc");
         break;
     case O2N_RM_CODE:
         each_version(folder, version_exefs, plan, part);

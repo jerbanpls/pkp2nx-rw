@@ -208,6 +208,7 @@ static void full_card(void) {
         "PKP2NX/games/g/base.off1/romfs/x", "PKP2NX/games/g/base.off1/exefs/m",
         "PKP2NX/games/g/updates/u1/romfs/z", "PKP2NX/games/g/updates/u1/exefs/m",
         "PKP2NX/games/g/updates/u2/romfs.o2n-pack/index", "PKP2NX/games/g/modules/m.nro",
+        "PKP2NX/games/g/updates/u2/romfs.o2n-expect", "PKP2NX/games/g/aoc/0100000000000001/romfs/d",
         "PKP2NX/games/g/shaders.pack", "PKP2NX/games/g/shaders.pack.part",
         "PKP2NX/games/g/shaders.1.pack", "PKP2NX/games/g/shaders.fix.pack",
         "PKP2NX/games/g/shaders.sbuf", "PKP2NX/games/g/shaders.gsfold",
@@ -383,6 +384,7 @@ static void test_allowed(void) {
 static void test_plan_parts(void) {
     full_card();
     CHECK(plan_is("g", "T", R,
+        "0:0:/games/g/updates/u2/romfs.o2n-expect\n0:1:/games/g/aoc\n"
         "0:1:/games/g/base.off1/romfs\n0:1:/games/g/base/romfs\n"
         "0:1:/games/g/updates/u1/romfs\n0:1:/games/g/updates/u2/romfs.o2n-pack\n"));
     CHECK(plan_is("g", "T", C,
@@ -492,7 +494,7 @@ static void test_run_parts(void) {
     char err[300];
     Prog pr = {0, 0};
     // Game data: romfs of every version; folders left empty go, the others stay
-    CHECK(do_plan("g", "T", R, &pl) == 0 && pl.count == 4);
+    CHECK(do_plan("g", "T", R, &pl) == 0 && pl.count == 6);
     CHECK(run_plan("g", "T", &pl, &pr, err, sizeof err) == 0);
     CHECK(pr.last >= 4 && (uint32_t)pr.steps_ok == pr.last);  // 1, 2, 3 ... without gaps
     CHECK(kind("PKP2NX/games/g/base/romfs") == 0);
@@ -502,6 +504,7 @@ static void test_run_parts(void) {
     CHECK(kind("PKP2NX/games/g/updates/u1/romfs") == 0);
     CHECK(kind("PKP2NX/games/g/updates/u1/exefs/m") == 1);
     CHECK(kind("PKP2NX/games/g/updates/u2") == 0);           // left empty: gone
+    CHECK(kind("PKP2NX/games/g/aoc") == 0);                  // the add-ons
     CHECK(kind("PKP2NX/games/g/updates") == 2);              // u1 still there
     CHECK(kind("PKP2NX/games/g/settings.ini") == 1 && kind("PKP2NX/games/g/modules/m.nro") == 1);
     CHECK(untouched_bystanders());

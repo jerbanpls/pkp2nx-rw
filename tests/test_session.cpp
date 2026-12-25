@@ -184,6 +184,7 @@ int main(int argc, char** argv)
     t.language = "en";
     t.items.assign(4600, "");
     t.items[5] = "Test Pebble";
+    t.items[99] = "Test Twig";
     NameTables names = NameTables::from_bytes(encode_pack(t));
     CHECK(names.loaded());
 
@@ -209,10 +210,13 @@ int main(int argc, char** argv)
     s->set_item(1, 99, 1);
     CHECK(s->pending().size() == 4);
     CHECK(s->pending()[2].what == "Bag slot 1: empty -> Test Pebble x3");
-    CHECK(s->pending()[3].what == "Bag slot 2: empty -> Item 99 x1");
+    CHECK(s->pending()[3].what == "Bag slot 2: empty -> Test Twig x1");
     // Refused edits leave the list alone.
     CHECK(throws([&] { s->set_life_coins(-1); }));
     CHECK(throws([&] { s->set_item(0, 5, 300); }));
+    CHECK(throws([&] { s->set_item(0, 98, 1); }));   // in the table, without a name
+    CHECK(throws([&] { s->set_item(0, 5000, 1); })); // behind it
+    CHECK(throws([&] { s->need_item(0, 70000); }));  // not cut to 16 bits
     CHECK(throws([&] { s->set_player_name(""); }));
     CHECK(s->pending().size() == 4);
 
@@ -245,6 +249,11 @@ int main(int argc, char** argv)
         auto n = EditSession::open(src, none);
         n->set_item(0, 5, 2);
         CHECK(n->pending().size() == 1 && n->pending()[0].what == "Bag slot 1: empty -> Item 5 x2");
+        if (full->obtained_count) {
+            const uint16_t last = uint16_t(full->obtained_count - 1);
+            n->set_item(1, last, 1);
+            CHECK(throws([&] { n->set_item(1, uint16_t(last + 1), 1); }));
+        }
     }
 
     // Open-time checks: all pass on the made-up save, numbers only.

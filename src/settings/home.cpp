@@ -70,7 +70,7 @@ class RunSettings
     {
         o2n_row_choose(info, &cfg, &RENDER, 0); // the largest
         o2n_row_choose(info, &cfg, &FPS, limit);
-        cfg.dynamic = to == Way::Steady;
+        o2n_row_choose(info, &cfg, &DYNAMIC, to == Way::Steady);
         return readable && o2n_config_save(&cfg, file.c_str());
     }
 
@@ -78,7 +78,8 @@ class RunSettings
 
   private:
     static constexpr uint32_t NONE = UINT32_MAX;
-    static constexpr O2nRow RENDER{O2N_ROW_RENDER}, FLOOR{O2N_ROW_FLOOR}, FPS{O2N_ROW_FPS};
+    static constexpr O2nRow RENDER{O2N_ROW_RENDER}, FLOOR{O2N_ROW_FLOOR}, FPS{O2N_ROW_FPS},
+        DYNAMIC{O2N_ROW_DYNAMIC};
 
     // The choice of a row that begins with these words.
     uint32_t numberOf(const O2nRow& row, const std::string& words) const

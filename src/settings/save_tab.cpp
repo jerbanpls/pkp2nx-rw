@@ -847,8 +847,12 @@ class EditorPage : public Page
                 cell->setDetailText(itemLine(*st->session, slot));
                 return;
             }
-            if (id > 0x1FFF) {
-                alert("Not changed", "Enter an item number from 1 to 8191.");
+            bool known = false;
+            edit([&](o2n::save::EditSession& e) {
+                e.need_item(slot, id);
+                known = true;
+            });
+            if (!known) {
                 return;
             }
             auto* ime2 = brls::Application::getImeManager();

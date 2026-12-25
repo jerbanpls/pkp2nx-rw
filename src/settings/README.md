@@ -28,6 +28,8 @@ AddressSanitizer).
 - `games.*`: which games there are, their paths, and what is running.
 - `game_tab.cpp`: the settings of one game in sections, with the Reset card
   (`o2n_config_reset`).
+- `langpack.*`: the Details line about a language pack; the runtime's own
+  `src/runtime/romfs_list.c` decides.
 - `saves_page.cpp`: the Saves page. `saves.*`, `saves_restore.cpp`: what it does, without
   borealis; how a restore stays safe is at the top of `saves_restore.cpp`. `save_tab.cpp`: the
   save editor on one backup.
@@ -35,6 +37,7 @@ AddressSanitizer).
   may go is decided by `o2n/remove.h`.
 - `console_tab.cpp`: the System and About tabs and the tab frame.
 - `update*.cpp`, `rescue*.cpp`: updates on the console, and the Rescue app.
+  `installed_game.cpp`: which title and game version is on the card.
   `version_check.cpp` notices when the app and the runtime are two versions.
 - `install.*`: installs the title in `install/` that has the PC app's receipt, and
   nothing else. The order of the steps, and what a cut in each leaves, is at the

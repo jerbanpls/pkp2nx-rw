@@ -61,6 +61,55 @@ class UpdateTest(unittest.TestCase):
             (folder / name).write_bytes(data)
 
 
+class InstalledGameTest(unittest.TestCase):
+    """The game's title and version as the updater and Rescue read them from the card."""
+    MODULES = {"base": "ab" * 16, "720896": "cd" * 16}
+
+    def test_title_and_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            common = [u.ROOT / "src/common" / (n + ".c") for n in (
+                "config", "upscale", "util", "wholefile", "sdroot", "patch", "peek", "bisect", "log",
+                "dump")]
+            objects = []
+            for source in common:
+                objects.append(root / (source.stem + ".o"))
+                subprocess.run(["cc", "-O1", "-D_GNU_SOURCE", "-I", u.ROOT / "include", "-c", source,
+                                "-o", objects[-1]], check=True)
+            subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", u.ROOT / "include",
+                            "-I", u.ROOT / "src/settings", u.ROOT / "tests/installed_game.cpp",
+                            u.ROOT / "src/settings/installed_game.cpp", *objects, "-o", root / "say"],
+                           check=True)
+            game = root / "card/games/pokopia"
+            game.mkdir(parents=True)
+
+            def say():
+                return subprocess.run([root / "say", root / "card"], check=True,
+                                      capture_output=True, text=True).stdout
+
+            def dump(sub):
+                exefs = game / sub / "exefs"
+                exefs.mkdir(parents=True)
+                for name in ("rtld", "main", "main.npdm"):
+                    (exefs / name).write_bytes(bytes(64) + bytes.fromhex(self.MODULES[Path(sub).name]))
+
+            title = u.re.search(r"^title_id = 0x(\w+)$", (u.ROOT / "games/pokopia/profile.ini").read_text(),
+                                u.re.M)[1]
+            self.assertEqual(say(), "||0")
+            (game / "game.ini").write_text("name = No title\n")
+            self.assertEqual(say(), "||0")
+            (game / "game.ini").write_text("title_id = 0x%s\n" % title)
+            self.assertEqual(say(), title + "||0")
+            dump("base")
+            self.assertEqual(say(), title + "|%s|0" % self.MODULES["base"])
+            (game / "base/romfs").mkdir()
+            self.assertEqual(say(), title + "|%s|1" % self.MODULES["base"])
+            dump("updates/720896")
+            self.assertEqual(say(), title + "|%s|1" % self.MODULES["720896"])
+            (game / "updates/720896/exefs/main").write_bytes(b"short")
+            self.assertEqual(say(), title + "||1")
+
+
 class CompilerTest(unittest.TestCase):
     """Which compiler an update names, so that consoles ask for new packs only when due."""
     OLD = "d6b27e346fc30c5b5c565a95f9f13b7395a3ab046724cd8db5602300ba2c2da2"  # PKP1.3 to PKP1.3.2

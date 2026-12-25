@@ -258,6 +258,12 @@ static void collisions()
     for (int i = 0; i < 4; ++i)
         CHECK(saves::backUp(place, named("Ann"), QUIET).done);
     CHECK(saves::list(place).size() == 5);
+    // An edited copy stands before the backup it was made from.
+    fs::copy_file(place.folder() + "/Ann - 2026-12-20_10-00-00.zip",
+                  place.folder() + "/Ann - 2026-12-20_10-00-00-pokohexnx-1.zip");
+    CHECK(saves::list(place).at(4).kind == saves::Kind::Edited);
+    CHECK(saves::list(place).at(5).kind == saves::Kind::Yours);
+    fs::remove(place.folder() + "/Ann - 2026-12-20_10-00-00-pokohexnx-1.zip");
     put(saveAt("a:b?/.."), {}); // Linux takes this as a folder in a folder: gone again below
     fs::remove_all(saveAt("a:b?"));
     put(saveAt("\xE3\x83\x9D"), saveOf(3));
