@@ -772,7 +772,7 @@ static void clear_texture(NvnQueueHost *q, const RecClearTex *r)
     }
     wlog_tex(q, W_CLEAR, p.to.tex, &p.to.view, &r->r);
     color_seen_note(q, p.to.tex, &p.to.view);
-    fp_note(q, false);
+    fp_clear(q);
     if (is_3d(p.tex)) {
         clear_slices(q, &p, r->mask, r->rgba);
     } else {
@@ -793,7 +793,7 @@ static void clear_buffer(NvnQueueHost *q, const RecClearBuf *r)
              (unsigned long)size, (unsigned long)dst);
         return;
     }
-    fp_note(q, true);
+    fp_copy(q);
     wlog_buf(q, W_BUF, dst, size);
     static uint32_t fill[1024];
     uint64_t done = size < sizeof(fill) ? size : sizeof(fill);

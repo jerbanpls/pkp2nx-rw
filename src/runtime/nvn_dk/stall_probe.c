@@ -365,7 +365,7 @@ static void sync_fence(NvnQueueHost *q, uint32_t i)
 {
     NvnSyncHost *s = &g_nvn.syncs[i];
     queue_fence(q, &s->fence);
-    sync_publish(s, (uint32_t)(q - g_nvn.queues));
+    sync_publish(s, fence_point(&s->fence, queue_index(q)));
     __atomic_store_n(&s->state, 1, __ATOMIC_RELEASE);
 }
 
@@ -453,7 +453,7 @@ static uint32_t call_sync_poll(NvnCall *c)
         const uint64_t age = req_age_ns();
         ns = age < ns ? ns - age : 0;
     }
-    const uint32_t r = sync_poll((uint32_t)c->a[0], ns, c->a[2] != 0);
+    const uint32_t r = sync_poll(c, ns);
     if (r == NVN_SYNC_ALREADY_SIGNALED) {
         /* The game fences a sync after its submits, so every report before
            it is done: converted before the game reads it. */
@@ -574,10 +574,11 @@ static uint32_t call_guard_test(NvnCall *c)
 /* What call c may have to wait for before it runs. */
 static void call_order(const NvnCall *c)
 {
-    if (g_sa_n && !sync_ahead_free(c)) {
-        sync_ahead_settle();
-    }
-    if (__atomic_load_n(&g_nvn_fa.pending, __ATOMIC_RELAXED) && !frame_ahead_free(c)) {
+    sync_ahead_settle(c);
+    /* A texture set-up goes ahead of the GPU unless it gives pages under the
+       frame's draws another kind. */
+    if (__atomic_load_n(&g_nvn_fa.pending, __ATOMIC_RELAXED) &&
+        (c->op == NC_TEX_INIT ? tex_init_rekinds(c) : frame_ahead_holds(c))) {
         frame_ahead_settle(c->op);
     }
     if (g_serial.mode == SERIAL_CALLS && g_serial.lists_sent) {
@@ -588,9 +589,7 @@ static void call_order(const NvnCall *c)
             serialize_wait();
         }
     }
-    if (pp_any()) {
-        pp_hazard(c);
-    }
+    pp_before(c);
 }
 
 static uint32_t call_present(NvnCall *c)
@@ -643,7 +642,7 @@ static uint32_t call_device(NvnCall *c)
 static uint32_t call_device_reset(NvnCall *c)
 {
     (void)c;
-    return device_reset();
+    return device_close() ? 0 : k_fail;
 }
 
 static uint32_t call_queue_init(NvnCall *c)
@@ -704,7 +703,7 @@ static uint32_t (*const k_calls[])(NvnCall *) = {
 };
 
 /* One NVN service call. */
-static uint32_t service_call(NvnCall *c)
+static void service_call(NvnCall *c)
 {
     enum { KINDS = sizeof(k_calls) / sizeof(k_calls[0]) };
     call_order(c);
@@ -714,5 +713,4 @@ static uint32_t service_call(NvnCall *c)
         O2N_ERR("NVN: the service thread has no call %u", c->op);
         c->result = k_fail;
     }
-    return c->result;
 }

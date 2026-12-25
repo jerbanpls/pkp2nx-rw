@@ -95,7 +95,8 @@ static void compute_overlaps(const NvnQueueHost *q, uint64_t key)
              k_co_gap[compute_gap(q)], g_co_ncskey, CO_KEYS);
 }
 
-/* Before each draw and dispatch: most find no compute work open. */
+/* Before each draw and dispatch: most find no compute work open. draw_ready has
+   looked up the programs by now, so key_vs is the vertex shader of this draw. */
 static inline void compute_before_draw(NvnQueueHost *q)
 {
     if (q->compute.open) {

@@ -542,7 +542,7 @@ typedef struct NvnSyncHost {
     /* For waits in the game's threads: the last fence and the one before. A
        reader takes both whole, as point_seq is odd while they are written. */
     uint32_t point_seq;
-    uint32_t last_number; /* the last one's, of its queue (g_nvn_sync_pub) */
+    uint32_t last_number; /* the last one's, of its queue (fences_published) */
     NvnFencePoint last;
     NvnFencePoint before;
 } NvnSyncHost;
@@ -989,6 +989,7 @@ typedef struct NvnState {
     uint32_t pools_top;
     NvnQueueHost queues[NVN_MAX_QUEUES];
     NvnSyncHost syncs[NVN_MAX_SYNCS]; /* also those of window textures */
+    uint32_t fences_published[NVN_MAX_QUEUES]; /* on each queue, for its syncs */
     NvnWinHost wins[NVN_MAX_WINDOWS];
     NvnTexHost *tex[NVN_TEX_BLOCKS]; /* nvn_tex_host finds one by slot */
     NvnProgHost *prog[NVN_PROG_BLOCKS];
@@ -1033,7 +1034,6 @@ extern uint16_t g_nvn_reg_tex_dir[NVN_REG_IDS >> NVN_REG_PAGE_BITS];
 extern uint16_t g_nvn_reg_img_dir[NVN_REG_IDS >> NVN_REG_PAGE_BITS];
 extern NvnDummy g_nvn_dummy;
 
-extern uint32_t g_nvn_sync_pub[NVN_MAX_QUEUES];
 extern NvnFrameAhead g_nvn_fa;
 extern NvnTimestamps g_nvn_ts;
 

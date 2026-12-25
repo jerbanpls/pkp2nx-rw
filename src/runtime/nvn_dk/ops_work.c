@@ -169,11 +169,9 @@ static __attribute__((noinline)) void op_dispatch(NvnQueueHost *q, const RecWord
     compute_before_dispatch(q, key);
     fp_dispatch(q, key, g);
     mk_mark(q, true);
-    const bool timed = oq_start(q, key);
+    const DkGpuAddr end = oq_start(q, key);
     dkCmdBufDispatchCompute(q->cb, g[0], g[1], g[2]);
-    if (timed) {
-        oq_end(q);
-    }
+    oq_end(q, end);
     q->draws++;
     compute_open(q, key);
 }
@@ -204,11 +202,9 @@ static __attribute__((noinline)) void op_dispatch_indirect(NvnQueueHost *q, cons
     }
     mk_mark(q, true);
     mk_indirect(q, r->addr);
-    const bool timed = oq_start(q, key);
+    const DkGpuAddr end = oq_start(q, key);
     dkCmdBufDispatchComputeIndirect(q->cb, r->addr);
-    if (timed) {
-        oq_end(q);
-    }
+    oq_end(q, end);
     q->draws++;
     compute_open(q, key);
 }
@@ -306,7 +302,7 @@ static bool copy_texels(NvnQueueHost *q, const LinearCopy *c)
 /* True: an image was copied. */
 static __attribute__((noinline)) bool linear_copy(NvnQueueHost *q, const LinearCopy *c)
 {
-    fp_note(q, true);
+    fp_copy(q);
     if (copy_texels(q, c)) {
         return false;
     }
@@ -389,7 +385,7 @@ static void copy_blocks(NvnQueueHost *q, const RecCopyT2T *r, CopySide *src, Cop
 
 static __attribute__((noinline)) void op_copy_t2t(NvnQueueHost *q, const RecCopyT2T *r)
 {
-    fp_note(q, true);
+    fp_copy(q);
     const RecTarget *s = &r->src, *d = &r->dst;
     DkImageView sv, dv;
     if (!target_view(s, &sv) || !target_view(d, &dv)) {
@@ -428,7 +424,7 @@ static __attribute__((noinline)) void op_copy_t2t(NvnQueueHost *q, const RecCopy
 
 static inline void op_copy_buf(NvnQueueHost *q, const RecCopyBuf *r)
 {
-    fp_note(q, true);
+    fp_copy(q);
     if (r->size && r->size <= UINT32_MAX) {
         wlog_buf(q, W_BUF, r->dst, r->size);
         dkCmdBufCopyBuffer(q->cb, r->src, r->dst, (uint32_t)r->size);
@@ -583,7 +579,7 @@ static __attribute__((noinline)) void op_resolve(NvnQueueHost *q, const RecResol
              s.samples, s.size.w, s.size.h, d.samples, d.size.w, d.size.h, layered);
         return;
     }
-    fp_note(q, true);
+    fp_copy(q);
     wlog_tex(q, W_RESOLVE, r->dst.tex, &r->dst.view, NULL);
     color_seen_note(q, r->dst.tex, &r->dst.view);
     dkCmdBufResolveImage(q->cb, &from, &to);

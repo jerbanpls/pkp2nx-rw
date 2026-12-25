@@ -568,7 +568,7 @@ static bool sync_fences_try(const NvnSyncHost *h, SyncFences *f)
         return false;
     }
     f->in_row = last_on < NVN_MAX_QUEUES && prev_on == last_on &&
-                number == __atomic_load_n(&g_nvn_sync_pub[last_on], __ATOMIC_ACQUIRE);
+                number == __atomic_load_n(&g_nvn.fences_published[last_on], __ATOMIC_ACQUIRE);
     return true;
 }
 
