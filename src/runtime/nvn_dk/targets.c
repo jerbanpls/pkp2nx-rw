@@ -321,8 +321,7 @@ static uint32_t side_format(const RecTarget *t)
 /* Bytes of one of its blocks. */
 static uint32_t side_block_bytes(const RecTarget *t)
 {
-    uint32_t bw, bh;
-    return o2n_dk_format_block(side_format(t), &bw, &bh);
+    return o2n_dk_block(side_format(t)).bytes;
 }
 
 static bool layered_target(uint32_t target)
@@ -593,8 +592,7 @@ static void clear_slices(NvnQueueHost *q, const ClearPlan *p, uint32_t mask,
                  masked ? ", with each slice read first (channels masked)" : "",
                  filled ? ", which still has this colour" : "");
     }
-    uint32_t bw, bh;
-    const uint32_t bytes = o2n_dk_format_block(p->format, &bw, &bh);
+    const uint32_t bytes = o2n_dk_block(p->format).bytes;
     const CopySide image = {
         .v = &flat, .r = {0, 0, 0, want.width, want.height, 1}, .bw = 1, .bh = 1};
     CopySide slice = {.v = &p->view, .r = slice_texels(box, 1, 1, box->z), .bw = 1, .bh = 1};
@@ -644,9 +642,8 @@ static bool clear_box(const RecClearTex *r, ClearPlan *p)
     const NvnTexHost *const x = p->tex;
     const NvnView *const v = &r->dst.view;
     const NvnCopyRegion *const at = &r->r;
-    uint32_t bw = 1, bh = 1;
-    o2n_dk_format_block(p->format, &bw, &bh);
-    if (bw != 1 || bh != 1) {
+    const O2nBlock b = o2n_dk_block(p->format);
+    if (b.w != 1 || b.h != 1) {
         ONCE("NVN: a 3D texture of format 0x%x is block-compressed, and ClearTexture cannot do "
              "those; nothing is cleared",
              x->format);

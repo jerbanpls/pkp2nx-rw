@@ -143,10 +143,9 @@ typedef struct BlTex {
 static uint32_t bl_texel(uint32_t format)
 {
     const O2nNvnFormat *const f = o2n_nvn_format(format);
-    uint32_t bw = 0, bh = 0;
-    const uint32_t bytes = f && f->image ? o2n_dk_format_block(f->image, &bw, &bh) : 0;
-    const bool single = bw == 1 && bh == 1 && bytes <= 16 && (bytes & (bytes - 1)) == 0;
-    return single ? bytes : 0;
+    const O2nBlock b = o2n_dk_block(f ? f->image : 0);
+    const bool single = b.w == 1 && b.h == 1 && b.bytes <= 16 && (b.bytes & (b.bytes - 1)) == 0;
+    return single ? b.bytes : 0;
 }
 
 /* Whether [at, at + n) is a part of the first `size`. */

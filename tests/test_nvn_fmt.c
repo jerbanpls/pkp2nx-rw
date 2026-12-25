@@ -14,9 +14,8 @@ int main(void)
         const O2nNvnFormat *f=o2n_nvn_format(i);
         add(!!f);
         if(f){add(f->image);add(f->vsize);add(f->vtype);add(f->flags);}
-        unsigned w=0,h=0;
-        unsigned n=o2n_dk_format_block(i,&w,&h);
-        add(n);if(n){add(w);add(h);}
+        const O2nBlock b=o2n_dk_block(i);
+        add(b.bytes);if(b.bytes){add(b.w);add(b.h);}else CHECK(b.w==1 && b.h==1);
         int32_t value=0;
         bool ok=o2n_nvn_device_info(i,&value);add(ok);if(ok)add(value);
     }

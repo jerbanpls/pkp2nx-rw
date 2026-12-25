@@ -174,11 +174,10 @@ static bool texel_read(NvnQueueHost *q, uint32_t slot, const DkImageView *v,
 static uint64_t texel_region_bytes(uint32_t format, const NvnCopyRegion *rg)
 {
     const O2nNvnFormat *const f = o2n_nvn_format(format);
-    uint32_t bw = 1, bh = 1;
-    const uint64_t bpb = f ? o2n_dk_format_block(f->image, &bw, &bh) : 0;
-    const uint64_t blocks = (uint64_t)(((uint32_t)rg->width + bw - 1) / bw) *
-                            (((uint32_t)rg->height + bh - 1) / bh);
-    return blocks * bpb * (uint64_t)rg->depth;
+    const O2nBlock b = o2n_dk_block(f ? f->image : 0);
+    const uint64_t blocks = (uint64_t)(((uint32_t)rg->width + b.w - 1) / b.w) *
+                            (((uint32_t)rg->height + b.h - 1) / b.h);
+    return blocks * b.bytes * (uint64_t)rg->depth;
 }
 
 /* The image a call names, if the copy can be made: it needs a region that is

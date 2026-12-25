@@ -33,12 +33,9 @@ static void nvnCommandBufferClearBuffer(O2nNvnCmd *c, uint64_t dst, size_t n, ui
    copy strides or packed; 0 if they cannot be told. */
 static uint64_t region_bytes(const O2nNvnCmd *c, const NvnTex *t, const NvnCopyRegion *r)
 {
-    uint32_t bw = 0, bh = 0, block = 0;
     const O2nNvnFormat *f = t && t->magic == NVN_TEX_MAGIC ? o2n_nvn_format(t->format) : NULL;
-    if (f) {
-        block = o2n_dk_format_block(f->image, &bw, &bh);
-    }
-    return r ? o2n_copy_extent(r->width, r->height, r->depth, bw, bh, block, c->copy_row,
+    const O2nBlock b = o2n_dk_block(f ? f->image : 0);
+    return r ? o2n_copy_extent(r->width, r->height, r->depth, b.w, b.h, b.bytes, c->copy_row,
                                c->copy_image)
              : 0;
 }

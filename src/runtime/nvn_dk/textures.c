@@ -492,9 +492,8 @@ static uint32_t tex_slot_take(NvnTexHost *is)
 static uint8_t texbuf_bpp(uint32_t format)
 {
     const O2nNvnFormat *f = o2n_nvn_format(format);
-    Size2 block = {1, 1}; /* written for known formats only */
-    const uint32_t b = f && f->image ? o2n_dk_format_block(f->image, &block.w, &block.h) : 0;
-    return b <= 16 && size_same(block, (Size2){1, 1}) ? (uint8_t)b : 0;
+    const O2nBlock b = o2n_dk_block(f ? f->image : 0);
+    return b.bytes <= 16 && b.w == 1 && b.h == 1 ? b.bytes : 0;
 }
 
 /* Its array layers (faces of a cube, slices of a 3D texture). */

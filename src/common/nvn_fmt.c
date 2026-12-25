@@ -122,14 +122,11 @@ const O2nNvnFormat *o2n_nvn_format(uint32_t n)
 /* deko3d's numbers of the ASTC formats: all block sizes, then all of them as sRGB. */
 enum { ASTC_SIZES=14, ASTC_FIRST=84, ASTC_LAST=ASTC_FIRST+2*ASTC_SIZES-1 };
 
-/* A block of texels: its size in memory, and its sides. No bytes: no format. */
-typedef struct { uint8_t bytes,w,h; } Block;
-
 /* The formats from the one after the row above up to last share a block, except that
  * ASTC has a block of its own for each number. */
-static Block format_block(uint32_t dk)
+O2nBlock o2n_dk_block(uint32_t dk)
 {
-    static const struct { uint8_t last; Block block; } rows[]={
+    static const struct { uint8_t last; O2nBlock block; } rows[]={
         {0,{0,1,1}},{4,{1,1,1}},{9,{2,1,1}},{12,{4,1,1}},{16,{2,1,1}},{21,{4,1,1}},{24,{8,1,1}},
         {27,{12,1,1}},{31,{4,1,1}},{36,{8,1,1}},{39,{16,1,1}},{40,{1,1,1}},{41,{2,1,1}},
         {44,{4,1,1}},{45,{8,1,1}},{47,{4,1,1}},{51,{2,1,1}},{55,{4,1,1}},
@@ -142,7 +139,7 @@ static Block format_block(uint32_t dk)
     if(dk>=DkImageFormat_Count)return rows[0].block;
     unsigned row=0;
     while(dk>rows[row].last)++row;
-    Block block=rows[row].block;
+    O2nBlock block=rows[row].block;
     if(rows[row].last==ASTC_LAST) {
         static const uint8_t sides[ASTC_SIZES][2]={{4,4},{5,4},{5,5},{6,5},{6,6},{8,5},{8,6},
             {8,8},{10,5},{10,6},{10,8},{10,10},{12,10},{12,12}};
@@ -151,14 +148,6 @@ static Block format_block(uint32_t dk)
         block.h=side[1];
     }
     return block;
-}
-
-uint32_t o2n_dk_format_block(uint32_t dk, uint32_t *bw, uint32_t *bh)
-{
-    const Block block=format_block(dk);
-    if(bw && block.bytes)*bw=block.w;
-    if(bh && block.bytes)*bh=block.h;
-    return block.bytes;
 }
 
 uint32_t o2n_nvn_dk_depth(uint32_t target,int32_t depth,bool *partial)
@@ -194,7 +183,7 @@ bool o2n_nvn_tic_view_dims(uint32_t tic[8], uint32_t image_dk, uint32_t view_dk)
 {
     enum { BLOCK_LINEAR=3, BLOCK_LINEAR_KEYED=4 }; /* the layouts in word 2 */
     const unsigned layout=(tic[2]>>21)&7;
-    const Block image=format_block(image_dk), view=format_block(view_dk);
+    const O2nBlock image=o2n_dk_block(image_dk), view=o2n_dk_block(view_dk);
     if(layout!=BLOCK_LINEAR && layout!=BLOCK_LINEAR_KEYED)return false;
     if(!image.bytes || image.bytes!=view.bytes || (image.w==view.w && image.h==view.h))return false;
     rescale_side(tic+4,image.w,view.w);
