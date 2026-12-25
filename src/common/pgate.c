@@ -161,7 +161,7 @@ int o2n_sgt_step(O2nSgtCount *state, uint64_t ns, uint64_t high, uint64_t low,
     return state->shrunk ? 1 : -1;
 }
 
-uint64_t o2n_repeat_hash(const void *p, uint32_t n, uint64_t seed)
+uint64_t o2n_repeat_hash(const void *p, size_t n, uint64_t seed)
 {
     const uint64_t hash = o2n_fnv64(O2N_FNV64_INIT ^ seed, p, n);
     return hash ? hash : 1; /* 0 marks an empty slot */
