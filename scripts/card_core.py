@@ -173,6 +173,11 @@ class Card:
         """Whether an error of a copy to the card means that the card has no room."""
         return False
 
+    def refusal(self, error):
+        """A sentence for an error with which the card refused a step; None for
+        another error."""
+        return None
+
     def steady(self, step):
         """step(), and again on a new connection each time that one breaks: a
         console's Wi-Fi drops out for some seconds now and then."""
@@ -239,6 +244,9 @@ class Card:
                                                  quiet))
         except Exception as e:
             if not self.no_room(e):
+                why = self.refusal(e)
+                if why:
+                    raise CardError("%s: %s" % (path, why)) from e
                 raise
             with contextlib.suppress(Exception):
                 self.remove(self.part_of(path))

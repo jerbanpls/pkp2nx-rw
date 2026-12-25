@@ -86,6 +86,7 @@ Deleting:
 
 The code: o2n_card.py (the card), sdftp_*.py (one job each).
 """
+import ftplib
 import functools
 import os
 import posixpath
@@ -94,6 +95,7 @@ import time
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPTS)
+import card_ftp  # noqa: E402
 import o2n_card  # noqa: E402
 import o2n_profile  # noqa: E402 (tools/engine takes it from here)
 import sdftp_edit  # noqa: E402
@@ -459,6 +461,8 @@ def on_card(way, tmpdir, run, words):
             card.close()
     except (o2n_card.CardError, OSError) as e:
         die(str(e))
+    except (ftplib.Error, EOFError) as e:
+        die(card_ftp.in_words(e))
 
 
 def check_tmp(folder):

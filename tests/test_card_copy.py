@@ -221,6 +221,36 @@ class Ftp(Case):
         self.assertIn("goes on where it stopped", said)
         self.assertEqual(self.on_card(TITLE + ".part"), self.new[:100000])
 
+    def test_a_refusal_is_said_in_words(self):
+        server = self.serve()
+        for verb, command in ("STOR", "push-nsp"), ("MKD", "push-romfs"), ("RNFR", "push-nsp"):
+            server.refuse = {verb: "550 read only"}
+            code, said = self.sdftp(command, self.profile)
+            self.assertEqual(code, 1, said)
+            self.assertIn("refused a step (550 read only)", said)
+        server.refuse = {"RETR": "550 no"}
+        self.write("card%s/games/demo/settings.ini" % HOME, b"x=1\n")
+        code, said = self.sdftp("pull-settings", self.profile, self.tmp / "out")
+        self.assertEqual(code, 1)
+        self.assertIn("refused a step (550 no)", said)
+
+    def test_a_console_that_is_gone_is_said_in_words(self):
+        server = self.serve()
+        self.write("card%s/games/demo/settings.ini" % HOME, b"x=1\n")
+        server.hang_up = {"RETR"}
+        code, said = self.sdftp("pull-settings", self.profile, self.tmp / "out")
+        self.assertEqual(code, 1, said)
+        self.assertIn("the connection to the console broke", said)
+
+    def test_a_server_that_cannot_go_on_with_a_file(self):
+        server = self.serve()
+        for answer in "500 what", "502 not known":
+            self.write("card" + TITLE, b"the old title")
+            self.write("card%s.part" % TITLE, self.new[:5000])
+            server.refuse = {"APPE": answer}
+            code, said = self.sdftp("push-nsp", self.profile)
+            self.assertEqual((code, self.on_card(TITLE)), (0, self.new), said)
+
     def test_a_setting_is_never_written_over_a_file_that_could_not_be_read(self):
         server = self.serve()
         game = HOME + "/games/demo"

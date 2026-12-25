@@ -60,9 +60,9 @@ class Pull(Case):
         self.two = backup(self.there / "b.zip", 2)
         self.pc = self.tmp / "pc/Pokopia"
 
-    def pull(self, cuts=()):
+    def pull(self, cuts=(), refuse=(), hang_up=()):
         with FtpCard(self.sd) as server:
-            server.cut = list(cuts)
+            server.cut, server.refuse, server.hang_up = list(cuts), dict(refuse), set(hang_up)
             return self.run_tool("pull", "--out", self.pc.parent, **server.environment())
 
     def test_a_connection_that_breaks_once(self):
@@ -75,6 +75,14 @@ class Pull(Case):
         self.assertNotIn("Traceback", said)
         self.assertEqual(self.pull()[0], 0)
         self.assertEqual(self.files(self.pc), {"a.zip": self.one, "b.zip": self.two})
+
+    def test_a_refusal_and_a_console_that_is_gone_are_said_in_words(self):
+        for how, words in (({"refuse": {"RETR": "550 no"}}, "refused a step (550 no)"),
+                           ({"hang_up": {"SIZE"}}, "the connection to the console broke")):
+            code, said = self.pull(**how)
+            self.assertEqual((code, self.files(self.pc)), (1, {}), said)
+            self.assertNotIn("Traceback", said)
+            self.assertIn(words, said)
 
     def test_half_a_backup_from_before_is_copied_again_and_a_whole_one_stays(self):
         self.pc.mkdir(parents=True)

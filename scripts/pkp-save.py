@@ -37,6 +37,7 @@ Commands:
 
 Close the game or emulator before moving a save, and keep a backup.
 """
+import ftplib
 import io
 import os
 import shutil
@@ -344,6 +345,7 @@ def cmd_pull(args):
     if not out or args:
         die("usage: pull --out DIR [--via ftp|usb|DIR] [--jksv /JKSV]")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import card_ftp
     import o2n_card  # the repo's card access: FTP, USB or a card folder
     try:
         card = o2n_card.open_card(via)
@@ -353,6 +355,8 @@ def cmd_pull(args):
             card.close()
     except (o2n_card.CardError, OSError) as e:
         die(str(e))
+    except (ftplib.Error, EOFError) as e:
+        die(card_ftp.in_words(e))
     print("%d zip(s) copied to %s" % (got, out))
     if damaged:
         die("not copied, since they are damaged on the card: %s. Make a new backup in JKSV."

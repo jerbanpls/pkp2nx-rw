@@ -13,16 +13,17 @@ import os
 import posixpath
 from ftplib import FTP, all_errors, error_perm, error_proto, error_reply, error_temp
 
-from card_core import Card, CardError, CardLost, digest, ranges_to_check, without_folder
+from card_core import BROKE, Card, CardError, CardLost, digest, ranges_to_check, without_folder
 
 BLOCK = 1 << 16
 ANSWER_IN = 20  # seconds, for a new connection
 REPLY_IN = 60   # later: a console says that a file is there once its card has all of it
 CUT_IN = 10     # for what it says to a transfer that this end cut short
 # What an OSError of a network carries; one of a local file has another number.
+NETWORK = {None, errno.EHOSTUNREACH, errno.ENETUNREACH, errno.ENETDOWN, errno.ETIMEDOUT}
+NO_SUCH_COMMAND = ("500", "502")
 PROBABLY_FULL = ("the SD card is probably full: the console takes no more of %s. Make room on the card, "
                  "then copy again: what is done already stays done")
-NETWORK = {None, errno.EHOSTUNREACH, errno.ENETUNREACH, errno.ENETDOWN, errno.ETIMEDOUT}
 
 
 def connect_from_env():
@@ -56,6 +57,14 @@ def connect_from_env():
     link.timeout = REPLY_IN  # of the connections for data
     link.sock.settimeout(REPLY_IN)
     return link
+
+
+def in_words(error):
+    """An error of ftplib as a sentence for the player."""
+    if isinstance(error, error_perm):
+        return ("the FTP app on the console refused a step (%s). Check the settings of that "
+                "app, then try again" % error)
+    return BROKE
 
 
 class Window:
@@ -98,6 +107,9 @@ class FtpWay(Card):
 
     def no_room(self, error):
         return isinstance(error, (error_temp, error_perm)) and str(error)[:3] in ("452", "552")
+
+    def refusal(self, error):
+        return in_words(error) if isinstance(error, error_perm) else None
 
     def close(self):
         try:
@@ -268,7 +280,15 @@ class FtpWay(Card):
         # Without a .part this also makes the file of 0 bytes.
         there = there or 0
         progress.skip = there
-        self.store("APPE" if there else "STOR", local, base + there, size - there, part, progress)
+        try:
+            self.store("APPE" if there else "STOR", local, base + there, size - there, part,
+                       progress)
+        except error_perm as e:
+            if not there or str(e)[:3] not in NO_SUCH_COMMAND:
+                raise
+            self.remove(part)  # a server without APPE: the whole file again
+            there = progress.skip = 0
+            self.store("STOR", local, base, size, part, progress)
         return there
 
     def rename(self, src, dst):
