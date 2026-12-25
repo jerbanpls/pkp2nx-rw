@@ -5,105 +5,170 @@
 static unsigned failures;
 #define CHECK(c) do{if(!(c)){fprintf(stderr,"%d: %s\n",__LINE__,#c);++failures;}}while(0)
 
+static O2nMvCore c;
+static O2nMvJob job;
+
+static void begin(int outputs)
+{
+    o2n_mv_init(&c, 64, outputs);
+    o2n_mv_run(&c, true);
+}
+
+static O2nMvSent send(int32_t in, int32_t off, int32_t size, int64_t pts, uint32_t flags)
+{
+    return o2n_mv_send(&c, &(O2nMvPacket){.in = in, .off = off, .size = size, .flags = flags, .pts = pts});
+}
+
 /* Takes every input there is: each at most once, and `want` of them. */
-static void acquire_all(O2nMvCore *c, int want)
+static void get_all(int want)
 {
     bool seen[O2N_MV_NIN] = {false};
-    int32_t i, left;
-    uint64_t wake;
     int n = 0;
-    while (n <= O2N_MV_NIN && !o2n_mv_acquire_input(c, 1, &i, &left, &wake)) {
-        CHECK(i >= 0 && i < O2N_MV_NIN && !seen[i]);
-        seen[i] = true;
-        n++;
+    for (O2nMvInput got; n <= O2N_MV_NIN && (got = o2n_mv_get_input(&c, 1)).idx >= 0; n++) {
+        CHECK(got.idx < O2N_MV_NIN && !seen[got.idx]);
+        seen[got.idx] = true;
     }
     CHECK(n == want);
 }
 
+static int free_inputs(void)
+{
+    int n = 0;
+    for (int i = 0; i < O2N_MV_NIN; i++) n += c.in[i].where == O2N_MV_FREE;
+    return n;
+}
+
+static void packets_and_pictures(void)
+{
+    o2n_mv_init(&c, 64, 2);
+    CHECK(o2n_mv_get_input(&c, 1).idx == -1);
+    o2n_mv_run(&c, true);
+    O2nMvInput in = o2n_mv_get_input(&c, 1);
+    CHECK(in.idx == 0 && in.left == 3 && !in.again);
+    CHECK(send(0, 60, 5, 0, 0) == O2N_MV_REFUSED && !c.kick);
+    CHECK(send(0, 4, 8, 17, 0) == O2N_MV_ACCEPTED && c.kick);
+    CHECK(send(0, 4, 8, 17, 0) == O2N_MV_REFUSED);
+    c.kick = false;
+    CHECK(o2n_mv_waiting(&c) == 1 && o2n_mv_take(&c, &job));
+    CHECK(job.packet.in == 0 && job.packet.pts == 17 && !o2n_mv_waiting(&c));
+    O2nMvNews news = o2n_mv_done(&c, &job, true);
+    CHECK(news.input && news.output);
+    O2nMvPicture pic = o2n_mv_get_output(&c);
+    CHECK(pic.idx == 0 && pic.pts == 17 && !pic.flags && !pic.left);
+    CHECK(o2n_mv_get_output(&c).idx == -1);
+    CHECK(o2n_mv_release(&c, pic.idx) && !o2n_mv_release(&c, pic.idx) && !c.kick);
+
+    /* What the client had at a reset rests a while. */
+    const int32_t held = o2n_mv_get_input(&c, 2).idx;
+    o2n_mv_flush(&c, 100);
+    for (int j = 0; j < 3; j++) {
+        in = o2n_mv_get_input(&c, 101);
+        CHECK(in.idx >= 0 && in.idx != held);
+    }
+    in = o2n_mv_get_input(&c, 101);
+    CHECK(in.idx == -1 && in.again == 100 + O2N_MV_STALE_NS);
+    CHECK(o2n_mv_get_input(&c, in.again).idx == held);
+
+    /* The end, without data and without a picture. */
+    CHECK(send(held, 0, 0, 33, O2N_MV_FLAG_EOS) == O2N_MV_ACCEPTED);
+    CHECK(o2n_mv_get_input(&c, 300000000).idx == -1);
+    CHECK(send(held, 0, 0, 0, 0) == O2N_MV_REFUSED);
+    CHECK(o2n_mv_take(&c, &job) && !job.packet.size);
+    news = o2n_mv_done(&c, &job, false);
+    CHECK(!news.input && news.output);
+    pic = o2n_mv_get_output(&c);
+    CHECK(pic.idx == 0 && pic.flags == O2N_MV_FLAG_EOS);
+}
+
+/* A picture that was shown is free as the next one is; not for a client that
+   releases what it has shown. The worker is told if it has a packet for it. */
+static void shown(bool releases)
+{
+    begin(2);
+    o2n_mv_run(&c, false);
+    CHECK(o2n_mv_get_input(&c, 1).idx == -1);
+    o2n_mv_run(&c, true);
+    for (int i = 0; i < 2; i++) {
+        CHECK(send(i, 0, 8, i, 0) == O2N_MV_ACCEPTED && o2n_mv_take(&c, &job));
+        o2n_mv_done(&c, &job, true);
+    }
+    o2n_mv_shown(&c, o2n_mv_get_output(&c).idx);
+    if (releases) {
+        CHECK(o2n_mv_release(&c, 0));
+        CHECK(send(2, 0, 8, 2, 0) == O2N_MV_ACCEPTED && o2n_mv_take(&c, &job) && job.out == 0);
+        o2n_mv_done(&c, &job, true);
+    }
+    CHECK(send(3, 0, 8, 3, 0) == O2N_MV_ACCEPTED && !o2n_mv_take(&c, &job));
+    c.kick = false;
+    o2n_mv_shown(&c, o2n_mv_get_output(&c).idx);
+    if (releases) o2n_mv_shown(&c, o2n_mv_get_output(&c).idx);
+    CHECK(c.kick == !releases && o2n_mv_take(&c, &job) == !releases);
+    CHECK(c.held_max == 2);
+    o2n_mv_shown(&c, 99);
+}
+
 /* An input the decoder is working on is sent once more, or is free again before
-   the decoder is through: it must never be in the free line twice. */
+   the decoder is through: it must never be handed out twice. */
 static void input_in_use_again(void)
 {
-    O2nMvCore c;
-    O2nMvPacket pk;
-    int32_t i, left, slot;
-    uint64_t wake;
-    uint32_t what;
-
     /* Sent again: accepted and decoded as well; free once, after the second. */
-    o2n_mv_init(&c, 64, 4);
-    o2n_mv_start(&c);
-    CHECK(!o2n_mv_acquire_input(&c, 1, &i, &left, &wake) && i == 0);
-    CHECK(!o2n_mv_send(&c, 0, 0, 8, 1, 0, &what));
-    CHECK(o2n_mv_take(&c, &pk, &slot));
-    CHECK(!o2n_mv_send(&c, 0, 0, 8, 2, 0, &what) && what == O2N_MV_SENT_QUEUED);
-    CHECK(o2n_mv_done(&c, &pk, slot, true) & 1u << O2N_MV_EV_INPUT);
-    acquire_all(&c, 3);
-    CHECK(o2n_mv_take(&c, &pk, &slot) && pk.in == 0 && pk.pts == 2);
-    o2n_mv_done(&c, &pk, slot, true);
-    acquire_all(&c, 1);
+    begin(4);
+    CHECK(o2n_mv_get_input(&c, 1).idx == 0);
+    CHECK(send(0, 0, 8, 1, 0) == O2N_MV_ACCEPTED && o2n_mv_take(&c, &job));
+    CHECK(send(0, 0, 8, 2, 0) == O2N_MV_ACCEPTED);
+    CHECK(o2n_mv_done(&c, &job, true).input);
+    get_all(3);
+    CHECK(o2n_mv_take(&c, &job) && job.packet.in == 0 && job.packet.pts == 2);
+    o2n_mv_done(&c, &job, true);
+    get_all(1);
 
-    /* The second is the end: all four inputs were back, and a fifth place in the
-       line would be written over what lies behind it. */
-    o2n_mv_init(&c, 64, 4);
-    o2n_mv_start(&c);
-    CHECK(!o2n_mv_send(&c, 0, 0, 8, 1, 0, &what) && o2n_mv_take(&c, &pk, &slot));
-    CHECK(!o2n_mv_send(&c, 0, 0, 8, 2, O2N_MV_FLAG_EOS, &what));
-    o2n_mv_done(&c, &pk, slot, true);
-    CHECK(c.ninfree == 3);
-    CHECK(o2n_mv_take(&c, &pk, &slot));
-    o2n_mv_done(&c, &pk, slot, true);
-    CHECK(c.ninfree == 4);
+    /* The second is the end. */
+    begin(4);
+    CHECK(send(0, 0, 8, 1, 0) == O2N_MV_ACCEPTED && o2n_mv_take(&c, &job));
+    CHECK(send(0, 0, 8, 2, O2N_MV_FLAG_EOS) == O2N_MV_ACCEPTED);
+    o2n_mv_done(&c, &job, true);
+    CHECK(free_inputs() == 3);
+    CHECK(o2n_mv_take(&c, &job));
+    o2n_mv_done(&c, &job, true);
+    CHECK(free_inputs() == 4);
 
     /* Free already, then with the client already. The decoder's thread does not
-       reset while it works, but the line must hold even then. */
+       reset while it works, but it must hold even then. */
     for (int owned = 0; owned < 2; owned++) {
-        o2n_mv_init(&c, 64, 4);
-        o2n_mv_start(&c);
-        CHECK(!o2n_mv_send(&c, 0, 0, 8, 1, 0, &what) && o2n_mv_take(&c, &pk, &slot));
-        o2n_mv_reset(&c, 1, false);
-        if (owned) {
-            CHECK(!o2n_mv_acquire_input(&c, 1, &i, &left, &wake) && i == 0);
-        }
-        o2n_mv_done(&c, &pk, slot, true);
-        acquire_all(&c, 4 - owned);
+        begin(4);
+        CHECK(send(0, 0, 8, 1, 0) == O2N_MV_ACCEPTED && o2n_mv_take(&c, &job));
+        o2n_mv_flush(&c, 1);
+        if (owned) CHECK(o2n_mv_get_input(&c, 1).idx == 0);
+        o2n_mv_done(&c, &job, true);
+        get_all(4 - owned);
     }
+}
+
+static void events(void)
+{
+    static O2nMvLaters l;
+    O2nMvLater e;
+    CHECK(o2n_mv_later_add(&l, (O2nMvLater){100, 1, O2N_MV_EV_INPUT}));
+    CHECK(o2n_mv_later_add(&l, (O2nMvLater){200, 1, O2N_MV_EV_INPUT}) && l.n == 1);
+    CHECK(o2n_mv_later_add(&l, (O2nMvLater){50, 2, O2N_MV_EV_OUTPUT}));
+    CHECK(!o2n_mv_later_next(&l, 49, &e) && e.due == 50);
+    CHECK(o2n_mv_later_next(&l, 50, &e) && e.dec == 2);
+    o2n_mv_later_drop(&l, 1);
+    CHECK(!l.n && !o2n_mv_later_next(&l, 500, &e) && !e.due);
+    for (int i = 0; i < O2N_MV_LATER_MAX; i++)
+        CHECK(o2n_mv_later_add(&l, (O2nMvLater){9, 1 + i % 2, O2N_MV_EV_OUTPUT}));
+    CHECK(!o2n_mv_later_add(&l, (O2nMvLater){9, 1, O2N_MV_EV_OUTPUT}));
+    o2n_mv_later_drop(&l, 1);
+    CHECK(l.n == O2N_MV_LATER_MAX / 2);
 }
 
 int main(void)
 {
-    O2nMvCore c;int32_t i,left,slot;uint64_t wake;uint32_t what,flags;int64_t pts;bool next;
-    O2nMvPacket pk;
-    o2n_mv_init(&c,64,2);
-    CHECK(o2n_mv_acquire_input(&c,1,&i,&left,&wake)==O2N_MV_NO_INPUT);
-    o2n_mv_start(&c);
-    CHECK(!o2n_mv_acquire_input(&c,1,&i,&left,&wake)&&i==0&&left==3);
-    CHECK(o2n_mv_send(&c,i,60,5,0,0,&what)==O2N_MV_BAD_ARG);
-    CHECK(!o2n_mv_send(&c,i,4,8,17,0,&what)&&what&O2N_MV_SENT_QUEUED);
-    CHECK(o2n_mv_pending(&c)&&o2n_mv_take(&c,&pk,&slot)&&pk.in==0&&pk.pts==17);
-    CHECK(o2n_mv_done(&c,&pk,slot,true)==3);
-    CHECK(!o2n_mv_acquire_output(&c,&i,&pts,&flags,&left,&next)&&pts==17&&!flags&&!next);
-    CHECK(o2n_mv_release(&c,i)&&!o2n_mv_release(&c,i));
-    CHECK(!o2n_mv_acquire_input(&c,2,&i,&left,&wake));
-    int32_t held=i;
-    o2n_mv_reset(&c,100,false);
-    for(int j=0;j<3;j++) CHECK(!o2n_mv_acquire_input(&c,101,&i,&left,&wake)&&i!=held);
-    CHECK(o2n_mv_acquire_input(&c,101,&i,&left,&wake)==O2N_MV_NO_INPUT&&wake==100+O2N_MV_STALE_NS);
-    CHECK(!o2n_mv_acquire_input(&c,wake,&i,&left,&wake)&&i==held);
-    CHECK(!o2n_mv_send(&c,i,0,0,33,O2N_MV_FLAG_EOS,&what));
-    CHECK(o2n_mv_acquire_input(&c,300000000,&i,&left,&wake)==O2N_MV_NO_INPUT);
-    CHECK(o2n_mv_take(&c,&pk,&slot)&&!pk.size);
-    CHECK(o2n_mv_done(&c,&pk,slot,false)==2);
-    CHECK(!o2n_mv_acquire_output(&c,&i,&pts,&flags,&left,&next)&&flags==O2N_MV_FLAG_EOS);
-    CHECK(o2n_mv_rendered(&c,i)>=0);
-    O2nMvDefer d={0};uint32_t dec;int32_t ev;
-    CHECK(o2n_mv_defer_add(&d,1,O2N_MV_EV_INPUT,100));
-    CHECK(o2n_mv_defer_add(&d,1,O2N_MV_EV_INPUT,200)&&d.n==1);
-    CHECK(o2n_mv_defer_add(&d,2,O2N_MV_EV_OUTPUT,50));
-    CHECK(!o2n_mv_defer_next(&d,49,&dec,&ev,&wake)&&wake==50);
-    CHECK(o2n_mv_defer_next(&d,50,&dec,&ev,&wake)&&dec==2);
-    o2n_mv_defer_drop(&d,1);CHECK(!d.n);
+    packets_and_pictures();
+    shown(false);
+    shown(true);
     input_in_use_again();
-    if(failures)return 1;
+    events();
+    if (failures) return 1;
     puts("MOVIE_CORE_PASS");
 }

@@ -383,12 +383,12 @@ static void service_main(void *arg)
         o2n_nvn_ts_serve();
         if (step()) {
             if (overlay) {
-                o2n_nvn_idle(); /* also when it is busy, or that would hide a stall */
+                o2n_nvn_show_stall(); /* also when it is busy, or that would hide a stall */
             }
         } else if (o2n_nvn_presents_pending()) {
             o2n_gfx_wait_bell(bell, IMAGE_LOOK_NS);
         } else if (!o2n_gfx_wait_bell(bell, overlay ? STALL_LOOK_NS : UINT64_MAX) && overlay) {
-            o2n_nvn_idle();
+            o2n_nvn_show_stall();
         }
     }
 }

@@ -600,7 +600,7 @@ static void play_pick_busy(void)
         }
         const uint64_t ran = o2n_cpu_delta(&g_pl.seen, tid, cpu);
         if (ran && tid != g_pl.thread[PRESENTER].tid) {
-            o2n_top_add(top, PLAY_BUSY, &found, tid, ran, h[i]);
+            o2n_top_add(top, PLAY_BUSY, &found, (O2nTopItem){tid, ran, h[i]});
         }
     }
     for (uint32_t i = 0; i < PLAY_BUSY; i++) {

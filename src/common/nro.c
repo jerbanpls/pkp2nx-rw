@@ -4,100 +4,126 @@
 #include <o2n/util.h>
 
 static bool aligned(uint64_t n){return !(n&(O2N_RO_PAGE-1));}
-static int invalid(char *err,size_t cap,const char *why)
+
+/* ELF's numbers for the entries of a module's dynamic list that are read here. */
+enum { DYN_END=0, DYN_HASH=4, DYN_STRINGS=5, DYN_SYMBOLS=6, DYN_STRINGS_SIZE=10, DYN_KINDS };
+enum { SYMBOL_SIZE=24 };
+
+/* Whether size bytes at off lie in [from, from+len). */
+static bool within(uint64_t off,uint64_t size,uint64_t from,uint64_t len)
 {
-    if(err&&cap)o2n_strlcpy(err,why,cap);
-    return -1;
+    return off>=from && off-from<=len && size<=len-(off-from);
 }
 
-/* Extract optional ELF dynamic tables from MOD0. All addresses are
- * module-relative and the strings and symbols must fit inside rodata. */
-static void dynamic_tables(const uint8_t *img,uint64_t size,O2nNsoHeader *h)
+/* Collects the values of the dynamic list that MOD0 points at, by kind; those that
+ * are missing are 0. False without a MOD0. */
+static bool read_dynamic(const uint8_t *img,uint64_t size,uint64_t value[DYN_KINDS])
 {
-    uint64_t mod=o2n_rd32(img+4);
-    if(mod>size || size-mod<8 || o2n_memcmp(img+mod,"MOD0",4))return;
+    const uint64_t mod=o2n_rd32(img+4);
+    if(!within(mod,8,0,size) || o2n_memcmp(img+mod,"MOD0",4))return false;
+    /* Relative to MOD0, and may point before it. */
     uint64_t at=mod+(int32_t)o2n_rd32(img+mod+4);
-    uint64_t str=0,sym=0,strsize=0,hash=0;
-    while(at<=size && size-at>=16) {
-        uint64_t tag=o2n_rd64(img+at),value=o2n_rd64(img+at+8);
-        if(!tag)break;
-        switch(tag){case 4:hash=value;break;case 5:str=value;break;case 6:sym=value;break;case 10:strsize=value;break;}
-        at+=16;
+    for(;within(at,16,0,size);at+=16) {
+        const uint64_t kind=o2n_rd64(img+at);
+        if(kind==DYN_END)break;
+        if(kind<DYN_KINDS)value[kind]=o2n_rd64(img+at+8);
     }
-    uint64_t lo=h->seg[1].mem_off,hi=lo+h->seg[1].size;
-    if(str>=lo && str<=hi && strsize<=hi-str) {
-        h->dynstr_off=str-lo;h->dynstr_size=strsize;
+    return true;
+}
+
+/* Notes where the names and symbols are, for hooks by name. A module loads
+ * without them, so a table that does not lie in rodata is only left out. */
+static void find_symbols(const uint8_t *img,uint64_t size,O2nNsoHeader *h)
+{
+    uint64_t dyn[DYN_KINDS]={0};
+    if(!read_dynamic(img,size,dyn))return;
+    const uint64_t ro=h->seg[1].mem_off,ro_size=h->seg[1].size;
+    const uint64_t strings=dyn[DYN_STRINGS],symbols=dyn[DYN_SYMBOLS],hash=dyn[DYN_HASH];
+    if(within(strings,dyn[DYN_STRINGS_SIZE],ro,ro_size)) {
+        h->dynstr_off=strings-ro;
+        h->dynstr_size=dyn[DYN_STRINGS_SIZE];
     }
-    uint64_t symsize=0;
-    if(hash<=size && size-hash>=8 && hash)symsize=24ull*o2n_rd32(img+hash+4);
-    else if(str>sym)symsize=str-sym;
-    if(sym>=lo && sym<=hi && symsize<=hi-sym) {
-        h->dynsym_off=sym-lo;h->dynsym_size=symsize;
+    /* Only the hash table has the number of symbols. Without one they are taken
+     * to reach up to the strings, as linkers lay them. */
+    uint64_t bytes=strings>symbols?strings-symbols:0;
+    if(hash && within(hash,8,0,size))bytes=(uint64_t)SYMBOL_SIZE*o2n_rd32(img+hash+4);
+    if(within(symbols,bytes,ro,ro_size)) {
+        h->dynsym_off=symbols-ro;
+        h->dynsym_size=bytes;
     }
 }
 int o2n_nro_parse(const uint8_t *img,uint64_t size,uint64_t bss_size,O2nNro *out,char *err,size_t cap)
 {
     if(!img || size<0x80 || !aligned(size)||!aligned(bss_size)||o2n_memcmp(img+16,"NRO0",4)||
-       o2n_rd32(img+24)!=size)return invalid(err,cap,"invalid NRO header or size");
+       o2n_rd32(img+24)!=size)return o2n_refuse(err,cap,"invalid NRO header or size");
     O2nNro parsed={.image_size=size};
     O2nNsoHeader *h=&parsed.hdr;
     uint64_t end=0;
     for(unsigned i=0;i<3;++i){
         uint32_t off=o2n_rd32(img+32+8*i),n=o2n_rd32(img+36+8*i);
-        if(off!=end || !aligned(off) || !aligned(n) || n>size-end)return invalid(err,cap,"invalid NRO segment");
+        if(off!=end || !aligned(off) || !aligned(n) || n>size-end)return o2n_refuse(err,cap,"invalid NRO segment");
         h->seg[i]=(O2nNsoSegment){.mem_off=off,.file_off=off,.size=n,.file_size=n};
         end+=n;
     }
     h->bss_size=o2n_rd32(img+56);
-    if(end!=size || !h->seg[0].size || h->bss_size>bss_size)return invalid(err,cap,"NRO image or bss does not fit");
+    if(end!=size || !h->seg[0].size || h->bss_size>bss_size)return o2n_refuse(err,cap,"NRO image or bss does not fit");
     o2n_memcpy(h->module_id,img+64,32);
-    dynamic_tables(img,size,h);
+    find_symbols(img,size,h);
     *out=parsed;
     return 0;
 }
 int o2n_nrr_parse(const uint8_t *data,uint64_t size,uint32_t *table,uint32_t *count,char *err,size_t cap)
 {
-    if(!data || size<0x348 || o2n_memcmp(data,"NRR0",4))return invalid(err,cap,"invalid NRR header");
+    if(!data || size<0x348 || o2n_memcmp(data,"NRR0",4))return o2n_refuse(err,cap,"invalid NRR header");
     unsigned off=data[5]==1?0x4c0:0x340;
-    if(size<off+8)return invalid(err,cap,"short NRR header");
+    if(size<off+8)return o2n_refuse(err,cap,"short NRR header");
     unsigned start=o2n_rd32(data+off),n=o2n_rd32(data+off+4);
-    if(start>size || 32ull*n>size-start)return invalid(err,cap,"NRR hash list outside file");
+    if(start>size || 32ull*n>size-start)return o2n_refuse(err,cap,"NRR hash list outside file");
     *table=start;*count=n;return 0;
+}
+/* The place of the list at an address; of the first free one for address 0, which
+ * no list has. NULL: there is none. */
+static O2nRoNrr *list_at(O2nRo *ro,uint64_t addr)
+{
+    for(O2nRoNrr *list=ro->nrr;list!=ro->nrr+O2N_RO_MAX_NRR;++list)
+        if(list->addr==addr)return list;
+    return NULL;
 }
 uint32_t o2n_ro_register(O2nRo *ro,const O2nRoOps *ops,uint64_t addr,uint64_t size,char *err,size_t cap)
 {
     if(!addr||!aligned(addr))return O2N_RO_RC_INVALID_ADDRESS;
     if(!size||!aligned(size))return O2N_RO_RC_INVALID_SIZE;
-    int free_slot=-1;
-    for(int i=0;i<O2N_RO_MAX_NRR;++i){
-        if(!ro->nrr[i].size && free_slot<0)free_slot=i;
-        if(ro->nrr[i].size && ro->nrr[i].addr==addr)return O2N_RO_RC_INVALID_NRR;
-    }
-    if(free_slot<0)return O2N_RO_RC_TOO_MANY_NRR;
-    uint32_t rc=ops->commit(ops->ctx,addr,size),table,n;
-    if(rc || !ops->readable(ops->ctx,addr,size) || o2n_nrr_parse((void *)(uintptr_t)addr,size,&table,&n,err,cap))
-        return O2N_RO_RC_INVALID_NRR;
-    ro->nrr[free_slot]=(O2nRoNrr){addr,size};
-    return 0;
+    if(list_at(ro,addr))return O2N_RO_RC_INVALID_NRR;
+    O2nRoNrr *const place=list_at(ro,0);
+    if(!place)return O2N_RO_RC_TOO_MANY_NRR;
+    uint32_t table,count;
+    const bool good=!ops->commit(ops->ctx,addr,size) && ops->readable(ops->ctx,addr,size) &&
+        !o2n_nrr_parse((const uint8_t *)(uintptr_t)addr,size,&table,&count,err,cap);
+    if(good)*place=(O2nRoNrr){addr,size};
+    return good?0:O2N_RO_RC_INVALID_NRR;
 }
 uint32_t o2n_ro_unregister(O2nRo *ro,uint64_t addr)
 {
-    for(int i=0;i<O2N_RO_MAX_NRR;++i)if(ro->nrr[i].size && ro->nrr[i].addr==addr){
-        ro->nrr[i]=(O2nRoNrr){0};return 0;
-    }
-    return O2N_RO_RC_NOT_REGISTERED;
+    O2nRoNrr *const list=addr?list_at(ro,addr):NULL;
+    if(list)*list=(O2nRoNrr){0};
+    return list?0:O2N_RO_RC_NOT_REGISTERED;
+}
+/* Whether a list has the digest. It is the game's memory: each look reads all of it anew. */
+static bool vouches(const O2nRoNrr *list,const O2nRoOps *ops,const uint8_t digest[32])
+{
+    if(!list->addr || !ops->readable(ops->ctx,list->addr,list->size))return false;
+    const uint8_t *const data=(const uint8_t *)(uintptr_t)list->addr;
+    uint32_t table,left;
+    if(o2n_nrr_parse(data,list->size,&table,&left,NULL,0))return false;
+    const uint8_t *entry=data+table;
+    for(;left && o2n_memcmp(entry,digest,32);--left)entry+=32;
+    return left!=0;
 }
 static bool registered(const O2nRo *ro,const O2nRoOps *ops,const uint8_t digest[32])
 {
-    for(unsigned i=0;i<O2N_RO_MAX_NRR;++i){
-        const O2nRoNrr *rec=ro->nrr+i;
-        if(!rec->size || !ops->readable(ops->ctx,rec->addr,rec->size))continue;
-        const uint8_t *data=(const void *)(uintptr_t)rec->addr;
-        uint32_t table,count;
-        if(o2n_nrr_parse(data,rec->size,&table,&count,NULL,0))continue;
-        for(unsigned j=0;j<count;++j)if(!o2n_memcmp(data+table+32ull*j,digest,32))return true;
-    }
-    return false;
+    const O2nRoNrr *list=ro->nrr,*const end=list+O2N_RO_MAX_NRR;
+    while(list!=end && !vouches(list,ops,digest))++list;
+    return list!=end;
 }
 typedef struct { O2nRo *ro; O2nRoModule *module; } Lookup;
 static uint64_t module_text(void *ctx,const char *name,uint32_t *size)
@@ -161,7 +187,9 @@ static bool install_patches(O2nRo *ro,O2nRoModule *m,O2nRewriteTarget *t,const O
         }
         local[count++]=p;
     }
-    info->patches=o2n_patch_apply(img,m->text_size,h->seg[1].mem_off,m->ro_size,m->name,local,count,NULL,err,cap);
+    const O2nPatchImage image={.name=m->name,.bytes=img,.text_size=m->text_size,
+                               .ro_off=h->seg[1].mem_off,.ro_size=m->ro_size};
+    info->patches=o2n_patch_apply(&image,local,count,NULL,err,cap);
     return info->patches>=0;
 }
 static uint32_t alias(const O2nRoOps *ops,uint64_t dst,uint64_t src,uint64_t size,O2nRoLoadInfo *info)
@@ -220,7 +248,7 @@ uint32_t o2n_ro_map(O2nRo *ro,const O2nRoOps *ops,uint64_t addr,uint64_t size,ui
     m.base=m.start+reserve;
     O2nRewriteTarget t={(uint32_t *)img,m.text_size/4,m.base,m.patch_mem,reserve/4,0,m.start};
     if(o2n_rewrite_apply(&t,&ro->opt,&info->st,err,cap)||!install_patches(ro,&m,&t,&parsed.hdr,info,err,cap))goto done;
-    info->patch_used=t.patch_used;
+    info->patch_used=t.patch_used; /* in words, for the log */
     m.patch_size=O2N_ALIGN_UP(4*t.patch_used,O2N_RO_PAGE);
     if(!m.patch_size){ops->release(ctx,m.patch_mem);m.patch_mem=NULL;}
     if(m.patch_size){rc=alias(ops,m.start,(uintptr_t)m.patch_mem,m.patch_size,info);if(rc)goto done;patch_mapped=true;}
@@ -245,17 +273,30 @@ done:
     ops->hold(ctx,0,0,0,0);
     return rc;
 }
+static O2nRoModule *module_at(O2nRo *ro,uint64_t base)
+{
+    for(O2nRoModule *m=ro->mod;base && m!=ro->mod+O2N_RO_MAX_NRO;++m)
+        if(m->base==base)return m;
+    return NULL;
+}
 uint32_t o2n_ro_unmap(O2nRo *ro,const O2nRoOps *ops,uint64_t base,int *slot,char *err,size_t cap)
 {
-    for(int i=0;i<O2N_RO_MAX_NRO;++i){
-        O2nRoModule *m=ro->mod+i;if(!m->base||m->base!=base)continue;
-        uint32_t rc=0,r;
-        if(m->bss_size)rc=ops->unmap(ops->ctx,base+m->nro_size,m->bss_src,m->bss_size);
-        r=ops->unmap(ops->ctx,base,m->nro_src,m->nro_size);if(!rc)rc=r;
-        if(m->patch_size){r=ops->unmap(ops->ctx,m->start,(uintptr_t)m->patch_mem,m->patch_size);if(!rc)rc=r;}
-        if(rc)return rc;
-        if(m->patch_mem)ops->release(ops->ctx,m->patch_mem);
-        *m=(O2nRoModule){0};*slot=i;return 0;
+    O2nRoModule *const m=module_at(ro,base);
+    if(!m)return O2N_RO_RC_NOT_LOADED;
+    /* All three are tried; the first failure is the answer, and the module stays. */
+    const struct { uint64_t at,from,size; } parts[]={
+        {base+m->nro_size,m->bss_src,m->bss_size},
+        {base,m->nro_src,m->nro_size},
+        {m->start,(uintptr_t)m->patch_mem,m->patch_size},
+    };
+    uint32_t failed=0;
+    for(unsigned i=0;i<O2N_ARRAY_SIZE(parts);++i) {
+        const uint32_t rc=parts[i].size?ops->unmap(ops->ctx,parts[i].at,parts[i].from,parts[i].size):0;
+        if(!failed)failed=rc;
     }
-    return O2N_RO_RC_NOT_LOADED;
+    if(failed)return failed;
+    if(m->patch_mem)ops->release(ops->ctx,m->patch_mem);
+    *slot=(int)(m-ro->mod);
+    *m=(O2nRoModule){0};
+    return 0;
 }

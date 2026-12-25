@@ -21,33 +21,12 @@
  */
 #include "o2n/npdm.h"
 
-#include <stdarg.h>
-#include <stdio.h>
 #include <string.h>
+
+#include "o2n/util.h"
 
 #define META_SIZE 0x80u
 #define ACI_HEADER 0x40u
-
-static uint32_t le32(const uint8_t *p)
-{
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
-
-static uint64_t le64(const uint8_t *p)
-{
-    return (uint64_t)le32(p) | (uint64_t)le32(p + 4) << 32;
-}
-
-static int fail(char *err, size_t errsz, const char *fmt, ...)
-{
-    if (err && errsz) {
-        va_list ap;
-        va_start(ap, fmt);
-        vsnprintf(err, errsz, fmt, ap);
-        va_end(ap);
-    }
-    return -1;
-}
 
 /* [off, off + size) lies inside [0, len). */
 static int inside(uint64_t off, uint64_t size, uint64_t len)
@@ -65,7 +44,7 @@ static unsigned low_ones(uint32_t w)
 static void read_caps(O2nNpdm *n, const uint8_t *caps, uint32_t count)
 {
     for (uint32_t i = 0; i < count; i++) {
-        uint32_t w = le32(caps + 4 * i);
+        uint32_t w = o2n_rd32(caps + 4 * i);
         switch (low_ones(w)) {
         case 3: /* thread info */
             n->has_thread_info = true;
@@ -94,7 +73,7 @@ static void read_caps(O2nNpdm *n, const uint8_t *caps, uint32_t count)
 int o2n_npdm_parse(const uint8_t *data, size_t len, O2nNpdm *out, char *err, size_t errsz)
 {
     if (len < META_SIZE || memcmp(data, "META", 4) != 0) {
-        return fail(err, errsz, "NPDM: the file does not start with a META block");
+        return o2n_refuse(err, errsz, "NPDM: the file does not start with a META block");
     }
 
     O2nNpdm n;
@@ -104,23 +83,23 @@ int o2n_npdm_parse(const uint8_t *data, size_t len, O2nNpdm *out, char *err, siz
     n.address_space = (n.flags >> 1) & 7;
     n.main_priority = data[0x0E];
     n.main_core = data[0x0F];
-    n.meta_unknown10 = le32(data + 0x10);
-    n.system_resource = le32(data + 0x14);
-    n.version = le32(data + 0x18);
-    n.main_stack_size = le32(data + 0x1C);
+    n.meta_unknown10 = o2n_rd32(data + 0x10);
+    n.system_resource = o2n_rd32(data + 0x14);
+    n.version = o2n_rd32(data + 0x18);
+    n.main_stack_size = o2n_rd32(data + 0x1C);
     memcpy(n.name, data + 0x20, 16);
     n.name[16] = '\0';
 
-    uint32_t aci = le32(data + 0x70), aci_size = le32(data + 0x74);
-    uint32_t acid = le32(data + 0x78), acid_size = le32(data + 0x7C);
+    uint32_t aci = o2n_rd32(data + 0x70), aci_size = o2n_rd32(data + 0x74);
+    uint32_t acid = o2n_rd32(data + 0x78), acid_size = o2n_rd32(data + 0x7C);
 
     if (aci_size < ACI_HEADER || !inside(aci, aci_size, len)) {
-        return fail(err, errsz, "NPDM: ACI0 at 0x%x (0x%x bytes) does not fit", aci, aci_size);
+        return o2n_refuse(err, errsz, "NPDM: ACI0 at 0x%x (0x%x bytes) does not fit", aci, aci_size);
     }
     if (memcmp(data + aci, "ACI0", 4) != 0) {
-        return fail(err, errsz, "NPDM: no ACI0 header at 0x%x", aci);
+        return o2n_refuse(err, errsz, "NPDM: no ACI0 header at 0x%x", aci);
     }
-    n.program_id = le64(data + aci + 0x10);
+    n.program_id = o2n_rd64(data + aci + 0x10);
 
     /* The ACID's magic follows its signature area; its size tells Switch 1
        from Switch 2. The Switch 1 place is looked at first. */
@@ -137,11 +116,11 @@ int o2n_npdm_parse(const uint8_t *data, size_t len, O2nNpdm *out, char *err, siz
         }
     }
     if (!found) {
-        return fail(err, errsz, "NPDM: no ACID header after a 0x200 or 0x300 byte signature area");
+        return o2n_refuse(err, errsz, "NPDM: no ACID header after a 0x200 or 0x300 byte signature area");
     }
 
     /* Capabilities outside the ACI0 are left out rather than refused. */
-    uint32_t caps_off = le32(data + aci + 0x30), caps_size = le32(data + aci + 0x34);
+    uint32_t caps_off = o2n_rd32(data + aci + 0x30), caps_size = o2n_rd32(data + aci + 0x34);
     if (inside(caps_off, caps_size, aci_size)) {
         read_caps(&n, data + aci + caps_off, caps_size / 4);
     }

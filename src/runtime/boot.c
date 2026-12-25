@@ -157,10 +157,10 @@ static bool map_game(void)
     }
     /* threadCreate takes the lock that boot_make_code held. */
     if (g_boot.movie_hooks > 0) {
-        o2n_movie_start();
+        g_o2n_movie_player.start();
     }
     if (g_boot.vdec_hooks > 0) {
-        o2n_vdec_start();
+        g_o2n_vdec_player.start();
     }
     o2n_mods_start();
     if (!protect_code() || !map_stack()) {

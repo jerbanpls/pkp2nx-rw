@@ -209,7 +209,7 @@ static void dd_text(const DdRec *rec, const char *text)
 
 static DdRec dd_rec(const NvnQueueHost *q, uint32_t op)
 {
-    return (DdRec){queue_index(q) + 1, op, g_presents_seen, q->records};
+    return (DdRec){queue_index(q) + 1, op, g_pres.seen, q->records};
 }
 
 /* Whether the dump has these bytes of this address already. Memory is looked
@@ -219,7 +219,7 @@ static bool dd_known(uint64_t addr, const uint8_t *p, uint32_t size)
 {
     DdSeen *s = &g_dd.seen[((addr >> 4) ^ (addr >> 20) ^ size) & (DD_SEEN - 1)];
     const bool there = s->addr == addr && s->size == size;
-    if (there && s->present == g_presents_seen) {
+    if (there && s->present == g_pres.seen) {
         return true;
     }
     uint64_t hash = 0xcbf29ce484222325ull; /* FNV-1a */
@@ -232,7 +232,7 @@ static bool dd_known(uint64_t addr, const uint8_t *p, uint32_t size)
         hash = (hash ^ p[at]) * 0x100000001b3ull;
     }
     const bool same = there && s->hash == hash;
-    *s = (DdSeen){addr, size, hash, g_presents_seen};
+    *s = (DdSeen){addr, size, hash, g_pres.seen};
     return same;
 }
 
@@ -470,21 +470,21 @@ static void dd_start(uint64_t n)
 /* Whether the dump waits for an event of this kind, which counts by now. */
 static bool dd_waits(uint32_t trig)
 {
-    return g_dd.state == DD_ARMED && g_dd.trig == trig && g_presents_seen >= g_dd.not_before;
+    return g_dd.state == DD_ARMED && g_dd.trig == trig && g_pres.seen >= g_dd.not_before;
 }
 
 /* target_view: the game draws into a texture it has finalized. Before the
    first present that is the self-test. */
 static void dd_kept(uint32_t slot, const NvnTexHost *h)
 {
-    const bool wanted = g_presents_seen && dd_waits(DD_ON_KEPT);
+    const bool wanted = g_pres.seen && dd_waits(DD_ON_KEPT);
     if (!wanted) {
         return;
     }
     O2N_INFO("NVN draw dump: texture %u (%ux%u, NVN format 0x%x) is drawn into after the game "
              "finalized it",
              slot, h->width, h->height, h->format);
-    dd_start(g_presents_seen);
+    dd_start(g_pres.seen);
 }
 
 /* The newest entry of a controller kind's ring, by its sampling number: *n.
@@ -850,10 +850,10 @@ static void dd_vb(const NvnQueueHost *q, uint32_t op, const void *pl)
 /* The dump waits: is it this record? If not it may go into the ring. */
 static void dd_watch(const NvnQueueHost *q, uint32_t op, const void *pl, uint32_t size)
 {
-    if (g_presents_seen && dd_waits(DD_ON_SIZE) && dd_writes_size(op, pl)) {
+    if (g_pres.seen && dd_waits(DD_ON_SIZE) && dd_writes_size(op, pl)) {
         O2N_INFO("NVN draw dump: something wrote to a texture of %ux%u (%s)",
                  g_dd.w, g_dd.h, op_name(op));
-        dd_start(g_presents_seen);
+        dd_start(g_pres.seen);
         return;
     }
     if (g_dd.ring && rec_is(op, REC_WRITES)) {
@@ -866,7 +866,7 @@ static void dd_watch(const NvnQueueHost *q, uint32_t op, const void *pl, uint32_
     }
     if (dd_waits(DD_ON_SHADER) && rec_is(op, REC_DRAWS) && op != OP_MULTI_DRAW_COUNT &&
         dd_shader_bound(&q->rs)) {
-        dd_start(g_presents_seen);
+        dd_start(g_pres.seen);
     }
 }
 
@@ -1017,7 +1017,7 @@ static void dd_record(const NvnQueueHost *q, uint32_t op, const void *pl, uint32
     if (armGetSystemTick() - g_dd.t0 > DD_PRESENT_TICKS) {
         O2N_ERR("NVN draw dump: %lu is the present where dumping had taken more than %llu s; it "
                 "ends without reading the textures back, as the game gives a present up after 20 s",
-                LU(g_presents_seen), DD_PRESENT_TICKS / (19200ull * 1000));
+                LU(g_pres.seen), DD_PRESENT_TICKS / (19200ull * 1000));
         g_dd.ntex = 0;
         dd_close();
         return;

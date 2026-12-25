@@ -25,14 +25,12 @@ static bool pool_whole(const NvnPoolHost *h)
 /* The pool's GPU address, 0 if it cannot have one. The first use makes it. */
 static uint64_t pool_gpu(const NvnPool *p)
 {
-    const NvnPoolHost *h = pool_host(p);
-    if (!h) {
-        return 0;
-    }
-    if (__atomic_load_n(&h->state, __ATOMIC_ACQUIRE) == 0) {
+    enum { NOT_ASKED }; /* NvnPoolHost.state */
+    const NvnPoolHost *const h = pool_host(p);
+    if (h && __atomic_load_n(&h->state, __ATOMIC_ACQUIRE) == NOT_ASKED) {
         rpc(&(NvnCall){.op = NC_POOL_BLOCK, .a = {p->slot}});
     }
-    return pool_whole(h) ? h->gpu : 0;
+    return h && pool_whole(h) ? h->gpu : 0;
 }
 
 /* The GPU address of [off, off + size) if one partial block of the pool
@@ -51,9 +49,11 @@ static uint64_t partial_addr(const NvnPoolHost *h, uint64_t off, uint64_t size)
 /* Asks the service thread for the address, and memory where there is none. */
 static uint64_t range_call(uint32_t slot, uint64_t off, uint64_t size, uint32_t how)
 {
-    NvnCall c = {.op = NC_RANGE, .a = {slot, off, size, 0, how}};
-    rpc(&c);
-    return c.a[3];
+    enum { SLOT, OFFSET, SIZE, GPU, HOW };
+    NvnCall c = {.op = NC_RANGE,
+                 .a = {[SLOT] = slot, [OFFSET] = off, [SIZE] = size, [HOW] = how}};
+    rpc(&c); /* it fails: GPU stays 0 */
+    return c.a[GPU];
 }
 
 /* The GPU address of [off, off + size) in the pool of a slot; 0 if there is
@@ -128,8 +128,7 @@ static uint64_t shader_pool_data(uint64_t a, uint64_t n, const char *what)
     const uint32_t slot = shader_pool_at(a, n, &off);
     if (slot) {
         gpu = slot_addr(slot, (int64_t)off, n, NVN_RANGE_DATA | NVN_RANGE_STANDIN);
-        NOTE_ONCE(
-"NVN: %s: 0x%lx is not a GPU address but the data of shader code pool %u, at + "
+        NOTE_ONCE("NVN: %s: 0x%lx is not a GPU address but the data of shader code pool %u, at + "
                   "0x%lx; 0x%lx is taken for it (0x%lx bytes)",
                   what, (unsigned long)a, slot, (unsigned long)off, (unsigned long)gpu,
                   (unsigned long)n);
@@ -159,8 +158,10 @@ static uint64_t shader_pool_data(uint64_t a, uint64_t n, const char *what)
  * does, most GPU addresses pass the bitmap. Then the index of all GPU blocks
  * the runtime handed out (g_nvn_gpu_spans, a binary search) says whether it
  * is one of those. Only what is left is looked up in the pools' memory. */
-#define CPU_GRAIN_SHIFT 21
-#define CPU_GRAINS (1ull << (39 - CPU_GRAIN_SHIFT))
+enum {
+    CPU_GRAIN_SHIFT = 21,
+    CPU_GRAINS = 1 << (39 - CPU_GRAIN_SHIFT)
+};
 static uint64_t g_cpu_map[CPU_GRAINS / 64]; /* bits are set, never cleared */
 static bool g_cpu_far;                      /* some pool's memory lies above the map */
 static uint32_t g_pool_top;                 /* highest pool slot used so far */
@@ -179,18 +180,25 @@ static void raise_to(uint32_t *high, uint32_t v)
     }
 }
 
-/* A pool was made in slot, over [mem, mem + size). */
+/* Sets the bits of the grains from `at` to `last`. */
+static void cpu_map_add(uint64_t at, uint64_t last)
+{
+    if (last >= CPU_GRAINS) {
+        /* No bits up there: from now on all such addresses are looked up. */
+        __atomic_store_n(&g_cpu_far, true, __ATOMIC_RELEASE);
+        last = CPU_GRAINS - 1;
+    }
+    for (; at <= last; at++) {
+        __atomic_fetch_or(&g_cpu_map[at / 64], 1ull << (at % 64), __ATOMIC_RELEASE);
+    }
+}
+
+/* A pool was made in slot, over [mem, mem + size); a virtual one has no mem. */
 static void cpu_span_note(uint32_t slot, const void *mem, uint64_t size)
 {
-    if (mem && size) {
-        uint64_t lo = (uint64_t)(uintptr_t)mem, last = (lo + size - 1) >> CPU_GRAIN_SHIFT;
-        uint64_t grain = lo >> CPU_GRAIN_SHIFT;
-        for (; grain <= last && grain < CPU_GRAINS; grain++) {
-            __atomic_fetch_or(&g_cpu_map[grain / 64], 1ull << (grain % 64), __ATOMIC_RELEASE);
-        }
-        if (grain <= last) {
-            __atomic_store_n(&g_cpu_far, true, __ATOMIC_RELEASE);
-        }
+    const uint64_t start = (uint64_t)(uintptr_t)mem;
+    if (start && size) {
+        cpu_map_add(start >> CPU_GRAIN_SHIFT, (start + size - 1) >> CPU_GRAIN_SHIFT);
     }
     raise_to(&g_pool_top, slot);
 }
@@ -296,25 +304,31 @@ static void cpu_pointer_log(const char *what, uint64_t a, uint64_t n, const CpuP
 #undef CPU_POINTER_LOG
 }
 
+/* a is in a GPU block the runtime gave out. A number that is a pointer as well
+   counts as the GPU address; the first few are looked up all the same, to
+   have that logged. */
+static void gpu_address_look(uint64_t a, uint64_t n, const char *what)
+{
+    enum { LOOKS = 16 };
+    static uint32_t looks;
+    if (__atomic_add_fetch(&looks, 1, __ATOMIC_RELAXED) <= LOOKS && cpu_place(a, n).slot) {
+        NOTE_ONCE("NVN: %s: address 0x%lx fits both a GPU address the game got from the "
+                  "runtime and the memory of a pool; taken as the GPU address",
+                  what, (unsigned long)a);
+    }
+}
+
 /* Steps two and three. *noted: this command's one info line was written. */
 static uint64_t buf_addr_lookup(uint64_t a, uint64_t n, const char *what, bool *noted,
                                 bool shrink)
 {
-    enum { LOOKS = 16 };
-    static uint32_t looks;
     if (gpu_given(a)) {
-        /* A number that is a pointer as well counts as the GPU address. The
-           first few are looked up all the same, to have it logged. */
-        if (__atomic_add_fetch(&looks, 1, __ATOMIC_RELAXED) <= LOOKS && cpu_place(a, n).slot) {
-            NOTE_ONCE("NVN: %s: address 0x%lx fits both a GPU address the game got from the "
-                      "runtime and the memory of a pool; taken as the GPU address",
-                      what, (unsigned long)a);
-        }
+        gpu_address_look(a, n, what);
         return a;
     }
-
     CpuPlace at = cpu_place(a, n);
-    if (!at.slot && at.cross && shrink) {
+    const bool runs_out = !at.slot && at.cross;
+    if (runs_out && shrink) {
         ONCE("NVN: %s: the 0x%lx bytes at 0x%lx start inside a pool's memory and run out of it; "
              "their address is translated by the first byte",
              what, (unsigned long)n, (unsigned long)a);
@@ -372,11 +386,14 @@ static uint64_t game_idx_addr(uint64_t a, uint64_t n, const char *what, bool *no
 int o2n_nvn_gpu_pool(uint64_t gpu)
 {
     uint32_t slot = 0;
-    int found = o2n_spanset_find(&g_nvn_gpu_spans, gpu, &slot);
-    if (found < 0) {
+    switch (o2n_spanset_find(&g_nvn_gpu_spans, gpu, &slot)) {
+    case 0:
+        return 0;
+    case 1:
+        return slot <= nvn_pools_top() ? (int)slot : 0;
+    default:
         return -1;
     }
-    return found == 1 && slot <= nvn_pools_top() ? (int)slot : 0;
 }
 
 /* Where the CPU sees [gpu, gpu + size) if h has all of it, with one GPU block
@@ -395,15 +412,12 @@ static const uint8_t *pool_cpu_at(const NvnPoolHost *h, uint64_t gpu, uint64_t s
 const uint8_t *o2n_nvn_gpu_to_cpu(uint64_t gpu, uint64_t size)
 {
     const int in = o2n_nvn_gpu_pool(gpu);
-    if (in > 0) {
-        return pool_cpu_at(&g_nvn.pools[in - 1], gpu, size);
-    }
+    /* The one pool, or all of them where the index cannot say. */
+    const NvnPoolHost *h = &g_nvn.pools[in > 0 ? in - 1 : 0];
+    const NvnPoolHost *const end = h + (in < 0 ? nvn_pools_top() : in > 0);
     const uint8_t *found = NULL;
-    if (in < 0) { /* the index cannot say */
-        const NvnPoolHost *h = g_nvn.pools;
-        for (uint32_t left = nvn_pools_top(); left && !found; left--) {
-            found = pool_cpu_at(h++, gpu, size);
-        }
+    while (!found && h < end) {
+        found = pool_cpu_at(h++, gpu, size);
     }
     return found;
 }
@@ -419,7 +433,7 @@ const uint8_t *o2n_nvn_gpu_to_cpu(uint64_t gpu, uint64_t size)
  * Switch 1 maps CPU-uncached pools: writes land in memory, reads are slow.
  * Pools the GPU never uses (shader code, command memory, which holds the
  * runtime's own records) get no block and stay cached. */
-static uint32_t g_cached_pools;
+static uint32_t g_cached_pools; /* the setting, O2N_CACHED_POOLS_* */
 /* The kernel left some GPU block over a cached pool cached for the CPU, as it
    does when a page is in an IPC call (libnx ignores that refusal; nvn_dk.c
    pool_attr_check finds it). From then on the game's flushes are done. */
@@ -436,6 +450,7 @@ void o2n_nvn_set_cached_pools(uint32_t setting)
     g_cached_pools = setting;
 }
 
+/* Service thread. For good: a flush too many costs little. */
 void o2n_nvn_cached_pool_left(void)
 {
     __atomic_store_n(&g_cached_left, true, __ATOMIC_RELAXED);
@@ -446,16 +461,16 @@ void o2n_nvn_cached_pool_left(void)
    flushing a large new pool could use up all memory. */
 static void dcache_flush_lazy(uint8_t *p, uint64_t n)
 {
-    const O2nCommit *c = &g_o2n_commit;
+    const O2nCommit *const heap = &g_o2n_commit;
     uint64_t a = (uint64_t)(uintptr_t)p, end = a + n;
-    if (!o2n_commit_inside(c, a)) {
+    if (!o2n_commit_inside(heap, a)) { /* a pool is in the lazy heap or not, as a whole */
         dcache_flush(p, n);
         return;
     }
-    uint64_t chunk = 1ull << c->shift;
+    const uint64_t chunk = 1ull << heap->shift;
     while (a < end) {
         uint64_t start = a;
-        while (a < end && o2n_commit_mapped(c, a)) {
+        while (a < end && o2n_commit_mapped(heap, a)) {
             a = (a & ~(chunk - 1)) + chunk;
         }
         if (a != start) { /* a run of mapped chunks */

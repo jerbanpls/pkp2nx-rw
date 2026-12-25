@@ -204,7 +204,7 @@ static void pass_first_late(uint64_t n)
 /* At each present of the game, its n-th. */
 static void pass_present(uint64_t n)
 {
-    g_presents_seen = n;
+    g_pres.seen = n;
     pass_first_late(n);
     if (g_pass_on) {
         pass_frame_end(n);
@@ -247,7 +247,7 @@ static void cap_stop(const char *why)
    the compute work is logged, and the passes. */
 static void cap_image_start(void)
 {
-    const uint64_t n = g_presents_seen;
+    const uint64_t n = g_pres.seen;
     g_cap_image_done = true;
     g_pass_first = n;
     if (!g_o2n_gfx.diagnostics) {
@@ -501,14 +501,14 @@ static void hls_arm(NvnQueueHost *q, uint32_t qi)
 static void hls_end(NvnQueueHost *q, bool in_stream)
 {
     g_hls.state = HLS_COPYING;
-    g_hls.sent = g_presents_seen;
+    g_hls.sent = g_pres.seen;
     if (in_stream) {
         dkCmdBufSignalFence(q->cb, &g_hls.copied, true);
         return;
     }
     dkQueueSignalFence(q->q, &g_hls.copied, true);
     dkQueueFlush(q->q);
-    queue_sent(q->q);
+    queue_got_work(q);
 }
 
 /* The numbers of a draw's first vertices; of an indexed one different ones,
@@ -647,7 +647,7 @@ static void hls_present(void)
     }
     case HLS_COPYING:
         g_hls.signalled = dkFenceWait(&g_hls.copied, 0) == DkResult_Success;
-        if (g_hls.signalled || g_presents_seen >= g_hls.sent + 120) {
+        if (g_hls.signalled || g_pres.seen >= g_hls.sent + 120) {
             g_hls.state = HLS_WRITING;
             over = !hls_write();
         }

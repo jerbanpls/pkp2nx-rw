@@ -148,11 +148,7 @@ static int install_table(const char *what, const O2nHookDef *defs, uint32_t n, b
 typedef struct {
     const char *tag, *whole, *functions, *hooks; /* for the log */
     const char *no_function, *no_symbol;         /* what follows if one lacks */
-    const O2nHookDef *defs;
-    const uint32_t *def_count;
-    const bool *optional; /* per function; NULL: none is */
-    const O2nHookSym *syms;
-    const uint32_t *sym_count;
+    const O2nPlayer *player;
     bool tell_optional;
 } Decoder;
 
@@ -169,10 +165,7 @@ static const Decoder k_movie = {
     .hooks = "movie decoder",
     .no_function = "the SDK's decoder stays, and it needs the Switch 2's video decoder",
     .no_symbol = "the SDK's decoder stays, and it needs the Switch 2's video decoder",
-    .defs = g_o2n_movie_hooks,
-    .def_count = &g_o2n_movie_hook_count,
-    .syms = g_o2n_movie_syms,
-    .sym_count = &g_o2n_movie_sym_count,
+    .player = &g_o2n_movie_player,
     .tell_optional = true,
 };
 
@@ -183,34 +176,30 @@ static const Decoder k_vdec = {
     .hooks = "nn::codec decoder",
     .no_function = "the SDK's decoder stays, and it needs the Switch 2's decoder service",
     .no_symbol = "the SDK's decoder stays",
-    .defs = g_o2n_vdec_hooks,
-    .def_count = &g_o2n_vdec_hook_count,
-    .optional = g_o2n_vdec_hook_optional,
-    .syms = g_o2n_vdec_syms,
-    .sym_count = &g_o2n_vdec_sym_count,
+    .player = &g_o2n_vdec_player,
 };
 
-/* Looks for all of it; the symbols' addresses go into sdk, the decoder's
-   struct of them. */
-static Decided decoder_look(const Decoder *d, void *sdk)
+/* Looks for all of it, and gives the runtime's decoder the SDK's addresses. */
+static Decided decoder_look(const Decoder *d)
 {
+    const O2nPlayer *p = d->player;
     Decided is = {0};
-    for (uint32_t k = 0; k < *d->def_count; k++) {
-        if (d->optional && d->optional[k]) {
+    for (uint32_t k = 0; k < p->hook_count; k++) {
+        if (p->may_lack && p->may_lack[k]) {
             continue;
         }
         is.required++;
-        if (symbol(d->defs[k].name, false)) {
+        if (symbol(p->hooks[k].name, false)) {
             is.found++;
         } else if (!is.function) {
-            is.function = d->defs[k].name;
+            is.function = p->hooks[k].name;
         }
     }
     if (!is.found || is.function) {
         return is;
     }
-    for (uint32_t k = 0; k < *d->sym_count; k++) {
-        const O2nHookSym *y = &d->syms[k];
+    for (uint32_t k = 0; k < p->need_count; k++) {
+        const O2nHookSym *y = &p->needs[k];
         const uint64_t addr = symbol(y->name, y->object);
         if (!addr && !y->optional) {
             is.symbol = y->name;
@@ -219,7 +208,7 @@ static Decided decoder_look(const Decoder *d, void *sdk)
         if (!addr && d->tell_optional) {
             O2N_INFO("%s: optional SDK function %s not found", d->tag, y->name);
         }
-        memcpy((char *)sdk + y->off, &addr, sizeof(addr));
+        memcpy((char *)p->sdk + y->off, &addr, sizeof(addr));
     }
     is.whole = true;
     return is;
@@ -243,12 +232,12 @@ static int decoder_install(const Decoder *d, const Decided *is)
         return 0;
     }
     bool done[O2N_HOOK_TABLE_MAX] = {false};
-    if (*d->def_count > O2N_ARRAY_SIZE(done)) {
-        code_fail("%s: %u hooks, flags for %u", d->tag, *d->def_count,
+    if (d->player->hook_count > O2N_ARRAY_SIZE(done)) {
+        code_fail("%s: %u hooks, flags for %u", d->tag, d->player->hook_count,
                   (unsigned)O2N_ARRAY_SIZE(done));
         return -1;
     }
-    return install_table(d->hooks, d->defs, *d->def_count, done);
+    return install_table(d->hooks, d->player->hooks, d->player->hook_count, done);
 }
 
 /* The hooks for the profile's events and for the clock replace their SDK
@@ -291,8 +280,8 @@ static bool install_graphics(bool runtime_vdec)
         done[k] = !hook_wanted(name);
         /* The table stops the game at nn::codec calls; not where the runtime's
            decoder answers them. */
-        for (uint32_t v = 0; runtime_vdec && !done[k] && v < g_o2n_vdec_hook_count; v++) {
-            done[k] = strcmp(name, g_o2n_vdec_hooks[v].name) == 0;
+        for (uint32_t v = 0; runtime_vdec && !done[k] && v < g_o2n_vdec_player.hook_count; v++) {
+            done[k] = strcmp(name, g_o2n_vdec_player.hooks[v].name) == 0;
         }
     }
     if (install_table("graphics", g_o2n_gfx_hooks, n, done) < 0) {
@@ -736,17 +725,21 @@ static bool apply_patches(uint32_t *cave)
         return false;
     }
     bool applied[O2N_PATCH_USE_MAX] = {false};
+    const O2nPatchImage own = {
+        .name = O2N_PATCH_CAVE, .bytes = (uint8_t *)cave, .text_size = cave_bytes};
     if (cave && (o2n_code_place(&gi->code, cave, cave_bytes, boot_text, NULL, g_why,
                                 sizeof(g_why)) < 0 ||
-                 o2n_patch_apply((uint8_t *)cave, cave_bytes, 0, 0, O2N_PATCH_CAVE, use, n,
-                                 applied, g_why, sizeof(g_why)) < 0)) {
+                 o2n_patch_apply(&own, use, n, applied, g_why, sizeof(g_why)) < 0)) {
         return false;
     }
     for (uint32_t m = 0; m < g_boot.lay.count; m++) {
         const O2nModuleLayout *ml = &g_boot.lay.mod[m];
-        if (o2n_patch_apply(boot_image(ml), text_size(ml), ml->hdr.seg[1].mem_off,
-                            ml->hdr.seg[1].size, ml->name, use, n, applied, g_why,
-                            sizeof(g_why)) < 0) {
+        const O2nPatchImage module = {.name = ml->name,
+                                      .bytes = boot_image(ml),
+                                      .text_size = text_size(ml),
+                                      .ro_off = ml->hdr.seg[1].mem_off,
+                                      .ro_size = ml->hdr.seg[1].size};
+        if (o2n_patch_apply(&module, use, n, applied, g_why, sizeof(g_why)) < 0) {
             return false;
         }
     }
@@ -764,8 +757,8 @@ static bool apply_patches(uint32_t *cave)
 bool boot_patch_words(uint64_t *words)
 {
     const O2nGameInfo *gi = g_boot.gi;
-    const uint32_t hooks[] = {g_o2n_gfx_hook_count, g_o2n_movie_hook_count,
-                              g_o2n_vdec_hook_count, O2N_GAME_LOG_MAX, 1 /* memset */};
+    const uint32_t hooks[] = {g_o2n_gfx_hook_count, g_o2n_movie_player.hook_count,
+                              g_o2n_vdec_player.hook_count, O2N_GAME_LOG_MAX, 1 /* memset */};
     for (size_t i = 0; i < O2N_ARRAY_SIZE(hooks); i++) {
         *words += o2n_hook_room(hooks[i], O2N_HOOK_VENEER_WORDS);
     }
@@ -800,27 +793,19 @@ static bool rewrite_modules(void)
 
 static bool change_code(void)
 {
-    O2nMovieSdk movie_sdk = {0};
-    O2nVdecSdk vdec_sdk = {0};
     uint32_t *cave;
     if (!rewrite_modules()) {
         return false;
     }
     sdk_functions();
-    const Decided vdec = decoder_look(&k_vdec, &vdec_sdk);
+    const Decided vdec = decoder_look(&k_vdec);
     if (!install_graphics(vdec.whole) || !install_memset()) {
         return false;
     }
-    const Decided movie = decoder_look(&k_movie, &movie_sdk);
-    if (movie.whole) {
-        o2n_movie_set_sdk(&movie_sdk);
-    }
+    const Decided movie = decoder_look(&k_movie);
     g_boot.movie_hooks = decoder_install(&k_movie, &movie);
     if (g_boot.movie_hooks < 0) {
         return false;
-    }
-    if (vdec.whole) {
-        o2n_vdec_set_sdk(&vdec_sdk);
     }
     g_boot.vdec_hooks = decoder_install(&k_vdec, &vdec);
     if (g_boot.vdec_hooks < 0 || !install_places()) {

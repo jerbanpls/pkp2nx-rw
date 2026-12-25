@@ -31,6 +31,10 @@ static inline FrEntry *fr_at(uint32_t qi, uint64_t rec)
     return &g_fr[qi][rec % FR_N];
 }
 
+/* The game's address of a record less the one in the replay's window
+   (replay_list sets it): the entries keep the game's. */
+static intptr_t g_rec_delta;
+
 /* For each record. Inlined, as a call would be a good part of what a record
    costs that is taken the short way (un_short). */
 static inline __attribute__((always_inline)) void fr_put(const NvnQueueHost *q, uint32_t op,
@@ -348,7 +352,6 @@ static void rb_arm(uint64_t frame)
     g_rb_state = 1; /* the frame's passes are copied */
 }
 
-static bool target_view(const RecTarget *t, DkImageView *v);
 
 /* Copies cw x ch texels at x, y to gpu, rows without gaps. */
 static void rb_copy(NvnQueueHost *q, const DkImageView *v, uint32_t x, uint32_t y, uint32_t cw,

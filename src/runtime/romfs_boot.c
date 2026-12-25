@@ -313,25 +313,24 @@ static bool check_folder(const char *dir, const O2nRomfsList *list) {
 
 /* A file whose first bytes are all in one part, which stdio can read. */
 static bool check_pack(const char *pack, const O2nRomfsList *list) {
-    uint32_t i = 0, part = 0;
-    uint64_t in = 0, left = 0;
+    uint32_t i = 0;
+    O2nRomfsPartSpot at = {0};
     while ((i = check_pick(list, i, false)) < list->n &&
-           !(o2n_romfs_part_at(list->pack.sizes, list->pack.parts, list->base[i], &part, &in,
-                               &left) &&
-             left >= CHECK_BYTES))
+           !(o2n_romfs_part_at(list->pack.sizes, list->pack.parts, list->base[i], &at) &&
+             at.left >= CHECK_BYTES))
         i++;
     if (i == list->n) {
         O2N_INFO("romfs: no file of %u bytes to check the packed read path with", CHECK_BYTES);
         return true;
     }
     char number[12];
-    snprintf(number, sizeof(number), "%u", part);
-    const bool have = want_from(pack, number, in);
+    snprintf(number, sizeof(number), "%u", at.part);
+    const bool have = want_from(pack, number, at.offset);
     o2n_romfs_io_set(&g_game.img, g_game.handles, g_names, NULL);
     const uint32_t rc = entry_read(i, CHECK_BYTES);
     const bool same = have && rc == 0u && got_it();
     O2N_INFO("romfs: packed read check: %s, from 0x%lx of part %u: result 0x%x, %s",
-             list->e[i].path, UL(in), part, rc, verdict(same));
+             list->e[i].path, UL(at.offset), at.part, rc, verdict(same));
     return same;
 }
 

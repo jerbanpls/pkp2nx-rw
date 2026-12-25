@@ -2,14 +2,13 @@
 /* Copyright (C) 2026 PKP2NX contributors */
 
 /* The methods of the game's movie decoder object, each replaced by one here
-   (g_o2n_movie_hooks). The game's threads call them; they only do the
+   (g_o2n_movie_player). The game's threads call them; they only do the
    bookkeeping (movie_core.h) and hand pictures over. The decoding is the
    worker's (movie_vpx.c), and events that are due later are raised by a thread
    of their own, the notifier. */
 
 #include <stddef.h>
 #include <string.h>
-#include <switch/arm/counter.h>
 #include <switch/kernel/svc.h>
 #include <switch/result.h>
 #include <switch/types.h>
@@ -27,6 +26,7 @@
 #define EVENTS         4
 #define EVENT_BYTES    8u       /* of an event object, the least that is looked at */
 #define RETRY_NS       2000000u /* until the client is told to ask again */
+#define LOOK_AGAIN_NS  100000    /* at what takes much less than a ms, and is rare */
 #define NOTIFIER_PRIO  10
 #define PACE_PICS      300u     /* pictures between two lines about their pace */
 
@@ -34,7 +34,7 @@
 #define RC_START 0x2002u
 #define RC_STOP  0x2003u
 
-/* The calls that are logged, and counted in O2nMovieDec.ncall. */
+/* The calls that are logged, and counted in O2nMovieDec.calls. */
 enum {
     CALL_CONFIGURE,
     CALL_EVENTS,
@@ -52,36 +52,26 @@ enum {
     CALL_RELEASE
 };
 
-O2nMovieState g_o2n_movie;
+struct O2nMovieState g_o2n_movie;
 
 /* --- small things ---------------------------------------------------------- */
-
-uint64_t o2n_movie_now(void) {
-    return armTicksToNs(armGetSystemTick());
-}
 
 static void wake_all(uint32_t *word) {
     svcSignalToAddress(word, SignalType_Signal, 0, -1);
 }
 
-/* The worker is told that there is something to do. */
-static void wake_worker(void) {
-    __atomic_add_fetch(&g_o2n_movie.work, 1u, __ATOMIC_RELEASE);
-    wake_all(&g_o2n_movie.work);
-}
-
-bool o2n_movie_room(uint8_t **at, uint32_t *cap, size_t need) {
-    if (*cap < need) {
-        if (*at) o2n_gpu_arena_free(*at);
-        *at = (uint8_t *)o2n_gpu_arena_alloc(0x1000u, need);
-        *cap = *at ? (uint32_t)need : 0u;
+bool o2n_movie_room(VpxRoom *r, size_t need) {
+    if (r->cap < need) {
+        if (r->at) o2n_gpu_arena_free(r->at);
+        r->at = (uint8_t *)o2n_gpu_arena_alloc(0x1000u, need);
+        r->cap = r->at ? (uint32_t)need : 0u;
     }
-    return *at != NULL;
+    return r->at != NULL;
 }
 
 /* Counts a call. True for the first 12, then for the powers of two. */
 static bool call_shown(O2nMovieDec *d, unsigned call) {
-    const uint32_t n = __atomic_add_fetch(&d->ncall[call], 1u, __ATOMIC_RELAXED);
+    const uint32_t n = __atomic_add_fetch(&d->calls[call], 1u, __ATOMIC_RELAXED);
     return n <= 12u || (n & (n - 1u)) == 0u;
 }
 
@@ -95,10 +85,15 @@ static bool readable(const void *p, size_t n) {
            o2n_gate_readable(first, n);
 }
 
-/* The decoder of a client's object, whose second word points at it. NULL: not
-   one of ours, as the constructor refused it or it is destroyed. */
-static O2nMovieDec *dec_of(void **self) {
-    O2nMovieDec *const d = self ? (O2nMovieDec *)self[1] : NULL;
+/* The game's movie::Decoder: its first word is the class's, the rest is ours. */
+typedef struct {
+    uint64_t vtable;
+    O2nMovieDec *dec;
+} Client;
+
+/* NULL: not one of ours, as the constructor refused it or it is destroyed. */
+static O2nMovieDec *dec_of(const Client *self) {
+    O2nMovieDec *const d = self ? self->dec : NULL;
     const bool ours = d >= g_o2n_movie.dec && d < g_o2n_movie.dec + MV_MAX_DEC;
     return ours && d->key ? d : NULL;
 }
@@ -146,14 +141,14 @@ static int md_get(const void *md, const char *key) {
 /* What the client's pictures look like: NV12, both planes without gaps. */
 static void md_describe(const O2nMovieDec *d, void *md) {
     const MvSize s = mv_size(d);
-    const int matrix = d->bt709 ? 3 : 1; /* and 1 more for the full range */
+    const int matrix = d->colours.bt709 ? 3 : 1; /* and 1 more for the full range */
     const MdNumber picture[] = {{"width", s.w}, {"height", s.h}};
     const MdNumber planes[] = {
         {"stride", s.w}, {"slice-height", s.h},
         {"nv12-y-stride", s.w}, {"nv12-y-offset", 0},
-        {"nv12-uv-offset", s.w * s.h}, {"nv12-uv-stride", s.w},
+        {"nv12-uv-offset", (int)o2n_nv12_bytes(s.w, s.h).luma}, {"nv12-uv-stride", s.w},
         {"nv12-width", s.w}, {"nv12-height", s.h},
-        {"nv12-colorspace", d->full ? matrix + 1 : matrix},
+        {"nv12-colorspace", d->colours.full ? matrix + 1 : matrix},
     };
     md_put(md, picture, O2N_ARRAY_SIZE(picture));
     SDK(md_set_rect, void, void *, const char *, int, int, int, int)(md, "crop", 0, 0, s.w - 1,
@@ -167,7 +162,7 @@ static void md_describe(const O2nMovieDec *d, void *md) {
    entry changes and the notifier sleeps on. g_raising: whose event the
    notifier raises right now, without the lock. */
 static O2nSpin g_later_lk = O2N_SPIN_INIT;
-static O2nMvDefer g_later;
+static O2nMvLaters g_later;
 static uint32_t g_later_seq;
 static O2nMovieDec *g_raising;
 
@@ -191,9 +186,9 @@ static bool is_event(const void *p) {
    when the client gave us the list. */
 static void event_raise(O2nMovieDec *d, int32_t ev) {
     if (ev < 0 || ev >= EVENTS) return;
-    const bool list = d->evc && readable(&d->evc[ev], sizeof(d->evc[ev]));
-    void *const listed = list ? d->evc[ev] : NULL;
-    void *const event = is_event(listed) ? listed : d->ev[ev];
+    void **const entry = d->events.list ? &d->events.list[ev] : NULL;
+    void *const listed = entry && readable(entry, sizeof(*entry)) ? *entry : NULL;
+    void *const event = is_event(listed) ? listed : d->events.was[ev];
     if (event)
         SDK(signal_event, void, void *)(event);
     else if (listed && mv_first(d, MV_TOLD_NO_EVENT + (unsigned)ev))
@@ -201,9 +196,9 @@ static void event_raise(O2nMovieDec *d, int32_t ev) {
                listed);
 }
 
-void o2n_movie_post(O2nMovieDec *d, int32_t ev, uint64_t due) {
+static void event_later(O2nMovieDec *d, int32_t ev, uint64_t due) {
     o2n_spin_lock(&g_later_lk);
-    const bool fits = o2n_mv_defer_add(&g_later, d->key, ev, due);
+    const bool fits = o2n_mv_later_add(&g_later, (O2nMvLater){.due = due, .dec = d->key, .ev = ev});
     __atomic_add_fetch(&g_later_seq, 1u, __ATOMIC_RELEASE);
     o2n_spin_unlock(&g_later_lk);
     if (!fits && mv_first(d, MV_TOLD_QUEUE_FULL))
@@ -211,12 +206,22 @@ void o2n_movie_post(O2nMovieDec *d, int32_t ev, uint64_t due) {
     wake_all(&g_later_seq);
 }
 
+void o2n_movie_tell(O2nMovieDec *d, O2nMvNews news, uint64_t due) {
+    if (news.input) event_later(d, O2N_MV_EV_INPUT, due);
+    if (news.output) event_later(d, O2N_MV_EV_OUTPUT, due);
+}
+
+/* The client is to ask again: at once it would do so without pause. */
+static void tell_soon(O2nMovieDec *d, O2nMvNews news, uint64_t now) {
+    o2n_movie_tell(d, news, now + RETRY_NS);
+}
+
 /* The decoder an event's key stands for, or NULL if that one is gone (its slot
    may have a new one) or stopped. */
 static O2nMovieDec *event_owner(uint32_t key) {
     const uint32_t slot = (key & 0xFFu) - 1u;
     O2nMovieDec *d = slot < MV_MAX_DEC ? &g_o2n_movie.dec[slot] : NULL;
-    return d && d->key == key && d->c.started ? d : NULL;
+    return d && d->key == key && d->core.started ? d : NULL;
 }
 
 /* What the notifier does next. */
@@ -229,19 +234,19 @@ typedef struct {
 
 static Next event_next(void) {
     Next n = {.to = NULL};
-    uint32_t key;
-    uint64_t due;
-    const uint64_t now = o2n_movie_now();
+    O2nMvLater e;
+    const uint64_t now = vpx_now();
     o2n_spin_lock(&g_later_lk);
-    if (o2n_mv_defer_next(&g_later, now, &key, &n.ev, &due)) {
-        n.to = event_owner(key);
-        if (n.to) /* events_drop waits for this one */
+    if (o2n_mv_later_next(&g_later, now, &e)) {
+        n.ev = e.ev;
+        n.to = event_owner(e.dec);
+        if (n.to) /* events_end waits for this one */
             __atomic_store_n(&g_raising, n.to, __ATOMIC_RELEASE);
     } else {
         /* The number is read under the lock: an entry added from here on
            changes it, and the wait returns at once. */
         n.seq = g_later_seq;
-        n.sleep = due ? (int64_t)(due - now) : -1;
+        n.sleep = e.due ? (int64_t)(e.due - now) : -1;
     }
     o2n_spin_unlock(&g_later_lk);
     return n;
@@ -280,96 +285,93 @@ static bool notifier_make(void) {
 
 /* The first decoder makes the notifier; others wait until that is decided. */
 static bool notifier_ready(void) {
-    uint32_t now = NOTIFIER_NONE;
-    if (__atomic_compare_exchange_n(&g_notifier, &now, NOTIFIER_STARTS, false, __ATOMIC_ACQ_REL,
+    uint32_t is = NOTIFIER_NONE;
+    if (__atomic_compare_exchange_n(&g_notifier, &is, NOTIFIER_STARTS, false, __ATOMIC_ACQ_REL,
                                     __ATOMIC_ACQUIRE)) {
         const uint32_t made = notifier_make() ? NOTIFIER_UP : NOTIFIER_FAILED;
         __atomic_store_n(&g_notifier, made, __ATOMIC_RELEASE);
     }
-    while ((now = __atomic_load_n(&g_notifier, __ATOMIC_ACQUIRE)) == NOTIFIER_STARTS)
-        svcSleepThread(100000);
-    return now == NOTIFIER_UP;
+    for (;;) {
+        is = __atomic_load_n(&g_notifier, __ATOMIC_ACQUIRE);
+        if (is != NOTIFIER_STARTS) return is == NOTIFIER_UP;
+        svcSleepThread(LOOK_AGAIN_NS);
+    }
 }
 
-/* Drops the events queued for d. stops: it is stopped with that, and none of
-   them is raised any more once this returns. */
-static void events_drop(O2nMovieDec *d, bool stops) {
+/* The queued events of d are not raised. */
+static void events_drop(const O2nMovieDec *d) {
     o2n_spin_lock(&g_later_lk);
-    if (stops) {
-        /* The notifier reads it under the queue's lock, all others under the
-           decoder's. */
-        o2n_spin_lock(&d->lk);
-        d->c.started = false;
-        o2n_spin_unlock(&d->lk);
-    }
-    o2n_mv_defer_drop(&g_later, d->key);
+    o2n_mv_later_drop(&g_later, d->key);
     o2n_spin_unlock(&g_later_lk);
-    while (stops && __atomic_load_n(&g_raising, __ATOMIC_ACQUIRE) == d) /* the last one */
-        svcSleepThread(100000);
+}
+
+/* d stops: none of its events is raised any more once this returns. That it is
+   started is read by the notifier under the queue's lock, by all others under
+   the decoder's, so it changes with both. */
+static void events_end(O2nMovieDec *d) {
+    o2n_spin_lock(&g_later_lk);
+    o2n_mv_run(mv_enter(d), false);
+    mv_leave(d);
+    o2n_mv_later_drop(&g_later, d->key);
+    o2n_spin_unlock(&g_later_lk);
+    while (__atomic_load_n(&g_raising, __ATOMIC_ACQUIRE) == d) /* the last one */
+        svcSleepThread(LOOK_AGAIN_NS);
 }
 
 /* --- requests to the worker ------------------------------------------------ */
 
-/* Has the worker do req for d and waits for it, however long; one at a time.
-   The worker makes the word 0 again and wakes us. */
-static void request(O2nMovieDec *d, uint32_t req) {
-    o2n_spin_lock(&d->rq);
-    __atomic_store_n(&d->req, req, __ATOMIC_RELEASE);
-    wake_worker();
-    uint32_t turns = 0;
-    while (__atomic_load_n(&d->req, __ATOMIC_ACQUIRE) != MV_REQ_NONE) {
-        turns++;
-        if (R_SUCCEEDED(svcWaitForAddress(&d->req, ArbitrationType_WaitIfEqual, (s32)req,
-                                          1000000000)))
-            continue;
-        /* A second went by, or it was done before the wait began. */
-        if (__atomic_load_n(&d->req, __ATOMIC_ACQUIRE) != MV_REQ_NONE && turns <= 5u)
-            MV_ERR(d, "request %u waits for the worker since %u s", req, turns);
+/* Has the worker do `want` for d (MV_REQ_*) and waits for it, however long. */
+static void ask_worker(O2nMovieDec *d, uint32_t want) {
+    o2n_spin_lock(&d->ask.turn);
+    vpx_ask(&d->ask, want, &g_o2n_movie.worker);
+    for (uint32_t waits = 1; vpx_asked(&d->ask); waits++) {
+        if (!vpx_ask_wait(&d->ask, want) && vpx_asked(&d->ask) && waits <= 5u)
+            MV_ERR(d, "request %u waits for the worker since %u s", want, waits);
     }
-    o2n_spin_unlock(&d->rq);
+    o2n_spin_unlock(&d->ask.turn);
 }
 
 /* --- making and destroying ------------------------------------------------- */
 
-static const char *type_name(int type) {
+static const char *codec_name(int codec) {
     static const char *const names[] = {"?", "H.264", "VP8", "VP9", "AAC", "Vorbis"};
-    return type >= 0 && type < (int)O2N_ARRAY_SIZE(names) ? names[type] : "?";
+    return codec >= 0 && codec < (int)O2N_ARRAY_SIZE(names) ? names[codec] : "?";
 }
 
-static bool playable(int type, int fmt, int mode) {
-    if (type != MV_TYPE_VP8 && type != MV_TYPE_VP9) return false;
-    return fmt == MV_FMT_NV12 || (fmt == MV_FMT_ABGR && mode == MV_MODE_TEX);
+static bool playable(int codec, int output, int mode) {
+    const bool rgba = output == MV_OUTPUT_RGBA && mode == MV_INTO_TEXTURE;
+    return (codec == MV_CODEC_VP8 || codec == MV_CODEC_VP9) && (rgba || output == MV_OUTPUT_NV12);
 }
 
-/* Slot i, ready for a new decoder, if it is free: it has no key, and the worker
-   has given its input buffers back. */
-static O2nMovieDec *slot_take(uint32_t i, int type, int mode) {
-    O2nMovieDec *const d = &g_o2n_movie.dec[i];
-    o2n_spin_lock(&d->lk);
-    const bool vacant = !d->key && !d->in[0];
-    if (vacant) {
-        const size_t kept = offsetof(O2nMovieDec, type); /* the lock, key and gen */
-        memset((uint8_t *)d + kept, 0, sizeof(*d) - kept);
-        d->gen = (d->gen + 1u) & 0xFFFFFFu;
-        d->key = d->gen << 8 | (i + 1u);
-        d->type = type;
-        d->mode = mode;
-        d->bt709 = true; /* until a key frame says otherwise */
-        o2n_mv_init(&d->c, MV_INCAP, O2N_MV_NOUT);
+/* The first free slot, ready for a new decoder: it has no key, and the worker
+   has given its input buffers back. NULL: all are taken. */
+static O2nMovieDec *slot_take(int codec, int mode) {
+    for (O2nMovieDec *d = g_o2n_movie.dec; d < g_o2n_movie.dec + MV_MAX_DEC; d++) {
+        O2nMvCore *const core = mv_enter(d);
+        const bool vacant = !d->key && !d->in[0];
+        if (vacant) {
+            const size_t kept = offsetof(O2nMovieDec, codec); /* the lock, key and gen */
+            memset((uint8_t *)d + kept, 0, sizeof(*d) - kept);
+            d->gen = (d->gen + 1u) & 0xFFFFFFu;
+            d->key = d->gen << 8 | (mv_index(d) + 1u);
+            d->codec = codec;
+            d->mode = mode;
+            d->colours.bt709 = true; /* until a key frame says otherwise */
+            o2n_mv_init(core, MV_INCAP, O2N_MV_NOUT);
+        }
+        mv_leave(d);
+        if (vacant) return d;
     }
-    o2n_spin_unlock(&d->lk);
-    return vacant ? d : NULL;
+    return NULL;
 }
 
 /* Frees the slot, and the first `inputs` of its input buffers. */
 static void slot_give_up(O2nMovieDec *d, uint32_t inputs) {
-    o2n_spin_lock(&d->lk);
-    for (uint32_t i = 0; i < O2N_MV_NIN; i++) {
-        if (i < inputs) o2n_gpu_arena_free(d->in[i]);
-        d->in[i] = NULL;
-    }
+    mv_enter(d);
+    for (uint32_t i = 0; i < inputs; i++) o2n_gpu_arena_free(d->in[i]);
+    memset(d->in, 0, sizeof(d->in));
     d->key = 0u;
-    o2n_spin_unlock(&d->lk);
+    mv_leave(d);
 }
 
 /* Gives it input buffers; how many there was memory for. */
@@ -382,75 +384,106 @@ static uint32_t slot_inputs(O2nMovieDec *d) {
 
 /* Whether the client can have such a decoder; a line in the log if not. id: its
    object, which is how the log names it until it has a number. */
-static bool servable(const void *id, int type, int fmt, int mode) {
-    if (!playable(type, fmt, mode)) {
-        O2N_ERR("movie: decoder %p: type %d (%s), output format %d, mode %d is not implemented "
-                "(VP8 / VP9 to NV12, or to RGBA in texture mode, are); every method fails",
-                id, type, type_name(type), fmt, mode);
-        return false;
-    }
-    if (!__atomic_load_n(&g_o2n_movie.worker_up, __ATOMIC_ACQUIRE)) {
+static bool servable(const Client *id, int codec, int output, int mode) {
+    const bool plays = playable(codec, output, mode);
+    if (!plays)
+        O2N_ERR("movie: decoder %p: codec %d (%s) to output format %d in mode %d is not served "
+                "(VP8 and VP9 are, to NV12, or to RGBA in a texture); every method fails",
+                (const void *)id, codec, codec_name(codec), output, mode);
+    else if (!vpx_worker_runs(&g_o2n_movie.worker))
         O2N_ERR("movie: decoder %p: the decoder's worker did not start at boot; every method fails",
-                id);
-        return false;
-    }
-    return notifier_ready();
+                (const void *)id);
+    else
+        return notifier_ready();
+    return false;
 }
 
 /* A slot with its input buffers, or NULL and a line in the log. */
-static O2nMovieDec *slot_make(const void *id, int type, int mode) {
-    O2nMovieDec *d = NULL;
-    for (uint32_t i = 0; !d && i < MV_MAX_DEC; i++) d = slot_take(i, type, mode);
+static O2nMovieDec *slot_make(const Client *id, int codec, int mode) {
+    O2nMovieDec *const d = slot_take(codec, mode);
     if (!d) {
-        O2N_ERR("movie: decoder %p: all %u places for decoders are taken; every method fails", id,
-                MV_MAX_DEC);
+        O2N_ERR("movie: decoder %p: all %u places for decoders are taken; every method fails",
+                (const void *)id, MV_MAX_DEC);
         return NULL;
     }
     const uint32_t got = slot_inputs(d);
     if (got == O2N_MV_NIN) return d;
     O2N_ERR("movie: decoder %p: no memory for its %u MiB of input buffers (the GPU arena needs "
-            "lazy memory and room); every method fails", id, (O2N_MV_NIN * MV_INCAP) >> 20);
+            "lazy memory and room); every method fails", (const void *)id,
+            (O2N_MV_NIN * MV_INCAP) >> 20);
     slot_give_up(d, got);
     return NULL;
 }
 
 /* A constructor has no result: an object without a decoder is refused by each
    method (dec_of). */
-static void hk_ctor(void **self, int type, int fmt, int mode, int prio) {
-    self[0] = (void *)(uintptr_t)(g_o2n_movie.sdk.vtable + 0x10u); /* behind its two header words */
-    self[1] = NULL;
-    if (!servable(self, type, fmt, mode)) return;
-    O2nMovieDec *const d = slot_make(self, type, mode);
+static void hk_ctor(Client *self, int codec, int output, int mode, int prio) {
+    *self = (Client){.vtable = g_o2n_movie.sdk.vtable + 0x10u}; /* behind its two header words */
+    if (!servable(self, codec, output, mode)) return;
+    O2nMovieDec *const d = slot_make(self, codec, mode);
     if (!d) return;
-    self[1] = d;
+    self->dec = d;
     O2N_INFO("movie: decoder %u (%p) is %s to format %d (%s), mode %d (%s), priority %d",
-             mv_index(d), (void *)self, type_name(type), fmt, fmt == MV_FMT_NV12 ? "NV12" : "RGBA",
-             mode, mode == MV_MODE_TEX ? "native texture" : "CPU", prio);
+             mv_index(d), (void *)self, codec_name(codec), output,
+             output == MV_OUTPUT_NV12 ? "NV12" : "RGBA", mode,
+             mode == MV_INTO_TEXTURE ? "native texture" : "CPU", prio);
 }
 
-static void hk_dtor(void **self) {
+/* The last word about a decoder. */
+static void sum_up(const O2nMovieDec *d) {
+    const VpxTally *const t = &d->decoded;
+    const VpxMs dec = vpx_mean(t->ns, t->packets), nv12 = vpx_mean(t->to_nv12, t->packets);
+    const VpxMs rgba = vpx_mean(d->shown.convert, d->shown.frames);
+    const VpxMs upload = vpx_mean(d->shown.upload, d->shown.frames);
+    O2N_INFO("movie: decoder %u destroyed: %u packets in, %u pictures out, most held %d; libvpx "
+             VPX_MS " ms a packet (longest %lu ms), to NV12 " VPX_MS " ms; texture frames %lu: to "
+             "RGBA " VPX_MS " ms, upload " VPX_MS " ms (longest %lu ms)",
+             mv_index(d), d->calls[CALL_SEND], d->calls[CALL_OUTPUT_INDEX], d->core.held_max,
+             dec.ms, dec.part, (unsigned long)(t->longest / 1000000u), nv12.ms, nv12.part,
+             (unsigned long)d->shown.frames, rgba.ms, rgba.part, upload.ms, upload.part,
+             (unsigned long)(d->shown.upload_max / 1000000u));
+}
+
+/* The object forgets its decoder, so a second call finds none. */
+static void hk_dtor(Client *self) {
     O2nMovieDec *const d = dec_of(self);
     if (!d) return;
-    events_drop(d, true);
-    request(d, MV_REQ_FREE);
-    const MvMs dec = mv_mean(d->dec_ns, d->dec_n), nv12 = mv_mean(d->cvt_ns, d->dec_n);
-    const MvMs rgba = mv_mean(d->rgb_ns, d->tex_n), upload = mv_mean(d->up_ns, d->tex_n);
-    O2N_INFO("movie: decoder %u destroyed: %u packets in, %u pictures out, most held %d; libvpx "
-             MV_MS " ms a packet (longest %lu ms), to NV12 " MV_MS " ms; texture frames %lu: to "
-             "RGBA " MV_MS " ms, upload " MV_MS " ms (longest %lu ms)",
-             mv_index(d), d->ncall[CALL_SEND], d->ncall[CALL_OUTPUT_INDEX], d->c.held_max, dec.ms,
-             dec.part, (unsigned long)(d->dec_max / 1000000u), nv12.ms, nv12.part,
-             (unsigned long)d->tex_n, rgba.ms, rgba.part, upload.ms, upload.part,
-             (unsigned long)(d->up_max / 1000000u));
+    events_end(d);
+    ask_worker(d, MV_REQ_FREE);
+    sum_up(d);
     slot_give_up(d, 0); /* the worker has freed its buffers */
-    self[1] = NULL;
+    self->dec = NULL;
 }
 
 /* --- setting up and control ------------------------------------------------ */
 
-/* The size may come from here, or from the first key frame. Once the client
-   was told the format it does not change. */
-static uint32_t hk_configure(void **self, void *md) {
+/* While it is not settled, the size may come from Configure or from the first
+   key frame. These three are called between mv_enter and mv_leave. */
+static bool size_offer(O2nMovieDec *d, MvSize s) {
+    const bool taken = !d->settled && s.w > 0 && s.h > 0;
+    if (taken) d->size = s;
+    return taken;
+}
+
+static bool size_learn(O2nMovieDec *d, const O2nMvPacket *p) {
+    MvSize s = {0, 0};
+    if (d->size.w || p->in < 0 || p->in >= O2N_MV_NIN || p->off < 0 || p->size <= 0 ||
+        (uint32_t)p->off + (uint32_t)p->size > MV_INCAP)
+        return false;
+    return o2n_key_frame_size(d->codec == MV_CODEC_VP9, d->in[p->in] + p->off, (size_t)p->size,
+                              &s.w, &s.h) &&
+           size_offer(d, s);
+}
+
+/* True: it was open until now, and the client has to be told. */
+static bool size_settle(O2nMovieDec *d) {
+    const bool open = !d->settled;
+    if (open) d->size = mv_size(d);
+    d->settled = true;
+    return open;
+}
+
+static uint32_t hk_configure(Client *self, void *md) {
     O2nMovieDec *const d = dec_of(self);
     if (!d) return O2N_MV_NO_IMPL;
     MvSize s = {0, 0};
@@ -458,42 +491,39 @@ static uint32_t hk_configure(void **self, void *md) {
         s.w = md_get(md, "width");
         s.h = md_get(md, "height");
     }
-    o2n_spin_lock(&d->lk);
-    if (s.w > 0 && s.h > 0 && !d->fmt_sent) {
-        d->w = s.w;
-        d->h = s.h;
-    }
-    o2n_spin_unlock(&d->lk);
+    mv_enter(d);
+    size_offer(d, s);
+    mv_leave(d);
     TRACE(d, CALL_CONFIGURE, "Configure: width %d height %d", s.w, s.h);
     return 0u;
 }
 
-static uint32_t hk_events(void **self, void **list) {
+static uint32_t hk_events(Client *self, void **list) {
     O2nMovieDec *const d = dec_of(self);
     if (!d) return O2N_MV_NO_IMPL;
-    const bool there = readable(list, sizeof(d->ev));
+    void **const was = d->events.was;
+    const bool there = readable(list, sizeof(d->events.was));
     bool all = true;
     for (int ev = 0; ev < EVENTS; ev++) {
         void *const event = there ? list[ev] : NULL;
-        d->ev[ev] = is_event(event) ? event : NULL;
-        all = all && d->ev[ev];
+        was[ev] = is_event(event) ? event : NULL;
+        all = all && was[ev];
     }
-    d->evc = there ? list : NULL; /* the notifier may look: the list last */
-    TRACE(d, CALL_EVENTS, "RegisterClientEvents %p: %p %p %p %p%s", (void *)list, d->ev[0],
-          d->ev[1], d->ev[2], d->ev[3],
+    d->events.list = there ? list : NULL; /* the notifier may look: the list last */
+    TRACE(d, CALL_EVENTS, "RegisterClientEvents %p: %p %p %p %p%s", (void *)list, was[0], was[1],
+          was[2], was[3],
           all ? "" : " (some are not events yet; the table is looked at again whenever one is "
                      "raised)");
     return 0u;
 }
 
-static uint32_t hk_start(void **self) {
+static uint32_t hk_start(Client *self) {
     O2nMovieDec *const d = dec_of(self);
     if (!d) return RC_START;
-    o2n_spin_lock(&d->lk);
-    o2n_mv_start(&d->c); /* buffers can be taken from here on */
-    o2n_spin_unlock(&d->lk);
+    o2n_mv_run(mv_enter(d), true); /* buffers can be taken from here on */
+    mv_leave(d);
     TRACE(d, CALL_START, "Start");
-    o2n_movie_post(d, O2N_MV_EV_INPUT, o2n_movie_now() + RETRY_NS);
+    tell_soon(d, (O2nMvNews){.input = true}, vpx_now());
     return 0u;
 }
 
@@ -508,34 +538,37 @@ typedef struct {
 } Control;
 
 /* The events go twice: those of before, and those the worker still added. */
-static uint32_t control(void **self, const Control *c) {
+static uint32_t control(Client *self, const Control *c) {
     O2nMovieDec *const d = dec_of(self);
     if (!d) return c->refused;
     TRACE(d, c->call, "%s", c->name);
-    events_drop(d, c->stops);
-    request(d, c->req);
-    events_drop(d, false);
+    if (c->stops)
+        events_end(d);
+    else
+        events_drop(d);
+    ask_worker(d, c->req);
+    events_drop(d);
     if (c->new_size) {
-        o2n_spin_lock(&d->lk);
-        d->fmt_sent = false;
-        o2n_spin_unlock(&d->lk);
+        mv_enter(d);
+        d->settled = false;
+        mv_leave(d);
     }
     return 0u;
 }
 
-static uint32_t hk_stop(void **self) {
+static uint32_t hk_stop(Client *self) {
     static const Control stop = {.name = "Stop", .call = CALL_STOP, .refused = RC_STOP,
                                  .req = MV_REQ_CLOSE, .stops = true};
     return control(self, &stop);
 }
 
-static uint32_t hk_reset(void **self) {
+static uint32_t hk_reset(Client *self) {
     static const Control reset = {.name = "Reset", .call = CALL_RESET, .refused = O2N_MV_NO_IMPL,
                                   .req = MV_REQ_CLOSE, .new_size = true};
     return control(self, &reset);
 }
 
-static uint32_t hk_flush(void **self) {
+static uint32_t hk_flush(Client *self) {
     static const Control flush = {.name = "Flush", .call = CALL_FLUSH, .refused = O2N_MV_NO_IMPL,
                                   .req = MV_REQ_FLUSH};
     return control(self, &flush);
@@ -543,21 +576,23 @@ static uint32_t hk_flush(void **self) {
 
 /* --- packets in ------------------------------------------------------------ */
 
-static uint32_t hk_input_index(void **self, int32_t *index, int32_t *left) {
+static uint32_t hk_input_index(Client *self, int32_t *index, int32_t *left) {
     O2nMovieDec *const d = dec_of(self);
     if (!d) return O2N_MV_NO_IMPL;
     if (!index || !left) return O2N_MV_BAD_ARG;
-    uint64_t again = 0; /* when one gets free, if none is */
-    o2n_spin_lock(&d->lk);
-    const uint32_t rc = o2n_mv_acquire_input(&d->c, o2n_movie_now(), index, left, &again);
-    o2n_spin_unlock(&d->lk);
-    if (again) o2n_movie_post(d, O2N_MV_EV_INPUT, again);
-    TRACE(d, CALL_INPUT_INDEX, "AcquireInputBufferIndex -> 0x%x, index %d, %d left", rc, *index,
-          *left);
+    O2nMvCore *const core = mv_enter(d);
+    const O2nMvInput got = o2n_mv_get_input(core, vpx_now());
+    mv_leave(d);
+    const uint32_t rc = got.idx < 0 ? O2N_MV_NO_INPUT : 0u;
+    *index = got.idx;
+    *left = got.left;
+    if (got.again) o2n_movie_tell(d, (O2nMvNews){.input = true}, got.again);
+    TRACE(d, CALL_INPUT_INDEX, "AcquireInputBufferIndex -> 0x%x, index %d, %d left", rc, got.idx,
+          got.left);
     return rc;
 }
 
-static uint32_t hk_input_buffer(void **self, int32_t i, void *buf) {
+static uint32_t hk_input_buffer(Client *self, int32_t i, void *buf) {
     O2nMovieDec *const d = dec_of(self);
     if (!d) return O2N_MV_NO_IMPL;
     const bool known = i >= 0 && i < O2N_MV_NIN;
@@ -567,54 +602,33 @@ static uint32_t hk_input_buffer(void **self, int32_t i, void *buf) {
     return 0u;
 }
 
-/* Takes the size from a key frame, if it is not known yet. Under d->lk. */
-static bool size_learn(O2nMovieDec *d, int32_t i, int32_t off, int32_t len) {
-    if (d->w || i < 0 || i >= O2N_MV_NIN || off < 0 || len <= 0 ||
-        (uint32_t)off + (uint32_t)len > MV_INCAP)
-        return false;
-    bool (*const frame_size)(const uint8_t *, size_t, int *, int *) =
-        d->type == MV_TYPE_VP9 ? o2n_vp9_frame_size : o2n_vp8_frame_size;
-    MvSize s = {0, 0};
-    if (!frame_size(d->in[i] + off, (size_t)len, &s.w, &s.h) || s.w <= 0 || s.h <= 0)
-        return false;
-    d->w = s.w;
-    d->h = s.h;
-    return true;
-}
-
 /* The first packet makes the client ask for the format; it takes pictures
    after that, so the size is settled here. */
-static uint32_t hk_input_send(void **self, int32_t i, int32_t off, int32_t len, int64_t pts,
+static uint32_t hk_input_send(Client *self, int32_t i, int32_t off, int32_t len, int64_t pts,
                               uint32_t flags) {
     O2nMovieDec *const d = dec_of(self);
     if (!d) return O2N_MV_NO_IMPL;
-    uint32_t done = 0; /* O2N_MV_SENT_* */
-    o2n_spin_lock(&d->lk);
-    const bool learned = size_learn(d, i, off, len);
-    const uint32_t rc = o2n_mv_send(&d->c, i, off, len, pts, flags, &done);
-    const bool queued = done & O2N_MV_SENT_QUEUED;
-    const bool first = queued && !d->fmt_sent;
-    if (first) {
-        const MvSize s = mv_size(d);
-        d->fmt_sent = true;
-        d->w = s.w;
-        d->h = s.h;
-    }
-    const MvSize now = {d->w, d->h};
-    const int waiting = d->c.npend;
-    o2n_spin_unlock(&d->lk);
+    const O2nMvPacket packet = {.in = i, .off = off, .size = len, .flags = flags, .pts = pts};
+    O2nMvCore *const core = mv_enter(d);
+    const bool learned = size_learn(d, &packet);
+    const O2nMvSent sent = o2n_mv_send(core, &packet);
+    const bool first = sent == O2N_MV_ACCEPTED && size_settle(d);
+    const MvSize size = d->size;
+    const int waiting = o2n_mv_waiting(core);
+    const bool work = mv_leave(d);
 
-    if (learned) MV_INFO(d, "key frame %d x %d", now.w, now.h);
+    const uint32_t rc = sent == O2N_MV_REFUSED ? O2N_MV_BAD_ARG : 0u;
+    if (learned) MV_INFO(d, "key frame %d x %d", size.w, size.h);
     if (rc && mv_first(d, MV_TOLD_REFUSED))
         MV_ERR(d, "SendInputBufferForDecode(index %d, offset %d, length %d) refused (0x%x; first "
                "case)", i, off, len, rc);
     TRACE(d, CALL_SEND, "SendInputBufferForDecode index %d offset %d length %d time %ld us flags "
           "0x%x -> 0x%x (%d queued)", i, off, len, (long)pts, flags, rc, waiting);
     if (first) {
-        MV_INFO(d, "format changed, output %d x %d", now.w, now.h);
+        MV_INFO(d, "format changed, output %d x %d", size.w, size.h);
         event_raise(d, O2N_MV_EV_FORMAT);
     }
-    if (queued) wake_worker();
+    if (work) vpx_ring(&g_o2n_movie.worker.work);
     return rc;
 }
 
@@ -623,39 +637,40 @@ static uint32_t hk_input_send(void **self, int32_t i, int32_t off, int32_t len, 
 /* A line for every PACE_PICS pictures the client took: how fast it took them,
    and how much of the stream they are. */
 static void pace_note(O2nMovieDec *d, int64_t pts, uint64_t now) {
-    if (d->pace_n++ == 0u) {
-        d->pace_t0 = now;
-        d->pace_pts0 = pts;
-        return;
+    if (d->pace.pictures == 0u) {
+        d->pace.from = now;
+        d->pace.pts = pts;
     }
-    if (d->pace_n <= PACE_PICS) return;
-    const uint64_t ms = (now - d->pace_t0) / 1000000u;
+    if (d->pace.pictures++ < PACE_PICS) return;
+    const uint64_t ms = (now - d->pace.from) / 1000000u;
     MV_INFO(d, "%u pictures in %lu ms (%lu per second), stream %ld ms", PACE_PICS,
             (unsigned long)ms, (unsigned long)(ms ? PACE_PICS * 1000u / ms : 0u),
-            (long)((pts - d->pace_pts0) / 1000));
-    d->pace_n = 0u;
+            (long)((pts - d->pace.pts) / 1000));
+    d->pace.pictures = 0u;
 }
 
-static uint32_t hk_output_index(void **self, int32_t *index, int64_t *pts, uint32_t *flags,
+static uint32_t hk_output_index(Client *self, int32_t *index, int64_t *pts, uint32_t *flags,
                                 int32_t *left) {
     O2nMovieDec *const d = dec_of(self);
     if (!d) return O2N_MV_NO_IMPL;
     if (!index || !pts || !flags || !left) return O2N_MV_BAD_ARG;
-    bool more = false;
-    o2n_spin_lock(&d->lk);
-    const uint32_t rc = o2n_mv_acquire_output(&d->c, index, pts, flags, left, &more);
-    o2n_spin_unlock(&d->lk);
-    if (rc) return rc;
-    const uint64_t now = o2n_movie_now();
-    if (more) o2n_movie_post(d, O2N_MV_EV_OUTPUT, now + RETRY_NS);
+    const O2nMvPicture got = o2n_mv_get_output(mv_enter(d));
+    mv_leave(d);
+    *index = got.idx;
+    *left = got.left;
+    if (got.idx < 0) return O2N_MV_NO_OUTPUT;
+    *pts = got.pts;
+    *flags = got.flags;
+    const uint64_t now = vpx_now();
+    if (got.left) tell_soon(d, (O2nMvNews){.output = true}, now);
     TRACE(d, CALL_OUTPUT_INDEX,
-          "AcquireOutputBufferIndex -> index %d time %ld us flags 0x%x, %d left", *index,
-          (long)*pts, *flags, *left);
-    pace_note(d, *pts, now);
+          "AcquireOutputBufferIndex -> index %d time %ld us flags 0x%x, %d left", got.idx,
+          (long)got.pts, got.flags, got.left);
+    pace_note(d, got.pts, now);
     return 0u;
 }
 
-static uint32_t hk_output_format(void **self, void *md) {
+static uint32_t hk_output_format(Client *self, void *md) {
     O2nMovieDec *const d = dec_of(self);
     if (!d || !md) return d ? O2N_MV_BAD_ARG : O2N_MV_NO_IMPL;
     md_describe(d, md);
@@ -664,7 +679,7 @@ static uint32_t hk_output_format(void **self, void *md) {
 }
 
 /* All output buffers have the one format. */
-static uint32_t hk_output_format_of(void **self, int32_t i, void *md) {
+static uint32_t hk_output_format_of(Client *self, int32_t i, void *md) {
     O2nMovieDec *const d = dec_of(self);
     if (!d || !md) return d ? O2N_MV_BAD_ARG : O2N_MV_NO_IMPL;
     md_describe(d, md);
@@ -672,13 +687,13 @@ static uint32_t hk_output_format_of(void **self, int32_t i, void *md) {
     return 0u;
 }
 
-static uint32_t hk_output_size(void **self, int32_t *bytes, int32_t *mode) {
+static uint32_t hk_output_size(Client *self, int32_t *bytes, int32_t *mode) {
     O2nMovieDec *const d = dec_of(self);
     if (!d) return O2N_MV_NO_IMPL;
     if (!bytes || !mode) return O2N_MV_BAD_ARG;
     const MvSize s = mv_size(d);
     *mode = d->mode;
-    *bytes = (int32_t)o2n_nv12_size(s.w, s.h);
+    *bytes = (int32_t)o2n_nv12_bytes(s.w, s.h).all;
     TRACE(d, CALL_SIZE, "GetOutputBufferSize -> %d (%d x %d)", *bytes, s.w, s.h);
     return 0u;
 }
@@ -686,7 +701,7 @@ static uint32_t hk_output_size(void **self, int32_t *bytes, int32_t *mode) {
 /* The NV12 picture of output buffer i, `need` bytes. NULL: nothing was decoded
    for it. */
 static const uint8_t *picture_of(const O2nMovieDec *d, int32_t i, size_t need) {
-    return d->c.out[i].pic && d->frm_cap[i] >= need ? d->frm[i] : NULL;
+    return d->core.out[i].pic && d->pic[i].cap >= need ? d->pic[i].at : NULL;
 }
 
 /* The client's texture behind an output buffer. */
@@ -736,21 +751,21 @@ static bool target_draw(O2nMovieDec *d, const uint8_t *nv12, const Target *t, bo
     const MvSize s = mv_size(d);
     const int w = t->w < s.w ? t->w : s.w, h = t->h < s.h ? t->h : s.h;
     if (w <= 0 || h <= 0) return true;
-    if (!o2n_movie_room(&d->rgba, &d->rgba_cap, (uint32_t)w * (uint32_t)h * 4u)) {
+    if (!o2n_movie_room(&d->rgba, (uint32_t)w * (uint32_t)h * 4u)) {
         if (mv_first(d, MV_TOLD_NO_RGBA))
             MV_ERR(d, "no memory for a %d x %d RGBA picture", w, h);
         return false;
     }
-    const uint64_t begin = o2n_movie_now();
-    o2n_nv12_to_rgba(nv12, s.w, s.h, d->rgba, w, h, d->bt709 ? O2N_YUV_BT709 : O2N_YUV_BT601,
-                     d->full, bgr);
-    const uint64_t converted = o2n_movie_now();
-    const uint32_t rc = o2n_nvn_movie_write(t->tex, d->rgba, w, h);
-    const uint64_t upload = o2n_movie_now() - converted;
-    d->tex_n++;
-    d->rgb_ns += converted - begin;
-    d->up_ns += upload;
-    if (d->up_max < upload) d->up_max = upload;
+    const uint64_t begin = vpx_now();
+    o2n_nv12_to_rgba(nv12, s.w, s.h, d->rgba.at, w, h,
+                     d->colours.bt709 ? O2N_YUV_BT709 : O2N_YUV_BT601, d->colours.full, bgr);
+    const uint64_t converted = vpx_now();
+    const uint32_t rc = o2n_nvn_movie_write(t->tex, d->rgba.at, w, h);
+    const uint64_t upload = vpx_now() - converted;
+    d->shown.frames++;
+    d->shown.convert += converted - begin;
+    d->shown.upload += upload;
+    if (d->shown.upload_max < upload) d->shown.upload_max = upload;
     us[0] = (converted - begin) / 1000u;
     us[1] = upload / 1000u;
     if (rc && mv_first(d, MV_TOLD_WRITE))
@@ -767,126 +782,130 @@ static void target_signal(O2nMovieDec *d, const void *buf) {
                "wait for it", sync);
 }
 
-static uint32_t output_to_texture(O2nMovieDec *d, int32_t i, const void *buf) {
+/* Both give the picture of output i to the client. False: its buffer will not do. */
+static bool output_to_texture(O2nMovieDec *d, int32_t i, const void *buf) {
     Target t;
-    if (!target_of(d, buf, &t)) return O2N_MV_BAD_ARG;
+    if (!target_of(d, buf, &t)) return false;
     const bool bgr = target_bgr(d, t.format);
     const MvSize s = mv_size(d);
-    const uint8_t *const nv12 = picture_of(d, i, o2n_nv12_size(s.w, s.h));
+    const uint8_t *const nv12 = picture_of(d, i, o2n_nv12_bytes(s.w, s.h).all);
     uint64_t us[2] = {0, 0};
-    if (nv12 && !target_draw(d, nv12, &t, bgr, us)) return O2N_MV_BAD_ARG;
+    if (nv12 && !target_draw(d, nv12, &t, bgr, us)) return false;
     target_signal(d, buf);
     TRACE(d, CALL_OUTPUT, "GetOutputBuffer index %d -> texture %p (%d x %d, format 0x%x)%s, to "
           "RGBA %lu us, upload %lu us", i, t.tex, t.w, t.h, t.format,
           nv12 ? "" : " (nothing was decoded for it, and nothing written)", (unsigned long)us[0],
           (unsigned long)us[1]);
     /* Buffers shown before are free now, which the worker may wait for. */
-    o2n_spin_lock(&d->lk);
-    const bool freed = o2n_mv_rendered(&d->c, i) != 0, waits = o2n_mv_pending(&d->c);
-    o2n_spin_unlock(&d->lk);
-    if (freed && waits) wake_worker();
-    return 0u;
+    o2n_mv_shown(mv_enter(d), i);
+    if (mv_leave(d)) vpx_ring(&g_o2n_movie.worker.work);
+    return true;
 }
 
-/* A picture for the CPU, copied; black when nothing was decoded for it. */
-static uint32_t output_to_memory(O2nMovieDec *d, int32_t i, void *buf) {
+/* Copied for the CPU; black when nothing was decoded for it. */
+static bool output_to_memory(O2nMovieDec *d, int32_t i, void *buf) {
     buffer_used(buf, 0);
     const Memory m = buffer_memory(buf);
     const MvSize s = mv_size(d);
-    const size_t need = o2n_nv12_size(s.w, s.h), luma = (size_t)s.w * (size_t)s.h;
-    if (!m.at || m.size < need) {
-        if (mv_first(d, MV_TOLD_SMALL))
-            MV_ERR(d, "a frame needs %lu bytes, the client's output buffer has %lu",
-                   (unsigned long)need, (unsigned long)m.size);
-        return O2N_MV_BAD_ARG;
+    const O2nNv12Bytes need = o2n_nv12_bytes(s.w, s.h);
+    const bool fits = m.at && m.size >= need.all;
+    if (fits) {
+        const uint8_t *const nv12 = picture_of(d, i, need.all);
+        if (nv12) {
+            memcpy(m.at, nv12, need.all);
+        } else {
+            memset(m.at, 16, need.luma);
+            memset(m.at + need.luma, 128, need.all - need.luma);
+        }
+        buffer_used(buf, need.all);
+        TRACE(d, CALL_OUTPUT, "GetOutputBuffer index %d -> %lu bytes%s", i,
+              (unsigned long)need.all, nv12 ? "" : " (black frame)");
+    } else if (mv_first(d, MV_TOLD_SMALL)) {
+        MV_ERR(d, "a frame needs %lu bytes, the client's output buffer has %lu",
+               (unsigned long)need.all, (unsigned long)m.size);
     }
-    const uint8_t *const nv12 = picture_of(d, i, need);
-    if (nv12) {
-        memcpy(m.at, nv12, need);
-    } else {
-        memset(m.at, 16, luma);
-        memset(m.at + luma, 128, need - luma);
-    }
-    buffer_used(buf, need);
-    TRACE(d, CALL_OUTPUT, "GetOutputBuffer index %d -> %lu bytes%s", i, (unsigned long)need,
-          nv12 ? "" : " (black frame)");
-    return 0u;
+    return fits;
 }
 
-static uint32_t hk_output_buffer(void **self, int32_t i, void *buf) {
+static uint32_t hk_output_buffer(Client *self, int32_t i, void *buf) {
     O2nMovieDec *const d = dec_of(self);
     if (!d) return O2N_MV_NO_IMPL;
-    const bool known = i >= 0 && i < d->c.nout;
-    if (!known || !buf) return O2N_MV_BAD_ARG;
-    return d->mode == MV_MODE_TEX ? output_to_texture(d, i, buf) : output_to_memory(d, i, buf);
+    const bool known = i >= 0 && i < d->core.nout;
+    const bool given = known && buf &&
+                       (d->mode == MV_INTO_TEXTURE ? output_to_texture(d, i, buf)
+                                                   : output_to_memory(d, i, buf));
+    return given ? 0u : O2N_MV_BAD_ARG;
 }
 
-static uint32_t hk_output_and_format(void **self, int32_t i, void *buf, void *md) {
+static uint32_t hk_output_and_format(Client *self, int32_t i, void *buf, void *md) {
     const O2nMovieDec *const d = dec_of(self);
     if (d && md) md_describe(d, md);
     return hk_output_buffer(self, i, buf);
 }
 
-static uint32_t hk_output_release(void **self, int32_t i) {
+static uint32_t hk_output_release(Client *self, int32_t i) {
     O2nMovieDec *const d = dec_of(self);
     if (!d) return O2N_MV_NO_IMPL;
-    if (i < 0 || i >= d->c.nout) return O2N_MV_BAD_ARG;
-    o2n_spin_lock(&d->lk);
-    const bool freed = o2n_mv_release(&d->c, i), waits = o2n_mv_pending(&d->c);
-    o2n_spin_unlock(&d->lk);
+    if (i < 0 || i >= d->core.nout) return O2N_MV_BAD_ARG;
+    const bool held = o2n_mv_release(mv_enter(d), i);
+    const bool work = mv_leave(d);
     TRACE(d, CALL_RELEASE, "ReleaseOutputBufferIndex %d%s", i,
-          freed ? "" : " (not held: nothing to release)");
-    if (freed && waits) wake_worker();
+          held ? "" : " (not held: nothing to release)");
+    if (work) vpx_ring(&g_o2n_movie.worker.work);
     return 0u;
 }
 
-static uint32_t hk_last_error(void **self) {
+static uint32_t hk_last_error(Client *self) {
     (void)self;
     return 0u;
 }
 
 /* --- hooking --------------------------------------------------------------- */
 
-void o2n_movie_set_sdk(const O2nMovieSdk *sdk) {
-    g_o2n_movie.sdk = *sdk;
-}
-
-const O2nHookDef g_o2n_movie_hooks[] = {
-    { "_ZN5movie7DecoderC2ENS_11DecoderTypeENS_19DecoderOutputFormatENS_11DecoderModeEi", FN(hk_ctor) },
-    { "_ZN5movie7DecoderD2Ev", FN(hk_dtor) },
-    { "_ZN5movie7Decoder9ConfigureEPNS_9MediaDataE", FN(hk_configure) },
-    { "_ZN5movie7Decoder20RegisterClientEventsEPNS_13DecoderEventsE", FN(hk_events) },
-    { "_ZN5movie7Decoder5StartEv", FN(hk_start) },
-    { "_ZN5movie7Decoder4StopEv", FN(hk_stop) },
-    { "_ZN5movie7Decoder5ResetEv", FN(hk_reset) },
-    { "_ZN5movie7Decoder5FlushEv", FN(hk_flush) },
-    { "_ZN5movie7Decoder23AcquireInputBufferIndexEPiS1_", FN(hk_input_index) },
-    { "_ZN5movie7Decoder14GetInputBufferEiPNS_6BufferE", FN(hk_input_buffer) },
-    { "_ZN5movie7Decoder24SendInputBufferForDecodeEiiilj", FN(hk_input_send) },
-    { "_ZN5movie7Decoder24AcquireOutputBufferIndexEPiPlPjS1_", FN(hk_output_index) },
-    { "_ZN5movie7Decoder15GetOutputFormatEPNS_9MediaDataE", FN(hk_output_format) },
-    { "_ZN5movie7Decoder21GetOutputBufferFormatEiPNS_9MediaDataE", FN(hk_output_format_of) },
-    { "_ZN5movie7Decoder19GetOutputBufferSizeEPiS1_", FN(hk_output_size) },
-    { "_ZN5movie7Decoder15GetOutputBufferEiPNS_6BufferE", FN(hk_output_buffer) },
-    { "_ZN5movie7Decoder15GetOutputBufferEiPNS_6BufferEPNS_9MediaDataE", FN(hk_output_and_format) },
-    { "_ZN5movie7Decoder24ReleaseOutputBufferIndexEi", FN(hk_output_release) },
-    { "_ZN5movie7Decoder12GetLastErrorEv", FN(hk_last_error) },
+/* A method of the class, by its mangled name. */
+#define METHOD(name, fn) { "_ZN5movie7Decoder" name, FN(fn) }
+static const O2nHookDef k_methods[] = {
+    METHOD("C2ENS_11DecoderTypeENS_19DecoderOutputFormatENS_11DecoderModeEi", hk_ctor),
+    METHOD("D2Ev", hk_dtor),
+    METHOD("9ConfigureEPNS_9MediaDataE", hk_configure),
+    METHOD("20RegisterClientEventsEPNS_13DecoderEventsE", hk_events),
+    METHOD("5StartEv", hk_start),
+    METHOD("4StopEv", hk_stop),
+    METHOD("5ResetEv", hk_reset),
+    METHOD("5FlushEv", hk_flush),
+    METHOD("23AcquireInputBufferIndexEPiS1_", hk_input_index),
+    METHOD("14GetInputBufferEiPNS_6BufferE", hk_input_buffer),
+    METHOD("24SendInputBufferForDecodeEiiilj", hk_input_send),
+    METHOD("24AcquireOutputBufferIndexEPiPlPjS1_", hk_output_index),
+    METHOD("15GetOutputFormatEPNS_9MediaDataE", hk_output_format),
+    METHOD("21GetOutputBufferFormatEiPNS_9MediaDataE", hk_output_format_of),
+    METHOD("19GetOutputBufferSizeEPiS1_", hk_output_size),
+    METHOD("15GetOutputBufferEiPNS_6BufferE", hk_output_buffer),
+    METHOD("15GetOutputBufferEiPNS_6BufferEPNS_9MediaDataE", hk_output_and_format),
+    METHOD("24ReleaseOutputBufferIndexEi", hk_output_release),
+    METHOD("12GetLastErrorEv", hk_last_error),
 };
-const uint32_t g_o2n_movie_hook_count = O2N_ARRAY_SIZE(g_o2n_movie_hooks);
 
-const O2nMovieSym g_o2n_movie_syms[] = {
-    { "_ZTVN5movie7DecoderE", offsetof(O2nMovieSdk, vtable), true, false },
-    { "_ZN2nn2os11SignalEventEPNS0_9EventTypeE", offsetof(O2nMovieSdk, signal_event), false, false },
-    { "_ZN2nn2os12CreateThreadEPNS0_10ThreadTypeEPFvPvES3_S3_mi", offsetof(O2nMovieSdk, create_thread), false, false },
-    { "_ZN2nn2os11StartThreadEPNS0_10ThreadTypeE", offsetof(O2nMovieSdk, start_thread), false, false },
-    { "_ZN2nn2os13SetThreadNameEPNS0_10ThreadTypeEPKc", offsetof(O2nMovieSdk, set_thread_name), false, true },
-    { "_ZN5movie6Buffer18SetDataAndCapacityEPvm", offsetof(O2nMovieSdk, buf_set_data), false, false },
-    { "_ZN5movie6Buffer8SetRangeEii", offsetof(O2nMovieSdk, buf_set_range), false, false },
-    { "_ZNK5movie6Buffer4DataEv", offsetof(O2nMovieSdk, buf_data), false, false },
-    { "_ZNK5movie6Buffer8CapacityEv", offsetof(O2nMovieSdk, buf_capacity), false, false },
-    { "_ZNK5movie6Buffer10GetNvnSyncEv", offsetof(O2nMovieSdk, buf_nvn_sync), false, true },
-    { "_ZN5movie9MediaData8SetInt32EPKci", offsetof(O2nMovieSdk, md_set_i32), false, false },
-    { "_ZN5movie9MediaData7SetRectEPKciiii", offsetof(O2nMovieSdk, md_set_rect), false, false },
-    { "_ZNK5movie9MediaData9FindInt32EPKcPi", offsetof(O2nMovieSdk, md_find_i32), false, false },
+/* What these call: its field of O2nMovieSdk, a function or the class's table. */
+#define NEEDS(symbol, field, ...) \
+    { .name = symbol, .off = offsetof(O2nMovieSdk, field), ##__VA_ARGS__ }
+static const O2nHookSym k_needs[] = {
+    NEEDS("_ZTVN5movie7DecoderE", vtable, .object = true),
+    NEEDS("_ZN2nn2os11SignalEventEPNS0_9EventTypeE", signal_event),
+    NEEDS("_ZN2nn2os12CreateThreadEPNS0_10ThreadTypeEPFvPvES3_S3_mi", create_thread),
+    NEEDS("_ZN2nn2os11StartThreadEPNS0_10ThreadTypeE", start_thread),
+    NEEDS("_ZN2nn2os13SetThreadNameEPNS0_10ThreadTypeEPKc", set_thread_name, .optional = true),
+    NEEDS("_ZN5movie6Buffer18SetDataAndCapacityEPvm", buf_set_data),
+    NEEDS("_ZN5movie6Buffer8SetRangeEii", buf_set_range),
+    NEEDS("_ZNK5movie6Buffer4DataEv", buf_data),
+    NEEDS("_ZNK5movie6Buffer8CapacityEv", buf_capacity),
+    NEEDS("_ZNK5movie6Buffer10GetNvnSyncEv", buf_nvn_sync, .optional = true),
+    NEEDS("_ZN5movie9MediaData8SetInt32EPKci", md_set_i32),
+    NEEDS("_ZN5movie9MediaData7SetRectEPKciiii", md_set_rect),
+    NEEDS("_ZNK5movie9MediaData9FindInt32EPKcPi", md_find_i32),
 };
-const uint32_t g_o2n_movie_sym_count = O2N_ARRAY_SIZE(g_o2n_movie_syms);
+
+const O2nPlayer g_o2n_movie_player = {
+    .hooks = k_methods, .hook_count = O2N_ARRAY_SIZE(k_methods),
+    .needs = k_needs, .need_count = O2N_ARRAY_SIZE(k_needs),
+    .sdk = &g_o2n_movie.sdk, .start = o2n_movie_start};

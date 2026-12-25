@@ -128,14 +128,14 @@ static uint32_t handle_read(const O2nRomfsHandle *h, uint64_t off, uint64_t addr
                             uint64_t *got) {
     off += h->base;
     if (h->nparts) {
-        uint32_t part;
-        uint64_t left;
-        if (!o2n_romfs_part_at(h->part_sizes, h->nparts, off, &part, &off, &left)) {
+        O2nRomfsPartSpot at;
+        if (!o2n_romfs_part_at(h->part_sizes, h->nparts, off, &at)) {
             *got = 0;
             return 0;
         }
-        h = &h->parts[part];
-        size = left < size ? left : size;
+        h = &h->parts[at.part];
+        off = at.offset;
+        size = at.left < size ? at.left : size;
     }
     return o2n_romfs_file_read(h, off, addr, size, got);
 }

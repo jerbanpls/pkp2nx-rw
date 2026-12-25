@@ -73,7 +73,6 @@ typedef struct {
 } O2nTopItem;
 
 /* Sorts one item into top[0..n), largest first; *have counts those in use. */
-void o2n_top_add(O2nTopItem *top, uint32_t n, uint32_t *have, uint64_t id, uint64_t value,
-                 uint32_t extra);
+void o2n_top_add(O2nTopItem *top, uint32_t n, uint32_t *have, O2nTopItem item);
 
 #endif
