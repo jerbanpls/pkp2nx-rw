@@ -368,7 +368,7 @@ static bool step(void)
     if (op == O2N_GFX_OP_NONE) {
         return o2n_nvn_post_step();
     }
-    if (!o2n_nvn_request_ready() && (o2n_nvn_serve_early() || o2n_nvn_post_step())) {
+    if (o2n_nvn_before_request()) {
         return true;
     }
     o2n_gfx_serve_done(serve(op, arg));

@@ -201,6 +201,7 @@ typedef struct FpFrame {
         uint32_t handle, cmd;
     } ipc;
     uint32_t group;  /* the frames it ended for the present gate, 0: none */
+    uint32_t steps;  /* of the game's own that it was put together from, 0: none */
     bool l2, cs, tb; /* gpu_barrier_l2, gpu_clear_skip, gpu_target_barrier were on */
     bool valid;      /* presented */
     /* Its timestamps. Of each: O2N_PT_ kind, the set or shader whose work it

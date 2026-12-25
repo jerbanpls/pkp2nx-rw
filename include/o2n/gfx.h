@@ -139,8 +139,9 @@ void o2n_gfx_set_caller_priority(bool own);
 bool o2n_nvn_post_step(void);
 bool o2n_nvn_post_busy(void);
 bool o2n_nvn_presents_pending(void); /* not yet shown */
-/* a mailbox request that may be served now, or before queued work */
-bool o2n_nvn_request_ready(void);
+/* a mailbox request waits: do one thing that comes before it (false: serve it),
+   or answer it ahead of queued work if that has no say in the answer */
+bool o2n_nvn_before_request(void);
 bool o2n_nvn_serve_early(void);
 void o2n_nvn_ts_serve(void);          /* sync time reports wanted */
 void o2n_nvn_show_stall(void);        /* the last picture again, if the game stalls */
