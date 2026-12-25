@@ -405,8 +405,8 @@ static void job_easu(uint32_t s, const Job *j, PassInput from, const DkImageView
     Pass find = {job_shader(j, SH_EASA), UBO_EASA, {IMG_SOURCE, IMG_NONE}, edges, ei->h,
                  {0, 0, crop.w, crop.h}};
     O2nUpUniforms u = pass_uniforms(&find, from, 0.0f);
-    u.map[2] -= 1.0f;
-    u.map[3] -= 1.0f;
+    u.frag[0] -= 1.0f;
+    u.frag[2] -= 1.0f;
     find.part.w += 2;
     find.part.h += 2;
     pass_draw(s, &find, &u);
@@ -657,7 +657,9 @@ static bool fx_image(uint32_t w, uint32_t h, bool is_float)
                 "with a filter as before",
                 w, h);
     } else {
-        O2N_INFO("NVN: upscale: the FXAA target is %ux%u (%s, %u KiB)", w, h,
+        O2N_INFO("NVN: upscale: FXAA before an upscale draws into a picture of %ux%u in %s, which "
+                 "takes %u KiB",
+                 w, h,
                  is_float ? "RGBA16F" : "RGBA8", size >> 10);
     }
     return !set->failed;
@@ -1119,25 +1121,24 @@ static void state_make(void)
 
 /* Once, at the first use, for the mode and FXAA asked for then. What was made
    stays for o2n_up_fini when it fails. */
-static bool up_setup(uint32_t mode, bool fxaa)
+static void up_setup(uint32_t mode, bool fxaa)
 {
     g_up.state = UP_BROKEN; /* until the end says otherwise */
     g_up.mode = mode;
     g_up.fxaa = fxaa;
     if (!shaders_load()) {
-        return false;
+        return;
     }
     memset(up_data(), 0, sizeof(Data));
     if (!queue_make()) {
         O2N_ERR("NVN: upscale: deko3d did not make the queue or its command buffer");
-        return false;
+        return;
     }
     state_make();
     if (!up_check()) {
-        return false;
+        return;
     }
     g_up.state = UP_WORKS;
-    return true;
 }
 
 /* For a caller whose guard caught an error out of here: no job and no other
@@ -1185,7 +1186,7 @@ void o2n_up_fini(void)
             }
         }
     }
-    memset(&g_up, 0, sizeof(g_up));
+    memset(&g_up, 0, sizeof(g_up)); /* the next device sets it up anew */
 }
 
 /* --- GPU time and log lines ------------------------------------------------ */
