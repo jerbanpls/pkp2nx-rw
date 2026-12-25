@@ -17,7 +17,7 @@ typedef struct {
 } O2nModuleLayout;
 
 typedef struct {
-    O2nModuleLayout mod[O2N_MAX_MODULES]; /* in load order */
+    O2nModuleLayout mod[O2N_MAX_MODULES];
     uint32_t count;                  /* modules added */
     uint64_t patch_offset;           /* stubs */
     uint64_t patch_size;             /* whole pages */
