@@ -99,7 +99,7 @@ typedef struct {
     uint64_t passed_over; /* in a pool or named by an SVC */
 } Tally;
 
-static bool g_ready;
+static bool g_ready; /* set up, and the self-test on the heap passed */
 /* 1 while a pass runs, and while somebody has the game paused. A pass takes the
    second one for each of its pauses. */
 static uint32_t g_passing, g_pausing;
@@ -341,7 +341,10 @@ static bool block_at(uint64_t a, size_t n)
 static int scan_page(const void *p, size_t n)
 {
     if (block_at((uint64_t)(uintptr_t)p, n) && g_block.readable) {
-        return o2n_safe_all_zero(p, n);
+        const int zero = o2n_safe_all_zero(p, n);
+        if (zero >= 0) {
+            return zero;
+        }
     }
     g_scan.unread++;
     return 0;
@@ -973,7 +976,7 @@ static Quiet quiet_begin(void)
                R_SUCCEEDED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, -3, SCAN_CORES));
     q.lowered = prio_known && low_flag(0, 1);
     if (q.lowered && R_FAILED(svcSetThreadPriority(CUR_THREAD_HANDLE, SCAN_PRIORITY))) {
-        __atomic_store_n(&g_o2n_reclaim_low, 0, __ATOMIC_RELEASE);
+        (void)low_flag(1, 0); /* a 2 of the watchdog's stays */
         q.lowered = false;
     }
     return q;
@@ -1019,7 +1022,7 @@ static void announce(bool *done, const char *what)
     }
     *done = true;
     const u64 self = my_id();
-    O2N_INFO("memory reclaim: %s (thread %lu; if the log ends here, that step never ended)", what,
+    O2N_INFO("memory reclaim: %s, on thread %lu (a log that ends here: it did not return)", what,
              LU(self));
     if (o2n_launcher_thread_is(self)) {
         o2n_logfile_pump();
@@ -1316,7 +1319,7 @@ static uint64_t pass(const Request *ask)
     }
     part_over(&course, KEPT_DONE, &j);
     if (go_on && j.got < j.want && o2n_zram_mode() != O2N_ZRAM_OFF) {
-        g_o2n_reclaim_step = "compressing";
+        g_o2n_reclaim_step = "RAM compression";
         const uint64_t rounds = g_stat.squeeze_rounds;
         compress(&j, background, ask->failed);
         const uint64_t slept = (g_stat.squeeze_rounds - rounds) * g_pace.squeeze.gap_ns;
@@ -1339,9 +1342,9 @@ static uint64_t pass(const Request *ask)
     if (!background && ms >= SLOW_PASS_MS && slow_lines < SLOW_PASS_LINES) {
         slow_lines++;
         /* Scripts read this line: its words and their order stay. */
-        O2N_INFO_LONG("memory reclaim: an urgent pass %s took %lu ms: scan %lu ms (%lu chunks, %lu "
-                      "memory queries, %u runs of zero pages), zero pages %lu ms (%lu MiB), "
-                      "finalized pools' data %lu ms (%lu MiB), RAM compression %lu ms (%lu MiB)%s",
+        O2N_INFO_LONG("memory reclaim: a pass %s took %lu ms: scan %lu ms (%lu heap chunks read, "
+                      "%lu memory queries, %u runs found), zero pages %lu ms (%lu MiB), data of "
+                      "finalized pools %lu ms (%lu MiB), RAM compression %lu ms (%lu MiB)%s",
                       ask->who, LU(ms), LU(part_ms(&course, START, SCANNED)), LU(chunks),
                       LU(queries), runs, LU(part_ms(&course, SCANNED, ZERO_DONE)),
                       LU(part_mib(&course, SCANNED, ZERO_DONE)),
@@ -1497,7 +1500,7 @@ static void log_pass(uint64_t left, uint64_t got)
              LU(g_stat.refused), LU(g_stat.pause_ns_max / 1000));
     log_scan();
     if (g_stat.pause_rc) {
-        O2N_INFO("memory reclaim: a game thread could not be paused (0x%x); that pass stopped",
+        O2N_INFO("memory reclaim: a game thread could not be paused (0x%x), so the pass ended there",
                  g_stat.pause_rc);
         g_stat.pause_rc = 0;
     }
@@ -1669,7 +1672,8 @@ static bool heap_self_test(O2nCommit *c)
     const uint64_t page = O2N_COMMIT_PAGE, chunk = 1ull << c->shift, base = c->base;
     const bool can = chunk >= (SECOND + 4) * page && !c->limit && c->enabled;
     if (!can) {
-        O2N_INFO("memory reclaim self-test: skipped (chunk 0x%lx, limit 0x%lx, enabled %u)",
+        O2N_INFO("memory reclaim self-test: not run: it needs chunks of 64 KiB or more and a heap "
+                 "that is on and still empty (chunk 0x%lx, limit 0x%lx, on: %u)",
                  LU(chunk), LU(c->limit), c->enabled);
         return false;
     }
@@ -1722,8 +1726,8 @@ static bool own_self_test(O2nGiveback *g)
     const uint64_t a = side ? side + O2N_SIDE_SIZE - MIB(4) - 4 * OWN_CHUNK : 0;
     const uint64_t both = 2 * OWN_CHUNK;
     if (!a || !g->bits || a < g->base || a + both > g->base + g->size) {
-        O2N_INFO("memory reclaim: own-memory self-test: skipped (side range 0x%lx, give-back "
-                 "range 0x%lx+0x%lx)",
+        O2N_INFO("memory reclaim: own-memory self-test: no room for it (side range 0x%lx, "
+                 "give-back range 0x%lx+0x%lx)",
                  LU(side), LU(g->base), LU(g->size));
         return false;
     }
@@ -1773,7 +1777,9 @@ static bool own_self_test(O2nGiveback *g)
     g->reclaimed = before.reclaimed;
     const bool works = ok && !unmapped && type_at(a) == MemType_Unmapped;
     if (!works) {
-        __atomic_store_n(&g->own, 0, __ATOMIC_RELEASE);
+        O2N_INFO("memory reclaim: own-memory self-test: its chunks unmapped at the end -> 0x%x "
+                 "(state 0x%x)",
+                 unmapped, type_at(a));
     }
     return works;
 }

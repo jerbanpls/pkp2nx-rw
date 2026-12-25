@@ -10,11 +10,11 @@
 #include "o2n/commit.h"
 
 /* ---- running ---- */
-bool o2n_reclaim_init(void);
-void o2n_reclaim_own(void);
-void o2n_reclaim_tick(void);
+bool o2n_reclaim_init(void); /* once, when lazy memory is up; false: it stays off */
+void o2n_reclaim_own(void);  /* also take what the game maps itself */
+void o2n_reclaim_tick(void); /* the supervisor, each round */
 /* when memory is short */
-bool o2n_reclaim_oom_ready(void);
+bool o2n_reclaim_oom_ready(void); /* enough time since the last pass for a failed map */
 uint64_t o2n_reclaim_now(uint64_t want, bool failed); /* bytes freed */
 /* ---- counts ---- */
 typedef enum {
