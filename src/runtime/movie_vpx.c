@@ -37,8 +37,7 @@ void *o2n_vpx_block(size_t n) {
 }
 
 void o2n_vpx_free(void *p) {
-    void (*const give)(void *) = o2n_gpu_arena_owns(p) ? o2n_gpu_arena_free : free;
-    give(p);
+    if (!o2n_gpu_arena_free(p)) free(p);
 }
 
 /* What libvpx's vpx_mem.c calls for malloc: its large blocks would not fit in

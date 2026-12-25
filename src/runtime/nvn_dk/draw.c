@@ -78,7 +78,6 @@ struct MkSlot {
 typedef uint32_t MkArgs[8];
 
 static struct {
-    bool failed;      /* no memory: g_mk_want counts no longer */
     uint32_t next;    /* marks made */
     struct MkSlot *w; /* MK_N of them, made with the first mark */
     GpuMem times;     /* ProgSlot[MK_N], what the GPU reports */
@@ -105,8 +104,7 @@ static SELDOM bool mk_init(void)
     if (!w || !gpu_mem_make(&g_mk.times, MK_N * sizeof(ProgSlot), MEM_COMMON)) {
         O2N_ERR("NVN: gpu_marks is off, as there is no memory for the marks");
         free(w);
-        g_mk.failed = true;
-        g_mk_want = false;
+        g_mk_want = false; /* for the rest of the run */
         return false;
     }
     g_mk.w = w;
@@ -162,7 +160,7 @@ static SELDOM struct MkSlot *mk_make(NvnQueueHost *q, bool compute)
 /* Before a draw or dispatch on q. */
 static inline struct MkSlot *mk_mark(NvnQueueHost *q, bool compute)
 {
-    return g_mk_want && !g_mk.failed ? mk_make(q, compute) : NULL;
+    return g_mk_want ? mk_make(q, compute) : NULL;
 }
 
 /* A mark at a step of the present (k_mk_at). */
@@ -820,8 +818,6 @@ static void rect_to_blocks(DkImageRect *r, uint32_t bw, uint32_t bh)
     r->width = (r->width + bw - 1) / bw;
     r->height = (r->height + bh - 1) / bh;
 }
-
-static bool g_copy_blocks_seen; /* a block-compressed copy was logged */
 
 /* What an OP_UNSUPPORTED record stands for. */
 static const char *unsupported_name(uint32_t what)

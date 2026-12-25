@@ -1001,7 +1001,6 @@ typedef struct NvnState {
     NvnProgHost *prog[NVN_PROG_BLOCKS];
     /* For the log. */
     uint64_t pool_bytes;
-    uint32_t pools_made;
     uint32_t textures;
     uint32_t programs;
     uint32_t programs_missing;
