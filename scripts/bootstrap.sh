@@ -74,7 +74,7 @@ if [ -d .git ]; then
 fi
 
 heading checks
-make check-cave
+make check-public
 # Before the runtime: its present upscalers' shaders need our uam. It can do
 # without, but then has these upscalers off.
 ./scripts/build-shader-tools.sh --uam-only ||

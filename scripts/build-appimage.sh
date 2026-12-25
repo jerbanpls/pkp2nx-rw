@@ -148,7 +148,7 @@ add_python() {
     tar -xzf "$cache/$python_file" -C "$payload"
     [ -x "$home/bin/python3" ] || fail "the Python archive holds no python/bin/python3"
     "$home/bin/python3" -I -m pip install --quiet --no-cache-dir --disable-pip-version-check \
-        -r tools/shaders/requirements.txt
+        --only-binary :all: -r tools/shaders/requirements.txt
     "$home/bin/python3" -I -c 'import lz4.block; from backports import zstd' ||
         fail "the extractor's packages do not import"
     find "$home" -type d -name __pycache__ -prune -exec rm -rf {} +

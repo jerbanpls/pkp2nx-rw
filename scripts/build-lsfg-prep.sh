@@ -34,6 +34,7 @@ need ninja "to build"
 for program in bison flex python3; do
     need "$program" "to build uam"
 done
+python3 -c 'import mako' 2>/dev/null || fail "Python's mako is required (to build uam)"
 
 fetch() { # <url> <commit> <dir>
     if [ ! -d "$3/.git" ]; then
