@@ -138,15 +138,9 @@ bool o2n_gpu_arena_owns(const void *p)
     return p && arena_up() && o2n_slab_owns(&g_arena.slab, p);
 }
 
-/* Frees p if it is the arena's. */
-static bool arena_free(void *p)
+bool o2n_gpu_arena_free(void *p)
 {
     return arena_up() && o2n_slab_free(&g_arena.slab, p);
-}
-
-void o2n_gpu_arena_free(void *p)
-{
-    (void)arena_free(p);
 }
 
 /* Where the command recorder writes on when the game's command memory is
@@ -187,7 +181,7 @@ static void *spill_take(void)
 
 static void spill_give(void *block)
 {
-    if (arena_free(block)) {
+    if (o2n_gpu_arena_free(block)) {
         __atomic_sub_fetch(&g_spill.now, 1, __ATOMIC_RELAXED);
     }
 }
@@ -294,7 +288,7 @@ static DkResult dk_alloc(void *user, size_t align, size_t size, void **mem)
 static void dk_free(void *user, void *mem)
 {
     (void)user;
-    if (!side_free(mem) && !arena_free(mem)) {
+    if (!side_free(mem) && !o2n_gpu_arena_free(mem)) {
         free(mem);
     }
 }
