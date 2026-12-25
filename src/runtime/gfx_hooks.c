@@ -20,9 +20,9 @@
 #include "word_lock.h"
 
 /* Results the game gets from the functions below. */
-#define RC_ONE_LAYER MAKERESULT(Module_Libnx, LibnxError_AlreadyInitialized)
-#define RC_NOT_INITIALIZED MAKERESULT(Module_Libnx, LibnxError_NotInitialized)
 #define RC_BAD_INPUT MAKERESULT(Module_Libnx, LibnxError_BadInput)
+#define RC_NOT_INITIALIZED MAKERESULT(Module_Libnx, LibnxError_NotInitialized)
+#define RC_ONE_LAYER MAKERESULT(Module_Libnx, LibnxError_AlreadyInitialized)
 /* What nn::vi says to a display that is none: to QueryDisplayBufferMaxResolution
    and to GetDisplayVsyncEvent. */
 #define RC_VI_NO_DISPLAY 0x272u
@@ -67,17 +67,17 @@ static uint64_t g_called[(O2N_HOOK_TABLE_MAX + 63u) / 64u];
 /* nv, and the names NVN was asked for that have no function here: the stub of
    the same number stands for each (hook_asm.s). */
 static bool g_nv_initialized;
-static uint32_t g_nvn_lock; /* word_lock.h, for the names */
+static uint32_t g_nvn_lock; /* word_lock.h: for a new name */
 static char g_nvn_names[O2N_NVN_STUBS][NVN_NAME_MAX];
-static uint32_t g_nvn_count;
+static uint32_t g_nvn_count; /* of them; a name is there before it counts */
 static bool g_nvn_full_told;
 static uint32_t g_nvn_found; /* look-ups that did have one */
 
 /* nn::vi's one display and its one layer. The game gets their addresses and
    only hands them back; the words are there in case the SDK looks. */
 static uint32_t g_display = 0x4F32444Fu, g_layer = 0x4F32434Cu;
-static uint32_t g_vi_users, g_display_opens;
 static bool g_layer_taken;
+static uint32_t g_vi_users, g_display_opens;
 static bool g_black_shown;
 
 /* --- the first call of each hook ------------------------------------------------ */
@@ -184,7 +184,8 @@ static uint32_t stub_for(const char *name) {
     } else if (i == g_nvn_count) {
         o2n_strlcpy(g_nvn_names[i], name, NVN_NAME_MAX);
         g_nvn_count = i + 1u;
-        O2N_DEBUG("NVN: %s -> stub %u", name, i);
+        o2n_log(O2N_LOG_DEBUG, "NVN: the game looked up %s, which the runtime lacks (stub %u)",
+                name, i);
     }
     word_lock_drop(&g_nvn_lock);
     if (tell)
@@ -276,13 +277,13 @@ static void show_black(const char *for_whom) {
 
 static void *hk_nvn_bootstrap_loader(const char *name) {
     FIRST_CALL(H_NVN_BOOTSTRAP);
-    O2N_INFO("nvnBootstrapLoader(\"%.63s\")", name ? name : "(null)");
+    O2N_INFO("nvnBootstrapLoader: the game asks for %s", name ? name : "a function without a name");
     show_black("nvnBootstrapLoader");
     if (!name)
         return NULL;
     if (is_loader(name))
         return (void *)hk_nvn_get_proc_address;
-    return o2n_strncmp(name, "nvn", 3) == 0 ? nvn_proc(name) : NULL;
+    return nvn_proc(name);
 }
 
 /* --- nn::vi: the display ------------------------------------------------------------ */
@@ -320,7 +321,7 @@ static void hk_vi_close_display(void *display) {
     FIRST_CALL(H_VI_CLOSE_DISPLAY);
     if (display == &g_display && __atomic_load_n(&g_display_opens, __ATOMIC_RELAXED)) {
         __atomic_fetch_sub(&g_display_opens, 1u, __ATOMIC_RELAXED);
-        O2N_INFO("nn::vi::CloseDisplay");
+        O2N_INFO("nn::vi::CloseDisplay: the game is done with it; it stays open for the runtime");
     } else {
         O2N_ERR("nn::vi::CloseDisplay(0x%lx): that is not what OpenDefaultDisplay gave",
                 FN(display));
@@ -409,7 +410,7 @@ static uint32_t hk_vi_create_layer(void **out, void *display) {
     }
     const uint32_t rc = open_layer(k_me);
     if (rc) {
-        __atomic_store_n(&g_layer_taken, false, __ATOMIC_RELEASE); /* it may try again */
+        __atomic_store_n(&g_layer_taken, false, __ATOMIC_RELEASE);
         return rc;
     }
     O2N_INFO("%s: the game gets the layer of this Switch 1 application", k_me);
@@ -422,7 +423,7 @@ static void hk_vi_destroy_layer(void *layer) {
     FIRST_CALL(H_VI_DESTROY_LAYER);
     if (layer == &g_layer) {
         __atomic_store_n(&g_layer_taken, false, __ATOMIC_RELEASE);
-        O2N_INFO("nn::vi::DestroyLayer");
+        O2N_INFO("nn::vi::DestroyLayer: the game may create it again; the window stays");
     } else {
         O2N_ERR("nn::vi::DestroyLayer(0x%lx): not a layer", FN(layer));
     }
@@ -507,11 +508,11 @@ static const O2nHookDef k_hooks[] = {
     [H_VI_INITIALIZE] = VI("10InitializeEv", initialize),
     [H_VI_FINALIZE] = VI("8FinalizeEv", finalize),
     [H_VI_OPEN_DEFAULT_DISPLAY] = {"_ZN2nn2vi18OpenDefaultDisplayEPPNS0_7DisplayE", FN(hk_vi_open_default_display)},
-    [H_VI_CLOSE_DISPLAY] = {"_ZN2nn2vi12CloseDisplayEPNS0_7DisplayE", FN(hk_vi_close_display)},
+    [H_VI_CLOSE_DISPLAY] = VI("12CloseDisplayEPNS0_7DisplayE", close_display),
     [H_VI_CREATE_LAYER] = {"_ZN2nn2vi11CreateLayerEPPNS0_5LayerEPNS0_7DisplayE", FN(hk_vi_create_layer)},
-    [H_VI_DESTROY_LAYER] = {"_ZN2nn2vi12DestroyLayerEPNS0_5LayerE", FN(hk_vi_destroy_layer)},
+    [H_VI_DESTROY_LAYER] = VI("12DestroyLayerEPNS0_5LayerE", destroy_layer),
     [H_VI_GET_NATIVE_WINDOW] = {"_ZN2nn2vi15GetNativeWindowEPPvPNS0_5LayerE", FN(hk_vi_get_native_window)},
-    [H_VI_SET_VRR] = {"_ZN2nn2vi23SetDisplayVrrCapabilityEPNS0_7DisplayEb", FN(hk_vi_set_vrr)},
+    [H_VI_SET_VRR] = VI("23SetDisplayVrrCapabilityEPNS0_7DisplayEb", set_vrr),
     [H_VI_HDR_EXTENDED] = {"_ZN2nn2vi52SetLayerNextHdrExtendedContentLuminanceRangeMetadataEPNS0_5LayerEtt", FN(hk_vi_hdr_extended)},
     [H_VI_HDR_STANDARD] = {"_ZN2nn2vi52SetLayerNextHdrStandardContentLuminanceRangeMetadataEPNS0_5LayerEtt", FN(hk_vi_hdr_standard)},
     [H_VI_HDR_GAMUT] = {"_ZN2nn2vi35SetLayerNextHdrContentGamutMetadataEPNS0_5LayerENS0_15HdrContentGamutE", FN(hk_vi_hdr_gamut)},
@@ -535,7 +536,7 @@ static const O2nHookDef k_hooks[] = {
     {"_ZN2nn10streamplay29SetSupportedGuestNpadStyleSetENS_4util10BitFlagSetILi32ENS_3hid12NpadStyleTagEEE", FN(o2n_s2_stpl_set_styles)},
     {"_ZN2nn10streamplay23SetGuestNpadJoyHoldTypeENS_3hid15NpadJoyHoldTypeE", FN(o2n_s2_stpl_set_hold)},
     {"_ZN2nn10streamplay25SetSupportedHidFeatureSetENS_4util10BitFlagSetILi32ENS0_13HidFeatureTagEEE", FN(o2n_s2_stpl_set_features)},
-    {"_ZN2nn10streamplay19GetGuestPadStyleSetERKNS0_10GuestPadIdE", FN(o2n_s2_stpl_pad_styles)},
+    STPL("19GetGuestPadStyleSetERKNS0_10GuestPadIdE", pad_styles),
     {"_ZN2nn10streamplay17GetGuestPadStatesEPNS0_13GuestPadStateINS_3hid16NpadFullKeyStateEEEiRKNS0_10GuestPadIdE", FN(o2n_s2_stpl_pad_states)},
     {"_ZN2nn10streamplay17GetGuestPadStatesEPNS0_13GuestPadStateINS_3hid17NpadHandheldStateEEEiRKNS0_10GuestPadIdE", FN(o2n_s2_stpl_pad_states)},
     {"_ZN2nn10streamplay31OpenSessionWithMatchmakeSupportEPNS0_11SessionInfoERKNS0_15MatchmakeConfigE", FN(o2n_s2_stpl_open_matchmake)},
@@ -557,8 +558,8 @@ static const O2nHookDef k_hooks[] = {
     HID("16InitializeNmouseEPvmii", nmouse_initialize),
     HID("14FinalizeNmouseEv", nmouse_finalize),
     {"_ZN2nn3hid26SetMergedNmouseSourceTypesENS_4util10BitFlagSetILi32ENS0_10NmouseTypeEEE", FN(o2n_s2_nmouse_sources)},
-    {"_ZN2nn3hid21GetMergedNmouseHandleEPNS0_12NmouseHandleE", FN(o2n_s2_nmouse_merged)},
-    {"_ZN2nn3hid16GetNmouseHandlesEPNS0_12NmouseHandleEij", FN(o2n_s2_nmouse_handles)},
+    HID("21GetMergedNmouseHandleEPNS0_12NmouseHandleE", nmouse_merged),
+    HID("16GetNmouseHandlesEPNS0_12NmouseHandleEij", nmouse_handles),
     {"_ZN2nn3hid16GetNmouseTypeSetEPNS_4util10BitFlagSetILi32ENS0_10NmouseTypeEEENS0_12NmouseHandleE", FN(o2n_s2_nmouse_types)},
     {"_ZN2nn3hid15GetNmouseStatesEPiPNS0_11NmouseStateEiNS0_12NmouseHandleE", FN(o2n_s2_nmouse_states)},
     {"_ZN2nn3hid32SetNmouseButtonConfigJoyLeftJcmsERKNS0_29NmouseButtonConfigJoyLeftJcmsE", FN(o2n_s2_nmouse_config)},
@@ -587,12 +588,12 @@ static const O2nHookDef k_hooks[] = {
     {O2N_S2_GIFT_FILE_READ, FN(o2n_s2_gift_file_read)},
     {O2N_S2_GIFT_FILE_SIZE, FN(o2n_s2_gift_file_size)},
 
-    {"_ZN2nn5codec5video10InitializeEv", MISSING},
-    {"_ZN2nn5codec5video8FinalizeEv", MISSING},
+    NONE("_ZN2nn5codec25MakeDecodeImagePreferenceEttNS0_24VideoDecoderOutputFormatENS0_9CodecModeE"),
+    NONE("_ZN2nn5codec25MakeEncodeImagePreferenceEttNS0_11InputFormatENS0_9CodecModeE"),
     {"_ZN2nn5codec31CalculateDecoderImagePoolBufferEPmS1_RKNS0_27VideoDecoderImagePreferenceEj", MISSING},
     {"_ZN2nn5codec31CalculateEncoderImagePoolBufferEPmS1_RKNS0_27VideoEncoderImagePreferenceEj", MISSING},
-    {"_ZN2nn5codec24FinalizeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeE", MISSING},
-    {"_ZN2nn5codec24FinalizeEncoderImagePoolEPNS0_25VideoEncoderImagePoolTypeE", MISSING},
+    NONE("_ZN2nn5codec24FinalizeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeE"),
+    NONE("_ZN2nn5codec24FinalizeEncoderImagePoolEPNS0_25VideoEncoderImagePoolTypeE"),
     {"_ZN2nn5codec26InitializeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeEPvmRKNS0_27VideoDecoderImagePreferenceEjNS0_9CodecModeE", MISSING},
     {"_ZN2nn5codec26InitializeEncoderImagePoolEPNS0_25VideoEncoderImagePoolTypeEPvmRKNS0_27VideoEncoderImagePreferenceEj", MISSING},
     {"_ZN2nn5codec26ReadDecoderOutputImageNv12EPKNS0_25VideoDecoderImagePoolTypeEjttttPvmmS4_mm", MISSING},
