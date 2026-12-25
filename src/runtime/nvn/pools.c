@@ -8,7 +8,7 @@ static void nvnMemoryPoolBuilderSetDefaults(NvnPoolBuilder *b)
 {
     FIRST_CALL();
     BUILDER_RESET(b);
-    b->flags = NVN_POOL_CPU_UNCACHED | NVN_POOL_GPU_CACHED;
+    b->flags = NVN_POOL_CPU_NO_ACCESS | NVN_POOL_GPU_CACHED;
 }
 SETTER(nvnMemoryPoolBuilderSetDevice, NvnPoolBuilder, void *, dev)
 SETTER(nvnMemoryPoolBuilderSetFlags, NvnPoolBuilder, int, flags)
