@@ -389,8 +389,7 @@ static inline __attribute__((always_inline)) bool rec_begin(NvnQueueHost *q, uin
     if (rs->unshown) {
         const uint32_t way = un_short(q, ring, rx, op, pl);
         if (way != NS_FULL) {
-            g_rec_op = op;
-            g_rec_index = q->records;
+            rec_now(op, q->records);
             g_pg_dropped += way == NS_LEFT_OUT;
             return way == NS_RUN;
         }
@@ -400,8 +399,7 @@ static inline __attribute__((always_inline)) bool rec_begin(NvnQueueHost *q, uin
     } else if ((rx & RX_DD_VB) && (op == OP_VBUF || op == OP_VSTREAM)) {
         dd_vb(q, op, pl);
     }
-    g_rec_op = op;
-    g_rec_index = q->records;
+    rec_now(op, q->records);
     if (__builtin_expect((q->records & 31) == 0 || ring_half(ring), 0)) {
         rec_between(q);
     }
@@ -529,10 +527,10 @@ static inline void op_viewports(NvnQueueHost *q, const RecFloats *r)
         vp_seen((uint32_t)w, (uint32_t)h);
         pass_key_update(rs);
     }
-    if (g_support && w > 0 && h > 0) {
+    if (g_shared.support && w > 0 && h > 0) {
         const float scale[8] = {2.0f / w, 2.0f / h, 1.0f, 0.0f, w, h, 1.0f, 0.0f};
-        dkCmdBufPushConstants(q->cb, dkMemBlockGetGpuAddr(g_support), SUPPORT_SIZE, 0x90,
-                              sizeof(scale), scale);
+        dkCmdBufPushConstants(q->cb, support_extents().addr, SUPPORT_SIZE,
+                              offsetof(SupportData, viewport), sizeof(scale), scale);
     }
 }
 
@@ -637,7 +635,7 @@ static inline void op_handle(NvnReplayState *rs, uint32_t op, const RecHandle *r
     if (st >= NVN_STAGES) {
         return;
     }
-    uint32_t row;
+    uint32_t table;
     switch (op) {
     case OP_TEXTURE:
         if (s >= 32) {
@@ -645,7 +643,7 @@ static inline void op_handle(NvnReplayState *rs, uint32_t op, const RecHandle *r
             return;
         }
         rs->bound.tex[st][s] = r->handle;
-        row = O2N_PACK_C2_TEX;
+        table = O2N_PACK_C2_TEX;
         break;
     case OP_IMAGE:
         if (s >= 8) {
@@ -653,7 +651,7 @@ static inline void op_handle(NvnReplayState *rs, uint32_t op, const RecHandle *r
             return;
         }
         rs->bound.img[st][s] = r->handle;
-        row = O2N_PACK_C2_IMG;
+        table = O2N_PACK_C2_IMG;
         break;
     default: /* separate textures and samplers */
         if (s >= O2N_PACK_C2_SEP_SLOTS) {
@@ -661,14 +659,14 @@ static inline void op_handle(NvnReplayState *rs, uint32_t op, const RecHandle *r
         }
         if (op == OP_SEP_TEXTURE) {
             rs->bound.sep_tex[st][s] = (uint32_t)r->handle;
-            row = O2N_PACK_C2_SEPTEX;
+            table = O2N_PACK_C2_SEPTEX;
         } else {
             rs->bound.sep_samp[st][s] = (uint32_t)r->handle;
-            row = O2N_PACK_C2_SEPSAMP;
+            table = O2N_PACK_C2_SEPSAMP;
         }
         break;
     }
-    c2_touch(rs, st, row + 8 * s);
+    c2_changed(rs, st, table, s);
     stage_changed(rs, st);
 }
 
@@ -679,7 +677,7 @@ static inline void op_vbuf(NvnQueueHost *q, const RecBuffer *r)
     if (slot >= 16) {
         return;
     }
-    note_uncached_buf(r->addr, 1, "vertex");
+    note_buffer(r->addr, USED_AS_VERTEX);
     if (rs->unshown) {
         o2n_held_vbuf(&rs->held, slot, r->addr, size);
         g_held_recs++;

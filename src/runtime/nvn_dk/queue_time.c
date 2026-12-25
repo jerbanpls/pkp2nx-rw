@@ -410,7 +410,7 @@ static bool queue_main_taken(void)
 static uint32_t queue_init(uint32_t slot, uint32_t flags)
 {
     (void)flags;
-    if (make_device(g_nvn.origin, g_nvn.depth)) {
+    if (!device_ready()) {
         return k_fail;
     }
     NvnQueueHost *const q = &g_nvn.queues[slot - 1];
@@ -429,9 +429,10 @@ static uint32_t queue_init(uint32_t slot, uint32_t flags)
 
     DkQueueMaker want;
     dkQueueMakerDefaults(&want, g_nvn.dev);
-    want.perWarpScratchMemorySize = small ? SMALL_SCRATCH_PER_WARP : g_queue_scratch;
-    want.commandMemorySize = small ? SMALL_QUEUE_CMDMEM : QUEUE_CMDMEM;
-    want.flushThreshold = want.commandMemorySize; /* why: at QUEUE_CMDMEM */
+    const QueueSize *const size = small ? &k_other_queue : &g_first_queue;
+    want.perWarpScratchMemorySize = size->scratch;
+    want.commandMemorySize = size->cmdmem;
+    want.flushThreshold = size->cmdmem; /* why: at FIRST_QUEUE_JOBS */
     const bool no_zcull = g_zcull == 2 || (g_zcull == 1 && small);
     want.flags |= no_zcull ? DkQueueFlags_DisableZcull : 0;
     if (r->ring) {
@@ -485,9 +486,7 @@ static uint32_t queue_fini(uint32_t slot)
     queue_block_free(&r->bsrc);
     queue_block_free(&r->bdst);
     r->clr_filled = false;
-    for (uint32_t part = 0; part < C0_RING_PARTS; part++) {
-        g_cs_state[part][qi] = 0;
-    }
+    cs_queue_gone(qi);
     q->scratch = 0;
     q->main = false;
     O2N_INFO("NVN: queue %u is closed after %lu submits with %lu records and %lu draws; %lu draws "

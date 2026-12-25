@@ -7,6 +7,7 @@
 static void gpu_pend_set(uint64_t addr, uint64_t size);
 static bool g_gpu_pools_on;       /* zram_pools: o2n_nvn_gpu_spans */
 static uint32_t g_gpu_map_waited; /* maps that had to wait for memory */
+static uint64_t g_blk_ticks;      /* in making blocks (range_get): the frame pacing report */
 /* gpu_map_quick (o2n/gpumap.h): the maps it made at once, and those the
    kernel then refused, so that they waited after all. */
 static bool g_map_quick;
@@ -311,7 +312,7 @@ void o2n_nvn_premap_stats(uint64_t *made, uint64_t *used, uint64_t *dropped)
 /* The driver or a game thread is out of memory. Any thread. */
 static bool memory_wanted(void)
 {
-    return RLX(g_o2n_commit.oom_want) || __atomic_load_n(&g_nv_oom, __ATOMIC_ACQUIRE);
+    return RLX(g_o2n_commit.oom_want) || driver_full();
 }
 
 /* On game threads: whether it is worth a service call to ask for a block. */
@@ -387,9 +388,8 @@ static void early_make(uint32_t slot, NvnPoolHost *h, uint32_t frame)
     dkMemBlockMakerDefaults(&mk, g_nvn.dev, (uint32_t)h->size);
     mk.storage = h->cpu;
     mk.flags = pool_dk_flags(h) | (o2n_nvn_own_images() ? 0 : DkMemBlockFlags_Image);
-    g_space_pool = slot;
     g_premap_making = true;
-    const DkMemBlock mb = memblock_create(&mk);
+    const DkMemBlock mb = memblock_for_pool(&mk, slot);
     g_premap_making = false;
     if (!mb) {
         return;
@@ -454,12 +454,10 @@ static DkMemBlock pool_memblock(uint32_t slot, const NvnPoolHost *h, uint64_t of
     dkMemBlockMakerDefaults(&mk, g_nvn.dev, (uint32_t)size);
     mk.storage = h->cpu + off;
     mk.flags = pool_dk_flags(h) | (o2n_nvn_own_images() ? 0 : DkMemBlockFlags_Image);
-    g_space_pool = slot;
-    DkMemBlock mb = memblock_create(&mk);
+    DkMemBlock mb = memblock_for_pool(&mk, slot);
     if (!mb && (mk.flags & DkMemBlockFlags_Image)) {
         mk.flags &= ~DkMemBlockFlags_Image;
-        g_space_pool = slot;
-        mb = memblock_create(&mk);
+        mb = memblock_for_pool(&mk, slot);
     }
     *flags = mk.flags;
     return mb;
@@ -531,7 +529,7 @@ static NvnRange *range_get(uint32_t slot, uint64_t off, uint64_t size)
     if (r) {
         return r;
     }
-    if (make_device(g_nvn.origin, g_nvn.depth) != 0) {
+    if (!device_ready()) {
         return NULL;
     }
     const uint64_t lo = off & ~(window - 1);

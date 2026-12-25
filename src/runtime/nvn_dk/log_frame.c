@@ -357,8 +357,8 @@ static void fp_recorder_log(uint64_t n)
                       "it had none. It holds %u blocks now, and held %u at most",
                       g_o2n_nvn_cmd_spill_alt ? "alternate" : "spill", on ? "on" : "off",
                       TENTHS(spills * 10 / n), UL((bytes >> 10) / n), TENTHS(fails * 10 / n),
-                      __atomic_load_n(&g_spill_live, __ATOMIC_RELAXED),
-                      __atomic_load_n(&g_spill_peak, __ATOMIC_RELAXED));
+                      RLX(g_spill.now),
+                      RLX(g_spill.most));
     }
     static uint64_t bad_last, zero_last;
     const uint64_t bad = grown_at(&bad_last, &s->call_fails);
@@ -433,8 +433,8 @@ static void fp_loads_log(uint64_t n)
              "to reading the shader pack; %lu GPU blocks were made, in %lu.%lu ms a frame. Since "
              "the start %lu of %lu loads found theirs loaded before (%u kept)",
              UL(t[TOT_LOAD_N]), TENTHS(ms10(t[TOT_LOAD], n)), TENTHS(ms10(t[TOT_LOAD_READ], n)),
-             UL(t[TOT_BLOCKS]), TENTHS(ms10(t[TOT_BLOCK_TICKS], n)), UL(g_ld_reused), UL(g_ld_n),
-             g_sh_table_n);
+             UL(t[TOT_BLOCKS]), TENTHS(ms10(t[TOT_BLOCK_TICKS], n)), UL(g_loads.reused), UL(g_loads.n),
+             g_kept.n);
     const bool locked = g_pf.up; /* its thread runs */
     if (locked) {
         mutexLock(&g_pf.lock);

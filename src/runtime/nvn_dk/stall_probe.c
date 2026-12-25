@@ -292,9 +292,9 @@ static ReplaySplit replay_split(void)
         .handoffs = g_handoff_n,
         .block = g_blk_ticks,
         .blocks = g_nvn_blocks_made,
-        .load = g_ld_ticks,
-        .loads = g_ld_n,
-        .reading = g_ld_read_ticks,
+        .load = g_loads.ticks,
+        .loads = g_loads.n,
+        .reading = g_loads.read_ticks,
     };
     (void)svcGetInfo(&s.cpu, InfoType_ThreadTickCount, CUR_THREAD_HANDLE, UINT64_MAX);
     return s;
@@ -538,7 +538,7 @@ static uint32_t call_shader_pool(NvnCall *c)
     const uint64_t dropped = pool->back.dropped;
     const NvnPrekey *s = c->p[0];
     for (uint64_t left = s ? c->a[0] : 0; left; left--, s++) {
-        if (c1_keep(s->key, s->cpu, s->ncode, s->c1a)) {
+        if (c1_keep(s)) {
             shader_seen(s->cpu, s->ncode);
         }
     }
@@ -559,15 +559,15 @@ static uint32_t call_guard_test(NvnCall *c)
     DkMemBlockMaker mm;
     dkMemBlockMakerDefaults(&mm, g_nvn.dev, 0x1000);
     mm.storage = storage + 0x10;
-    const uint32_t hits = g_guard_expected_hits;
-    g_guard_expected = true;
+    const uint32_t hits = g_caught.wanted_hits;
+    g_caught.wanted = true;
     DkMemBlock mb = memblock_create(&mm);
-    g_guard_expected = false;
+    g_caught.wanted = false;
     if (mb) {
         dkMemBlockDestroy(mb);
         return k_fail;
     }
-    return g_guard_expected_hits == hits + 1 ? 0 : k_fail;
+    return g_caught.wanted_hits == hits + 1 ? 0 : k_fail;
 }
 
 /* What call c may have to wait for before it runs. */
@@ -626,17 +626,18 @@ static uint32_t call_prog_free(NvnCall *c)
    constants from +a[2] on. With a[4] that memory can go back. */
 static uint32_t call_shader_seen(NvnCall *c)
 {
-    const uint64_t code = c->a[0], size = c->a[1], key = c->a[3];
-    if (c1_keep(key, code, size, c->a[2]) && c->a[4]) {
-        shader_seen(code, size);
+    const NvnPrekey s = {.cpu = c->a[0], .ncode = (uint32_t)c->a[1], .c1a = (uint32_t)c->a[2],
+                         .key = c->a[3]};
+    if (c1_keep(&s) && c->a[4]) {
+        shader_seen(s.cpu, s.ncode);
     }
-    pf_request(key);
+    shader_registered(s.key);
     return 0;
 }
 
 static uint32_t call_device(NvnCall *c)
 {
-    return make_device((uint32_t)c->a[0], (uint32_t)c->a[1]);
+    return g_nvn.device_up || device_make((uint32_t)c->a[0], (uint32_t)c->a[1]) ? 0 : k_fail;
 }
 
 static uint32_t call_device_reset(NvnCall *c)

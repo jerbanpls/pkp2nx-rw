@@ -432,19 +432,6 @@ static void queue_error_check(NvnQueueHost *q)
          queue_index(q) + 1, LU(q->submits), LU(q->draws), g_dk_errors);
 }
 
-/* Fences for the parts of the compute constant ring the open list wrote:
-   cs_part_wait waits for them. */
-static void cs_parts_fence(NvnQueueHost *q)
-{
-    const uint32_t qi = queue_index(q);
-    for (uint32_t part = 0; part < C0_RING_PARTS; part++) {
-        if (g_cs_state[part][qi] & 1) {
-            g_cs_state[part][qi] = 2;
-            dkCmdBufSignalFence(q->cb, &g_cs_fence[part][qi], false);
-        }
-    }
-}
-
 /* Ends q's open list. The order at its end matters: the waits for its work,
    the fences of what the list used (they free it for reuse), and last the
    progress report, which covers all of that. *last: the newest slice fence in
@@ -460,7 +447,7 @@ static DkCmdList list_end(NvnQueueHost *q, QueueRing *r, DkFence **last)
     }
     compute_wait(q); /* running jobs still read what the fences free */
     uint32_t fenced = slices_fence(q, r, 0);
-    cs_parts_fence(q);
+    cs_list_ends(q->cb, queue_index(q));
     fenced = slices_fence(q, r, fenced); /* a slice those fences took */
     *last = NULL;
     if (fenced) {

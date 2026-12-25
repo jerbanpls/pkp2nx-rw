@@ -407,9 +407,9 @@ static void fp_totals(uint64_t t[TOT_COUNT])
     t[TOT_WIN_TICKS] = __atomic_load_n(&g_nvn_waited.window_ticks, __ATOMIC_RELAXED);
     t[TOT_PP_N] = g_pp_count;
     t[TOT_PP_TICKS] = g_pp_ticks;
-    t[TOT_LOAD] = g_ld_ticks;
-    t[TOT_LOAD_READ] = g_ld_read_ticks;
-    t[TOT_LOAD_N] = g_ld_n;
+    t[TOT_LOAD] = g_loads.ticks;
+    t[TOT_LOAD_READ] = g_loads.read_ticks;
+    t[TOT_LOAD_N] = g_loads.n;
     const O2nNvnCbStats *s = &g_o2n_nvn_cb_stats;
     t[TOT_CB_CMD] = __atomic_load_n(&s->calls[O2N_NVN_OUT_OF_COMMAND_MEMORY], __ATOMIC_RELAXED);
     t[TOT_CB_CTL] = __atomic_load_n(&s->calls[O2N_NVN_OUT_OF_CONTROL_MEMORY], __ATOMIC_RELAXED);

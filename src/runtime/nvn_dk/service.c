@@ -233,7 +233,7 @@ static void queue_fault_log(uint32_t qi, const struct QueueFault *f)
     queue_channel_log(qi);
     O2N_ERR("NVN: queue %u: replay came as far as record %lu (op %u); at submit %lu its "
             "channel was found dead (records %lu-%lu had gone out just before)",
-            qi + 1, UL(g_rec_index), g_rec_op, UL(f->submit), UL(f->recs[0]), UL(f->recs[1]));
+            qi + 1, UL(g_rec_now.index), g_rec_now.op, UL(f->submit), UL(f->recs[0]), UL(f->recs[1]));
     if (g_cap_on) {
         cap_stop("the GPU channel failed");
     }
@@ -359,7 +359,7 @@ static void service_guard_hit(NvnCall *c)
                                                              : "is fine";
         O2N_ERR("NVN: ... in queue %u at record %lu (record op %u): the submit ends there, and "
                 "what follows is dropped; the GPU channel %s",
-                slot, UL(g_rec_index), g_rec_op, chan);
+                slot, UL(g_rec_now.index), g_rec_now.op, chan);
     }
     c->result = k_fail;
     gpu_error_report();

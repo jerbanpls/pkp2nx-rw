@@ -721,7 +721,7 @@ static void tex_image(const TexNew *n, NvnCall *c)
 static uint32_t tex_init(NvnCall *c)
 {
     const NvnTex *t = c->p[0];
-    if (make_device(g_nvn.origin, g_nvn.depth) != 0) {
+    if (!device_ready()) {
         return k_fail;
     }
     const uint32_t slot = tex_slot_take();

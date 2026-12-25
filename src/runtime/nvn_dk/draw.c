@@ -144,7 +144,7 @@ static SELDOM void mk_make(NvnQueueHost *q, bool compute)
     const uint32_t qi = queue_index(q), k = g_mk.next++ % MK_N;
     struct MkSlot *m = &g_mk.w[k];
     *m = (struct MkSlot){
-        .rec = g_rec_index,
+        .rec = g_rec_now.index,
         .q = (uint8_t)qi,
         .pool = rs->bound.tex_pool[0],
         .npool = rs->bound.tex_pool[1] < UINT32_MAX ? (uint32_t)rs->bound.tex_pool[1] : UINT32_MAX,
@@ -372,7 +372,7 @@ static void vtx_check(NvnQueueHost *q)
     O2N_ERR("NVN: queue %u record %lu: vertex shader %016lx draws with attributes 0x%x whose buffer "
             "slots have no buffer. The first is attribute %u, slot %u; %u attributes are bound, "
             "first %08x %08x %08x %08x",
-            queue_index(q) + 1, (unsigned long)g_rec_index,
+            queue_index(q) + 1, (unsigned long)g_rec_now.index,
             (unsigned long)stage_key(rs->prog.gfx[DkStage_Vertex], DkStage_Vertex), bad, first,
             rs->vtx.attr[first] & 31u, rs->vtx.nattr, rs->vtx.attr[0], rs->vtx.attr[1],
             rs->vtx.attr[2], rs->vtx.attr[3]);
@@ -449,7 +449,7 @@ static bool programs_ready(NvnQueueHost *q)
     if (over) {
         ONCE("NVN: queue %u: draws that need shader scratch beyond 0x%x a warp are left out here; "
              "the first queue alone has more, 0x%x",
-             queue_index(q) + 1, q->scratch, g_queue_scratch);
+             queue_index(q) + 1, q->scratch, g_first_queue.scratch);
         return false;
     }
     /* After a load or a free, a shader at the same address may be another
