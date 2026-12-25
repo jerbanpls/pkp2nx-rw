@@ -28,7 +28,7 @@ struct Progress
 struct Task
 {
     // Where it stands.
-    bool running   = false;
+    bool running = false;
     bool stopAsked = false;
     Progress progress;
     // How it ended, once it ran.
@@ -43,9 +43,9 @@ struct Task
 
 const Task& task(const std::string& key); // good to keep until resetTasks
 bool running(const std::string& key);
-bool anyRunning(const std::string& prefix);
+bool anyRunning(const std::string& prefix); // of the tasks whose key begins so
 std::vector<std::string> runningWork();
-bool isCardTask(const std::string& key);
+bool isCardTask(const std::string& key); // it uses the console's card, which takes one at a time
 bool cardBusy();
 
 // ---- Starting and ending ----
@@ -79,12 +79,12 @@ Signal<std::string>& tasksChanged();
 
 // ---- What the pages ask of the engine ----
 
-void refreshDoctor();
+void refreshDoctor(); // what this computer has and lacks
 // One of the doctor's checks; an empty value when it told of none like that.
 const json::Value& doctorCheck(const std::string& id);
 void refreshGames();
 void refreshAll(); // both
-void refreshGame(const std::string& folder);
+void refreshGame(const std::string& folder); // and follows a shader build that runs
 void buildShaders(const std::string& folder);
 
 } // namespace o2n::gui
