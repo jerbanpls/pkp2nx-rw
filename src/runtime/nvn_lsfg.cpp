@@ -66,6 +66,7 @@ uint32_t align_up(uint64_t v, uint32_t a)
 
 struct Session {
     bool tried = false, ready = false;
+    bool in_run = false; /* o2n_lsfg_run has begun and not returned */
     DkDevice dev = nullptr;
     graph::Config config{};
     lsfg::cache::Loaded cache;
@@ -677,6 +678,11 @@ extern "C" void o2n_lsfg_off(void)
     if (!gp) {
         return;
     }
+    if (g.in_run) {
+        /* The caller's guard caught a deko3d error in there and jumped out. */
+        g.in_run = false;
+        (void)stop("the graphics driver reported an error");
+    }
     if (g.q || g.ready) {
         O2N_INFO("NVN: frame gen: off (%llu generated frames)",
                  (unsigned long long)g.generated_frames);
@@ -702,12 +708,8 @@ extern "C" void o2n_lsfg_flush_status(void)
     }
 }
 
-extern "C" bool o2n_lsfg_run(const DkFence *before, DkFence *done, const DkImage **gen)
+static bool run_frame(const DkFence *before, DkFence *done, const DkImage **gen)
 {
-    *gen = nullptr;
-    if (!gp || !g.ready) {
-        return false;
-    }
     const bool warm = g.warmup + 1u > g.schedule.warmup_frames && g.warmup >= 1u;
     const uint32_t stages = warm ? 1u : 0u;
     const uint32_t s = take();
@@ -814,4 +816,16 @@ extern "C" bool o2n_lsfg_run(const DkFence *before, DkFence *done, const DkImage
     g.frame = (g.frame + 1u) % g.schedule.cycle;
     g.warmup++;
     return true;
+}
+
+extern "C" bool o2n_lsfg_run(const DkFence *before, DkFence *done, const DkImage **gen)
+{
+    *gen = nullptr;
+    if (!gp || !g.ready) {
+        return false;
+    }
+    g.in_run = true;
+    const bool ok = run_frame(before, done, gen);
+    g.in_run = false;
+    return ok;
 }
