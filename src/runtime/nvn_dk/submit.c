@@ -331,8 +331,8 @@ static __attribute__((noinline)) DkMemBlock memblock_make(const DkMemBlockMaker 
         return NULL;
     }
     if (mb) {
-        space_note_at(O2N_SPACE_BLOCK, pool, dkMemBlockGetGpuAddr(mb), dkMemBlockGetSize(mb), ra,
-                      false);
+        o2n_nvn_space_note(O2N_SPACE_BLOCK, pool, dkMemBlockGetGpuAddr(mb), dkMemBlockGetSize(mb),
+                           ra);
         return mb;
     }
     /* A block made ahead may fail; for any other the game is stopped when it

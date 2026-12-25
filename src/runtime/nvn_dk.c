@@ -185,8 +185,6 @@ static NvnShader *sh_kept(uint64_t key);
 static bool early_trim(uint32_t frame, uint32_t age);
 static bool early_settle(uint32_t slot, bool use);
 static const uint8_t *gpu_cpu_any(uint64_t gpu, uint64_t n);
-static void space_note_at(uint32_t what, uint32_t slot, uint64_t gpu, uint64_t size, uint64_t ra,
-                          bool gone);
 static void pool_publish_block(uint32_t slot, NvnPoolHost *h, DkMemBlock mb, uint32_t flags);
 static uint64_t tic_addr(const uint32_t *w);
 static void tic_log(uint32_t qi, uint32_t id, const uint32_t *w, const char *why);

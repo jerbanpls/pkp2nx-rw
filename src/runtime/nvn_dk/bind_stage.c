@@ -60,7 +60,7 @@ typedef struct {
 static struct {
     DkMemBlock mem;  /* all tables, then the write log */
     bool failed;     /* there is no memory for it, for good */
-    uint32_t built;  /* g_raw_gen as the tables in use have it */
+    uint32_t built;  /* gpu_blocks_gen as the tables in use have it */
     uint64_t frame;  /* the presents at that build */
     uint32_t place;  /* where those tables are */
     uint64_t base[2];         /* their windows (RawList) */
@@ -277,7 +277,7 @@ static bool raw_refresh(DkCmdBuf cb)
         }
     }
     /* Before the build: a change during it asks for another one. */
-    const uint32_t blocks = __atomic_load_n(&g_raw_gen, __ATOMIC_ACQUIRE);
+    const uint32_t blocks = gpu_blocks_gen();
     if (blocks != g_raw.built && g_pres.seen != g_raw.frame) {
         g_raw.built = blocks;
         g_raw.frame = g_pres.seen;
@@ -525,8 +525,7 @@ static inline bool emit_sbufs(const StageJob *j)
         if (!e.addr) {
             /* Shaders often touch an unbound slot only if their constants
                say so: a block of zeros takes its place. */
-            e.addr = standin_block();
-            e.size = STANDIN_SIZE;
+            e = standin_buf();
         }
         if (!e.addr) {
             all = false;

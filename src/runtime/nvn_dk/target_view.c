@@ -66,7 +66,7 @@ static bool view_fits(uint32_t slot, const NvnTexHost *h, const NvnView *view)
    other numbers (cut_log); a few are told. */
 static void target_cut_note(const RecTarget *t, const NvnTexHost *h)
 {
-    const uint32_t before = __atomic_fetch_add(&g_cut_refused, 1, __ATOMIC_RELAXED);
+    const uint32_t before = __atomic_fetch_add(&g_cut.refused, 1, __ATOMIC_RELAXED);
     if (before < 4) {
         O2N_INFO("NVN: skipped: a copy or target use of level %u of texture %u, of which "
                  "texture_size keeps the levels from %u on",

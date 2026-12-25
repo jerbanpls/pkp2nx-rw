@@ -678,12 +678,12 @@ static void device_drop(void)
     g_nvn_dummy.ok = false;
 
     device_shaders_drop();
-    DkMemBlock *const shared[] = {&g_shared.dummy, &g_ring.mem, &g_shared.support, &g_standin};
+    DkMemBlock *const shared[] = {&g_shared.dummy, &g_ring.mem, &g_shared.support};
     for (uint32_t i = 0; i < sizeof(shared) / sizeof(shared[0]); i++) {
         block_free(shared[i]);
     }
+    standin_drop();
     cs_ring_drop();
-    g_standin_tried = false;
     bisect_fini();
     ovl_fini();
     device_loading_drop();

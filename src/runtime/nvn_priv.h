@@ -410,11 +410,13 @@ typedef struct NvnPoolHost {
     } back;
 } NvnPoolHost;
 
-/* o2n_nvn_space_note: which of the GPU's address spaces. */
+/* o2n_nvn_space_note: what came into the GPU's address space, and what went. */
 enum {
     O2N_SPACE_BLOCK    = 0,
     O2N_SPACE_XGENERIC = 1,
-    O2N_SPACE_XDEPTH   = 2
+    O2N_SPACE_XDEPTH   = 2,
+    O2N_SPACE_BLOCK_GONE,
+    O2N_SPACE_XIMG_GONE
 };
 
 #define NVN_CENSUS_SIDES 6
@@ -1128,17 +1130,14 @@ uint64_t   o2n_nvn_submits_all(void);
 bool       o2n_dk_fence_semaphore(const DkFence *fence, volatile uint32_t **sem, uint32_t *value);
 
 /* Which pool a GPU address is in, what was there, and lines about it. */
-void o2n_nvn_gpu_span_drop(uint32_t slot);
 void o2n_nvn_gpu_span_add(uint32_t slot, uint64_t gpu, uint64_t bytes, uint64_t off);
-void o2n_nvn_space_note(uint32_t what, uint32_t slot, uint64_t gpu, uint64_t bytes);
-void o2n_nvn_gone_note(uint32_t slot, uint64_t gpu, uint64_t bytes);
+void o2n_nvn_space_note(uint32_t kind, uint32_t slot, uint64_t gpu, uint64_t bytes, uint64_t maker);
 void o2n_nvn_kind_log(uint64_t gpu);
 
 /* Pools the CPU has cached, and the runtime's own image mappings. */
 void            o2n_nvn_cached_pool_left(void);
 bool            o2n_nvn_pool_gpu_uncached(uint32_t flags);
 bool            o2n_nvn_pool_cpu_cached(uint32_t flags);
-bool            o2n_nvn_own_images(void);
 struct NvnXImg *o2n_nvn_ximg_create(uint32_t slot, DkMemBlock mb, uint8_t *cpu, uint64_t size, uint32_t flags);
 bool            o2n_nvn_ximg_tex(DkImage *img, const DkImageLayout *l, uint32_t slot, struct NvnXImg *x, uint64_t pitch_gpu, uint64_t off);
 const char     *o2n_nvn_ximg_find(const struct NvnXImg *own, uint64_t gpu, uint64_t *off, bool near);
@@ -1191,7 +1190,7 @@ bool     o2n_nvn_code_gone(uint64_t addr, uint64_t bytes);
 bool     o2n_nvn_gb_out(uint64_t addr);
 uint64_t o2n_nvn_lost_zero(const uint8_t *mem, uint64_t bytes);
 void     o2n_nvn_drop_check(uint32_t slot, uint32_t flags, const void *mem, uint64_t bytes);
-bool     o2n_nvn_fin_drop_wanted(uint32_t flags, const void *mem, uint64_t bytes);
+bool     o2n_nvn_fin_drop_wanted(const NvnPoolHost *h);
 void     o2n_nvn_nocpu_pool_gone(uint32_t slot);
 void     o2n_nvn_nocpu_sweep(void);
 
