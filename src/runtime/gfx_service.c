@@ -541,16 +541,18 @@ static NvSizes nv_sizes(const O2nNvStatus *is)
     return text;
 }
 
-void o2n_nv_status_text(char *buf, size_t cap)
+O2nNvText o2n_nv_status_text(void)
 {
+    O2nNvText text;
     O2nNvStatus is;
     const Result rc = o2n_nv_status(&is);
     if (R_FAILED(rc)) {
-        snprintf(buf, cap, "nvdrv gave no status: 0x%x", rc);
-        return;
+        snprintf(text.s, sizeof(text.s), "nvdrv gave no status: 0x%x", rc);
+    } else {
+        snprintf(text.s, sizeof(text.s), "%u MiB, GetStatus %s%s", __nx_nv_transfermem_size >> 20,
+                 nv_sizes(&is).s, nv_full(&is) ? ", OUT OF MEMORY (0x1000)" : "");
     }
-    snprintf(buf, cap, "%u MiB, GetStatus %s%s", __nx_nv_transfermem_size >> 20, nv_sizes(&is).s,
-             nv_full(&is) ? ", OUT OF MEMORY (0x1000)" : "");
+    return text;
 }
 
 /* True, and the game is stopped, when that memory is used up. */
@@ -597,10 +599,8 @@ static Result open_nv(void)
        Initialize, and libnx does not. */
     const u64 on = 1;
     const Result margin = serviceDispatchIn(nvGetServiceSession(), 13, on);
-    char status[96];
-    o2n_nv_status_text(status, sizeof(status));
-    O2N_INFO("gfx: nvdrv up; GPU driver memory %s; firmware memory margin on: 0x%x", status,
-             margin);
+    O2N_INFO("gfx: nvdrv up; GPU driver memory %s; firmware memory margin on: 0x%x",
+             o2n_nv_status_text().s, margin);
     rc = nvMapInit();
     return R_FAILED(rc) ? rc : nvFenceInit();
 }

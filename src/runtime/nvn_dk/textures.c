@@ -219,21 +219,20 @@ static void top_kinds_log(void)
 /* The GPU driver's memory for this process (gfx_service.c), if it changed. */
 static void nv_mem_log(void)
 {
-    static char told[96];
-    char now[sizeof(told)];
-    o2n_nv_status_text(now, sizeof(now));
-    if (strcmp(now, told) == 0) {
+    static O2nNvText told;
+    const O2nNvText now = o2n_nv_status_text();
+    if (strcmp(now.s, told.s) == 0) {
         return;
     }
-    memcpy(told, now, sizeof(told));
+    told = now;
     if (!g_map_quick) {
-        O2N_INFO("memory: the GPU driver has %s; %lu memory blocks were made for the GPU", now,
+        O2N_INFO("memory: the GPU driver has %s; %lu memory blocks were made for the GPU", now.s,
                  LU(g_nvn_blocks_made));
     } else {
         O2N_INFO("memory: the GPU driver has %s; %lu memory blocks were made for the GPU; "
                  "gpu_map_quick tried %u small maps without a wait, of which the kernel refused "
                  "%u, made after one",
-                 now, LU(g_nvn_blocks_made), RLX(g_map_quick_n), RLX(g_map_quick_back));
+                 now.s, LU(g_nvn_blocks_made), RLX(g_map_quick_n), RLX(g_map_quick_back));
     }
 }
 
