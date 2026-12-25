@@ -440,9 +440,10 @@ static void test_plan_versions(void) {
     // the part files' ".part" twin is covered for the packed files
     fresh();
     put("PKP2NX/games/g/settings.ini.part", "x");
+    put("PKP2NX/games/g/settings.ini.new", "x");
     put("PKP2NX/games/g/movies.pack.part", "x");
     put("PKP2NX/games/g/shaders.pack.part", "x");
-    CHECK(plan_is("g", "T", S, "6:0:/games/g/settings.ini.part\n"));
+    CHECK(plan_is("g", "T", S, "6:0:/games/g/settings.ini.new\n6:0:/games/g/settings.ini.part\n"));
     CHECK(plan_is("g", "T", M, "4:0:/games/g/movies.pack.part\n"));
     CHECK(plan_is("g", "T", P, "2:0:/games/g/shaders.pack.part\n"));
 }

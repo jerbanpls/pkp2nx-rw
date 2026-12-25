@@ -7,6 +7,7 @@ the old file or the whole new one, and the next run finishes the copy.
 Run: python3 -I tests/test_card_copy.py (made-up files, this computer only)
 """
 import contextlib
+import importlib.util
 import io
 import os
 import random
@@ -26,12 +27,21 @@ import card_ftp  # noqa: E402
 from card_core import CardError  # noqa: E402
 from card_ftp import FtpWay, connect_from_env  # noqa: E402
 from ftp_fixture import FtpCard  # noqa: E402
+from o2n_card import LocalCard  # noqa: E402
+from sdftp_edit import SETTINGS_KEYS  # noqa: E402
 from sdftp_remove import rm_allowed  # noqa: E402
 
 HOME = "/switch/pkp2nx"
 TITLE = HOME + "/install/Demo.nsp"
 RECEIPT = HOME + "/install/Demo.install.ini"
 RECEIPT_GOES = ["STOR %s.part" % RECEIPT, "RNFR %s.part" % RECEIPT, "RNTO " + RECEIPT]
+
+
+def pack_game():
+    spec = importlib.util.spec_from_file_location("pack_game", REPO / "scripts/pack-game.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class Case(unittest.TestCase):
@@ -197,6 +207,60 @@ class Ftp(Case):
         self.assertIn("the SD card is full", said)
         self.assertIsNone(self.on_card(TITLE + ".part"))
 
+    def test_a_card_that_fills_up_in_the_middle_of_a_file(self):
+        big = random.Random(7).randbytes(24 << 20)  # more than waits in the connection
+        self.write("repo/build/games/Demo.nsp", big)
+        server = self.serve()
+        for answer, tries in (("452 no space", 1), ("552 no space", 1), ("426 write error", 3),
+                              ("451 write error", 3), ("550 write error", 3)):
+            for room in (0, 5 << 20):
+                server.room, server.log[:] = (room, answer), []
+                code, said = self.sdftp("push-nsp", self.profile)
+                self.assertEqual((code, self.on_card(TITLE)), (1, b"the old title"), said)
+                self.assertRegex(said, "the SD card is (probably )?full")
+                self.assertIsNone(self.on_card(TITLE + ".part"), answer)
+                self.assertLessEqual(said.count("connecting again"), tries - 1, said)
+        server.room = None
+        self.assertEqual(self.sdftp("push-nsp", self.profile)[0], 0)
+        self.assertEqual(self.on_card(TITLE), big)
+
+    def test_a_bad_connection_is_not_taken_for_a_full_card(self):
+        server = self.serve()
+        server.cut = [("STOR", 100000)] + [("APPE", 0)] * 4
+        code, said = self.sdftp("push-nsp", self.profile)
+        self.assertIn("goes on where it stopped", said)
+        self.assertEqual(self.on_card(TITLE + ".part"), self.new[:100000])
+
+    def test_a_refusal_is_said_in_words(self):
+        server = self.serve()
+        for verb, command in ("STOR", "push-nsp"), ("MKD", "push-romfs"), ("RNFR", "push-nsp"):
+            server.refuse = {verb: "550 read only"}
+            code, said = self.sdftp(command, self.profile)
+            self.assertEqual(code, 1, said)
+            self.assertIn("refused a step (550 read only)", said)
+        server.refuse = {"RETR": "550 no"}
+        self.write("card%s/games/demo/settings.ini" % HOME, b"x=1\n")
+        code, said = self.sdftp("pull-settings", self.profile, self.tmp / "out")
+        self.assertEqual(code, 1)
+        self.assertIn("refused a step (550 no)", said)
+
+    def test_a_console_that_is_gone_is_said_in_words(self):
+        server = self.serve()
+        self.write("card%s/games/demo/settings.ini" % HOME, b"x=1\n")
+        server.hang_up = {"RETR"}
+        code, said = self.sdftp("pull-settings", self.profile, self.tmp / "out")
+        self.assertEqual(code, 1, said)
+        self.assertIn("the connection to the console broke", said)
+
+    def test_a_server_that_cannot_go_on_with_a_file(self):
+        server = self.serve()
+        for answer in "500 what", "502 not known":
+            self.write("card" + TITLE, b"the old title")
+            self.write("card%s.part" % TITLE, self.new[:5000])
+            server.refuse = {"APPE": answer}
+            code, said = self.sdftp("push-nsp", self.profile)
+            self.assertEqual((code, self.on_card(TITLE)), (0, self.new), said)
+
     def test_a_setting_is_never_written_over_a_file_that_could_not_be_read(self):
         server = self.serve()
         game = HOME + "/games/demo"
@@ -218,6 +282,45 @@ class Ftp(Case):
         server.refuse = {}
         self.assertEqual(self.sdftp("set", self.profile, "log_level=3")[0], 0)
         self.assertEqual(self.on_card(game + "/settings.ini"), b"log_level = 3\n")
+
+    def test_settings_are_never_lost_by_a_cut(self):
+        server = self.serve()
+        ini = HOME + "/games/demo/settings.ini"
+        mine, wanted = b"render = 960x540\nlog_level = 2\n", b"render = 960x540\nlog_level = 3\n"
+        self.write("card" + ini, mine)
+        self.write("card%s.new" % ini, b"half of an old sa")
+        # The connection goes for good before each step that changes the card.
+        for step in range(20):
+            for left in self.sd.rglob("settings.ini*"):
+                left.unlink()
+            self.write("card" + ini, mine)
+            self.write("card%s.new" % ini, b"half of an old sa")
+            changes, run = [], server.finish_change
+            server.finish_change = lambda line: changes.append(line) or len(changes) <= step
+            code, said = self.sdftp("set", self.profile, "log_level=3")
+            server.finish_change = run
+            # What the console finds at its next start (include/o2n/wholefile.h).
+            kept = self.on_card(ini) or self.on_card(ini + ".new")
+            self.assertIn(kept, (mine, wanted), (step, changes))
+            pulled = self.tmp / "pulled"
+            self.assertEqual(self.sdftp("pull-settings", self.profile, pulled)[0], 0)
+            self.assertEqual((pulled / "settings.ini").read_bytes(), kept)
+            self.assertEqual(self.sdftp("set", self.profile, "log_level=3")[0], 0)
+            self.assertEqual(self.on_card(ini), wanted, step)
+            if not code:
+                break
+        self.assertGreater(step, 3)
+
+    def test_set_goes_on_with_what_a_cut_save_of_the_console_left(self):
+        ini = HOME + "/games/demo/settings.ini"
+        for way in (), ("--via", self.sd):
+            if not way:
+                self.serve()
+            self.write("card%s.new" % ini, b"render = 960x540\n")
+            (self.sd / ini.strip("/")).unlink(missing_ok=True)
+            self.assertEqual(self.sdftp(*way, "set", self.profile, "log_level=3")[0], 0)
+            self.assertEqual(self.on_card(ini), b"render = 960x540\nlog_level = 3\n")
+            self.assertIsNone(self.on_card(ini + ".new"))
 
     def test_an_empty_file(self):
         self.serve()
@@ -309,6 +412,56 @@ class Folder(Case):
         self.assertEqual(code, 1)
         self.assertIn("card path leaves", said)
         self.assertEqual([p.name for p in outside.iterdir()], ["keep.txt"])
+
+    def test_the_album_with_captures_that_games_saved_themselves(self):
+        album = "card/Nintendo/Album/"
+        for path in ("2026/01/02/2026010203040500-A.jpg", "2026/01/03/2026010303040500-A.mp4",
+                     "Extra/0123ABCD/2026/01/04/2026010403040500-B.jpg", "2026/01/stray.txt",
+                     "other/a/b/c.txt"):
+            self.write(album + path, path)
+        out = self.tmp / "album"
+        code, said = self.sdftp("--via", self.sd, "pull-album", out, "--last", "2")
+        self.assertEqual((code, sorted(p.name for p in out.iterdir())),
+                         (0, ["2026010303040500-A.mp4", "2026010403040500-B.jpg"]), said)
+        self.assertEqual(self.sdftp("--via", self.sd, "pull-album", out)[0], 0)
+        self.assertEqual(len(list(out.iterdir())), 3)
+
+    def test_removed_settings_do_not_come_back(self):
+        ini = "%s/games/demo/settings.ini" % HOME
+        for name in ini, ini + ".new", ini + ".part":
+            self.write("card" + name, b"x")
+        removed = []
+        with patch.object(LocalCard, "remove", autospec=True,
+                          side_effect=lambda card, path: removed.append(path) or True):
+            self.sdftp("--via", self.sd, "rm-game", self.profile, "settings", "--yes")
+        # A cut after the first one leaves nothing that the console would take for the settings.
+        self.assertEqual(removed, [ini + ".new", ini, ini + ".part"])
+        self.assertEqual(self.sdftp("--via", self.sd, "rm-game", self.profile, "settings", "--yes")[0], 0)
+        self.assertEqual(list(self.sd.rglob("settings.ini*")), [])
+
+    def test_set_knows_every_setting_of_the_console(self):
+        table = re.search(r"k_settings\[\] = \{(.*?)\n\};", (REPO / "src/common/config.c").read_text(),
+                          re.DOTALL)
+        self.assertEqual(sorted(re.findall(r'SETTING\("(\w+)"', table[1])), sorted(SETTINGS_KEYS))
+
+    def test_a_folder_with_a_number_sign_in_its_name(self):
+        dump = self.tmp / "Games #1/dump"
+        shutil.copytree(self.tmp / "dump", dump)
+        text = self.profile.read_text().replace(str(self.tmp / "dump"), str(dump))
+        self.profile.write_text(text.replace("name = Demo", "name = Demo  # a note") +
+                                "icon = %s\n" % (dump / "my #2.jpg"))
+        self.assertEqual(self.sdftp("--via", self.sd, "push-romfs", self.profile)[0], 0)
+        self.assert_romfs_whole()
+        for prof in sdftp.read_profile(str(self.profile)), pack_game().read_profile(str(self.profile)):
+            self.assertEqual((prof["name"], prof["exefs"], prof["icon"]),
+                             ("Demo", str(dump / "exefs"), str(dump / "my #2.jpg")))
+
+    def test_the_version_of_a_dump_with_a_number_sign_in_its_path(self):
+        self.write("two/profile.ini", "name = Demo\nfolder = demo\ntitle_id = 0x0100000000abc000\n")
+        self.write("two/local.ini", "exefs = %s\n" % (self.tmp / "Games #1/updates/5/exefs"))
+        for version in "59":
+            (self.tmp / "two/versions" / version).mkdir(parents=True)
+        self.assertEqual(sdftp.o2n_profile.local_version(str(self.tmp / "two")), 5)
 
     def test_removing_a_game(self):
         self.assertEqual(self.sdftp("--via", self.sd, "push-romfs", self.profile)[0], 0)

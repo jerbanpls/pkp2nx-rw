@@ -11,9 +11,9 @@ import errno
 import hashlib
 import os
 import posixpath
-from ftplib import FTP, error_perm, error_proto, error_reply, error_temp
+from ftplib import FTP, all_errors, error_perm, error_proto, error_reply, error_temp
 
-from card_core import Card, CardError, CardLost, digest, ranges_to_check, without_folder
+from card_core import BROKE, Card, CardError, CardLost, digest, ranges_to_check, without_folder
 
 BLOCK = 1 << 16
 ANSWER_IN = 20  # seconds, for a new connection
@@ -21,6 +21,9 @@ REPLY_IN = 60   # later: a console says that a file is there once its card has a
 CUT_IN = 10     # for what it says to a transfer that this end cut short
 # What an OSError of a network carries; one of a local file has another number.
 NETWORK = {None, errno.EHOSTUNREACH, errno.ENETUNREACH, errno.ENETDOWN, errno.ETIMEDOUT}
+NO_SUCH_COMMAND = ("500", "502")
+PROBABLY_FULL = ("the SD card is probably full: the console takes no more of %s. Make room on the card, "
+                 "then copy again: what is done already stays done")
 
 
 def connect_from_env():
@@ -56,6 +59,14 @@ def connect_from_env():
     return link
 
 
+def in_words(error):
+    """An error of ftplib as a sentence for the player."""
+    if isinstance(error, error_perm):
+        return ("the FTP app on the console refused a step (%s). Check the settings of that "
+                "app, then try again" % error)
+    return BROKE
+
+
 class Window:
     """The next `left` bytes of an open file, read as ftplib reads a file."""
 
@@ -77,6 +88,8 @@ class FtpWay(Card):
         self.connect = connect
         self.ftp = connect()
         self.made = set()  # folders known to be on the card
+        self.cut_off = None  # the file whose last copy the console itself ended early
+        self.stood_at = None  # its size after the copy before that one
 
     def reconnect(self):
         try:
@@ -94,6 +107,9 @@ class FtpWay(Card):
 
     def no_room(self, error):
         return isinstance(error, (error_temp, error_perm)) and str(error)[:3] in ("452", "552")
+
+    def refusal(self, error):
+        return in_words(error) if isinstance(error, error_perm) else None
 
     def close(self):
         try:
@@ -209,8 +225,53 @@ class FtpWay(Card):
                         raise
             self.made.add(folder)
 
+    def growing(self, part, there):
+        """Stops when the console ended two copies of a file in a row and it
+        has the same size after both. The half file goes: it would keep the
+        card full, and the game needs some room for its save."""
+        ended, self.cut_off = self.cut_off == part, None
+        if ended and self.stood_at == there:
+            self.stood_at = None
+            self.remove(part)
+            raise CardError(PROBABLY_FULL % posixpath.basename(part))
+        self.stood_at = there if ended else None
+
+    def answer_to(self, error):
+        """What the console says of a copy that failed with `error`; None when
+        it says nothing. On a full card some servers hang up on the data first
+        and give the reason after that."""
+        if isinstance(error, (error_temp, error_perm)):
+            return error
+        if isinstance(error, ConnectionError):
+            try:
+                self.ftp.sock.settimeout(CUT_IN)
+                self.ftp.voidresp()
+            except (error_temp, error_perm) as answer:
+                return answer
+            except all_errors:
+                pass
+        return None
+
+    def store(self, verb, local, start, size, part, progress):
+        """`size` bytes of the local file from `start`, by STOR or APPE."""
+        with open(local, "rb") as f:
+            f.seek(start)
+            rest = Window(f, size)
+            try:
+                self.ftp.storbinary("%s %s" % (verb, self.owned(part)), rest, blocksize=BLOCK,
+                                    callback=lambda block: progress(len(block)))
+            except all_errors as e:
+                answer = self.answer_to(e) if rest.left < size else None
+                if answer is None:
+                    raise
+                if self.no_room(answer):
+                    raise answer from e
+                self.cut_off = part
+                raise CardLost(str(answer)) from e
+
     def send(self, local, base, size, part, progress):
         there = self.size(part)
+        self.growing(part, there or 0)
         if there is not None and there > size:  # left by a copy of something else
             self.remove(part)
             there = None
@@ -219,11 +280,15 @@ class FtpWay(Card):
         # Without a .part this also makes the file of 0 bytes.
         there = there or 0
         progress.skip = there
-        command = "%s %s" % ("APPE" if there else "STOR", self.owned(part))
-        with open(local, "rb") as f:
-            f.seek(base + there)
-            self.ftp.storbinary(command, Window(f, size - there), blocksize=BLOCK,
-                                callback=lambda block: progress(len(block)))
+        try:
+            self.store("APPE" if there else "STOR", local, base + there, size - there, part,
+                       progress)
+        except error_perm as e:
+            if not there or str(e)[:3] not in NO_SUCH_COMMAND:
+                raise
+            self.remove(part)  # a server without APPE: the whole file again
+            there = progress.skip = 0
+            self.store("STOR", local, base, size, part, progress)
         return there
 
     def rename(self, src, dst):

@@ -6,12 +6,13 @@ import glob
 import hashlib
 import os
 import posixpath
+import re
 import sys
 import time
 from pathlib import Path
 
 import o2n_profile
-from sdftp_common import MODULE_DIR, beside_exefs, die, game_folder, plain, read_profile
+from sdftp_common import MODULE_DIR, beside_exefs, die, game_folder, read_profile
 
 REPORTS = ("/atmosphere/crash_reports", "/atmosphere/fatal_reports")
 NEWEST = 3           # reports of each kind in a folder
@@ -70,7 +71,7 @@ def known_titles(repo):
             for _, line in o2n_profile.lines(path):
                 key, _, value = line.partition("=")
                 if key.strip() == "title_id":
-                    title = plain(value)
+                    title = o2n_profile.value_of("title_id", value)
             if title is not None:
                 found.add("%016x" % int(title, 0))
         except (o2n_profile.ProfileError, ValueError):
@@ -206,9 +207,12 @@ def pull_album(card, dest, last=None):
               ["/Nintendo/Album"] if card.list(path)]
     if not albums:
         die("no Album on the card, neither in /Nintendo nor in a folder of /emuMMC")
-    folders = albums
-    for _ in ("year", "month", "day"):
-        folders = ["%s/%s" % (f, name) for f in folders for name in card.list(f)]
+    # What a game saved itself is in Extra/<ID>, a small Album of its own.
+    folders = albums + ["%s/Extra/%s" % (a, name) for a in albums
+                        for name in card.list(a + "/Extra")]
+    for digits in (4, 2, 2):  # year, month, day
+        folders = ["%s/%s" % (f, name) for f in folders for name in card.list(f)
+                   if re.fullmatch("[0-9]{%d}" % digits, name)]
     # A capture's name begins with its time.
     captures = sorted((name, folder) for folder in folders for name in card.list(folder))
     if last is not None:

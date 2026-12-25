@@ -19,10 +19,12 @@ TITLE_NOTE = "The title is still on the console: delete it in System Settings > 
 # Per part: what lies in each update's folder, what lies in the game's folder.
 # Files that are copied may also have left a <name>.part.
 # The note of what a RomFS should hold goes last: until then a folder that is
-# half gone does not count as whole.
+# half gone does not count as whole. What a cut save of the settings left goes
+# before them: alone, the console would take it for the settings.
 IN_UPDATES = {"romfs": ["romfs", "romfs" + ROMFS_PACK_SUFFIX, "romfs" + EXPECT_SUFFIX + ".part",
                         "romfs" + EXPECT_SUFFIX], "code": ["exefs"]}
-IN_GAME = {"romfs": ["aoc"], "code": [MODULE_DIR], "logs": ["logs", DRAWDUMP_NAME]}
+IN_GAME = {"romfs": ["aoc"], "code": [MODULE_DIR], "logs": ["logs", DRAWDUMP_NAME],
+           "settings": ["settings.ini.new"]}
 COPIED = {"pack": [PACK_NAME, *(PACK_PART_FMT % n for n in range(1, PACK_PARTS)), PACK_FIX_NAME,
                    SBUF_NAME, GSFOLD_NAME, WARM_NAME],
           "fix": [PACK_FIX_NAME], "movies": [MOVIES_NAME], "settings": ["settings.ini"]}

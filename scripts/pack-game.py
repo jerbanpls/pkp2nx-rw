@@ -229,8 +229,8 @@ def read_profile(path):
     prof = {}
     try:
         for _where, line in o2n_profile.lines(path):
-            key, value = line.split("=", 1)
-            prof[key.strip()] = value.split(" #", 1)[0].strip()
+            key, _, value = line.partition("=")
+            prof[key.strip()] = o2n_profile.value_of(key.strip(), value)
     except o2n_profile.ProfileError as e:
         die(str(e))
     for key in ("name", "folder", "title_id"):

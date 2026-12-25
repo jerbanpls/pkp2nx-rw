@@ -243,7 +243,8 @@ static void plan_file_in(O2nRemovePlan *plan, unsigned part, Path *at, const cha
     path_cut(at, folder);
 }
 
-static void plan_folder_in(O2nRemovePlan *plan, unsigned part, Path *at, const char *name) {
+// Only the name itself, a folder or a file.
+static void plan_name_in(O2nRemovePlan *plan, unsigned part, Path *at, const char *name) {
     const size_t folder = at->length;
     if (!path_enter(at, name)) return;
     plan_add(plan, part, at);
@@ -251,14 +252,14 @@ static void plan_folder_in(O2nRemovePlan *plan, unsigned part, Path *at, const c
 }
 
 static void version_romfs(void *plan, unsigned part, Path *version) {
-    plan_folder_in(plan, part, version, "romfs");
-    plan_folder_in(plan, part, version, "romfs" O2N_ROMFS_PACK_SUFFIX);
+    plan_name_in(plan, part, version, "romfs");
+    plan_name_in(plan, part, version, "romfs" O2N_ROMFS_PACK_SUFFIX);
     // Last: as long as it is there, a half removed RomFS is known to be one.
     plan_file_in(plan, part, version, "romfs" O2N_ROMFS_EXPECT_SUFFIX);
 }
 
 static void version_exefs(void *plan, unsigned part, Path *version) {
-    plan_folder_in(plan, part, version, "exefs");
+    plan_name_in(plan, part, version, "exefs");
 }
 
 static void plan_title(O2nRemovePlan *plan, unsigned part, const O2nRemoveGame *game) {
@@ -284,11 +285,11 @@ static void plan_part(O2nRemovePlan *plan, unsigned part, const O2nRemoveGame *g
     switch (part) {
     case O2N_RM_ROMFS:
         each_version(folder, version_romfs, plan, part);
-        plan_folder_in(plan, part, folder, "aoc");
+        plan_name_in(plan, part, folder, "aoc");
         break;
     case O2N_RM_CODE:
         each_version(folder, version_exefs, plan, part);
-        plan_folder_in(plan, part, folder, "modules");
+        plan_name_in(plan, part, folder, "modules");
         break;
     case O2N_RM_PACK:
         plan_pack_files(plan, part, folder);
@@ -300,10 +301,12 @@ static void plan_part(O2nRemovePlan *plan, unsigned part, const O2nRemoveGame *g
         plan_file_in(plan, part, folder, O2N_ROVL_NAME);
         break;
     case O2N_RM_LOGS:
-        plan_folder_in(plan, part, folder, "logs");
+        plan_name_in(plan, part, folder, "logs");
         plan_file_in(plan, part, folder, O2N_DRAWDUMP_NAME);
         break;
     case O2N_RM_SETTINGS:
+        // First: alone, what a cut save left would pass for the settings (o2n/wholefile.h).
+        plan_name_in(plan, part, folder, "settings.ini.new");
         plan_file_in(plan, part, folder, "settings.ini");
         break;
     case O2N_RM_TITLE:

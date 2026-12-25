@@ -11,7 +11,8 @@ import datetime
 import os
 import re
 
-from sdftp_common import die, plain, profile_rows
+from o2n_profile import value_of
+from sdftp_common import die, profile_rows
 
 # Pieces of the formats. A site is a place in a module: main+0x1a2b30.
 MODULE = r"[A-Za-z0-9]{1,15}"
@@ -60,7 +61,7 @@ class Lines:
     def of(self, *keys):
         """[(where, key, value)] of the lines with these keys, in order,
         without comments and with single spaces."""
-        return [(at, k, " ".join(plain(v).split())) for at, k, v in self.rows if k in keys]
+        return [(at, k, " ".join(value_of(k, v).split())) for at, k, v in self.rows if k in keys]
 
     def last(self, key):
         """(where, value) of the line that counts, or None."""
@@ -139,7 +140,7 @@ def options_and_patches(lines):
                 group_on.add(group)
             options.append(value)
         elif key == "patch":
-            value = " ".join(plain(value).split())
+            value = " ".join(value_of(key, value).split())
             words = value
             if value.startswith("@"):
                 name, _, words = value[1:].partition(" ")
@@ -525,7 +526,7 @@ def hidden_files(lines, romfs):
     for at, key, value in lines.rows:
         if key != "romfs_hide":
             continue
-        value = plain(value)  # spaces inside a name count
+        value = value_of(key, value)  # spaces inside a name count
         if len(value.encode()) >= HIDE_BYTES or {"", ".", ".."} & set(value.split("/")):
             die("%s: romfs_hide must be the path of a file or folder inside romfs "
                 "(no leading or trailing '/', no '.' or '..'), under %d bytes" % (at, HIDE_BYTES))

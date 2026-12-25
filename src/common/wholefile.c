@@ -56,3 +56,14 @@ bool o2n_file_replace(const char *path, const void *data, size_t len)
     remove(path);
     return rename(fresh, path) == 0;
 }
+
+static bool gone(const char *path)
+{
+    return remove(path) == 0 || errno == ENOENT;
+}
+
+bool o2n_file_remove(const char *path)
+{
+    Name fresh;
+    return new_name(fresh, path) && gone(fresh) && gone(path);
+}

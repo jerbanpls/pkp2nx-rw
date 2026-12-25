@@ -48,11 +48,6 @@ def take_value(args, option):
     return before + after[1:], after[0]
 
 
-def plain(value):
-    """A profile value without its ' #' comment and spare spaces at the ends."""
-    return value.split(" #", 1)[0].strip()
-
-
 def profile_rows(path):
     """The profile's lines in reading order: [(where, key, value as written)].
     `where` is for messages."""
@@ -71,7 +66,7 @@ def read_profile(path):
     """The profile as {key: value}, the last line of a key counting, with the
     numbers title_id and version, and local_ini: the file for the paths of
     this computer."""
-    prof = {key: plain(value) for _, key, value in profile_rows(path)}
+    prof = {key: o2n_profile.value_of(key, value) for _, key, value in profile_rows(path)}
     missing = [k for k in ("name", "folder", "title_id") if not prof.get(k)]
     if missing:
         die("profile %s has no %s" % (path, missing[0]))

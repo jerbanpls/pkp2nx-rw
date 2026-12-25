@@ -17,12 +17,17 @@ import threading
 import time
 
 BLOCK = 1 << 14
+CHANGES = ("STOR", "APPE", "DELE", "RMD", "MKD", "RNFR", "RNTO")  # the commands that change the card
 
 # For "python -c": the script given next as it is, but it opens a lost connection again at once.
 NO_PAUSES = ("import os, runpy, sys; del sys.argv[0]; "
              "sys.path.insert(0, os.path.join(os.path.dirname(sys.argv[0]), '../../scripts')); "
              "import card_core; card_core.PAUSES = (0,) * 4; "
              "runpy.run_path(sys.argv[0], run_name='__main__')")
+
+
+class CardIsFull(Exception):
+    """The answer to a file that the card has no room for."""
 
 
 class Session(socketserver.StreamRequestHandler):
@@ -39,6 +44,8 @@ class Session(socketserver.StreamRequestHandler):
                 refused = self.server.refuse.get(verb) or \
                     self.server.refuse.get("%s %s" % (verb, what))
                 if verb in self.server.hang_up:
+                    return
+                if verb in CHANGES and not self.server.finish_change(self.server.log[-1]):
                     return
                 if refused:
                     self.say(refused)
@@ -165,6 +172,8 @@ class Session(socketserver.StreamRequestHandler):
                     block = data.recv(BLOCK if left is None else min(BLOCK, left))
                     if not block:
                         return True
+                    if self.server.room and f.tell() + len(block) > self.server.room[0]:
+                        raise CardIsFull(self.server.room[1])
                     f.write(block)
                     left = None if left is None else left - len(block)
                     time.sleep(self.server.pause)
@@ -182,6 +191,9 @@ class Session(socketserver.StreamRequestHandler):
         try:
             with data:
                 going = run(data)
+        except CardIsFull as e:
+            self.say(str(e))
+            return None
         except OSError:
             if self.server.silent_cuts:
                 time.sleep(self.server.silent_cuts.pop(0))
@@ -204,8 +216,10 @@ class FtpCard(socketserver.ThreadingTCPServer):
         self.folder = str(folder)
         self.log = []
         self.cut = []             # [(STOR, APPE or RETR, bytes)], each once
+        self.room = None          # (size no file can grow over, the answer to one that would)
         self.refuse = {}          # {verb or whole command: answer}
         self.hang_up = set()
+        self.finish_change = lambda line: True  # False: hang up at this command that changes the card
         self.silent = []          # seconds until a STOR or APPE is answered, each once
         self.silent_cuts = []     # the same for a transfer that the other end cut
         self.pause = 0            # seconds after each block that arrives
@@ -225,5 +239,4 @@ class FtpCard(socketserver.ThreadingTCPServer):
 
     def changes(self):
         """The commands that change the card."""
-        verbs = ("STOR", "APPE", "DELE", "RMD", "MKD", "RNFR", "RNTO")
-        return [line for line in self.log if line.split(" ")[0] in verbs]
+        return [line for line in self.log if line.split(" ")[0] in CHANGES]

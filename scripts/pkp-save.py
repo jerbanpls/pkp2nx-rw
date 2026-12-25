@@ -37,6 +37,7 @@ Commands:
 
 Close the game or emulator before moving a save, and keep a backup.
 """
+import ftplib
 import io
 import os
 import shutil
@@ -134,12 +135,12 @@ def find_saves():
                         continue  # a save this tool set aside
                     if is_save(t) and has_game_files(t):
                         found.append((emu, t))
-        else:  # <data>/bis/user/save/<save id>/0 (and a second copy in 1)
+        else:  # <data>/bis/user/save/<save id>/0; 1 is the copy the emulator works on
             for sid in subdirs(root / "bis/user/save"):
-                for slot in ("0", "1"):
-                    t = sid / slot
+                for t in (sid / "0", sid / "1"):
                     if is_save(t) and has_game_files(t):
-                        found.append(("%s (copy %s)" % (emu, slot), t))
+                        found.append((emu, t))
+                        break
     found.sort(key=lambda e: newest(e[1]), reverse=True)
     return found
 
@@ -304,6 +305,9 @@ def cmd_to_emulator(args):
     if not dst.is_dir():
         die("%s is not a folder; run the game once in the emulator, then pass the folder "
             "`find` lists" % dst)
+    kept = dst.resolve().with_name("0")
+    if dst.resolve().name == "1" and kept.is_dir():
+        die("Ryujinx makes %s again from %s at each start; give that folder instead" % (dst, kept))
     with tempfile.TemporaryDirectory() as tmp:
         src = materialize(args[0], tmp)
         if src.resolve() == dst.resolve():
@@ -344,6 +348,7 @@ def cmd_pull(args):
     if not out or args:
         die("usage: pull --out DIR [--via ftp|usb|DIR] [--jksv /JKSV]")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import card_ftp
     import o2n_card  # the repo's card access: FTP, USB or a card folder
     try:
         card = o2n_card.open_card(via)
@@ -353,6 +358,8 @@ def cmd_pull(args):
             card.close()
     except (o2n_card.CardError, OSError) as e:
         die(str(e))
+    except (ftplib.Error, EOFError) as e:
+        die(card_ftp.in_words(e))
     print("%d zip(s) copied to %s" % (got, out))
     if damaged:
         die("not copied, since they are damaged on the card: %s. Make a new backup in JKSV."
