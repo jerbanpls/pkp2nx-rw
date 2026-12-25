@@ -36,7 +36,6 @@ without jemalloc, which uam would link if it is there. --allow-libs leaves
 the check out, for tests on this computer.
 """
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -56,6 +55,7 @@ import o2n_payload  # noqa: E402
 import o2n_pe  # noqa: E402
 import toolkit_hacbrewpack  # noqa: E402
 import toolkit_libs  # noqa: E402
+from o2n_ffmpeg_win import sha256  # noqa: E402
 
 EXE = ".exe" if os.name == "nt" else ""
 BIN, XLATE = "external/bin/", "external/xlate/"
@@ -64,14 +64,6 @@ USB_HELPER = BIN + "o2n-mtp.exe"
 
 def die(msg):
     sys.exit("build-toolkit: " + str(msg))
-
-
-def sha256(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        while block := f.read(1 << 20):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def files_below(folder):

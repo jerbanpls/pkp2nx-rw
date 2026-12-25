@@ -32,6 +32,7 @@ stops the script, as does a part that has none listed.
 --check-runtime-map looks through the runtime's link map for libraries that
 are not listed.
 """
+import functools
 import os
 import re
 import shutil
@@ -242,7 +243,7 @@ PYTHONS = {
 
 def python_notices(system, python_dir, out):
     """Copies the texts of a bundled Python into out/python; returns its
-    lines for the index."""
+    paragraph of the index."""
     if not python_dir:
         die("the %s-bundle part needs --python-dir" % system.lower())
     packages, more, own_licence, remarks = PYTHONS[system]
@@ -266,10 +267,11 @@ def python_notices(system, python_dir, out):
         shutil.copytree(info / "licenses", place / info.name, dirs_exist_ok=True)
     if missing:
         die("%s Python is missing packages: %s" % (system, ", ".join(sorted(missing))))
-    return [system + " Python and its packages",
-            "  python-build-standalone 20261026, CPython 3.12.16, PSF-2.0",
-            *("  " + remark for remark in remarks),
-            "  See python/ for the library and pip, LZ4 and Zstandard notices.", ""]
+    return "\n  ".join([
+        system + " Python and its packages",
+        "python-build-standalone 20261026, CPython 3.12.16, PSF-2.0",
+        *remarks,
+        "See python/ for the library and pip, LZ4 and Zstandard notices."])
 
 
 # --- collecting ---
@@ -284,7 +286,7 @@ def chosen_parts(builds):
 def index_entry(part):
     facts = [", ".join(filter(None, (look_up(part.version), part.licence))),
              part.source, ", ".join(part.texts), part.note]
-    return [part.name, *("  " + fact for fact in facts if fact), ""]
+    return "\n  ".join([part.name, *filter(None, facts)])
 
 
 def collect(builds, out, gui_build, python_dir):
@@ -293,8 +295,9 @@ def collect(builds, out, gui_build, python_dir):
         check_translator()
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    index = ["The licences of what this build of PKP2NX / Ounce2NX contains (%s)." % ", ".join(builds),
-             "Each text named here is in this folder.", ""]
+    # Paragraphs, with an empty line between them.
+    index = ["The licences of what this build of PKP2NX / Ounce2NX contains (%s).\n"
+             "Each text named here is in this folder." % ", ".join(builds)]
     for part in chosen_parts(builds):
         for name, file in part.texts.items():
             (out / name).parent.mkdir(parents=True, exist_ok=True)
@@ -304,29 +307,37 @@ def collect(builds, out, gui_build, python_dir):
                 shutil.copyfile(ROOT / file, out / name)
             else:
                 die("%s: %s is missing" % (part.name, file))
-        index += index_entry(part)
+        index.append(index_entry(part))
     for system in PYTHONS:
         if system.lower() + "-bundle" in builds:
-            index += python_notices(system, python_dir, out)
+            index.append(python_notices(system, python_dir, out))
     with open(out / "README.txt", "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(index))
+        f.write("\n\n".join(index) + "\n")
 
 
-def main(argv):
-    if len(argv) == 2 and argv[0] == "--check-runtime-map":
-        return check_runtime_map(argv[1])
+def job_of(words):
+    """What a command line asks for, as a function to call; None if it is not
+    understood."""
+    if len(words) == 2 and words[0] == "--check-runtime-map":
+        return functools.partial(check_runtime_map, words[1])
     folders, builds = dict.fromkeys(("--out", "--gui-build", "--python-dir")), []
-    rest = iter(argv)
+    rest = iter(words)
     for word in rest:
-        if word in folders:
-            folders[word] = next(rest, None)
-        if word not in BUILDS and folders.get(word) is None:
-            sys.exit(__doc__)
         if word in BUILDS:
             builds.append(word)
-    if not builds or not folders["--out"]:
+            continue
+        value = next(rest, None) if word in folders else None
+        if value is None:
+            return None
+        folders[word] = value
+    return functools.partial(collect, builds, *folders.values()) if builds and folders["--out"] else None
+
+
+def main(words):
+    job = job_of(words)
+    if job is None:
         sys.exit(__doc__)
-    return collect(builds, *folders.values())
+    job()
 
 
 if __name__ == "__main__":

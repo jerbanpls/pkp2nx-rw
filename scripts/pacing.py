@@ -5,6 +5,8 @@
 
 usage: python3 -I scripts/pacing.py [--from FRAME] <log> [...]
 
+--from leaves out the windows that end before this frame.
+
 The runtime sums up every 600 frames; each such window is a row. "-" stands
 where the log has nothing. Times are ms a frame unless something else is said.
 

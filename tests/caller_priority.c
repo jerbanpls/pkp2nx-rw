@@ -18,9 +18,18 @@
 typedef uint32_t u32, Result;
 typedef uint64_t u64;
 typedef int32_t s32;
-#define R_FAILED(r) ((r) != 0)
-#define R_SUCCEEDED(r) ((r) == 0)
-#define CUR_THREAD_HANDLE 0xFFFF8000u
+
+static const u32 CUR_THREAD_HANDLE = 0xFFFF8000; /* the calling thread, whichever it is */
+
+static inline bool R_SUCCEEDED(Result rc)
+{
+    return rc == 0;
+}
+
+static inline bool R_FAILED(Result rc)
+{
+    return !R_SUCCEEDED(rc);
+}
 
 enum { NO_LOAN = 64, REFUSED = 0xE001, THREADS = 140 };
 
@@ -286,23 +295,27 @@ static void list(void)
     }
 }
 
+/* 1 to 63 and repeatable. 0, the top, cannot be raised. */
+static int roll(void)
+{
+    static uint32_t dice = 0x9E3779B9u;
+    dice ^= dice << 13;
+    dice ^= dice >> 17;
+    dice ^= dice << 5;
+    return 1 + (int)((dice >> 8) % 63);
+}
+
 /* With own, no history of loans moves a thread for good. */
 static void any_history(void)
 {
     g_prio_own = true;
-    uint32_t dice = 0x9E3779B9u;
     for (int round = 0; round < 50000; round++) {
-        int roll[5];
-        for (int i = 0; i < 5; i++) {
-            dice ^= dice << 13;
-            dice ^= dice >> 17;
-            dice ^= dice << 5;
-            roll[i] = 1 + (int)((dice >> 8) % 63); /* 0, the top, cannot be raised */
-        }
-        start(44 + roll[0] % 20, true);
-        for (int i = 1; i < 5; i += 2) {
-            expect("asleep above the main thread", wait_once(roll[i], roll[i + 1]) <= 43, 1);
-            expect("back at its own", k_thread[7].set, 44 + roll[0] % 20);
+        const int given = 44 + roll() % 20;
+        start(given, true);
+        for (int wait = 0; wait < 2; wait++) {
+            const int before = roll(), then = roll();
+            expect("asleep above the main thread", wait_once(before, then) <= 43, 1);
+            expect("back at its own", k_thread[7].set, given);
         }
     }
 }

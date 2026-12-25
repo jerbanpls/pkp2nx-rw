@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PKP2NX contributors
 # The shell's settings for building. In the checkout's folder:
-#   source scripts/env.sh
+#   . scripts/env.sh
 # It runs in your own shell: it only sets variables, and no shell options.
 
 export O2N_ROOT="${O2N_ROOT:-$PWD}"
 if [ -f "$O2N_ROOT/.env" ]; then
     set -a # everything in .env is for the programs we start, too
-    # shellcheck disable=SC1091
+    # shellcheck source=/dev/null
     . "$O2N_ROOT/.env"
     set +a
 fi

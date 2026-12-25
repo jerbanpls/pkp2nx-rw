@@ -138,4 +138,5 @@ its_id=$("$uam" --o2n-id) || true
 for file in "$checkout"/external/bin/* "$checkout"/external/xlate/{o2n_xlate,*.so}; do
     libraries_found "$file" || fail "$file needs a library this system lacks"
 done
-echo "test-appimage: ok ($(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-this system}"))"
+system=$(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-this system}")
+echo "test-appimage: ok ($system)"

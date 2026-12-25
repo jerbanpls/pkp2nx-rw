@@ -55,13 +55,12 @@ def use_root(card):
 
 def owned(path):
     """The path in its plain form when it may be written, else CardError."""
-    path = posixpath.normpath(path)
-    allowed = (path + "/").startswith(ROOT + "/")
-    if not allowed and _rescue_goes.get():
-        allowed = path in (RESCUE_DIR, RESCUE_APP, RESCUE_APP + ".part")
-    if not allowed:
-        raise CardError("refusing to write outside %s: %s" % (ROOT, path))
-    return path
+    # Plain first: with a ".." left in it a path could climb out of the root.
+    place = posixpath.normpath(path)
+    outside = (RESCUE_DIR, RESCUE_APP, RESCUE_APP + ".part") if _rescue_goes.get() else ()
+    if place == ROOT or place.startswith(ROOT + "/") or place in outside:
+        return place
+    raise CardError("refusing to write outside %s: %s" % (ROOT, place))
 
 
 def put_rescue(card, local):
@@ -109,20 +108,19 @@ class WinMtpCard(_Here, card_winmtp.WindowsWay):
     pass
 
 
+def _reach(way, tmpdir, repo):
+    """The card by one of the ways at the top of this file."""
+    if way == "ftp":
+        return FtpCard(card_ftp.connect_from_env)
+    if way in ("usb", "mtp"):
+        return WinMtpCard(tmpdir, repo) if os.name == "nt" else GioCard(mtp_card(), tmpdir)
+    return GioCard(way, tmpdir) if "://" in way else LocalCard(way)
+
+
 def open_card(via, tmpdir=None, *, repo=None):
     """The card that `via` names, its folder chosen (use_root). tmpdir: for
     whole-file copies over USB. repo: the checkout whose tools are used."""
-    via = (via or "ftp").strip()
-    if not tmpdir:
-        tmpdir = tempfile.gettempdir()
-    if via == "ftp":
-        card = FtpCard(card_ftp.connect_from_env)
-    elif via not in ("usb", "mtp"):
-        card = GioCard(via, tmpdir) if "://" in via else LocalCard(via)
-    elif os.name == "nt":
-        card = WinMtpCard(tmpdir, repo)
-    else:
-        card = GioCard(mtp_card(), tmpdir)
+    card = _reach((via or "ftp").strip(), tmpdir or tempfile.gettempdir(), repo)
     try:
         use_root(card)
     except BaseException:

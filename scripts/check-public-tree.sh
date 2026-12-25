@@ -22,7 +22,7 @@ LARGEST=$((4 * 1024 * 1024))
 
 finds=0
 found() {
-    echo "public-tree: $*" >&2
+    printf 'public-tree: %s\n' "$1" >&2
     finds=$((finds + 1))
 }
 in_git() { git rev-parse --is-inside-work-tree >/dev/null 2>&1; }
@@ -80,15 +80,16 @@ printf '%s\n' '/ho''me/' '/Us''ers/' '/run/me''dia/' >"$work/paths"
 add_denylist() {
     # Git ignores private/, so a second worktree has none. The first one,
     # where the shared .git is, does.
-    local main=. shared line
+    local main=. shared line list
     shared=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && main=$(dirname "$shared")
     [ -f "$main/private/denylist.txt" ] || return 0
     while IFS= read -r line || [ -n "$line" ]; do
-        case "$line" in
-            ''|\#*) ;;
-            title:*) printf '%s\n' "${line#title:}" >>"$work/titles" ;;
-            *) printf '%s\n' "$line" >>"$work/paths" ;;
-        esac
+        [[ -n $line && $line != \#* ]] || continue
+        list=$work/paths
+        if [[ $line == title:* ]]; then
+            list=$work/titles line=${line#title:}
+        fi
+        printf '%s\n' "$line" >>"$list"
     done <"$main/private/denylist.txt"
 }
 add_denylist

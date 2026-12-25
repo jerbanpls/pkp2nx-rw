@@ -37,12 +37,16 @@ TITLE_KEYS = (
     "version", "display_version", "experimental", "overclocking",
     "save_size", "save_size_max", "save_journal_size", "save_journal_size_max",
 ) + VERSION_TITLE_KEYS
-# Keys about this computer or this console: local.ini.
-PATH_KEYS = ("exefs", "icon", "shader_pack", "movie_pack")
-# Written by older desktop apps. Accepted so their files still load; the app
-# itself always re-encodes with MOVIE_DEFAULTS.
-UNUSED_LOCAL_KEYS = ("movie_size", "movie_fps")
-LOCAL_KEYS = PATH_KEYS + ("handheld_clocks",) + UNUSED_LOCAL_KEYS
+# Keys about this computer or this console: local.ini, and what each one is.
+_PATH, _CHOICE = "a path on this machine", "a choice for this console"
+_LOCAL = {
+    "exefs": _PATH, "icon": _PATH, "shader_pack": _PATH, "movie_pack": _PATH,
+    "handheld_clocks": _CHOICE,
+    # Written by older desktop apps. Accepted so their files still load; the app
+    # itself always re-encodes with MOVIE_DEFAULTS.
+    "movie_size": _CHOICE, "movie_fps": _CHOICE,
+}
+LOCAL_KEYS = tuple(_LOCAL)
 
 CLOCKS = ("retail", "memory_1600", "system")  # handheld_clocks; [0] unless said otherwise
 OVERCLOCKING = ("not_required", "required")   # "required": listed apart in the desktop app
@@ -115,19 +119,40 @@ def _complaint(key, value, kind, several):
         return ("%s does not go in %s, which holds only this machine's paths and choices (%s)"
                 % (key, LOCAL_NAME, ", ".join(LOCAL_KEYS)))
     if is_local and kind in ("title", "patches"):
-        what = "a path on this machine" if key in PATH_KEYS else "a choice for this console"
-        return "%s is %s: put it in %s next to %s (git-ignored)" % (key, what, LOCAL_NAME, PROFILE_NAME)
+        return "%s is %s: put it in %s next to %s (git-ignored)" % (
+            key, _LOCAL[key], LOCAL_NAME, PROFILE_NAME)
     return _bad_value(key, value) or _misplaced(key, kind, several)
 
 
 # --- reading ---
 
+def _text_of(path, encoding=None):
+    """What a text file holds; "" if it cannot be read."""
+    try:
+        with open(path, encoding=encoding) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def _start_of(path, most):
+    """(the first `most` bytes of a file, its length); (b"", 0) if it cannot be read."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(most), os.fstat(f.fileno()).st_size
+    except OSError:
+        return b"", 0
+
+
+def _inside(folder):
+    """(names of folders, names of files) in a folder; none if it cannot be read."""
+    return next(os.walk(folder), (folder, [], []))[1:]
+
+
 def profile_folder(path):
     """The folder of a profile given by its folder or its profile.ini; None
     for a profile that is a single file."""
-    if os.path.isdir(path):
-        return path
-    folder, name = os.path.split(path)
+    folder, name = (path, PROFILE_NAME) if os.path.isdir(path) else os.path.split(path)
     return folder if name == PROFILE_NAME else None
 
 
@@ -217,11 +242,8 @@ def local_exefs(path):
     folder = profile_folder(path)
     if folder is None:
         return ""
-    try:
-        with open(os.path.join(folder, LOCAL_NAME)) as f:
-            return next((v for k, v in map(_split, f) if k == "exefs"), "")
-    except OSError:
-        return ""
+    keys = map(_split, _text_of(os.path.join(folder, LOCAL_NAME)).splitlines())
+    return next((value for key, value in keys if key == "exefs"), "")
 
 
 # --- versions ---
@@ -232,28 +254,26 @@ def local_exefs(path):
 PIN_ENV = "O2N_PROFILE_VERSION"
 
 
+def _versions_place(path):
+    """Where a profile has its versions, if it has any; None for a single file."""
+    folder = profile_folder(path)
+    return os.path.join(folder, VERSIONS_DIR) if folder else None
+
+
 def versions(path):
     """The numbers of the updates a profile covers, lowest first; [] if it
     has no versions/ folder."""
-    folder = profile_folder(path)
-    if not folder:
-        return []
-    try:
-        with os.scandir(os.path.join(folder, VERSIONS_DIR)) as entries:
-            return sorted(int(e.name) for e in entries if e.name.isdigit() and e.is_dir())
-    except OSError:
-        return []
+    place = _versions_place(path)
+    names = _inside(place)[0] if place else []
+    return sorted(int(name) for name in names if name.isdigit())
 
 
 def version_dir(path, version=None):
     """The folder of one version (left out: the chosen one), or None for a
     profile without versions."""
-    folder = profile_folder(path)
-    if version is None:
-        version = chosen_version(path)
-    if version is None or not folder:
-        return None
-    return os.path.join(folder, VERSIONS_DIR, str(version))
+    place = _versions_place(path)
+    number = chosen_version(path) if version is None else version
+    return os.path.join(place, str(number)) if place and number is not None else None
 
 
 def version_keys(path, version):
@@ -261,12 +281,17 @@ def version_keys(path, version):
     folder = version_dir(path, version)
     if folder is None:
         return {}
-    try:
-        with open(os.path.join(folder, VERSION_NAME), encoding="utf-8") as f:
-            pairs = [line.split("#", 1)[0].split("=", 1) for line in f]
-    except OSError:
-        return {}
+    text = _text_of(os.path.join(folder, VERSION_NAME), encoding="utf-8")
+    pairs = [line.split("#", 1)[0].split("=", 1) for line in text.splitlines()]
     return {p[0].strip(): p[1].strip() for p in pairs if len(p) == 2}
+
+
+def _whole(text):
+    """The whole number a value is, also with 0x in front; None if it is none."""
+    try:
+        return int(text, 0)
+    except ValueError:
+        return None
 
 
 def game_versions(path):
@@ -275,12 +300,9 @@ def game_versions(path):
     names = {}
     for asked in versions(path) or [None]:
         keys = dict(_split(line) for _where, line in lines(path, asked))
-        try:
-            number = int(keys.get("version", ""), 0)
-        except ValueError:
-            continue
-        if keys.get("game_version"):
-            names[number] = keys["game_version"]
+        number, name = _whole(keys.get("version", "")), keys.get("game_version")
+        if name and number is not None:
+            names[number] = name
     return names
 
 
@@ -381,15 +403,12 @@ _WSL_PATH = re.compile(r"[\\/]{2}wsl(?:\$|\.localhost)[\\/][^\\/]+(?:[\\/](.*))?
 
 
 def in_wsl():
-    """True on Linux inside Windows (WSL)."""
-    if os.environ.get("WSL_DISTRO_NAME"):
-        return True
-    try:
-        with open("/proc/sys/kernel/osrelease") as f:
-            release = f.read()
-    except OSError:
+    """True on Linux inside Windows (WSL): it says so in the environment, or in
+    the kernel's name for programs started without that."""
+    if os.name == "nt":
         return False
-    return "microsoft" in release.lower()
+    return (bool(os.environ.get("WSL_DISTRO_NAME"))
+            or "microsoft" in _text_of("/proc/sys/kernel/osrelease").lower())
 
 
 def _from_windows(path):
@@ -415,15 +434,20 @@ def user_path(text, wsl=None):
         path = path[1:-1].strip()
     if not path:
         return ""
-    if wsl is None:
-        wsl = os.name != "nt" and in_wsl()
-    return (_from_windows(path) if wsl else None) or os.path.expanduser(path)
+    inside_windows = in_wsl() if wsl is None else wsl
+    return inside_windows and _from_windows(path) or os.path.expanduser(path)
 
 
 def output_root():
     """The folder OUTPUT_ENV names, or None."""
     chosen = user_path(os.environ.get(OUTPUT_ENV))
     return os.path.abspath(chosen) if chosen else None
+
+
+def _in_output(*names):
+    """A place below output_root, or None without one."""
+    root = output_root()
+    return os.path.join(root, *names) if root else None
 
 
 def title_name(name, folder):
@@ -434,22 +458,18 @@ def title_name(name, folder):
 
 def nsp_path(repo, name, folder):
     """The file a game's title is written to."""
-    root = output_root()
-    parts = (root, "titles") if root else (repo, "build", "games")
-    return os.path.join(*parts, title_name(name, folder) + ".nsp")
+    place = _in_output("titles") or os.path.join(repo, "build", "games")
+    return os.path.join(place, title_name(name, folder) + ".nsp")
 
 
 def pack_path(folder, version=None, profile=None):
     """The shader pack's place in the output folder, or None without one:
     each game has its own folder there, and in it each version of `profile`,
     because files that belong to a pack lie beside it under fixed names."""
-    root = output_root()
-    if not root:
-        return None
-    place = os.path.join(root, "packs", folder)
-    if version is not None:
+    place = _in_output("packs", folder)
+    if place and version is not None:
         place = version_folder(place, profile, version)
-    return os.path.join(place, "shaders.pack")
+    return place and os.path.join(place, "shaders.pack")
 
 
 # --- dumps ---
@@ -492,11 +512,7 @@ def module_ids(path, version=None):
 
 def _nso_head(path, size):
     """(the first `size` bytes, the file's length) of an NSO, else None."""
-    try:
-        with open(path, "rb") as f:
-            head, length = f.read(size), os.fstat(f.fileno()).st_size
-    except OSError:
-        return None
+    head, length = _start_of(path, size)
     return (head, length) if len(head) == size and head.startswith(b"NSO0") else None
 
 
@@ -535,20 +551,13 @@ def _nrr_table(data):
 def nrr_hashes(romfs):
     """The SHA-256s (hex) of the modules that romfs/.nrr allows; None when no
     NRR could be read there."""
+    place = os.path.join(romfs, ".nrr")
     tables = []
-    try:
-        with os.scandir(os.path.join(romfs, ".nrr")) as entries:
-            files_here = [e.path for e in entries]
-    except OSError:
-        return None
-    for file in files_here:
-        try:
-            if os.path.isfile(file) and os.path.getsize(file) <= _NRR_LIMIT:
-                with open(file, "rb") as f:
-                    tables.append(_nrr_table(f.read()))
-        except OSError:
-            pass
-    tables = [t for t in tables if t is not None]
+    for file in filter(os.path.isfile, (os.path.join(place, name) for name in _inside(place)[1])):
+        data, length = _start_of(file, _NRR_LIMIT)
+        table = _nrr_table(data) if length <= _NRR_LIMIT else None
+        if table is not None:
+            tables.append(table)
     return set().union(*tables) if tables else None
 
 
@@ -587,10 +596,8 @@ def romfs_expected(path, version=None):
     """(files, bytes) of this version's whole RomFS, from its romfs_files and
     romfs_bytes; None when they are not given."""
     keys = version_keys(path, version)
-    try:
-        return tuple(int(keys[k], 0) for k in ("romfs_files", "romfs_bytes"))
-    except (KeyError, ValueError):
-        return None
+    whole = tuple(_whole(keys.get(key, "")) for key in ("romfs_files", "romfs_bytes"))
+    return None if None in whole else whole
 
 
 def _folder_size(folder):

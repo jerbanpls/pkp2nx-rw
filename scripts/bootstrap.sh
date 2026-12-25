@@ -5,9 +5,10 @@
 # installed, gets and builds the rest, and builds PKP2NX. Fine to run again.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-# shellcheck disable=SC1091
+# shellcheck source=scripts/env.sh
 . scripts/env.sh
 
+warn() { echo "  warning: $*" >&2; }
 fail() {
     echo "bootstrap: $*" >&2
     exit 1
@@ -57,7 +58,7 @@ if [ ! -f .env ]; then
 fi
 if [ "$system" = Linux ] || [ "$windows" = yes ]; then
     ./scripts/build-hacbrewpack.sh ||
-        echo "  warning: hacBrewPack was not built; 'make game' will not work" >&2
+        warn "hacBrewPack was not built; 'make game' will not work"
 fi
 
 lacking=()
@@ -77,7 +78,7 @@ make check-public
 # Before the runtime: its present upscalers' shaders need our uam. It can do
 # without, but then has these upscalers off.
 ./scripts/build-shader-tools.sh --uam-only ||
-    echo "  warning: Ounce2NX's uam was not built: the runtime keeps its present upscalers off until 'make shader-tools' and 'make'" >&2
+    warn "Ounce2NX's uam was not built: the runtime keeps its present upscalers off until 'make shader-tools' and 'make'"
 make app
 
 cat <<'EOF'

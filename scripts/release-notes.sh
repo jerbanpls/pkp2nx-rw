@@ -3,7 +3,7 @@
 # Copyright (C) 2026 PKP2NX contributors
 # The text of a release on GitHub: what CHANGELOG.md lists for the version, and
 # which file is for whom.
-# usage: scripts/release-notes.sh <version, such as 0.1.2>
+# usage: scripts/release-notes.sh <version>, with or without a v in front
 set -euo pipefail
 version="${1:?usage: scripts/release-notes.sh <version>}"
 version="${version#v}"

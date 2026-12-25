@@ -19,16 +19,22 @@ fail() {
     echo "build-settings: $2" >&2
     exit "$1"
 }
-configure() { # <build folder> <cmake options...>
-    cmake -S src/settings -B "$1" -G Ninja "${@:2}" >/dev/null
+build() { # <build folder> <target> [cmake options...]: without options as configured before
+    if [ $# -gt 2 ]; then
+        cmake -S src/settings -B "$1" -G Ninja "${@:3}" >/dev/null
+    fi
+    ninja -C "$1" "$2"
 }
 
 for_switch() {
     local out=app/build/settings-ui app
-    # shellcheck disable=SC1091
+    # shellcheck source=scripts/env.sh
     . scripts/env.sh
-    [ -f "$out/build.ninja" ] || configure "$out" -DPLATFORM_SWITCH=ON -DCMAKE_BUILD_TYPE=Release
-    ninja -C "$out" o2n_settings_nro
+    if [ -f "$out/build.ninja" ]; then
+        build "$out" o2n_settings_nro
+    else
+        build "$out" o2n_settings_nro -DPLATFORM_SWITCH=ON -DCMAKE_BUILD_TYPE=Release
+    fi
     mkdir -p build
     for app in PKP2NX.nro PKP2NX-Rescue.nro; do
         cp "$out/$app" "build/$app"
@@ -44,9 +50,8 @@ for_desktop() {
         link=-fsanitize=address
         compile="$link -fno-omit-frame-pointer"
     fi
-    configure "$out" -DPLATFORM_DESKTOP=ON -DPLATFORM_SWITCH=OFF -DCMAKE_BUILD_TYPE=Debug \
+    build "$out" o2n-settings -DPLATFORM_DESKTOP=ON -DPLATFORM_SWITCH=OFF -DCMAKE_BUILD_TYPE=Debug \
         -DCMAKE_C_FLAGS="$compile" -DCMAKE_CXX_FLAGS="$compile" -DCMAKE_EXE_LINKER_FLAGS="$link"
-    ninja -C "$out" o2n-settings
     echo "build-settings: $out/$name"
 }
 

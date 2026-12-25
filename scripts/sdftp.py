@@ -147,7 +147,20 @@ def command(name, usage="", count=None, flags=()):
     return wrap
 
 
-of_profile = functools.partial(command, usage="<profile>", count=(1,))
+def of_profile(name, *needed):
+    """The same for a command that takes a profile and no more: it gets the
+    profile's folder and what read_profile says of it. `needed` are the paths
+    that local.ini has to give. Both are looked at before the card changes."""
+    def wrap(run):
+        @command(name, "<profile>", (1,))
+        @functools.wraps(run)
+        def checked(card, profile):
+            prof = read_profile(profile)
+            for key in needed:
+                local_path(prof, key)
+            run(card, profile, prof)
+        return checked
+    return wrap
 
 
 # --- what other programs call, with this module's folders and sizes filled in --------
@@ -193,8 +206,7 @@ def push_code(card, profile, prof):
 
 
 @of_profile("push-game")
-def cmd_push_game(card, profile):
-    prof = read_profile(profile)
+def cmd_push_game(card, profile, prof):
     # Title, pack and dump are looked at before anything goes.
     title = sdftp_game.built_title(REPO, profile)
     sdftp_game.check_swap_targets(profile)
@@ -202,67 +214,57 @@ def cmd_push_game(card, profile):
     push_code(card, profile, prof)
     push_ini(card, profile)
     for key, push in ("shader_pack", sdftp_game.push_pack), ("movie_pack", sdftp_game.push_movies):
-        if not prof.get(key):
-            continue
-        if os.path.isfile(os.path.expanduser(prof[key])):
+        pack = prof.get(key)
+        if pack and os.path.isfile(os.path.expanduser(pack)):
             push(card, prof)
-        else:
-            print("sdftp: %s is not on this PC; the console keeps its copy" % prof[key])
+        elif pack:
+            print("sdftp: %s is not on this PC; the console keeps its copy" % pack)
     sdftp_game.push_title(card, title)
     push_settings_app(card)
 
 
 @of_profile("push-code")
-def cmd_push_code(card, profile):
-    prof = read_profile(profile)
+def cmd_push_code(card, profile, prof):
     sdftp_game.check_swap_targets(profile)
     sdftp_game.check_dump(profile, prof)
     push_code(card, profile, prof)
 
 
-@of_profile("push-ini")
+@command("push-ini", "<profile>", (1,))
 def cmd_push_ini(card, profile):
     sdftp_game.check_swap_targets(profile)
     push_ini(card, profile)
 
 
-@of_profile("push-nsp")
+@command("push-nsp", "<profile>", (1,))
 def cmd_push_nsp(card, profile):
     sdftp_game.push_title(card, sdftp_game.built_title(REPO, profile))
 
 
-@of_profile("push-pack")
-def cmd_push_pack(card, profile):
-    prof = read_profile(profile)
-    local_path(prof, "shader_pack")
+@of_profile("push-pack", "shader_pack")
+def cmd_push_pack(card, profile, prof):
     sdftp_game.check_swap_targets(profile)
     sdftp_game.push_pack(card, prof)
 
 
-@of_profile("push-fix")
-def cmd_push_fix(card, profile):
-    prof = read_profile(profile)
-    local_path(prof, "shader_pack")
+@of_profile("push-fix", "shader_pack")
+def cmd_push_fix(card, profile, prof):
     sdftp_game.check_swap_targets(profile)
     sdftp_game.push_fix(card, prof, required=True)
 
 
-@of_profile("push-sbuf")
-def cmd_push_sbuf(card, profile):
-    prof = read_profile(profile)
-    local_path(prof, "shader_pack")
+@of_profile("push-sbuf", "shader_pack")
+def cmd_push_sbuf(card, _profile, prof):
     sdftp_game.push_sbuf(card, prof, required=True)
 
 
 @of_profile("push-gsfold")
-def cmd_push_gsfold(card, profile):
-    sdftp_game.push_gsfold(card, read_profile(profile), required=True)
+def cmd_push_gsfold(card, _profile, prof):
+    sdftp_game.push_gsfold(card, prof, required=True)
 
 
-@of_profile("push-movies")
-def cmd_push_movies(card, profile):
-    prof = read_profile(profile)
-    local_path(prof, "movie_pack")
+@of_profile("push-movies", "movie_pack")
+def cmd_push_movies(card, _profile, prof):
     sdftp_game.push_movies(card, prof)
 
 
@@ -286,9 +288,8 @@ def cmd_push_aoc(card, profile, full):
 @command("stage-romfs")
 def cmd_stage_romfs(_card, *words):
     words, tmpdir = take_value(list(words), "--tmp")
+    check_tmp(tmpdir)
     words, full = take_flag(words, "--full")
-    if tmpdir is not None and not os.path.isdir(tmpdir):
-        die("--tmp needs a folder")
     if len(words) != 2:
         die("usage: stage-romfs <profile> <card folder | usb | URI> [--full] [--tmp DIR]")
     profile, way = words
@@ -460,15 +461,20 @@ def on_card(way, tmpdir, run, words):
         die(str(e))
 
 
+def check_tmp(folder):
+    """What --tmp gave has to be there. None: it was not given."""
+    if folder is not None and not os.path.isdir(folder):
+        die("--tmp needs a folder")
+
+
 def main():
     global TMPDIR
     words, way = take_value(sys.argv[1:], "--via")
     words, TMPDIR = take_value(words, "--tmp")
-    if TMPDIR is not None and not os.path.isdir(TMPDIR):
-        die("--tmp needs a folder")
+    check_tmp(TMPDIR)
     run = COMMANDS.get(words[0]) if words else None
     if not run:
-        print(__doc__.strip())
+        sys.stdout.write(__doc__)
         sys.exit(2)
     if words[0] in NO_CARD:
         run(None, words[1:])
