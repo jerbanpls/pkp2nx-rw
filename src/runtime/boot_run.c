@@ -124,27 +124,29 @@ void NX_NORETURN boot_leave(void)
 static void status_romfs(void)
 {
     static uint64_t reads0, bytes0, ticks0, hits0, fills0;
-    uint64_t reads, bytes, hits, fills, hit_bytes;
-    const uint64_t ticks = o2n_romfs_io_ticks(), longest = o2n_romfs_io_take_max();
-    o2n_romfs_io_stats(&reads, &bytes);
+    const uint64_t ticks = __atomic_load_n(&g_o2n_romfs.ticks, __ATOMIC_RELAXED);
+    const uint64_t longest = __atomic_exchange_n(&g_o2n_romfs.longest, 0, __ATOMIC_RELAXED);
+    const uint64_t reads = __atomic_load_n(&g_o2n_romfs.reads, __ATOMIC_RELAXED);
+    const uint64_t bytes = __atomic_load_n(&g_o2n_romfs.bytes, __ATOMIC_RELAXED);
+    const uint64_t hits = __atomic_load_n(&g_o2n_romfs.window.hits, __ATOMIC_RELAXED);
+    const uint64_t fills = __atomic_load_n(&g_o2n_romfs.window.fills, __ATOMIC_RELAXED);
     if (reads != reads0) {
         const uint64_t n = reads - reads0, kib = (bytes - bytes0) >> 10;
-        uint32_t seen, files;
-        o2n_romfs_io_files(&seen, &files);
         O2N_INFO("romfs: %lu reads, %lu KiB since the last status line (%lu KiB "
                  "each on average) in %lu ms, the longest %lu ms; %u of %u files "
                  "read so far",
                  LU(n), LU(kib), LU(kib / n), LU(armTicksToNs(ticks - ticks0) / 1000000),
-                 LU(armTicksToNs(longest) / 1000000), seen, files);
+                 LU(armTicksToNs(longest) / 1000000),
+                 __atomic_load_n(&g_o2n_romfs.files_read, __ATOMIC_RELAXED), g_o2n_romfs.files);
     }
     reads0 = reads;
     bytes0 = bytes;
     ticks0 = ticks;
-    o2n_romfs_io_ahead_stats(&hits, &fills, &hit_bytes);
     if (hits != hits0 || fills != fills0) {
         O2N_INFO("romfs: read ahead: %lu reads served from the window, %lu window "
                  "fills since the last status line (%lu KiB served in all)",
-                 LU(hits - hits0), LU(fills - fills0), LU(hit_bytes >> 10));
+                 LU(hits - hits0), LU(fills - fills0),
+                 LU(__atomic_load_n(&g_o2n_romfs.window.hit_bytes, __ATOMIC_RELAXED) >> 10));
     }
     hits0 = hits;
     fills0 = fills;

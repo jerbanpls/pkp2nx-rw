@@ -475,7 +475,6 @@ static void fp_read(uint64_t r)
 /* All the totals as they are now. */
 static void fp_totals(uint64_t t[TOT_COUNT])
 {
-    uint64_t bytes;
     t[TOT_WAIT_GPU] = __atomic_load_n(&g_nvn_waited.ticks[0], __ATOMIC_RELAXED);
     t[TOT_WAIT_RPC] = __atomic_load_n(&g_nvn_waited.ticks[1], __ATOMIC_RELAXED);
     t[TOT_FAULTS] = __atomic_load_n(&g_o2n_commit.faults, __ATOMIC_RELAXED);
@@ -492,8 +491,8 @@ static void fp_totals(uint64_t t[TOT_COUNT])
     t[TOT_RINGWAIT] = g_ring_use.waited;
     t[TOT_PRING] = g_pres.waited.ring;
     t[TOT_RING] = g_ring_use.slices;
-    t[TOT_ROMFS] = o2n_romfs_io_ticks();
-    o2n_romfs_io_stats(&t[TOT_ROMFS_READS], &bytes);
+    t[TOT_ROMFS] = __atomic_load_n(&g_o2n_romfs.ticks, __ATOMIC_RELAXED);
+    t[TOT_ROMFS_READS] = __atomic_load_n(&g_o2n_romfs.reads, __ATOMIC_RELAXED);
     t[TOT_LIMIT] = __atomic_load_n(&g_o2n_gfx.limit_ticks, __ATOMIC_RELAXED);
     t[TOT_SER_IDLE] = g_serial.waits[0].ticks;
     t[TOT_SER_SENT] = g_serial.waits[1].ticks;

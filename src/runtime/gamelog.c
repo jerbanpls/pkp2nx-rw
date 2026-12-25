@@ -164,8 +164,7 @@ static void dump(const O2nPeek *d, const Regs *regs, bool with_reads)
     if (d->size > shown) {
         dump_hash(addr, d->size);
         if (with_reads) {
-            o2n_romfs_io_log_recent(addr < NEAR_DUMP ? 0 : addr - NEAR_DUMP, addr + NEAR_DUMP, 24,
-                                    8);
+            o2n_romfs_io_log_writers(addr < NEAR_DUMP ? 0 : addr - NEAR_DUMP, addr + NEAR_DUMP);
         }
     }
 }

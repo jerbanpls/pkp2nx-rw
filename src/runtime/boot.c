@@ -193,18 +193,18 @@ static void start_romfs(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
     const char *hidden[O2N_ROMFS_HIDE_MAX];
-    char path[O2N_PATH_MAX];
+    char langpack[O2N_PATH_MAX], overlay[O2N_PATH_MAX];
     for (uint32_t i = 0; i < gi->romfs_hide_count; i++) {
         hidden[i] = gi->romfs_hide[i];
     }
-    (void)in_game_dir(path, O2N_LANGPACK_DIR); /* docs/language-packs.md */
-    if (!o2n_romfs_start(g_boot.dump.romfs, hidden, gi->romfs_hide_count, path)) {
-        return;
-    }
-    if (in_game_dir(path, O2N_ROVL_NAME)) {
-        o2n_romfs_overlay_start(path); /* parts of files from movies.pack (o2n/romfs.h) */
-    }
-    if (g_boot.cfg->romfs_read_ahead) {
+    (void)in_game_dir(langpack, O2N_LANGPACK_DIR);
+    (void)in_game_dir(overlay, O2N_ROVL_NAME);
+    const O2nRomfsBoot what = {.dir = g_boot.dump.romfs,
+                               .hide = hidden,
+                               .nhide = gi->romfs_hide_count,
+                               .langpack = langpack,
+                               .overlay = overlay};
+    if (o2n_romfs_start(&what) && g_boot.cfg->romfs_read_ahead) {
         o2n_romfs_io_set_read_ahead(true);
         O2N_INFO("romfs: read ahead on (small sequential reads served from a 256 KiB window)");
     }
