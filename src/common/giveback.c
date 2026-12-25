@@ -55,10 +55,11 @@ size_t o2n_gb_words(uint64_t size)
     return (size/CHUNK + 63)/64;
 }
 
-bool o2n_gb_init(O2nGiveback *g, uint64_t base, uint64_t size, uint64_t *bits)
+bool o2n_gb_init(O2nGiveback *g, uint64_t base, uint64_t size, uint64_t *bits,
+                 const O2nReclaimOps *running, const O2nReclaimOps *paused)
 {
     if (!bits || !size || (base|size)%CHUNK || size > UINT64_MAX-base) return false;
-    *g = (O2nGiveback){.base=base, .size=size, .bits=bits};
+    *g = (O2nGiveback){.base=base, .size=size, .bits=bits, .running=running, .paused=paused};
     return true;
 }
 
@@ -121,8 +122,9 @@ static bool release_run(O2nGiveback *g, Range r, O2nCommitMapFn unmap, bool drop
     return true;
 }
 
-static uint64_t give_runs(O2nGiveback *g, Range r, const O2nGbOps *ops, bool drop)
+static uint64_t give_runs(O2nGiveback *g, Range r, bool drop)
 {
+    const O2nReclaimOps *ops = g->running;
     uint64_t start = r.first, total = 0;
     for (uint64_t i=start; i<=r.end; ++i) {
         if (i<r.end && !test_bit(g->bits,i) &&
@@ -135,17 +137,17 @@ static uint64_t give_runs(O2nGiveback *g, Range r, const O2nGbOps *ops, bool dro
     return total;
 }
 
-uint64_t o2n_gb_give(O2nGiveback *g, uint64_t addr, uint64_t size, const O2nGbOps *ops)
+uint64_t o2n_gb_give(O2nGiveback *g, uint64_t addr, uint64_t size)
 {
-    return give_runs(g,intersect(g,addr,size,false),ops,false);
+    return give_runs(g,intersect(g,addr,size,false),false);
 }
 
-uint64_t o2n_gb_drop(O2nGiveback *g, uint64_t addr, uint64_t size, const O2nGbOps *ops)
+uint64_t o2n_gb_drop(O2nGiveback *g, uint64_t addr, uint64_t size)
 {
-    return give_runs(g,intersect(g,addr,size,false),ops,true);
+    return give_runs(g,intersect(g,addr,size,false),true);
 }
 
-uint32_t o2n_gb_back(O2nGiveback *g, uint64_t addr, uint64_t size, const O2nGbOps *ops)
+uint32_t o2n_gb_back(O2nGiveback *g, uint64_t addr, uint64_t size)
 {
     Range r = intersect(g,addr,size,true);
     uint64_t i = r.first;
@@ -153,7 +155,7 @@ uint32_t o2n_gb_back(O2nGiveback *g, uint64_t addr, uint64_t size, const O2nGbOp
         if (!test_bit(g->bits,i)) { ++i; continue; }
         uint64_t first = i;
         do ++i; while (i<r.end && test_bit(g->bits,i));
-        uint32_t rc = ops->map(g->base+first*CHUNK,(i-first)*CHUNK);
+        uint32_t rc = g->running->map(g->base+first*CHUNK,(i-first)*CHUNK);
         if (rc) return rc;
         uint64_t bytes = clear_range(g,(Range){first,i},false);
         __atomic_fetch_add(&g->taken,bytes,__ATOMIC_RELAXED);
@@ -186,9 +188,9 @@ uint64_t o2n_gb_hash(uint64_t addr, uint64_t size)
     return mix(mix(mix(mix(size,a),b),c),d);
 }
 
-static O2nReclaimResult reclaim(O2nGiveback *g, const O2nGbKept *run,
-                                const O2nReclaimOps *ops, O2nGbKeep *k)
+static O2nReclaimResult reclaim(O2nGiveback *g, const O2nGbKept *run, O2nGbKeep *k)
 {
+    const O2nReclaimOps *ops = g->paused;
     uint64_t addr = run->addr, size = run->size;
     Range r = intersect(g,addr,size,false);
     if (!size || (r.end-r.first)*CHUNK != size || count_bytes(r,g->bits,NULL) ||
@@ -206,17 +208,15 @@ static O2nReclaimResult reclaim(O2nGiveback *g, const O2nGbKept *run,
     return safe ? O2N_RECLAIM_FAILED : O2N_RECLAIM_NOT_ZERO;
 }
 
-O2nReclaimResult o2n_gb_reclaim(O2nGiveback *g, uint64_t addr, uint64_t size,
-                                const O2nReclaimOps *ops)
+O2nReclaimResult o2n_gb_reclaim(O2nGiveback *g, uint64_t addr, uint64_t size)
 {
     O2nGbKept run = {addr,size,0};
-    return reclaim(g,&run,ops,NULL);
+    return reclaim(g,&run,NULL);
 }
 
-O2nReclaimResult o2n_gb_reclaim_kept(O2nGbKeep *k, O2nGiveback *g, const O2nGbKept *e,
-                                     const O2nReclaimOps *ops)
+O2nReclaimResult o2n_gb_reclaim_kept(O2nGbKeep *k, O2nGiveback *g, const O2nGbKept *e)
 {
-    return reclaim(g,e,ops,k);
+    return reclaim(g,e,k);
 }
 
 /* How much of the chunks that a range touches is marked in one of k's bitmaps. */

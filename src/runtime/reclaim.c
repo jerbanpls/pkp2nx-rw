@@ -762,7 +762,7 @@ static bool time_up(const Job *j)
 static O2nReclaimResult give_run(const Run *r, bool heap)
 {
     return heap ? o2n_commit_reclaim(&g_o2n_commit, r->addr, r->size, &g_o2n_reclaim_ops)
-                : o2n_gb_reclaim(&g_o2n_gb, r->addr, r->size, &g_o2n_reclaim_ops);
+                : o2n_gb_reclaim(&g_o2n_gb, r->addr, r->size);
 }
 
 /* Whether somebody has a use for a run by now: a pool, a call in flight, or RAM
@@ -830,7 +830,7 @@ static void give_kept(Job *j)
             j->next++;
             continue;
         }
-        const O2nReclaimResult res = o2n_gb_reclaim_kept(k, &g_o2n_gb, &e, &g_o2n_reclaim_ops);
+        const O2nReclaimResult res = o2n_gb_reclaim_kept(k, &g_o2n_gb, &e);
         g_stat.kept.n[res]++;
         if (res == O2N_RECLAIM_DONE) {
             j->got += e.size;
@@ -1721,9 +1721,9 @@ static bool own_self_test(O2nGiveback *g)
     __atomic_store_n(&g->own, 1, __ATOMIC_RELEASE); /* the entry retries locked pages */
     volatile uint64_t *first = word_at(a), *second = word_at(a + OWN_CHUNK);
     second[MARK] = 0x5a5a5a5a;
-    const O2nReclaimResult refused = o2n_gb_reclaim(g, a, both, &g_o2n_reclaim_ops); /* not all zero */
+    const O2nReclaimResult refused = o2n_gb_reclaim(g, a, both); /* not all zero */
     second[REWRITE] = 4; /* and writable again */
-    const O2nReclaimResult gone = o2n_gb_reclaim(g, a, OWN_CHUNK, &g_o2n_reclaim_ops);
+    const O2nReclaimResult gone = o2n_gb_reclaim(g, a, OWN_CHUNK);
     const uint32_t state = type_at(a);
     const bool marked = o2n_gb_is_out(g, a);
     const uint64_t back = first[TOUCH]; /* the entry maps it again */

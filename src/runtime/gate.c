@@ -788,8 +788,7 @@ static uint32_t map_with_patience(MapTry once, MapJob *job)
 
 static uint32_t try_given_back(MapJob *job)
 {
-    static const O2nGbOps ops = {o2n_commit_svc_unmap, o2n_commit_svc_map, o2n_safe_all_zero};
-    return o2n_gb_back(&g_o2n_gb, job->addr, job->size, &ops);
+    return o2n_gb_back(&g_o2n_gb, job->addr, job->size);
 }
 
 static uint32_t try_lazy(MapJob *job)

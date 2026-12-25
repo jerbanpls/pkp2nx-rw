@@ -38,12 +38,13 @@ typedef int (*O2nAllZeroFn)(const void *p, size_t n);
 /* a part that has memory, to be filled with zeros */
 typedef void (*O2nCommitFillFn)(uint64_t addr, uint64_t size);
 
-/* what reclaiming needs from the system */
+/* what taking memory back and giving it again needs from the system */
 typedef struct {
     bool (*plain)(uint64_t addr, uint64_t size);
     uint32_t (*protect)(uint64_t addr, uint64_t size, bool writable);
     O2nCommitMapFn unmap;
     O2nAllZeroFn all_zero;
+    O2nCommitMapFn map;                  /* memory again; only the give-back asks for it */
 } O2nReclaimOps;
 
 typedef enum {
