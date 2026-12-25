@@ -1,24 +1,28 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 PKP2NX contributors */
 
-/* The state of the movie decoder the game talks to, without decoder, locks or clock: input slots, output frames, and events to be raised later. */
+/* What a movie decoder of the game has where, without decoding, locks or clock:
+   its input buffers with the packets, its output buffers with the pictures, and
+   the events that are to be raised later. */
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
 
-/* input slots and output frames */
-#define O2N_MV_NIN 4
-#define O2N_MV_NOUT 16
+#define O2N_MV_NIN 4   /* input buffers of a decoder */
+#define O2N_MV_NOUT 16 /* output buffers, at most */
+
 /* results the game gets */
 #define O2N_MV_NO_IMPL 0x1000
 #define O2N_MV_BAD_ARG 0x100b
 #define O2N_MV_NO_OUTPUT 0x100e
 #define O2N_MV_NO_INPUT 0x1011
-#define O2N_MV_FLAG_EOS 4u           /* last packet */
-#define O2N_MV_STALE_NS 250000000ull /* an unused input slot is taken back */
-#define O2N_MV_SENT_QUEUED 1u        /* what o2n_mv_send did */
-#define O2N_MV_DEFER_MAX 64          /* events waiting */
+
+#define O2N_MV_FLAG_EOS 4u /* of a packet: the last one */
+
+/* An input that a reset took from the client rests that long (ns): a thread of
+   the client may still be writing to it. */
+#define O2N_MV_STALE_NS 250000000ull
 
 /* events to the game */
 enum {
@@ -28,74 +32,107 @@ enum {
     O2N_MV_EV_ERROR
 };
 
-/* a packet of compressed video */
+/* a packet of compressed video, in input buffer `in` */
 typedef struct {
-    int32_t in;                      /* input slot */
-    int32_t off;                     /* in it */
-    int32_t size;
+    int32_t in, off, size;
     uint32_t flags;
-    int64_t pts;                     /* time stamp */
+    int64_t pts; /* time stamp */
 } O2nMvPacket;
 
-typedef struct {
-    /* one decoded frame */
-    uint8_t used;
-    uint8_t pic;                     /* picture */
-    uint8_t cli;                     /* the game holds it */
-    uint8_t rnd;                     /* being shown */
-    uint32_t flags;
-    int64_t pts;
-} O2nMvOut;
+/* Where a buffer is. Of the free and of the queued ones the first to come is
+   the first to go. */
+typedef enum {
+    O2N_MV_FREE,
+    O2N_MV_CLIENT,
+    O2N_MV_SHOWN,  /* an output: the client has it, and its picture is in a texture */
+    O2N_MV_QUEUED, /* an input waits for the worker, an output for the client */
+    O2N_MV_WORKER,
+    O2N_MV_SPENT   /* an input given back after the end: out of use until a reset */
+} O2nMvWhere;
 
 typedef struct {
-    uint32_t in_cap;                 /* size of an input slot */
-    int32_t nout;                    /* frames in use */
+    O2nMvWhere where;
+    bool pic;           /* an output: there is a picture in its memory */
+    uint64_t turn;      /* the lower came first */
+    uint64_t taken_at;  /* a free input: when a reset took it from the client; 0: none did */
+    O2nMvPacket packet; /* an input's, or the one an output's picture came from */
+} O2nMvBuffer;
+
+typedef struct {
+    O2nMvBuffer in[O2N_MV_NIN], out[O2N_MV_NOUT];
+    uint64_t turns;
+    uint32_t in_cap;  /* bytes of an input */
+    int32_t nout;     /* outputs in use */
+    int32_t held_max; /* the most outputs the client had at once */
     bool started;
-    bool in_eos;                     /* end was sent */
-    bool tex_rel;                    /* textures may go */
-    bool out_signaled;               /* event raised */
-    int32_t infree[O2N_MV_NIN];      /* free input slots */
-    int32_t ninfree;
-    bool inown[O2N_MV_NIN];          /* held by the game */
-    uint64_t instale[O2N_MV_NIN];    /* since when */
-    O2nMvOut out[O2N_MV_NOUT];
-    int32_t outq[O2N_MV_NOUT];       /* frames to fetch */
-    int32_t noutq;
-    O2nMvPacket pend[O2N_MV_NIN];    /* packets to decode */
-    int32_t npend;
-    int32_t held;                    /* frames held */
-    int32_t held_max;
+    bool ended;       /* the last packet was sent */
+    bool releases;    /* this client gives back what it has shown */
+    bool kick;        /* the worker may have something to do now; whoever sees it clears it */
 } O2nMvCore;
 
-typedef struct {
-    /* events due later */
-    struct {
-        uint32_t dec;
-        int32_t ev;
-        uint64_t due;
-    } q[O2N_MV_DEFER_MAX];
-    int32_t n;
-} O2nMvDefer;
-
-/* ---- the game's calls ---- */
 void o2n_mv_init(O2nMvCore *c, uint32_t in_cap, int nout);
 void o2n_mv_start(O2nMvCore *c);
-uint32_t o2n_mv_acquire_input(O2nMvCore *c, uint64_t now, int32_t *idx,
-                              int32_t *left, uint64_t *wake);
-uint32_t o2n_mv_send(O2nMvCore *c, int32_t i, int32_t off, int32_t size,
-                     int64_t pts, uint32_t flags, uint32_t *what);
-/* ---- the decoder's side ---- */
-bool o2n_mv_take(O2nMvCore *c, O2nMvPacket *pk, int32_t *slot);
-uint32_t o2n_mv_done(O2nMvCore *c, const O2nMvPacket *pk, int32_t slot, bool got);
-/* ---- output ---- */
-uint32_t o2n_mv_acquire_output(O2nMvCore *c, int32_t *idx, int64_t *pts,
-                               uint32_t *flags, int32_t *left, bool *next);
-int o2n_mv_rendered(O2nMvCore *c, int32_t i);
+void o2n_mv_stop(O2nMvCore *c); /* no buffer is handed out until the next start */
+/* All buffers are free again. Flush: the client may still read a picture it had;
+   close: the pictures are gone as well. */
+void o2n_mv_flush(O2nMvCore *c, uint64_t now);
+void o2n_mv_close(O2nMvCore *c, uint64_t now);
+
+/* ---- packets ---- */
+
+typedef struct {
+    int32_t idx;    /* -1: none can be had, */
+    int32_t left;   /* how many more are free */
+    uint64_t again; /* but one at this time; 0: when there is an event */
+} O2nMvInput;
+O2nMvInput o2n_mv_get_input(O2nMvCore *c, uint64_t now);
+
+typedef enum { O2N_MV_REFUSED, O2N_MV_TAKEN_BACK, O2N_MV_ACCEPTED } O2nMvSent;
+O2nMvSent o2n_mv_send(O2nMvCore *c, const O2nMvPacket *packet);
+int32_t o2n_mv_waiting(const O2nMvCore *c); /* packets */
+
+/* ---- the worker's side: one job at a time ---- */
+
+typedef struct {
+    O2nMvPacket packet;
+    int32_t out; /* the output for its picture */
+} O2nMvJob;
+bool o2n_mv_take(O2nMvCore *c, O2nMvJob *job);
+
+/* What the client has to be told. */
+typedef struct {
+    bool input, output;
+} O2nMvNews;
+O2nMvNews o2n_mv_done(O2nMvCore *c, const O2nMvJob *job, bool got);
+
+/* ---- pictures ---- */
+
+typedef struct {
+    int32_t idx;  /* -1: there is none */
+    int32_t left; /* how many more wait */
+    uint32_t flags;
+    int64_t pts;
+} O2nMvPicture;
+O2nMvPicture o2n_mv_get_output(O2nMvCore *c);
+void o2n_mv_shown(O2nMvCore *c, int32_t i); /* its picture was put into a texture */
 bool o2n_mv_release(O2nMvCore *c, int32_t i);
-void o2n_mv_reset(O2nMvCore *c, uint64_t now, bool close); /* flush */
-bool o2n_mv_pending(const O2nMvCore *c);
-/* ---- delayed events ---- */
-bool o2n_mv_defer_add(O2nMvDefer *d, uint32_t dec, int32_t ev, uint64_t due);
-void o2n_mv_defer_drop(O2nMvDefer *d, uint32_t dec);
-bool o2n_mv_defer_next(O2nMvDefer *d, uint64_t now, uint32_t *dec,
-                       int32_t *ev, uint64_t *next);
+
+/* ---- events for later ---- */
+
+typedef struct {
+    uint64_t due;
+    uint32_t dec; /* the decoder's key */
+    int32_t ev;
+} O2nMvLater;
+
+#define O2N_MV_LATER_MAX 64
+typedef struct {
+    O2nMvLater list[O2N_MV_LATER_MAX];
+    int32_t n;
+} O2nMvLaters;
+
+bool o2n_mv_later_add(O2nMvLaters *l, O2nMvLater e); /* false: the list is full */
+void o2n_mv_later_drop(O2nMvLaters *l, uint32_t dec);
+/* Takes out the first in the list that is due. False: none is, and next->due is
+   the earliest time that one will be, 0 for an empty list. */
+bool o2n_mv_later_next(O2nMvLaters *l, uint64_t now, O2nMvLater *next);
