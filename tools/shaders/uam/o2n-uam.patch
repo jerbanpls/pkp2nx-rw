@@ -789,7 +789,7 @@ index 0000000..f2f3f24
 +foldClampBeforeU32(Program *prog, Instruction *cvt)
 +{
 +   if (cvt->dType != TYPE_U32 || cvt->sType != TYPE_F32 || cvt->rnd != ROUND_Z ||
-+       cvt->saturate || cvt->getPredicate() || cvt->src(0).mod)
++       cvt->saturate || cvt->src(0).mod || cvt->src(0).getFile() != FILE_GPR)
 +      return;
 +
 +   Instruction *lower = floatSource(cvt, 0, OP_MAX);
@@ -4613,7 +4613,7 @@ index 8ee1094..37dfbee 100644
  
 +   if (skip_merge_registers && count_temporaries(v) > max_temporaries) {
 +      merge_temporaries(v);
-+      /* Values that are never needed at the same time share a temporary now. */
++      v->renumber_registers(); // closes the gaps, so that the count below is right
 +   }
 +   if (count_temporaries(v) > max_temporaries || v->num_immediates > max_immediates) {
 +      fprintf(stderr, "error: the shader needs %lu temporaries and %u immediates; "
@@ -5270,8 +5270,8 @@ index 5e940ca..6558de1 100644
 -		options->MaxIfDepth = 16;
 +		// Mesa makes selects of the IFs below this depth: then both sides run, and
 +		// all their values are live at once. The hardware can nest deeper with a
-+		// call-return stack, which only compute shaders get (compiler_iface.cpp).
-+		options->MaxIfDepth = sh == PIPE_SHADER_COMPUTE ? 64 : 16;
++		// call-return stack, which only compute shaders get (compiler_iface.cpp): no limit there.
++		options->MaxIfDepth = sh == PIPE_SHADER_COMPUTE ? UINT_MAX : 16;
  		options->EmitNoIndirectOutput = sh == PIPE_SHADER_FRAGMENT ? GL_TRUE : GL_FALSE;
 @@ -350,2 +353,20 @@ bool tgsi_translate_compute(struct gl_context *ctx, struct gl_program *prog);
  
@@ -5505,7 +5505,7 @@ index 146e065..b05f35a 100644
  static int usage(const char* prog)
 @@ -14,2 +23,4 @@ static int usage(const char* prog)
  		"  -v, --version      Displays version information\n"
-+		"  --serve            Compiles shaders from stdin (Ounce2NX, see serve.h)\n"
++		"  --serve            Compiles shaders from stdin (PKP2NX, see serve.h)\n"
 +		"  --o2n-id           Prints which version of PKP2NX's changes to uam this is\n"
  		, prog);
 @@ -18,2 +29,18 @@ static int usage(const char* prog)
