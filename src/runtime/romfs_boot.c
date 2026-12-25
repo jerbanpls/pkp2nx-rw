@@ -176,7 +176,8 @@ static bool open_in_parts(Mount *m, FsFileSystem *sd, const char *root, const O2
     return true;
 }
 
-/* Every file is a stretch of the parts put end to end. */
+/* Every file is a stretch of the parts put end to end, but for those of the
+   language pack, which are not opened here. */
 static bool open_pack(Mount *m, FsFileSystem *sd, const char *dir, const O2nRomfsList *list) {
     const O2nRomfsPackIndex *const ix = &list->pack;
     for (uint32_t k = 0; k < ix->parts; k++) {
@@ -190,7 +191,7 @@ static bool open_pack(Mount *m, FsFileSystem *sd, const char *dir, const O2nRomf
         }
     }
     for (uint32_t i = 0; i < list->n; i++) {
-        if (!list->e[i].dir)
+        if (!list->e[i].dir && list->stored[i] != ROMFS_LANGPACK)
             m->source[i] = (O2nRomfsSource){
                 .parts = {m->part.at, m->part.sizes, ix->parts, list->base[i]}};
     }
