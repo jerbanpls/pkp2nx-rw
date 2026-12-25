@@ -16,6 +16,7 @@
 #include "o2n/gsfold.h"
 #include "o2n/nvn_pack.h"
 #include "o2n/romfs.h"
+#include "o2n/util.h"
 
 #define FOLDER_MAX 64
 #define PART_SUFFIX ".part"
@@ -108,67 +109,64 @@ static bool clean_parts(const char *rel) {
     }
 }
 
-static bool join(char *out, size_t size, const char *a, const char *b, const char *c,
-                 const char *d) {
-    int n = snprintf(out, size, "%s%s%s%s", a, b, c, d);
-    return n >= 0 && (size_t)n < size;
-}
-
-bool o2n_remove_allowed(const char *root, const char *folder, const char *title,
-                        const char *path) {
-    if (!root || !path) return false;
-    char want[O2N_PATH_MAX];
-    if (o2n_remove_folder_ok(folder) && join(want, sizeof want, root, "/games/", folder, "")) {
-        size_t n = strlen(want);
-        if (strncmp(path, want, n) == 0) {
-            if (path[n] == 0) return true;
-            if (path[n] == '/') return clean_parts(path + n + 1);
-        }
-    }
-    if (!title_usable(title)) return false;
-    if (!join(want, sizeof want, root, "/install/", title, NSP_SUFFIX)) return false;
-    if (strcmp(path, want) == 0) return true;
-    size_t n = strlen(want);
-    return strncmp(path, want, n) == 0 && strcmp(path + n, PART_SUFFIX) == 0;
-}
-
-// ---------------------------------------------------------------- plan
-
-static void say(char *err, size_t errsz, const char *fmt, const char *a, const char *b) {
-    if (err && errsz) snprintf(err, errsz, fmt, a, b);
-}
-
+// A path that is built up piece by piece and cut back to a length it had. A
+// piece that does not fit leaves it as it was.
 typedef struct {
-    O2nRemovePlan *out;
-    bool full;
-} Planner;
+    char text[O2N_PATH_MAX];
+    size_t length;
+} Path;
 
-// Adds `path` for `part` if it is on the card and not yet in the plan.
-static void plan_add(Planner *pl, unsigned part, const char *path) {
-    O2nRemovePlan *p = pl->out;
-    struct stat info;
-    if (pl->full || lstat(path, &info) != 0) return;
-    for (const O2nRemoveTarget *t = p->t; t < p->t + p->count; ++t)
-        if (!strcmp(t->path, path)) return;
-
-    O2nRemoveTarget add = {.part = (uint8_t)part, .dir = S_ISDIR(info.st_mode)};
-    pl->full = p->count == O2N_RM_TARGET_MAX || !join(add.path, sizeof add.path, path, "", "", "");
-    if (!pl->full) p->t[p->count++] = add;
+static bool path_add(Path *p, const char *piece) {
+    const size_t more = strlen(piece);
+    if (more >= sizeof p->text - p->length) return false;
+    memcpy(p->text + p->length, piece, more + 1);
+    p->length += more;
+    return true;
 }
 
-// `dir`/`name`
-static void plan_add_name(Planner *pl, unsigned part, const char *dir, const char *name) {
-    char path[O2N_PATH_MAX];
-    if (join(path, sizeof path, dir, "/", name, "")) plan_add(pl, part, path);
+static void path_cut(Path *p, size_t length) {
+    p->text[length] = 0;
+    p->length = length;
 }
 
-// `dir`/`name` and `dir`/`name`.part
-static void plan_add_with_part(Planner *pl, unsigned part, const char *dir, const char *name) {
-    char path[O2N_PATH_MAX];
-    if (!join(path, sizeof path, dir, "/", name, "")) return;
-    plan_add(pl, part, path);
-    if (join(path, sizeof path, dir, "/", name, PART_SUFFIX)) plan_add(pl, part, path);
+static bool path_enter(Path *p, const char *name) {
+    const size_t before = p->length;
+    if (path_add(p, "/") && path_add(p, name)) return true;
+    path_cut(p, before);
+    return false;
 }
+
+static bool path_start(Path *p, const char *text) {
+    path_cut(p, 0);
+    return path_add(p, text);
+}
+
+// <root>/games/<folder>
+static bool game_folder(const O2nRemoveGame *game, Path *p) {
+    return o2n_remove_folder_ok(game->folder) && path_start(p, game->root) &&
+           path_add(p, "/games/") && path_add(p, game->folder);
+}
+
+// <root>/install/<title>.nsp
+static bool title_file(const O2nRemoveGame *game, Path *p) {
+    return title_usable(game->title) && path_start(p, game->root) && path_add(p, "/install/") &&
+           path_add(p, game->title) && path_add(p, NSP_SUFFIX);
+}
+
+bool o2n_remove_allowed(const O2nRemoveGame *game, const char *path) {
+    if (!game->root || !path) return false;
+    Path own;
+    if (game_folder(game, &own) && !strncmp(path, own.text, own.length)) {
+        const char *below = path + own.length;
+        if (!*below) return true;
+        if (*below == '/') return clean_parts(below + 1);
+    }
+    if (!title_file(game, &own) || strncmp(path, own.text, own.length)) return false;
+    const char *ending = path + own.length;
+    return !*ending || !strcmp(ending, PART_SUFFIX);
+}
+
+// ---------------------------------------------------------------- version folders
 
 static bool is_base_version(const char *name) {
     return strcmp(name, "base") == 0 || strncmp(name, "base.off", 8) == 0;
@@ -178,210 +176,246 @@ static bool not_dots(const char *name) {
     return strcmp(name, ".") != 0 && strcmp(name, "..") != 0;
 }
 
-// Calls fn for each folder in `dir` whose name passes `want`.
-typedef void (*VersionFn)(void *ctx, unsigned part, const char *path);
+typedef void (*VersionFn)(void *ctx, unsigned part, Path *version);
 
-static void each_named(const char *dir, bool (*want)(const char *), VersionFn fn, void *ctx,
+// Calls fn for what `at` holds whose name passes `want`.
+static void each_named(Path *at, bool (*want)(const char *), VersionFn fn, void *ctx,
                        unsigned part) {
-    DIR *open = opendir(dir);
+    DIR *open = opendir(at->text);
     if (!open) return;
+    const size_t folder = at->length;
     for (const struct dirent *e; (e = readdir(open));) {
-        char path[O2N_PATH_MAX];
-        if (want(e->d_name) && join(path, sizeof path, dir, "/", e->d_name, ""))
-            fn(ctx, part, path);
+        if (!want(e->d_name) || !path_enter(at, e->d_name)) continue;
+        fn(ctx, part, at);
+        path_cut(at, folder);
     }
     closedir(open);
 }
 
 // Calls fn for the game's base folders, then for its update folders.
-static void each_version(const char *game, VersionFn fn, void *ctx, unsigned part) {
-    char updates[O2N_PATH_MAX];
+static void each_version(Path *game, VersionFn fn, void *ctx, unsigned part) {
     each_named(game, is_base_version, fn, ctx, part);
-    if (join(updates, sizeof updates, game, "/updates", "", ""))
-        each_named(updates, not_dots, fn, ctx, part);
+    const size_t folder = game->length;
+    if (!path_enter(game, "updates")) return;
+    each_named(game, not_dots, fn, ctx, part);
+    path_cut(game, folder);
 }
 
-static void version_romfs(void *pl, unsigned part, const char *v) {
-    plan_add_name(pl, part, v, "romfs");
-    plan_add_name(pl, part, v, "romfs" O2N_ROMFS_PACK_SUFFIX);
+// ---------------------------------------------------------------- plan
+
+// Adds `path` for `part` if it is on the card and not yet in the plan.
+static void plan_add(O2nRemovePlan *plan, unsigned part, const Path *path) {
+    struct stat info;
+    if (plan->full || lstat(path->text, &info) != 0) return;
+    for (const O2nRemoveTarget *t = plan->t; t < plan->t + plan->count; ++t)
+        if (!strcmp(t->path, path->text)) return;
+    if (plan->count == O2N_RM_TARGET_MAX) {
+        plan->full = true;
+        return;
+    }
+    O2nRemoveTarget *add = &plan->t[plan->count++];
+    memcpy(add->path, path->text, path->length + 1);
+    add->part = (uint8_t)part;
+    add->dir = S_ISDIR(info.st_mode);
 }
 
-static void version_exefs(void *pl, unsigned part, const char *v) {
-    plan_add_name(pl, part, v, "exefs");
+// `path`, and what an upload of it that was cut off left: `path`.part
+static void plan_file(O2nRemovePlan *plan, unsigned part, Path *path) {
+    const size_t whole = path->length;
+    plan_add(plan, part, path);
+    if (path_add(path, PART_SUFFIX)) plan_add(plan, part, path);
+    path_cut(path, whole);
 }
 
-static void plan_title(Planner *pl, unsigned part, const char *root, const char *title) {
-    if (!title_usable(title)) return;
-    char dir[O2N_PATH_MAX], name[O2N_PATH_MAX];
-    if (!join(dir, sizeof dir, root, "/install", "", "")) return;
-    if (!join(name, sizeof name, title, NSP_SUFFIX, "", "")) return;
-    plan_add_with_part(pl, part, dir, name);
+// The same two for a name in the folder `at`.
+static void plan_file_in(O2nRemovePlan *plan, unsigned part, Path *at, const char *name) {
+    const size_t folder = at->length;
+    if (!path_enter(at, name)) return;
+    plan_file(plan, part, at);
+    path_cut(at, folder);
 }
 
-static void plan_pack_files(Planner *pl, unsigned part, const char *game) {
-    plan_add_with_part(pl, part, game, O2N_PACK_NAME);
+static void plan_folder_in(O2nRemovePlan *plan, unsigned part, Path *at, const char *name) {
+    const size_t folder = at->length;
+    if (!path_enter(at, name)) return;
+    plan_add(plan, part, at);
+    path_cut(at, folder);
+}
+
+static void version_romfs(void *plan, unsigned part, Path *version) {
+    plan_folder_in(plan, part, version, "romfs");
+    plan_folder_in(plan, part, version, "romfs" O2N_ROMFS_PACK_SUFFIX);
+}
+
+static void version_exefs(void *plan, unsigned part, Path *version) {
+    plan_folder_in(plan, part, version, "exefs");
+}
+
+static void plan_title(O2nRemovePlan *plan, unsigned part, const O2nRemoveGame *game) {
+    Path title;
+    if (title_file(game, &title)) plan_file(plan, part, &title);
+}
+
+static void plan_pack_files(O2nRemovePlan *plan, unsigned part, Path *game) {
+    plan_file_in(plan, part, game, O2N_PACK_NAME);
     for (unsigned k = 1; k < O2N_PACK_PARTS; ++k) {
         char name[48];
         snprintf(name, sizeof name, O2N_PACK_PART_FMT, k);
-        plan_add_with_part(pl, part, game, name);
+        plan_file_in(plan, part, game, name);
     }
-    plan_add_with_part(pl, part, game, O2N_PACK_FIX_NAME);
-    plan_add_with_part(pl, part, game, O2N_SBUF_NAME);
-    plan_add_with_part(pl, part, game, O2N_GSFOLD_NAME);
-    plan_add_with_part(pl, part, game, O2N_WARM_NAME);
+    plan_file_in(plan, part, game, O2N_PACK_FIX_NAME);
+    plan_file_in(plan, part, game, O2N_SBUF_NAME);
+    plan_file_in(plan, part, game, O2N_GSFOLD_NAME);
+    plan_file_in(plan, part, game, O2N_WARM_NAME);
 }
 
-int o2n_remove_plan(const char *root, const char *folder, const char *title, uint32_t parts,
-                    O2nRemovePlan *plan, char *err, size_t errsz) {
+static void plan_part(O2nRemovePlan *plan, unsigned part, const O2nRemoveGame *game, Path *folder) {
+    switch (part) {
+    case O2N_RM_ROMFS:
+        each_version(folder, version_romfs, plan, part);
+        break;
+    case O2N_RM_CODE:
+        each_version(folder, version_exefs, plan, part);
+        plan_folder_in(plan, part, folder, "modules");
+        break;
+    case O2N_RM_PACK:
+        plan_pack_files(plan, part, folder);
+        break;
+    case O2N_RM_FIX:
+        plan_file_in(plan, part, folder, O2N_PACK_FIX_NAME);
+        break;
+    case O2N_RM_MOVIES:
+        plan_file_in(plan, part, folder, O2N_ROVL_NAME);
+        break;
+    case O2N_RM_LOGS:
+        plan_folder_in(plan, part, folder, "logs");
+        plan_file_in(plan, part, folder, O2N_DRAWDUMP_NAME);
+        break;
+    case O2N_RM_SETTINGS:
+        plan_file_in(plan, part, folder, "settings.ini");
+        break;
+    case O2N_RM_TITLE:
+        plan_title(plan, part, game);
+        break;
+    }
+}
+
+int o2n_remove_plan(const O2nRemoveGame *game, uint32_t parts, O2nRemovePlan *plan, char *err,
+                    size_t errsz) {
     plan->count = 0;
-    if (!o2n_remove_folder_ok(folder)) {
-        say(err, errsz, "\"%s\" is not a game folder name%s", folder ? folder : "", "");
-        return -1;
+    plan->full = false;
+    const char *name = game->folder ? game->folder : "";
+    if (!game->root || !o2n_remove_folder_ok(name))
+        return o2n_refuse(err, errsz, "\"%s\" is not a game folder name", name);
+    Path folder;
+    if (!game_folder(game, &folder))
+        return o2n_refuse(err, errsz, "the card path is too long");
+    // All of the game is its title and its folder; the parts add nothing to that.
+    const bool all = parts >> O2N_RM_GAME & 1;
+    if (all) {
+        plan_title(plan, O2N_RM_GAME, game);
+        plan_add(plan, O2N_RM_GAME, &folder);
     }
-    char game[O2N_PATH_MAX];
-    if (!join(game, sizeof game, root, "/games/", folder, "")) {
-        say(err, errsz, "%s%s", "the card path is too long", "");
-        return -1;
-    }
-    Planner pl = {plan, false};
-    if ((parts >> O2N_RM_GAME) & 1u) {
-        plan_title(&pl, O2N_RM_GAME, root, title);
-        plan_add(&pl, O2N_RM_GAME, game);
-    } else {
-        for (unsigned part = 0; part < O2N_RM_GAME; ++part) {
-            if (!(parts & O2N_RM_BIT(part))) continue;
-            switch (part) {
-            case O2N_RM_ROMFS:
-                each_version(game, version_romfs, &pl, part);
-                break;
-            case O2N_RM_CODE:
-                each_version(game, version_exefs, &pl, part);
-                plan_add_name(&pl, part, game, "modules");
-                break;
-            case O2N_RM_PACK:
-                plan_pack_files(&pl, part, game);
-                break;
-            case O2N_RM_FIX:
-                plan_add_with_part(&pl, part, game, O2N_PACK_FIX_NAME);
-                break;
-            case O2N_RM_MOVIES:
-                plan_add_with_part(&pl, part, game, O2N_ROVL_NAME);
-                break;
-            case O2N_RM_LOGS:
-                plan_add_name(&pl, part, game, "logs");
-                plan_add_with_part(&pl, part, game, O2N_DRAWDUMP_NAME);
-                break;
-            case O2N_RM_SETTINGS:
-                plan_add_with_part(&pl, part, game, "settings.ini");
-                break;
-            case O2N_RM_TITLE:
-                plan_title(&pl, part, root, title);
-                break;
-            }
-        }
-    }
-    if (pl.full) {
-        say(err, errsz, "more than %s things to remove%s", "160", "");
-        return -1;
-    }
-    return 0;
+    for (unsigned part = 0; part < O2N_RM_PARTS && !all; ++part)
+        if (parts & O2N_RM_BIT(part)) plan_part(plan, part, game, &folder);
+    if (!plan->full) return 0;
+    return o2n_refuse(err, errsz, "more than %u things to remove", (unsigned)O2N_RM_TARGET_MAX);
 }
 
 // ---------------------------------------------------------------- run
 
 typedef struct {
-    O2nRemoveProgress on_step;
-    void *user;
-    uint32_t total;
+    const O2nRemoveGame *game;
+    O2nRemoveProgress progress;
+    void *ctx;
+    uint32_t removed;
+    Path at;  // what is being removed just now
     char *err;
     size_t errsz;
-} Runner;
+} Removal;
 
-static int fail(Runner *r, const char *path) {
-    say(r->err, r->errsz, "%s: %s", path, strerror(errno));
-    return -1;
+static int failed(Removal *r, const char *why) {
+    return o2n_refuse(r->err, r->errsz, "%s: %s", r->at.text, why);
 }
 
-static void step(Runner *r) {
-    ++r->total;
-    if (r->on_step) r->on_step(r->user, r->total);
+// After a call that failed: what is no longer there needs no removing.
+static int gone_or_failed(Removal *r) {
+    return errno == ENOENT ? 0 : failed(r, strerror(errno));
 }
 
-static int remove_at(Runner *r, const char *path);
-
-// One pass over a folder: deletes everything that is seen in it. How many
-// entries that were, or -1.
-static int empty_folder(Runner *r, const char *path, DIR *open) {
-    int seen = 0;
-    for (const struct dirent *e; seen >= 0 && (e = readdir(open));) {
-        char child[O2N_PATH_MAX];
-        if (!not_dots(e->d_name)) continue;
-        if (!join(child, sizeof child, path, "/", e->d_name, "")) {
-            errno = ENAMETOOLONG;
-            seen = fail(r, path);
-        } else {
-            seen = remove_at(r, child) == 0 ? seen + 1 : -1;
-        }
-    }
-    return seen;
-}
-
-// Deletes what is at `path`: a file or link alone, a folder with all below it.
-// Links are never followed. A path that is already gone is done.
-static int remove_at(Runner *r, const char *path) {
-    struct stat info;
-    int rc = lstat(path, &info);
-    if (rc == 0 && !S_ISDIR(info.st_mode)) {
-        rc = unlink(path);
-        if (rc != 0 && errno == ENOENT) rc = 0;  // counted: it was there just now
-    } else if (rc == 0) {
-        // Names are not kept while the folder is read, so entries may be missed:
-        // it is read again until it is empty, as long as a pass finds something.
-        int seen;
-        do {
-            DIR *open = opendir(path);
-            if (!open) return errno == ENOENT ? 0 : fail(r, path);
-            seen = empty_folder(r, path, open);
-            closedir(open);
-            if (seen < 0) return -1;
-            rc = rmdir(path);
-        } while (rc != 0 && seen > 0 && (errno == ENOTEMPTY || errno == EEXIST));
-    }
-    if (rc != 0) return errno == ENOENT ? 0 : fail(r, path);
-    step(r);
+static int counted(Removal *r) {
+    ++r->removed;
+    if (r->progress) r->progress(r->ctx, r->removed);
     return 0;
 }
 
+static int remove_here(Removal *r);
+
+// Removes all that one reading of the folder at r->at shows. How much that
+// was, or -1.
+static int empty_here(Removal *r, DIR *open) {
+    const size_t folder = r->at.length;
+    int found = 0;
+    for (const struct dirent *e; (e = readdir(open));) {
+        if (!not_dots(e->d_name)) continue;
+        if (!path_enter(&r->at, e->d_name)) return failed(r, strerror(ENAMETOOLONG));
+        if (remove_here(r) < 0) return -1;
+        path_cut(&r->at, folder);
+        ++found;
+    }
+    return found;
+}
+
+// A folder may not show everything while it changes: it is read again until it
+// can be removed, as long as a reading still finds something.
+static int remove_folder(Removal *r) {
+    while (true) {
+        DIR *open = opendir(r->at.text);
+        if (!open) return gone_or_failed(r);
+        const int found = empty_here(r, open);
+        closedir(open);
+        if (found < 0) return -1;
+        if (rmdir(r->at.text) == 0) return counted(r);
+        const bool not_empty = errno == ENOTEMPTY || errno == EEXIST;
+        if (!found || !not_empty) return gone_or_failed(r);
+    }
+}
+
+// Removes what is at r->at: a file or link alone, a folder with all below it.
+// Links are never followed, and the guard is asked about every single path.
+static int remove_here(Removal *r) {
+    if (!o2n_remove_allowed(r->game, r->at.text)) return failed(r, "not a file of this game");
+    struct stat info;
+    if (lstat(r->at.text, &info) != 0) return gone_or_failed(r);
+    if (S_ISDIR(info.st_mode)) return remove_folder(r);
+    // One that went away by itself since then counts too.
+    return unlink(r->at.text) == 0 || errno == ENOENT ? counted(r) : gone_or_failed(r);
+}
+
 // rmdir takes only empty folders, so what still holds something stays.
-static void drop_if_empty(void *r, unsigned part, const char *path) {
+static void drop_if_empty(void *ctx, unsigned part, Path *path) {
+    Removal *r = ctx;
     (void)part;
-    if (rmdir(path) == 0) step(r);
+    if (o2n_remove_allowed(r->game, path->text) && rmdir(path->text) == 0) counted(r);
 }
 
 // Version folders and updates/ that the delete left empty.
-static void drop_empty_versions(Runner *r, const char *game) {
-    char updates[O2N_PATH_MAX];
-    each_version(game, drop_if_empty, r, 0);
-    if (join(updates, sizeof updates, game, "/updates", "", "")) drop_if_empty(r, 0, updates);
+static void drop_empty_versions(Removal *r) {
+    Path folder;
+    if (!game_folder(r->game, &folder)) return;
+    each_version(&folder, drop_if_empty, r, 0);
+    if (path_enter(&folder, "updates")) drop_if_empty(r, 0, &folder);
 }
 
-int o2n_remove_run(const char *root, const char *folder, const char *title,
-                   const O2nRemovePlan *plan, O2nRemoveProgress progress, void *ctx, char *err,
-                   size_t errsz) {
-    Runner r = {.on_step = progress, .user = ctx, .err = err, .errsz = errsz};
-    bool sweep = false;
+int o2n_remove_run(const O2nRemoveGame *game, const O2nRemovePlan *plan,
+                   O2nRemoveProgress progress, void *ctx, char *err, size_t errsz) {
+    Removal r = {.game = game, .progress = progress, .ctx = ctx, .err = err, .errsz = errsz};
+    uint32_t parts = 0;
     for (uint32_t i = 0; i < plan->count && i < O2N_RM_TARGET_MAX; ++i) {
-        const char *path = plan->t[i].path;
-        if (!o2n_remove_allowed(root, folder, title, path)) {
-            say(err, errsz, "%s: %s", path, "not a file of this game");
-            return -1;
-        }
-        if (remove_at(&r, path) != 0) return -1;
-        if (plan->t[i].part == O2N_RM_ROMFS || plan->t[i].part == O2N_RM_CODE) sweep = true;
+        path_start(&r.at, plan->t[i].path);
+        if (remove_here(&r) < 0) return -1;
+        parts |= O2N_RM_BIT(plan->t[i].part);
     }
-    char game[O2N_PATH_MAX];
-    if (sweep && o2n_remove_folder_ok(folder) &&
-        join(game, sizeof game, root, "/games/", folder, ""))
-        drop_empty_versions(&r, game);
+    if (parts & (O2N_RM_BIT(O2N_RM_ROMFS) | O2N_RM_BIT(O2N_RM_CODE))) drop_empty_versions(&r);
     return 0;
 }

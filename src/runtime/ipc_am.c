@@ -301,7 +301,7 @@ void ipc_am_translate(O2nIpcCall *c, void *msg, size_t cap)
         if (ipc_once(&told, 1)) {
             O2N_INFO("ipc %s %s: Switch 2 OpenApplicationProxy2 (command 10) sent as Switch 1 "
                      "command 0",
-                     c->name, o2n_iface_name(c->iface));
+                     c->name, o2n_iface(c->iface)->name);
         }
     } else if (c->iface == O2N_IF_AM_COMMON_STATE && cmd == 66) {
         /* SetCpuBoostMode. The Switch 2 SDK's FastLoad (boost the CPU) is 2,
@@ -313,7 +313,7 @@ void ipc_am_translate(O2nIpcCall *c, void *msg, size_t cap)
         o2n_wr32(ipc_payload(msg, &m), 1);
         if (ipc_once(&told, 2)) {
             O2N_INFO("ipc %s %s 66: Switch 2 SetCpuBoostMode FastLoad 0x2 sent as Switch 1 0x1",
-                     c->name, o2n_iface_name(c->iface));
+                     c->name, o2n_iface(c->iface)->name);
         }
     } else if (c->iface == O2N_IF_AM_APPLET_CREATOR && (cmd == 0 || cmd == 3)) {
         if (!ipc_args(msg, cap, &m, 4)) {
@@ -327,7 +327,7 @@ void ipc_am_translate(O2nIpcCall *c, void *msg, size_t cap)
         const uint64_t bit = 1ull << (to >= 0x50u ? to - 0x20u : to);
         if (!(__atomic_fetch_or(&applets_told, bit, __ATOMIC_RELAXED) & bit)) {
             O2N_INFO("ipc %s %s %u: Switch 2 library applet ID 0x%x sent as Switch 1 0x%x",
-                     c->name, o2n_iface_name(c->iface), cmd, id, to);
+                     c->name, o2n_iface(c->iface)->name, cmd, id, to);
         }
     }
 }

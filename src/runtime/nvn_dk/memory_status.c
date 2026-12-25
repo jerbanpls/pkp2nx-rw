@@ -366,7 +366,7 @@ static uint32_t own_zero_pages(void)
 static void own_census(bool final)
 {
     const bool can = g_o2n_gfx.diagnostics && o2n_commit_safe_reads() &&
-                     __atomic_load_n(&g_gb_up, __ATOMIC_ACQUIRE);
+                     gb_up();
     if (!can) {
         return;
     }
@@ -651,7 +651,7 @@ void o2n_nvn_mem_status(bool final)
 {
     if (!__atomic_load_n(&g_o2n_commit.limit, __ATOMIC_ACQUIRE)) {
         /* No lazy memory: nothing to count pages in. */
-        top_log();
+        pools_status_log();
         own_census(final);
         return;
     }
@@ -680,7 +680,7 @@ void o2n_nvn_mem_status(bool final)
         O2N_INFO("memory: pool %u discarded %lu textures (%lu MiB; nvn_discard_pool)",
                  g_discard_pool, UL(g_discarded), IN_MIB(g_discarded_bytes));
     }
-    top_log();
+    pools_status_log();
     const uint64_t pooled = ms_all_pools_log(), all = o2n_commit_bytes(&g_o2n_commit);
     const uint64_t outside = all > pooled ? all - pooled : 0;
     if (why_not) {

@@ -147,12 +147,15 @@ void o2n_ipc_translate(O2nIpcCall *c, void *msg, size_t cap)
 
 /* --- local answers: domain objects ----------------------------------------- */
 
+/* What a domain object's command gets from here. The game's stack holds it, so it stays
+   small. */
 typedef struct {
+    uint8_t data[16];
+    uint32_t size;   /* of data */
     uint32_t result;
     uint32_t object; /* a new local object's ID; 0: none */
-    uint8_t tag;
-    uint8_t data[16];
-    uint32_t size;
+    O2nIface iface;  /* what that object is */
+    uint8_t tag;     /* and which add-on */
 } Answer;
 
 static uint32_t command_sent(const O2nIpcCall *c)
@@ -194,8 +197,15 @@ static void local_object(const O2nIpcCall *c, uint32_t cmd, const void *msg, siz
     if (!done && ipc_first(c->iface, cmd, 1)) {
         O2N_INFO("ipc %s.%u %s command %u: runtime-local object; not implemented, "
                  "answered with 0x%x",
-                 c->name, c->req.object_id, o2n_iface_name(c->iface), cmd, a->result);
+                 c->name, c->req.object_id, o2n_iface(c->iface)->name, cmd, a->result);
     }
+}
+
+/* The command's answer is an object of the runtime's own. */
+static void new_object(Answer *a)
+{
+    a->object = ipc_local_new();
+    a->result = 0;
 }
 
 /* A command that the service has, but the runtime serves itself (the game's
@@ -203,14 +213,12 @@ static void local_object(const O2nIpcCall *c, uint32_t cmd, const void *msg, siz
 static bool runtime_command(const O2nIpcCall *c, uint32_t cmd, const void *msg, size_t cap,
                             Answer *a)
 {
-    const char *iface = o2n_iface_name(c->iface);
+    const char *iface = o2n_iface(c->iface)->name;
     uint32_t error = 0;
     if (ipc_rom_open(cmd, msg, cap, &a->tag, &error)) {
-        a->object = ipc_local_new();
-        a->result = 0;
+        new_object(a);
         O2N_INFO("ipc %s.%u %s command %u: answered by the runtime, local %s object 0x%x", c->name,
-                 c->req.object_id, iface, cmd, o2n_iface_name(o2n_iface_child(c->iface, cmd)),
-                 a->object);
+                 c->req.object_id, iface, cmd, o2n_iface(a->iface)->name, a->object);
         return true;
     }
     if (error) {
@@ -227,8 +235,8 @@ static bool runtime_command(const O2nIpcCall *c, uint32_t cmd, const void *msg, 
 /* A command that only a Switch 2 has. */
 static void switch2_command(const O2nIpcCall *c, uint32_t cmd, Answer *a)
 {
-    const char *iface = o2n_iface_name(c->iface);
-    const O2nIface child = o2n_iface_child(c->iface, cmd);
+    const char *iface = o2n_iface(c->iface)->name;
+    const O2nIfaceDesc *opened = o2n_iface(a->iface);
     if (c->iface == O2N_IF_LDN_USER && cmd == 106) { /* as ipc_ldn_command */
         a->result = 0;
         if (ipc_first(c->iface, cmd, 0)) {
@@ -236,11 +244,10 @@ static void switch2_command(const O2nIpcCall *c, uint32_t cmd, Answer *a)
                      "only): answered here",
                      c->name, c->req.object_id);
         }
-    } else if (o2n_iface_local(child)) {
-        a->object = ipc_local_new();
-        a->result = 0;
+    } else if (opened->local) {
+        new_object(a);
         O2N_INFO("ipc %s.%u %s command %u (Switch 2 only): local %s object 0x%x", c->name,
-                 c->req.object_id, iface, cmd, o2n_iface_name(child), a->object);
+                 c->req.object_id, iface, cmd, opened->name, a->object);
     } else if (ipc_first(c->iface, cmd, 0)) {
         O2N_INFO("ipc %s.%u %s command %u is Switch 2 only; not sent, answered with 0x%x", c->name,
                  c->req.object_id, iface, cmd, a->result);
@@ -261,18 +268,20 @@ static bool object_command(const O2nIpcCall *c, uint32_t cmd, const void *msg, s
         if (ipc_first(c->iface, cmd, 3)) {
             O2N_ERR("ipc %s.%u %s command %u passes a runtime-local object to the service; "
                     "answered here with 0x%x",
-                    c->name, c->req.object_id, o2n_iface_name(c->iface), cmd, a->result);
+                    c->name, c->req.object_id, o2n_iface(c->iface)->name, cmd, a->result);
         }
         return true;
     }
-    if (local || o2n_iface_local(c->iface)) {
+    if (local || o2n_iface(c->iface)->local) {
         local_object(c, cmd, msg, cap, a);
         return true;
     }
     if (c->iface == O2N_IF_NONE) {
         return false;
     }
-    switch (o2n_iface_classify(c->iface, cmd)) {
+    const O2nIfaceCmd known = o2n_iface_cmd(c->iface, cmd);
+    a->iface = known.opens;
+    switch (known.whose) {
     case O2N_CMD_RUNTIME:
         return runtime_command(c, cmd, msg, cap, a);
     case O2N_CMD_SWITCH2:
@@ -282,7 +291,7 @@ static bool object_command(const O2nIpcCall *c, uint32_t cmd, const void *msg, s
         if (ipc_first(c->iface, cmd, 2)) {
             O2N_INFO("ipc %s.%u %s command %u is in neither the Switch 1 nor the "
                      "Switch 2 table; sending it",
-                     c->name, c->req.object_id, o2n_iface_name(c->iface), cmd);
+                     c->name, c->req.object_id, o2n_iface(c->iface)->name, cmd);
         }
         return false;
     default:
@@ -290,7 +299,8 @@ static bool object_command(const O2nIpcCall *c, uint32_t cmd, const void *msg, s
     }
 }
 
-static bool answer_object(O2nIpcCall *c, void *msg, size_t cap, uint32_t *close_out,
+/* True only with the answer in the message. */
+static bool answer_object(const O2nIpcCall *c, void *msg, size_t cap, uint32_t *close_out,
                           uint32_t *n_close)
 {
     const uint32_t cmd = command_sent(c);
@@ -310,13 +320,12 @@ static bool answer_object(O2nIpcCall *c, void *msg, size_t cap, uint32_t *close_
         return false;
     }
     if (a.object) {
-        ipc_obj_set(c->handle, a.object, o2n_iface_child(c->iface, cmd), a.tag);
+        ipc_obj_set(c->handle, a.object, a.iface, a.tag);
     }
     /* Sent for real, the moved handles would now be the service's. */
     for (uint32_t k = 0; k < c->req.num_move && c->req.num_copy + k < O2N_IPC_MAX_HANDLES; k++) {
         close_out[(*n_close)++] = c->req.handles[c->req.num_copy + k];
     }
-    c->local = true;
     return true;
 }
 
@@ -388,7 +397,8 @@ bool o2n_ipc_local(O2nIpcCall *c, void *msg, size_t cap, uint32_t *close_out, ui
     if (c->req.control || c->req.tipc || !c->req.domain) {
         return false;
     }
-    return answer_object(c, msg, cap, close_out, n_close);
+    c->local = answer_object(c, msg, cap, close_out, n_close);
+    return c->local;
 }
 
 /* --- end: what the answer hands out ---------------------------------------- */
@@ -445,12 +455,12 @@ static void follow_session(const O2nIpcCall *c, const O2nIpcMsg *resp)
 /* ConvertCurrentObjectToDomain answers with the root object's ID. */
 static void follow_root(const O2nIpcCall *c, const O2nIpcMsg *resp)
 {
-    const uint32_t domain = ipc_domain_make(c->handle), root = o2n_rd32(resp->payload);
     const O2nIface iface = o2n_iface_root(c->name);
+    const uint32_t domain = ipc_domain_make(c->handle), root = o2n_rd32(resp->payload);
     ipc_obj_set(c->handle, root, iface, 0);
     if (iface != O2N_IF_NONE) {
         O2N_INFO("ipc %s: domain %u, root object %u (%s)", c->name, domain, root,
-                 o2n_iface_name(iface));
+                 o2n_iface(iface)->name);
     }
 }
 
@@ -460,8 +470,8 @@ static void follow_root(const O2nIpcCall *c, const O2nIpcMsg *resp)
    without a RomFS), and the object is the service's. */
 static void follow_object(const O2nIpcCall *c, const O2nIpcMsg *resp)
 {
-    const O2nIface child = o2n_iface_child(c->iface, command_sent(c));
-    if (!o2n_iface_local(child)) {
+    const O2nIface child = o2n_iface_cmd(c->iface, command_sent(c)).opens;
+    if (!o2n_iface(child)->local) {
         ipc_obj_set(c->handle, o2n_rd32(resp->payload), child, 0);
     }
 }
@@ -474,19 +484,30 @@ static const char *form_of(const O2nIpcMsg *r)
                                                                                      : "hipc";
 }
 
-static void log_call(const O2nIpcCall *c, uint32_t kernel_rc, const O2nIpcMsg *resp, bool closed,
-                     int level)
+/* The session, or the object behind it and what that is. */
+static void who_answers(const O2nIpcCall *c, char *out, size_t size)
+{
+    const char *kind = c->iface != O2N_IF_NONE ? o2n_iface(c->iface)->name : "";
+    if (c->req.domain) {
+        o2n_snprintf(out, size, "%s.%u%s%s", c->name, c->req.object_id, *kind ? " " : "", kind);
+    } else {
+        o2n_strlcpy(out, c->name, size);
+    }
+}
+
+/* A service that closes the session ends the close request with the kernel's
+   "connection closed", which is no failure. The game still gets that result. */
+static bool closed_as_asked(const O2nIpcCall *c, uint32_t kernel_rc)
+{
+    return c->parsed && c->req.type == 2 && kernel_rc == O2N_IPC_KERNEL_SESSION_CLOSED;
+}
+
+static void log_call(const O2nIpcCall *c, uint32_t kernel_rc, const O2nIpcMsg *resp, int level)
 {
     char who[80], note[48] = "", got[48] = "";
     const bool drop = c->req.domain_cmd == 2;
-    if (!c->req.domain) {
-        o2n_strlcpy(who, c->name, sizeof(who));
-    } else {
-        const bool known = c->iface != O2N_IF_NONE;
-        o2n_snprintf(who, sizeof(who), "%s.%u%s%s", c->name, c->req.object_id, known ? " " : "",
-                     known ? o2n_iface_name(c->iface) : "");
-    }
-    if (closed) {
+    who_answers(c, who, sizeof(who));
+    if (closed_as_asked(c, kernel_rc)) {
         o2n_log(level, "ipc %s close: connection closed (kernel 0x%x, the usual answer to a close)",
                 who, kernel_rc);
         return;
@@ -543,31 +564,25 @@ static const O2nIpcMsg *service_answer(O2nIpcCall *c, void *msg, size_t cap, O2n
     return resp;
 }
 
-void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap, int trace_mode)
+/* Every request of the game comes to an end here, whoever has answered it, with what the
+   kernel said to the send (or the local answer in its place). */
+void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap)
 {
     O2nIpcMsg r;
     const O2nIpcMsg *resp = NULL;
-    uint32_t result = kernel_rc;
-    if (c->scratch) {
-        ipc_caps_done(c);
-    }
+    ipc_caps_done(c); /* the send was all that a borrowed buffer was for */
+    c->result = kernel_rc;
     if (!kernel_rc && c->parsed && c->req.type != 2) {
         resp = read_answer(c, msg, cap, &r);
         if (resp) {
-            result = resp->result;
-            if (ipc_cloud_fix(c, msg, cap, resp, &result)) {
+            c->result = resp->result;
+            if (ipc_cloud_fix(c, msg, cap, resp, &c->result)) {
                 resp = read_answer(c, msg, cap, &r);
             }
         }
     }
-    /* A service that closes the session ends the close request with the
-       kernel's "connection closed", which is no failure. The game still gets
-       that result. */
-    const bool closed =
-        c->parsed && c->req.type == 2 && kernel_rc == O2N_IPC_KERNEL_SESSION_CLOSED;
-    const bool fail = result && !closed, trace = trace_mode != O2N_TRACE_OFF;
-    c->result = result;
-    ipc_vib_end(c, resp, result, trace);
+    const uint32_t result = c->result;
+    ipc_vib_end(c, resp, result, c->trace != O2N_TRACE_OFF);
     if (resp && !result && c->req.control && c->req.cmd == 0 && resp->payload &&
         resp->payload_size >= 4) {
         follow_root(c, resp);
@@ -593,11 +608,13 @@ void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap, int t
         ipc_am_end(c, resp, result);
     }
 
+    const bool fail = result && !closed_as_asked(c, kernel_rc);
     const IpcCount was = ipc_count(c, fail);
     c->streak = was.streak;
-    if (trace && (trace_mode == O2N_TRACE_ALL || was.calls < 3 || (fail && was.fails < 6))) {
+    if (c->trace != O2N_TRACE_OFF &&
+        (c->trace == O2N_TRACE_ALL || was.calls < 3 || (fail && was.fails < 6))) {
         /* The first use of a command always shows. */
-        log_call(c, kernel_rc, resp, closed,
+        log_call(c, kernel_rc, resp,
                  fail || was.calls == 0 ? O2N_LOG_INFO : O2N_LOG_DEBUG);
     }
 }

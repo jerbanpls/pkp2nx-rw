@@ -4,25 +4,28 @@
 #include <string.h>
 #include <math.h>
 
-const char *o2n_up_name(uint32_t mode)
-{
-    static const char *const names[]={"","sharp","fsr1"};
-    return mode<O2N_UP_COUNT?names[mode]:names[0];
-}
-const char *o2n_up_label(uint32_t mode)
-{
-    static const char *const labels[]={"None","Bilinear + sharpening","FSR 1"};
-    return mode<O2N_UP_COUNT?labels[mode]:labels[0];
-}
+/* A mode as the profile names it, and as the pages do, alone and behind FXAA. */
+static const struct {
+    const char *name, *label, *with_fxaa;
+} modes[O2N_UP_COUNT]={
+    [O2N_UP_NONE]={"","None","FXAA + Bilinear"},
+    [O2N_UP_SHARP]={"sharp","Bilinear + sharpening","FXAA + Bilinear + sharpening"},
+    [O2N_UP_FSR1]={"fsr1","FSR 1","FXAA + FSR 1"},
+};
+static uint32_t known(uint32_t mode){return mode<O2N_UP_COUNT?mode:O2N_UP_NONE;}
+const char *o2n_up_name(uint32_t mode){return modes[known(mode)].name;}
+const char *o2n_up_label(uint32_t mode){return modes[known(mode)].label;}
 const char *o2n_up_passes(uint32_t mode,bool fxaa)
 {
-    static const char *const with[]={"FXAA + Bilinear","FXAA + Bilinear + sharpening","FXAA + FSR 1"};
-    return fxaa?with[mode<O2N_UP_COUNT?mode:0]:o2n_up_label(mode);
+    mode=known(mode);
+    return fxaa?modes[mode].with_fxaa:modes[mode].label;
 }
+/* The search ends at none, which any other name is. */
 uint32_t o2n_up_from_name(const char *name)
 {
-    if(name)for(uint32_t k=1;k<O2N_UP_COUNT;k++)if(strcmp(name,o2n_up_name(k))==0)return k;
-    return O2N_UP_NONE;
+    uint32_t mode=name?O2N_UP_COUNT-1:O2N_UP_NONE;
+    while(mode!=O2N_UP_NONE && strcmp(name,modes[mode].name))--mode;
+    return mode;
 }
 void o2n_up_uniforms(O2nUpUniforms *u,O2nUpRect s,uint32_t tw,uint32_t th,
                      O2nUpRect d,uint32_t target_h,bool flip,float strength)

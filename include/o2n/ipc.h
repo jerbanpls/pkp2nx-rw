@@ -85,6 +85,7 @@ typedef struct {
     uint32_t local_kernel_rc;        /* result of a local answer */
     O2nIpcSendFn send;               /* for calls of our own */
     void *send_ctx;                  /* its argument */
+    int trace;                       /* O2nTraceMode: lines about it */
     uint32_t result;                 /* the service's answer */
     uint32_t streak;                 /* failures in a row */
     uint64_t buf_off;                /* file offset of a read */
@@ -179,7 +180,7 @@ void o2n_ipc_handle_name(uint32_t handle, char *out, size_t outsz);
 void o2n_ipc_frame_longest(uint64_t *ticks, uint32_t *handle, uint32_t *cmd);
 /* before and after the kernel */
 void o2n_ipc_begin(O2nIpcCall *c, uint32_t handle, const void *msg, size_t cap);
-void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap, int trace_mode);
+void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap);
 /* totals */
 void o2n_ipc_stats(uint32_t *keys, uint64_t *calls, uint64_t *failures);
 void o2n_ipc_log_busiest(void);

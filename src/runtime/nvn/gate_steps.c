@@ -363,11 +363,8 @@ uint64_t o2n_nvn_live_addr(void)
 void o2n_nvn_live_setup(uint32_t rw, uint32_t rh, uint32_t fw, uint32_t fh, uint32_t sw,
                         uint32_t sh, bool dynamic)
 {
-    if (!dynamic) {
-        fw = rw;
-        fh = rh;
-    }
-    o2n_live_init(&g_live, rw, rh, fw, fh, sw, sh);
+    const O2nLiveDim largest = {rw, rh}, floor = {fw, fh}, step = {sw, sh};
+    o2n_live_init(&g_live, largest, dynamic ? floor : largest, step);
     __atomic_store_n(&g_nvn_live.size, o2n_live_size(&g_live), __ATOMIC_RELEASE);
     __atomic_store_n(&g_nvn_live.on, g_live.steps != 0, __ATOMIC_RELEASE);
 }

@@ -135,7 +135,7 @@ __attribute__((format(printf, 1, 2))) static void hb_line(const char *fmt, ...)
 static void hb_open(void)
 {
     char path[O2N_PATH_MAX];
-    snprintf(path, sizeof(path), "%s/heartbeat.txt", o2n_log_dir());
+    o2n_log_path(path, sizeof(path), "heartbeat.txt");
     g_hb = open(path, O_RDWR | O_CREAT | O_TRUNC, 0666);
     for (uint32_t k = 0; k < HB_LINES; k++) {
         hb_line("%s", "");

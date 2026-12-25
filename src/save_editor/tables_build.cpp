@@ -694,13 +694,12 @@ void PackSource::read(const std::string& name, uint64_t off, uint8_t* out, size_
     uint64_t at = f.offset + off;
     FolderSource parts(folder_);
     while (n) {
-        uint32_t part;
-        uint64_t in_part, left;
-        if (!o2n_romfs_part_at(parts_.data(), uint32_t(parts_.size()), at, &part, &in_part, &left)) {
+        O2nRomfsPartSpot spot;
+        if (!o2n_romfs_part_at(parts_.data(), uint32_t(parts_.size()), at, &spot)) {
             fail("Could not read the game file " + name + ".");
         }
-        size_t k = size_t(std::min<uint64_t>(left, n));
-        parts.read(std::to_string(part), in_part, out, k);
+        size_t k = size_t(std::min<uint64_t>(spot.left, n));
+        parts.read(std::to_string(spot.part), spot.offset, out, k);
         out += k;
         at += k;
         n -= k;

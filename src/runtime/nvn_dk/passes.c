@@ -30,7 +30,7 @@ static void multi_draw_count(NvnQueueHost *q, const RecMultiDraw *r)
     dkQueueWaitIdle(q->q);
     ring_begin(q);
     uint32_t count;
-    const void *const at = cap_cpu(r->count, sizeof(count));
+    const void *const at = cpu_view(r->count, sizeof(count));
     if (!at) {
         ONCE("NVN: MultiDraw*IndirectCount draws nothing: the CPU cannot see the buffer with the "
              "count");
@@ -125,12 +125,12 @@ static void cond_end(NvnQueueHost *q)
 static void state_cond(NvnQueueHost *q, const RecWords *r)
 {
     NvnReplayState *const rs = &q->rs;
-    g_rc_sets++;
-    if (g_render_cond && r->n < 4) {
+    g_rc.sets++;
+    if (rc_counts() && r->n < 4) {
         return;
     }
     rs->render_off = 0;
-    if (!g_render_cond) {
+    if (!rc_counts()) {
         cond_end(q);
         return;
     }
@@ -314,7 +314,7 @@ static void unshown_note_clear(uint32_t slot, bool ran)
     if (!un_note_due(&g_un_clears, slot)) {
         return;
     }
-    const TexFacts t = tex_facts(slot);
+    const TexNow t = tex_now(slot);
     O2N_INFO("NVN: present gate: frames not shown %s clears of texture %u (%ux%u, NVN format "
              "0x%x), which the last frame shown did not have (line %u of at most %u)",
              ran ? "run" : "leave out", slot, t.w, t.h, t.format, g_un_clears.n, UNSHOWN_NOTES);
@@ -326,7 +326,7 @@ static void unshown_note_pass(const NvnReplayState *rs, bool ran)
         return;
     }
     const uint32_t slot = pass_tex(&rs->rt.last);
-    const TexFacts t = tex_facts(slot);
+    const TexNow t = tex_now(slot);
     const DkViewport *v = &rs->view.port[0];
     O2N_INFO("NVN: present gate: frames not shown %s the draws into texture %u (%ux%u, NVN format "
              "0x%x, %u colour target(s)) with the viewport %d,%d %dx%d, which the last shown frame "
@@ -342,7 +342,7 @@ static void unshown_note_new(uint32_t slot, bool clear, const NvnReplayState *rs
     if (g_shown_gen < UNSHOWN_WARM || !un_note_due(&g_un_news, (uint64_t)slot << 1 | clear)) {
         return;
     }
-    const TexFacts t = tex_facts(slot);
+    const TexNow t = tex_now(slot);
     O2N_INFO("NVN: present gate: a frame that is not shown does work which the last %u frames did "
              "not: %s texture %u (%ux%u, NVN format 0x%x)%s, shown frame %u (line %u, %u is the "
              "limit)",

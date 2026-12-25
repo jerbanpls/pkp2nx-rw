@@ -104,7 +104,6 @@ O2nReclaimResult o2n_gb_reclaim_kept(O2nGbKeep *k, O2nGiveback *g, const O2nGbKe
                                      const O2nReclaimOps *ops);
 /* ---- the graphics side of it ---- */
 bool o2n_nvn_kept_trylock(void);
-void o2n_nvn_kept_unlock(void);
-void o2n_nvn_kept_given(uint64_t n);
+void o2n_nvn_kept_unlock(uint64_t given); /* bytes of the kept data reclaimed meanwhile */
 void o2n_nvn_gb_forget(uint64_t addr, uint64_t size);
 bool o2n_nvn_gb_ready(void);

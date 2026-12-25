@@ -137,9 +137,13 @@ void o2n_fps_frame(uint8_t *block, O2nFpsState *st, uint64_t tick, uint64_t hz);
 void o2n_fps_bind(O2nFpsState *st, int has_color, uint32_t depth_w, uint32_t depth_h);
 void o2n_fps_viewport(O2nFpsState *st, float x, float y, float w, float h);
 void o2n_fps_scissor(O2nFpsState *st, int32_t x, int32_t y, int32_t w, int32_t h);
-/* ---- the same through SaltyNX, when it is there ---- */
-void o2n_saltynx_find(void);
-void o2n_saltynx_present(void);
-void o2n_saltynx_bind(int has_color, uint32_t depth_w, uint32_t depth_h);
-void o2n_saltynx_viewport(float x, float y, float w, float h);
-void o2n_saltynx_scissor(int32_t x, int32_t y, int32_t w, int32_t h);
+/* ---- the game's own figures ---- */
+/* The graphics service counts, on its thread, while there is a block to show
+   them in; without one nobody would see them. */
+typedef struct {
+    uint8_t *block; /* set once, before the game runs */
+    O2nFpsState state;
+} O2nFpsFeed;
+extern O2nFpsFeed g_o2n_fps;
+
+uint8_t *o2n_saltynx_find(void); /* goes through the process's memory: NULL if there is none */

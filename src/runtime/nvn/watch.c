@@ -30,9 +30,9 @@ enum {
     WATCH_BITS = 7
 };
 
-typedef struct {
+typedef struct WatchTex {
     uint32_t ready; /* set last, with release: the rest can be read */
-    uint32_t state;
+    uint32_t state; /* WATCH_*; all but this stays as it is */
     uint32_t tex, pool;
     uint32_t serial;    /* of the pool's host record, to know it is still that pool */
     const uint8_t *cpu; /* the storage; NULL: the CPU may not read it */
@@ -193,7 +193,7 @@ static void watch_fill(WatchTex *w, const NvnTex *t, uint64_t skip)
 
 static void watch_new_log(const NvnTex *t, const WatchTex *w)
 {
-    const NvnPool *p = t->pool;
+    const NvnPool *const p = t->pool;
     const char *memory = !w->cpu ? "not CPU-visible" : w->sig ? "filled" : "empty";
     O2N_INFO("NVN: watched texture %u: format 0x%x, %dx%d, %d levels, %s; at 0x%lx of pool %u "
              "(flags 0x%x), 0x%lx bytes, layout bytes %02x %02x; its memory is %s at init",

@@ -90,6 +90,7 @@ static bool nvnMemoryPoolInitialize(NvnPool *p, const NvnPoolBuilder *b)
              (unsigned long)b->size, (unsigned long)(uintptr_t)b->mem, b->flags,
              is_virtual ? " (virtual, with no GPU range before something uses it)" : "");
     if (!is_virtual) {
+        /* Did an earlier pool leave data there that a reclaim took? */
         o2n_nvn_drop_check(slot, b->flags, b->mem, b->size);
     }
     if (pool_gives_back(b)) {
@@ -114,7 +115,7 @@ static bool pool_needs_service(const NvnPoolHost *h, uint32_t slot)
         __atomic_load_n(&h->back.at_start, __ATOMIC_ACQUIRE)) {
         return true;
     }
-    return o2n_nvn_fin_drop_wanted(h->flags, h->cpu, h->size) || nocpu_pool_has(slot, h->serial);
+    return o2n_nvn_fin_drop_wanted(h) || nocpu_pool_has(slot, h->serial);
 }
 
 static void nvnMemoryPoolFinalize(NvnPool *p)
@@ -133,7 +134,8 @@ static void nvnMemoryPoolFinalize(NvnPool *p)
 
 GETTER(nvnMemoryPoolMap, NvnPool, void *, o ? o->mem : NULL)
 GETTER(nvnMemoryPoolGetFlags, NvnPool, int, o ? (int)o->flags : 0)
-
+/* In this order: the conversion has to see what the game wrote, and the cache
+   flush carries what the conversion wrote. */
 static void nvnMemoryPoolFlushMappedRange(const NvnPool *p, int64_t off, size_t n)
 {
     watch_flushed(p, off, n);
@@ -199,12 +201,19 @@ static void nvnBufferBuilderSetStorage(NvnBufBuilder *b, const NvnPool *p, int64
     b->size = n;
 }
 
-/* Raises *high to v (NvnCensus). */
-static void census_high(uint64_t *high, uint64_t v)
+/* Counts a buffer in its pool's census: a new one, or one that goes. */
+static void buffer_census(const NvnBuf *buf, bool made)
 {
-    uint64_t was = __atomic_load_n(high, __ATOMIC_RELAXED);
-    while (was < v && !__atomic_compare_exchange_n(high, &was, v, true, __ATOMIC_RELAXED,
-                                                   __ATOMIC_RELAXED)) {
+    NvnCensus *const of_pool = nvn_census(buf->pool);
+    if (!made) {
+        COUNT(of_pool->buf_freed, 1);
+        COUNT(of_pool->buf_freed_bytes, buf->size);
+        return;
+    }
+    COUNT(of_pool->buf, 1);
+    COUNT(of_pool->buf_bytes, buf->size);
+    if (buf->off >= 0) {
+        raise_figure(&of_pool->buf_high, (uint64_t)buf->off + buf->size);
     }
 }
 
@@ -212,23 +221,16 @@ static bool nvnBufferInitialize(NvnBuf *buf, const NvnBufBuilder *b)
 {
     FIRST("nvnBufferInitialize");
     *buf = (NvnBuf){.magic = NVN_BUF_MAGIC, .pool = b->pool, .off = b->off, .size = b->size};
-    NvnCensus *k = nvn_census(b->pool);
-    COUNT(k->buf, 1);
-    COUNT(k->buf_bytes, b->size);
-    if (b->off >= 0) {
-        census_high(&k->buf_high, (uint64_t)b->off + b->size);
-    }
+    buffer_census(buf, true);
     return true;
 }
 
 static void nvnBufferFinalize(NvnBuf *buf)
 {
-    bool live = buf->magic == NVN_BUF_MAGIC;
+    const bool live = buf->magic == NVN_BUF_MAGIC;
     buf->magic = 0;
     if (live) {
-        NvnCensus *k = nvn_census(buf->pool);
-        COUNT(k->buf_freed, 1);
-        COUNT(k->buf_freed_bytes, buf->size);
+        buffer_census(buf, false);
     }
 }
 
@@ -255,7 +257,7 @@ static void nvnBufferInvalidateMappedRange(const NvnBuf *b, int64_t start, size_
 
 static void nvnBufferFlushMappedRange(const NvnBuf *b, int64_t start, size_t bytes)
 {
-    ft_count(FT_FLUSH);
+    ft_count(FT_FLUSH); /* too many for events */
     cache_flush(b->pool, b->off + start, bytes);
 }
 
@@ -459,7 +461,7 @@ static uint32_t first_level_within(uint32_t side, uint32_t limit, uint32_t level
 static uint64_t cut_offset(const NvnTex *t, const DkImageLayout *full, uint32_t cut)
 {
     NvnTex part = *t;
-    DkImageLayout l;
+    DkImageLayout l; /* of the front, then of the rest: the stack may be small */
     part.levels = (int32_t)cut;
     if (!o2n_nvn_layout(&part, &l)) {
         return 0;
@@ -609,20 +611,20 @@ static bool nvnTextureInitialize(NvnTex *t, const NvnTexBuilder *b)
 
     uint64_t callers[NVN_TEX_CALLERS] = {0};
     game_callers(__builtin_frame_address(0), callers, NVN_TEX_CALLERS);
+    enum { SLOT, BYTES, GPU, CALLER }; /* the first three are the answer */
     NvnCall c = {.op = NC_TEX_INIT, .p = {&rec, callers}};
-    c.a[3] = (uint64_t)(uintptr_t)__builtin_return_address(0);
+    c.a[CALLER] = (uint64_t)(uintptr_t)__builtin_return_address(0);
     const bool made = rpc(&c) == 0;
-    /* The service thread's answer: number, storage bytes, GPU address. */
-    nocpu_pend_bind(pending, made ? (uint32_t)c.a[0] : 0);
+    nocpu_pend_bind(pending, made ? (uint32_t)c.a[SLOT] : 0);
     if (!made) {
         *t = (NvnTex){0};
         return false;
     }
+    rec.slot = (uint32_t)c.a[SLOT];
+    rec.storage_size = c.a[BYTES];
+    rec.gpu = c.a[GPU];
     rec.magic = NVN_TEX_MAGIC;
-    rec.slot = (uint32_t)c.a[0];
-    rec.storage_size = c.a[1];
-    rec.gpu = c.a[2];
-    o2n_memcpy(t, &rec, sizeof(rec));
+    *t = rec; /* the game may move it from here on: below only rec counts */
 
     const bool asset = asset_tex(&rec), candidate = tiled_add(&rec, asset, skip);
     if (asset) {
@@ -664,7 +666,7 @@ static void nvnTextureFinalize(NvnTex *t)
 {
     if (t->magic == NVN_TEX_MAGIC) {
         tiled_drop(t, false);
-        nocpu_pend_tex_gone(t, false);
+        nocpu_pend_tex_gone(t);
         NvnCensus *const of_pool = nvn_census(t->pool);
         COUNT(of_pool->tex_freed, 1);
         COUNT(of_pool->tex_freed_bytes, t->storage_size);

@@ -3,10 +3,9 @@
 /* The game's video decoder, replaced by hooks into its SDK. */
 #pragma once
 
-#include <stdbool.h>
 #include <stdint.h>
 
-#include "o2n/hook.h"
+#include "o2n/player.h"
 
 typedef struct {
     uint64_t create_system_event;    /* SDK functions the hooks use */
@@ -20,13 +19,4 @@ typedef struct {
     uint64_t set_thread_name;
 } O2nVdecSdk;
 
-/* names to resolve, and functions to replace */
-extern const O2nHookSym g_o2n_vdec_syms[];
-extern const uint32_t g_o2n_vdec_sym_count;
-extern const O2nHookDef g_o2n_vdec_hooks[];
-extern const bool g_o2n_vdec_hook_optional[];
-extern const uint32_t g_o2n_vdec_hook_count;
-
-/* ---- start ---- */
-void o2n_vdec_set_sdk(const O2nVdecSdk *sdk);
-bool o2n_vdec_start(void);
+extern const O2nPlayer g_o2n_vdec_player; /* its sdk is an O2nVdecSdk */

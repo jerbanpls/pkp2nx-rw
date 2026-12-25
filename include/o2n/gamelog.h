@@ -36,11 +36,16 @@ void o2n_probe_frame(uint32_t slot, uint64_t *regs);
 void o2n_probe_set(const O2nPatch *places, uint32_t n, const O2nPeekCond *conds, uint32_t nconds);
 void o2n_probe_set_values(const O2nPeek *values, uint32_t n);
 
-/* Slots with a job of their own, each on one register: the present gate, the
-   scene's GPU time, the frame steps (o2n/config.h). */
-void o2n_probe_set_gate(uint32_t slot, uint32_t reg);
-void o2n_probe_set_load(uint32_t slot, uint32_t reg);
-void o2n_probe_set_steps(uint32_t slot, uint32_t reg);
+/* A slot with a job: when the game comes by there, the runtime looks at one of
+   its registers and may change it (o2n/config.h). Slot O2N_PROBE_SLOTS: none has it. */
+typedef enum {
+    O2N_PROBE_GATE,  /* the present gate */
+    O2N_PROBE_LOAD,  /* the scene's GPU time */
+    O2N_PROBE_STEPS, /* the frame steps */
+    O2N_PROBE_JOBS
+} O2nProbeJob;
+
+void o2n_probe_set_job(O2nProbeJob job, uint32_t slot, uint32_t reg);
 
 /* For the reports: hits so far of each probe, and the name of one. */
 uint32_t o2n_probe_hits(uint32_t *out, uint32_t max);

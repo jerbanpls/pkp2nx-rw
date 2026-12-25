@@ -576,7 +576,7 @@ typedef struct {
     Named widest; /* of those that do */
 } Search;
 
-static void search_range(void *ctx, uint64_t addr, uint64_t size) {
+static void search_range(void *ctx, const O2nGateNamer *who, uint64_t addr, uint64_t size) {
     Search *s = (Search *)ctx;
     const Chunk *c = s->chunk;
     if (size == 0u || addr >= c->at + c->size || addr + size <= c->at)
@@ -585,7 +585,7 @@ static void search_range(void *ctx, uint64_t addr, uint64_t size) {
     if (size >= s->widest.size) {
         s->widest.at = addr;
         s->widest.size = size;
-        o2n_gate_inflight_namer(&s->widest.who); /* only now does the gate know */
+        s->widest.who = *who;
     }
 }
 
