@@ -33,6 +33,14 @@ int o2n_vsnprintf(char *dst, size_t dstsz, const char *fmt, __builtin_va_list ap
 {
     return vsnprintf(dst, dstsz, fmt, ap);
 }
+int o2n_snprintf(char *dst, size_t dstsz, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    const int n = vsnprintf(dst, dstsz, fmt, ap);
+    va_end(ap);
+    return n;
+}
 
 static const char *at(const char *name)
 {

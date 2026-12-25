@@ -13,6 +13,7 @@
 #include "o2n/config.h"
 #include "o2n/log.h"
 #include "o2n/lsfg_status.h"
+#include "o2n/util.h"
 #include "o2n/version.h"
 
 static char g_game_dir[O2N_PATH_MAX - 64]; /* this run's folder; "": the shared one */
@@ -49,16 +50,16 @@ static void writer_give(void)
 
 /* ---- the folder ---- */
 
+/* Also for threads that keep off the C library, so only our own formatting is used. */
 int o2n_log_path(char *out, size_t size, const char *fmt, ...)
 {
-    int len = snprintf(out, size, "%s/", g_game_dir[0] ? g_game_dir : O2N_LOG_DIR);
-    if (len >= 0 && (size_t)len < size) {
-        va_list ap;
-        va_start(ap, fmt);
-        len += vsnprintf(out + len, size - (size_t)len, fmt, ap);
-        va_end(ap);
-    }
-    return len;
+    const int dir = o2n_snprintf(out, size, "%s/", g_game_dir[0] ? g_game_dir : O2N_LOG_DIR);
+    const size_t used = (size_t)dir < size ? (size_t)dir : size; /* all: the rest only counts */
+    va_list ap;
+    va_start(ap, fmt);
+    const int name = o2n_vsnprintf(out + used, size - used, fmt, ap);
+    va_end(ap);
+    return dir + name;
 }
 
 /* The game's folder gets one for its logs. If that cannot be, the logs go where
