@@ -105,8 +105,12 @@ static NOINLINE void begin(O2nIpcCall *c, const O2nIpcSender *by, uint32_t handl
             if (c->req.domain_cmd == 1) {
                 keep_raw(c, msg, cap);
                 ipc_am_begin(c, msg, cap);
-                ipc_fs_begin(c, msg);
+            } else if (c->req.domain_cmd == 2 && !ipc_local_id(c->req.object_id)) {
+                /* Before it is sent: once the service has closed the object, the
+                   next one, of another thread perhaps, can have its number. */
+                ipc_obj_drop(handle, c->req.object_id);
             }
+            ipc_fs_begin(c, msg);
         }
         ipc_net_begin(c, msg, cap);
         if (c->svc == IPC_SVC_HID || c->svc == IPC_SVC_HID_CHILD) {
@@ -298,8 +302,8 @@ static bool answer_object(const O2nIpcCall *c, void *msg, size_t cap)
     const uint32_t cmd = command_sent(c);
     Answer a = {.result = O2N_IPC_RC_UNKNOWN_COMMAND};
     if (c->req.domain_cmd == 2) {
-        /* A local object closes here. A real one goes to the service, and off
-           the table when that has answered. */
+        /* A local object closes here. A real one is off the table (begin) and
+           goes to the service. */
         if (!ipc_local_id(c->req.object_id)) {
             return false;
         }
@@ -603,9 +607,6 @@ void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap)
     }
     ipc_fs_reply(c, kernel_rc, resp, result);
     ipc_am_reply(c, msg, resp, result);
-    if (!kernel_rc && !c->local && c->req.domain_cmd == 2) {
-        ipc_obj_drop(c->handle, c->req.object_id);
-    }
     if (c->dump) {
         log_raw("request", g_raw_request);
         if (!kernel_rc) {

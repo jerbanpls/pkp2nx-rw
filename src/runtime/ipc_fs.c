@@ -154,6 +154,9 @@ static void size_drop(uint32_t session, uint32_t id)
 /* Before the request is sent, so before the file changes. */
 void ipc_fs_begin(O2nIpcCall *c, const void *msg)
 {
+    if (c->kind == SESS_FS && c->req.domain_cmd == 2) {
+        size_drop(c->handle, c->req.object_id);
+    }
     if (c->iface != O2N_IF_FS_FILE || !ipc_is_command(c) || c->req.domain_cmd != 1) {
         return;
     }
@@ -173,11 +176,7 @@ void ipc_fs_reply(const O2nIpcCall *c, uint32_t kernel_rc, const O2nIpcMsg *resp
     if (kernel_rc || c->local || c->kind != SESS_FS || !c->parsed || !c->req.domain) {
         return;
     }
-    if (c->req.domain_cmd == 2) {
-        size_drop(c->handle, c->req.object_id);
-        return;
-    }
-    if (!resp || result || !ipc_is_command(c) || !resp->payload) {
+    if (!resp || result || !ipc_is_command(c) || c->req.domain_cmd != 1 || !resp->payload) {
         return;
     }
     if (resp->num_out_objects && resp->payload_size >= 4) {
