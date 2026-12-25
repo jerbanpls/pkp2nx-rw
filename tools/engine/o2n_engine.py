@@ -38,6 +38,7 @@ This computer:
   job-watch, job-status, job-stop <folder>
   remove-local <folder> <parts> [--dry-run]
                               nsp, pack, work, movies
+  saves-here <dir>            the save backups in <dir>, without the card
   lsfg-preview <dll|cache> <path>, send-logs <folder>, new-game (gone)
 
 The card:
@@ -48,6 +49,10 @@ The card:
   pull-logs                   logs and crash reports into private/logs/
   push-settings               build/PKP2NX.nro
   loading-screen <folder> <light|dark|ditto|off>
+  saves <dir>                 save backups on the card, and copies in <dir>
+  save-get <dir> [<card path> ...]
+                              copy these to <dir>, or all it does not have
+  save-put <dir> <file.zip>   copy one to the card's saves folder
   remove <folder> <parts> [--dry-run]
                               romfs code pack fix movies logs settings title,
                               or all
@@ -90,6 +95,7 @@ import engine_nup
 import engine_packs
 import engine_profiles
 import engine_remove
+import engine_saves
 import engine_shaders
 import engine_state
 import engine_tools
@@ -97,7 +103,7 @@ import engine_work
 
 _PARTS = (engine_core, engine_tools, engine_profiles, engine_work, engine_copied, engine_dumps,
           engine_packs, engine_doctor, engine_movies, engine_nup, engine_shaders, engine_card,
-          engine_lsfg, engine_remove, engine_state)
+          engine_lsfg, engine_remove, engine_saves, engine_state)
 for _part in _PARTS:
     globals().update((name, value) for name, value in vars(_part).items()
                      if not name.startswith("__"))
@@ -146,6 +152,7 @@ COMMANDS = {
     "job-watch": engine_shaders.cmd_job_watch,
     "job-stop": engine_shaders.cmd_job_stop,
     "remove-local": engine_remove.cmd_remove_local,
+    "saves-here": engine_saves.cmd_saves_here,
 }
 CARD_COMMANDS = {
     "card": engine_card.cmd_card,
@@ -155,6 +162,9 @@ CARD_COMMANDS = {
     "push-settings": engine_card.cmd_push_settings,
     "loading-screen": engine_card.cmd_loading_screen,
     "remove": engine_remove.cmd_remove,
+    "saves": engine_saves.cmd_saves,
+    "save-get": engine_saves.cmd_save_get,
+    "save-put": engine_saves.cmd_save_put,
     "lsfg-install": engine_lsfg.cmd_lsfg_install,
     "lsfg-status": engine_lsfg.cmd_lsfg_status,
 }

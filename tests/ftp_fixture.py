@@ -128,12 +128,19 @@ class Session(socketserver.StreamRequestHandler):
             self.say("550 no file")
             return
 
+        room = next((c for c in self.server.cut if c[0] == "RETR"), None)
+
         def out(data):
+            left = room[1] if room else None
             with open(self.place(path), "rb") as f:
                 f.seek(start)
-                while block := f.read(BLOCK):
+                while block := f.read(BLOCK if left is None else min(BLOCK, left)):
                     data.sendall(block)
-        self.transfer(out)
+                    left = None if left is None else left - len(block)
+            if room:
+                self.server.cut.remove(room)
+            return not room
+        return self.transfer(out)
 
     def do_STOR(self, path, mode="wb"):
         if not os.path.isdir(os.path.dirname(self.place(path))):
@@ -183,7 +190,7 @@ class FtpCard(socketserver.ThreadingTCPServer):
         super().__init__(("127.0.0.1", 0), Session)
         self.folder = str(folder)
         self.log = []
-        self.cut = []             # [(STOR or APPE, bytes)], each once
+        self.cut = []             # [(STOR, APPE or RETR, bytes)], each once
         self.refuse = {}          # {verb or whole command: answer}
         self.pause = 0            # seconds after each block that arrives
         self.whole_paths = False  # NLST answers with paths, not names

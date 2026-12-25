@@ -1,0 +1,253 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+"""Save backups: the zips on the console's card, and copies of them on this
+computer.
+
+On the card they are in the saves folder of PKP2NX, where the settings app
+writes and restores them, and in JKSV's folders for the game. JKSV's are only
+read. Nothing here deletes a backup or writes over one: a name that is taken by
+another backup gets a number. The save itself is only in the console, so only
+the settings app there can back it up or put one back."""
+import contextlib
+import errno
+import ftplib
+import hashlib
+import os
+import re
+import shutil
+import time
+import zipfile
+
+import engine_card
+import engine_core as core
+
+JKSV = "/JKSV"
+GAME = "pokopia"  # the game whose saves these are, as JKSV names its folder
+NEEDED = ("G00/CMNDAT.BIN", "S00/SYDAT.BIN")
+_WHEN = re.compile(r"(\d{4})-(\d\d)-(\d\d)[ _](\d\d)-(\d\d)(?:-(\d\d))?")
+_SPARE = 64 << 20  # room left on a full drive
+FULL = (errno.ENOSPC, errno.EDQUOT)
+LOST = (OSError, EOFError, ftplib.Error)  # what a broken connection raises
+
+
+def _with_card(via, work_on):
+    """with_card, and a broken connection told in plain words."""
+    try:
+        return engine_card.with_card(via, work_on)
+    except LOST as e:
+        if isinstance(e, OSError) and e.errno in FULL:
+            raise core.Failure("no_room", "This PC's drive is full.",
+                               "Make room, then try again. The backups on the console are "
+                               "unchanged.")
+        raise core.Failure("lost", "The connection to the console broke.",
+                           "Every backup that was there is unchanged. Check the connection, then "
+                           "try again.")
+
+
+# --- one backup -------------------------------------------------------------------------
+
+def check_backup(path):
+    """Fails unless the file is a whole zip with a Pokopia save in it."""
+    bad = None
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = ["/" + name for name in z.namelist()]
+            if z.testzip() is not None:
+                bad = "is damaged"
+            elif not all(any(n.endswith("/" + want) for n in names) for want in NEEDED):
+                bad = "has no Pokopia save in it"
+    except (zipfile.BadZipFile, EOFError, OSError, NotImplementedError, RuntimeError, ValueError) as e:
+        if isinstance(e, OSError) and e.errno:
+            raise
+        bad = "is damaged"
+    if bad:
+        raise core.Failure("bad_backup", "The backup %s %s." % (os.path.basename(path), bad),
+                           "Nothing was changed. Use another backup.")
+
+
+def usable(name):
+    return name.lower().endswith(".zip") and not name.startswith(".") and \
+        not re.search(r'[\\/:*?"<>|\x00-\x1f]', name)
+
+
+def made_at(name, otherwise=0):
+    """When a backup was made: its name says it, on this computer's clock."""
+    found = None
+    for found in _WHEN.finditer(name):
+        pass  # the last one: a player's name may look like a date too
+    if found:
+        with contextlib.suppress(ValueError, OverflowError):
+            return time.mktime((*(int(n or 0) for n in found.groups()), 0, 0, -1))
+    return otherwise
+
+
+def _hash(path):
+    sha = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            sha.update(block)
+    return sha.hexdigest()
+
+
+# --- on this computer ---------------------------------------------------------------------
+
+def _local(folder):
+    rows = []
+    if os.path.isdir(folder):
+        for name in os.listdir(folder):
+            path = os.path.join(folder, name)
+            if usable(name) and os.path.isfile(path):
+                rows.append({"name": name, "bytes": os.path.getsize(path),
+                             "time": made_at(name, os.path.getmtime(path))})
+    return sorted(rows, key=lambda row: (-row["time"], row["name"]))
+
+
+def cmd_saves_here(args):
+    core.usage(args, 1, "usage: saves-here <folder>")
+    return {"dir": args[0], "here": _local(args[0])}
+
+
+def _keep(part, folder, name):
+    """Gives a checked file its name; the name it got, and whether it is new."""
+    stem, end = os.path.splitext(name)
+    number, ours = 1, None
+    while True:
+        target = os.path.join(folder, name)
+        if not os.path.exists(target):
+            os.rename(part, target)
+            return name, True
+        if os.path.getsize(target) == os.path.getsize(part):
+            ours = ours or _hash(part)
+            if _hash(target) == ours:
+                os.remove(part)
+                return name, False
+        number += 1
+        name = "%s (%d)%s" % (stem, number, end)
+
+
+# --- on the card ----------------------------------------------------------------------------
+
+def _places(sd, card):
+    yield "app", sd.ROOT + "/saves"
+    for game in card.list(JKSV):
+        game = engine_card.posixpath_base(game)
+        if GAME in game.lower():
+            yield "jksv", "%s/%s" % (JKSV, game)
+
+
+def _on_card(sd, card):
+    rows = []
+    for place, folder in _places(sd, card):
+        for name in map(engine_card.posixpath_base, card.list(folder)):
+            size = card.size("%s/%s" % (folder, name)) if usable(name) else None
+            if size:
+                rows.append({"name": name, "bytes": size, "time": made_at(name), "place": place,
+                             "path": "%s/%s" % (folder, name)})
+    return sorted(rows, key=lambda row: (-row["time"], row["name"]))
+
+
+def _listed(sd, card, folder):
+    here = _local(folder)
+    sizes = {(row["name"], row["bytes"]) for row in here}
+    there = _on_card(sd, card)
+    for row in there:
+        row["kept"] = (row["name"], row["bytes"]) in sizes
+    known = {(row["name"], row["bytes"]) for row in there}
+    for row in here:
+        row["on_card"] = (row["name"], row["bytes"]) in known
+    return {"dir": folder, "card": there, "here": here}
+
+
+def cmd_saves(args, via):
+    core.usage(args, 1, "usage: saves <folder>")
+    return _with_card(via, lambda sd, card: _listed(sd, card, args[0]))
+
+
+def _get(card, row, part):
+    """Copies one from the card, once more if the connection broke."""
+    try:
+        card.get(row["path"], part)
+        if os.path.getsize(part) == row["bytes"]:
+            return
+    except LOST as e:
+        if isinstance(e, OSError) and e.errno in FULL:
+            raise
+    card.reconnect()
+    card.get(row["path"], part)
+
+
+def _fetch(card, row, folder):
+    part = os.path.join(folder, row["name"] + ".part")
+    try:
+        _get(card, row, part)
+        if os.path.getsize(part) != row["bytes"]:
+            raise core.Failure("short_copy", "The copy of %s is not complete." % row["name"],
+                               "The backup on the console is unchanged. Try again.")
+        check_backup(part)
+        with open(part, "rb+") as f:
+            os.fsync(f.fileno())
+        return _keep(part, folder, row["name"])
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(part)
+
+
+def cmd_save_get(args, via):
+    """Copies backups from the card to a folder here: the ones named by their
+    card path, or every one that is not here yet. A damaged one is told of at
+    the end and does not hold the others back."""
+    if not args:
+        raise core.Failure("usage", "usage: save-get <folder> [<card path> ...]")
+    folder, wanted = args[0], args[1:]
+
+    def fetch(sd, card):
+        rows = _listed(sd, card, folder)["card"]
+        todo = [r for r in rows if (r["path"] in wanted if wanted else not r["kept"])]
+        if len(todo) < len(set(wanted)):
+            raise core.Failure("gone", "That backup is not on the console any more.",
+                               "Read the list again.")
+        os.makedirs(folder, exist_ok=True)
+        total, done = sum(r["bytes"] for r in todo), 0
+        if shutil.disk_usage(folder).free < total + _SPARE:
+            raise core.Failure("no_room", "This PC does not have enough free space for the backups.",
+                               "Make room, then try again. Nothing was changed.")
+        got, bad = [], []
+        for row in todo:
+            core.emit("progress", task="card", done=done, total=total, unit="bytes",
+                      text="Copying " + row["name"])
+            try:
+                name, new = _fetch(card, row, folder)
+                got += [name] if new else []
+            except core.Failure as e:
+                if e.code != "bad_backup" or len(todo) == 1:
+                    raise
+                core.emit("log", level="warn", text=e.text)
+                bad.append(row["name"])
+            done += row["bytes"]
+        return {**_listed(sd, card, folder), "copied": got, "damaged": bad}
+
+    return _with_card(via, fetch)
+
+
+def cmd_save_put(args, via):
+    """Copies a backup file of this computer to the card, for the settings app
+    there to restore. It becomes no part of the save by that."""
+    core.usage(args, 2, "usage: save-put <folder> <backup file>")
+    folder, path = args
+    name = os.path.basename(path)
+    if not usable(name) or not os.path.isfile(path):
+        raise core.Failure("bad_backup", "%s is not a backup file (.zip)." % name,
+                           "Choose a .zip that has a Pokopia save in it.")
+    check_backup(path)
+
+    def send(sd, card):
+        stem, end = os.path.splitext(name)
+        number, target = 1, "%s/saves/%s" % (sd.ROOT, name)
+        size = os.path.getsize(path)
+        while card.size(target) is not None and not card.same(path, 0, size, target, True):
+            number += 1
+            target = "%s/saves/%s (%d)%s" % (sd.ROOT, stem, number, end)
+        card.put(path, target, full=True)
+        return {**_listed(sd, card, folder), "sent": engine_card.posixpath_base(target)}
+
+    return _with_card(via, send)

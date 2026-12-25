@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 
-PROTOCOL = "1.13"
+PROTOCOL = "1.14"
 ENGINE_DIR = os.path.dirname(os.path.abspath(__file__))
 ENTRY = os.path.join(ENGINE_DIR, "o2n_engine.py")
 OWN_REPO = os.path.abspath(os.path.join(ENGINE_DIR, os.pardir, os.pardir))
