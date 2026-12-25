@@ -1077,12 +1077,16 @@ nvnTextureBuilderGetPackagedTextureLayout(const NvnTexBuilder *s) {
   return s->has_layout ? s->layout : NULL;
 }
 
+/* The size of NVN's struct for it. It is in the game's memory: not a byte
+   behind it may be written. */
+enum { SPARSE_LAYOUT_BYTES = 32 };
+
 static void sparse_layout(void *out) {
   SAY_ONCE(O2N_ERR,
            "NVN: a sparse texture tile layout was asked for; the Switch 1 "
            "backend has no sparse textures (no tiled levels returned)");
   if (out)
-    o2n_memset(out, 0, 32);
+    o2n_memset(out, 0, SPARSE_LAYOUT_BYTES);
 }
 
 static void nvnTextureGetSparseTileLayout(const NvnTex *s, void *out) {

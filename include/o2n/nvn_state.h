@@ -4,8 +4,9 @@
 
 #include <stddef.h>
 
+/* an NVN call and what does it here */
 typedef struct {
-    const char *name;
+    const char *name; /* with its "nvn" */
     void *fn;
 } O2nNvnEntry;
 
@@ -16,4 +17,4 @@ typedef struct {
 } O2nNvnCalls;
 extern const O2nNvnCalls o2n_nvn_state_calls;
 
-void *o2n_nvn_state_lookup(const char *name);
+void *o2n_nvn_state_lookup(const char *name); /* NULL: it is none of them */
