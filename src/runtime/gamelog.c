@@ -59,15 +59,14 @@ static uint32_t g_dumped_lines; /* of them with a dump */
 
 /* Slots that the runtime put there for itself: the function may look at the
    register and change it. The first with the slot's number is run. */
-enum { JOB_GATE, JOB_LOAD, JOB_STEPS, JOBS };
 static struct {
     uint32_t slot; /* O2N_PROBE_SLOTS: none */
     uint32_t reg;
     void (*const run)(uint64_t *reg);
-} g_job[JOBS] = {
-    [JOB_GATE] = {.slot = O2N_PROBE_SLOTS, .run = o2n_nvn_present_gate},
-    [JOB_LOAD] = {.slot = O2N_PROBE_SLOTS, .run = o2n_nvn_scene_gpu_time},
-    [JOB_STEPS] = {.slot = O2N_PROBE_SLOTS, .run = o2n_nvn_frame_steps},
+} g_job[O2N_PROBE_JOBS] = {
+    [O2N_PROBE_GATE] = {.slot = O2N_PROBE_SLOTS, .run = o2n_nvn_present_gate},
+    [O2N_PROBE_LOAD] = {.slot = O2N_PROBE_SLOTS, .run = o2n_nvn_scene_gpu_time},
+    [O2N_PROBE_STEPS] = {.slot = O2N_PROBE_SLOTS, .run = o2n_nvn_frame_steps},
 };
 
 /* The count with this one. */
@@ -273,26 +272,34 @@ static bool is_at(const O2nPeek *peek, const O2nPatch *place)
     return peek->offset == place->offset && o2n_strcmp(peek->module, place->module) == 0;
 }
 
-/* The last line for a place counts, here and in o2n_probe_set_values. */
-void o2n_probe_set(const O2nPatch *places, uint32_t n, const O2nPeekCond *conds, uint32_t nconds)
+/* The last of the conditions for a place counts, as with the values below. */
+static const O2nPeekCond *cond_at(const O2nPatch *place, const O2nPeekCond *conds, uint32_t n)
 {
-    if (n > O2N_PROBE_SLOTS) {
-        n = O2N_PROBE_SLOTS;
-    }
-    if (nconds > O2N_PROBE_MAX) {
-        nconds = O2N_PROBE_MAX;
-    }
-    for (Probe *p = g_probe; p < g_probe + n; p++) {
-        p->place = *places++;
-        p->has_cond = false;
-        for (uint32_t i = nconds; i-- && !p->has_cond;) {
-            if (is_at(&conds[i].at, &p->place)) {
-                p->cond = conds[i];
-                p->has_cond = true;
-            }
+    const O2nPeekCond *found = NULL;
+    for (uint32_t i = 0; i < n && i < O2N_PROBE_MAX; i++) {
+        if (is_at(&conds[i].at, place)) {
+            found = &conds[i];
         }
     }
-    __atomic_store_n(&g_probes, n, __ATOMIC_RELEASE);
+    return found;
+}
+
+/* The game does not run yet, but the count comes last all the same: whoever sees
+   it sees the records it counts. */
+void o2n_probe_set(const O2nPatch *places, uint32_t n, const O2nPeekCond *conds, uint32_t nconds)
+{
+    uint32_t used = 0;
+    while (used < n && used < O2N_PROBE_SLOTS) {
+        Probe *const p = &g_probe[used];
+        const O2nPeekCond *const cond = cond_at(&places[used], conds, nconds);
+        p->place = places[used];
+        p->has_cond = cond != NULL;
+        if (cond) {
+            p->cond = *cond;
+        }
+        used++;
+    }
+    __atomic_store_n(&g_probes, used, __ATOMIC_RELEASE);
 }
 
 void o2n_probe_set_values(const O2nPeek *values, uint32_t n)
@@ -308,26 +315,11 @@ void o2n_probe_set_values(const O2nPeek *values, uint32_t n)
     }
 }
 
-/* hook_asm.s puts back x0 to x15; another register number means x0. */
-static void set_job(uint32_t job, uint32_t slot, uint32_t reg)
+void o2n_probe_set_job(O2nProbeJob job, uint32_t slot, uint32_t reg)
 {
+    /* hook_asm.s puts back x0 to x15; another register number means x0. */
     g_job[job].reg = reg < 16 ? reg : 0;
     __atomic_store_n(&g_job[job].slot, slot, __ATOMIC_RELEASE);
-}
-
-void o2n_probe_set_gate(uint32_t slot, uint32_t reg)
-{
-    set_job(JOB_GATE, slot, reg);
-}
-
-void o2n_probe_set_load(uint32_t slot, uint32_t reg)
-{
-    set_job(JOB_LOAD, slot, reg);
-}
-
-void o2n_probe_set_steps(uint32_t slot, uint32_t reg)
-{
-    set_job(JOB_STEPS, slot, reg);
 }
 
 /* ---- Probes: hits ---- */
@@ -409,7 +401,7 @@ void o2n_probe_frame(uint32_t slot, uint64_t *regs)
     if (slot >= __atomic_load_n(&g_probes, __ATOMIC_ACQUIRE)) {
         return;
     }
-    for (uint32_t j = 0; j < JOBS; j++) {
+    for (uint32_t j = 0; j < O2N_PROBE_JOBS; j++) {
         if (slot == __atomic_load_n(&g_job[j].slot, __ATOMIC_ACQUIRE)) {
             g_job[j].run(regs + g_job[j].reg);
             return;

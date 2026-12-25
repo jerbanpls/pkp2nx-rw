@@ -20,20 +20,6 @@
 #include "o2n/patch.h"
 #include "o2n/util.h"
 
-/* A veneer's address must be divisible by 8 for its literal, so a pair of words
-   may have to give one up. */
-#define ALIGN_WORDS 2u
-
-uint64_t o2n_hook_reserve_words(uint32_t n)
-{
-    return (uint64_t)n * O2N_HOOK_VENEER_WORDS + ALIGN_WORDS;
-}
-
-uint64_t o2n_probe_reserve_words(uint32_t n)
-{
-    return (uint64_t)n * O2N_PROBE_VENEER_WORDS + ALIGN_WORDS;
-}
-
 /* --- names in a module ---------------------------------------------------------- */
 
 /* Elf64_Sym, by the offsets of its members */
@@ -91,10 +77,10 @@ uint64_t o2n_hook_find_object(const uint8_t *img, uint64_t img_size, const O2nNs
 
 /* The variable has no name of its own in the game; the only way to it is the
    function that sets it: adrp xN, page; strb w0, [xN, #low]. */
-uint64_t o2n_hook_setter_global(const uint8_t *img, uint64_t img_size, uint64_t mem_size,
-                                const O2nNsoHeader *h, const char *name)
+uint64_t o2n_hook_set_by(const uint8_t *img, uint64_t img_size, const O2nNsoHeader *h,
+                         const char *setter)
 {
-    const uint64_t off = o2n_hook_find(img, img_size, h, name);
+    const uint64_t off = o2n_hook_find(img, img_size, h, setter);
     const uint64_t end = h->seg[0].size < img_size ? h->seg[0].size : img_size;
     if (!off || off % 4 || off > end || end - off < 8) {
         return 0;
@@ -111,7 +97,7 @@ uint64_t o2n_hook_setter_global(const uint8_t *img, uint64_t img_size, uint64_t 
     const uint64_t pages = (adrp >> 3 & 0x1FFFFCu) | (adrp >> 29 & 3u);
     const uint64_t page = (off >> 12) + (pages ^ 0x100000u) - 0x100000u;
     const uint64_t at = (page << 12) + low;
-    return at < mem_size ? at : 0;
+    return at < img_size ? at : 0;
 }
 
 /* --- veneers -------------------------------------------------------------------- */
@@ -180,27 +166,25 @@ bool o2n_hook_encode(uint64_t entry_addr, uint64_t veneer_addr, uint32_t index, 
     return encode(&k_hook, entry_addr, 0, veneer_addr, index, target, veneer, entry_insn);
 }
 
-/* The top byte tells all of these apart (Arm ARM, A64 encoding index). */
+/* The top byte tells all of these apart (Arm ARM, A64 encoding index). The test
+   program tools/host/modhook_test takes this function as it stands here. */
 const char *o2n_probe_unmovable(uint32_t insn)
 {
     const uint32_t top = insn >> 24;
-    switch (top & 0x1Cu) {
-    case 0x08: /* loads and stores of the exclusive kind, or of pairs */
-        return (top & 0x3Fu) == 0x08 ? "an exclusive load or store (the probe would clear the monitor)"
-                                     : NULL;
-    case 0x10: /* with an immediate */
-        return (top & 3u) == 0 ? "adr/adrp uses the pc" : NULL;
-    case 0x14: /* branches, exceptions, system registers */
-        if (top == 0xD4) {
-            return "a svc or other exception";
-        }
-        return !(top & 0x40u) || (top & 0xFEu) == 0x54 || (top & 0xFEu) == 0xD6 ? "a branch" : NULL;
-    case 0x18: /* loads and stores of one register */
-    case 0x1C:
-        return (top & 0x23u) == 0 ? "a literal load uses the pc" : NULL;
-    default:
-        return NULL;
+    const char *why = NULL;
+    if (top == 0xD4) {
+        why = "a svc or other exception";
+    } else if ((top & 0x7C) == 0x14 || (top & 0x7E) == 0x34 || (top & 0x7E) == 0x36 ||
+               top == 0x54 || top == 0x55 || top == 0xD6 || top == 0xD7) {
+        why = "a branch";
+    } else if ((top & 0x1F) == 0x10) {
+        why = "adr/adrp uses the pc";
+    } else if ((top & 0x3B) == 0x18) {
+        why = "a literal load uses the pc";
+    } else if ((top & 0x3F) == 0x08) {
+        why = "an exclusive load or store (the probe would clear the monitor)";
     }
+    return why;
 }
 
 bool o2n_probe_encode(uint64_t at_addr, uint32_t insn, uint64_t veneer_addr, uint32_t index,
@@ -273,26 +257,39 @@ bool o2n_hook_install_probe_at(uint8_t *img, uint64_t text_size, uint64_t img_ad
     return !why;
 }
 
-int o2n_hook_install(uint8_t *img, uint64_t img_size, const O2nNsoHeader *h, uint64_t img_addr,
-                     O2nRewriteTarget *t, const O2nHookDef *defs, uint32_t n, bool *installed,
-                     char *err, size_t errsz)
+/* One hook, by the name of its function. 1: it is in now; 0: this module does
+   not have the name; -1: refused, and *why is the reason. */
+static int hook_by_name(const O2nHookImage *in, O2nRewriteTarget *t, const O2nHookDef *def,
+                        uint32_t index, char why[96])
+{
+    const uint64_t off = o2n_hook_find(in->img, in->size, in->hdr, def->name);
+    if (!off) {
+        return 0;
+    }
+    if (!o2n_hook_install_at(in->img, in->hdr->seg[0].size, in->addr, t, off, index, def->target,
+                             why, 96)) {
+        return -1;
+    }
+    O2N_DEBUG("hook %s at +0x%lx", def->name, (unsigned long)off);
+    return 1;
+}
+
+int o2n_hook_install(const O2nHookImage *in, O2nRewriteTarget *t, const O2nHookDef *defs,
+                     uint32_t n, bool *done, char *err, size_t errsz)
 {
     int count = 0;
     for (uint32_t i = 0; i < n; i++) {
-        /* Each name lives in one module; the others need not be searched. */
-        const uint64_t off = installed[i] ? 0 : o2n_hook_find(img, img_size, h, defs[i].name);
         char why[96];
-        if (!off) {
-            continue;
-        }
-        if (!o2n_hook_install_at(img, h->seg[0].size, img_addr, t, off, i, defs[i].target, why,
-                                 sizeof(why))) {
+        /* Each name lives in one module; the others need not be searched. */
+        const int is_in = done[i] ? 0 : hook_by_name(in, t, defs + i, i, why);
+        if (is_in < 0) {
             o2n_snprintf(err, errsz, "hook %s: %s", defs[i].name, why);
             return -1;
         }
-        installed[i] = true;
-        count++;
-        O2N_DEBUG("hook %s at +0x%lx", defs[i].name, (unsigned long)off);
+        if (is_in) {
+            done[i] = true;
+            count++;
+        }
     }
     return count;
 }
