@@ -510,25 +510,19 @@ static void game_tell(bool packed, uint32_t late, uint64_t ms) {
              g_game.opened, how, UL(ms));
 }
 
-static bool game_start(const O2nRomfsBoot *b) {
-    const char *const dir = b->dir;
-    if (!dir || !dir[0]) {
-        O2N_INFO("romfs: the dump has no romfs folder; fsp-srv 200 goes to the service");
-        return false;
-    }
-    if (!on_card(dir)) {
-        O2N_ERR("romfs: only a folder on the SD card can be served, not %s", dir);
-        return false;
-    }
-    const u64 from = armGetSystemTick();
-    char pack[O2N_PATH_MAX + 16], lang[O2N_PATH_MAX];
-    snprintf(pack, sizeof(pack), "%s%s", dir, O2N_ROMFS_PACK_SUFFIX);
+/* Where the game's files are looked for. */
+typedef struct {
+    const char *dir, *pack;
+    const char *lang; /* the language pack's folder; NULL: none */
+} GameFolders;
 
+/* *translated: files of the language pack were part of it, also if it failed. */
+static bool game_try(const O2nRomfsBoot *b, const GameFolders *at, bool *translated) {
+    const u64 from = armGetSystemTick();
     O2nRomfsList list = {.hide = b->hide,
                          .nhide = b->nhide < O2N_ROMFS_HIDE_MAX ? b->nhide : O2N_ROMFS_HIDE_MAX};
-    bool ok = game_list(dir, pack, &list);
-    const bool translated =
-        ok && langpack_find(b->langpack, lang) && romfs_list_langpack(&list, lang) != 0u;
+    bool ok = game_list(at->dir, at->pack, &list);
+    *translated = ok && at->lang && romfs_list_langpack(&list, at->lang) != 0u;
     if (!ok || !mount_image(&g_game, &list, "romfs")) {
         romfs_list_free(&list);
         return false;
@@ -536,15 +530,15 @@ static bool game_start(const O2nRomfsBoot *b) {
 
     int later = 0;
     FsFileSystem *const sd = fsdevGetDeviceFileSystem("sdmc");
-    ok = game_tables(&list, sd, dir);
+    ok = game_tables(&list, sd, at->dir);
     if (ok && list.packed)
-        ok = open_pack(&g_game, sd, pack + DEV_LEN, &list);
+        ok = open_pack(&g_game, sd, at->pack + DEV_LEN, &list);
     else if (ok)
-        ok = (later = open_folder(&g_game, sd, dir + DEV_LEN, &list, g_late != NULL)) >= 0;
-    ok = ok && (!translated || langpack_open(sd, lang, &list));
+        ok = (later = open_folder(&g_game, sd, at->dir + DEV_LEN, &list, g_late != NULL)) >= 0;
+    ok = ok && (!*translated || langpack_open(sd, at->lang, &list));
     if (ok) {
         game_serve(sd);
-        ok = game_check(&list, dir, pack);
+        ok = game_check(&list, at->dir, at->pack);
     }
     if (!ok)
         game_undo();
@@ -556,6 +550,32 @@ static bool game_start(const O2nRomfsBoot *b) {
         game_tell(list.packed, (uint32_t)later, armTicksToNs(armGetSystemTick() - from) / 1000000u);
     }
     return ok;
+}
+
+static bool game_start(const O2nRomfsBoot *b) {
+    const char *const dir = b->dir;
+    if (!dir || !dir[0]) {
+        O2N_INFO("romfs: the dump has no romfs folder; fsp-srv 200 goes to the service");
+        return false;
+    }
+    if (!on_card(dir)) {
+        O2N_ERR("romfs: only a folder on the SD card can be served, not %s", dir);
+        return false;
+    }
+    char pack[O2N_PATH_MAX + 16], lang[O2N_PATH_MAX];
+    snprintf(pack, sizeof(pack), "%s%s", dir, O2N_ROMFS_PACK_SUFFIX);
+    GameFolders at = {.dir = dir, .pack = pack};
+    if (langpack_find(b->langpack, lang))
+        at.lang = lang;
+    bool translated;
+    if (game_try(b, &at, &translated))
+        return true;
+    if (!translated)
+        return false;
+    /* The pack may be what failed: the game has files of its own. */
+    O2N_ERR("langpack: not used, because of the error above; now with the game's own files");
+    at.lang = NULL;
+    return game_try(b, &at, &translated);
 }
 
 /* --- the overlay (movies.pack) ------------------------------------------------------------------- */
