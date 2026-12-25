@@ -16,12 +16,11 @@ std::string trimmed(const std::string& text);
 
 // Whether this runs under the Windows Subsystem for Linux.
 bool inWsl();
-// The path meant by the text, for this computer, or for one named by home and wsl.
-std::string typedPath(const std::string& text);
-std::string typedPath(const std::string& text, const std::string& home, bool wsl);
-
 // The user's own folder, bare; empty when the system does not say.
 std::string homeFolder();
+// The path meant by the text, for this computer unless another is described.
+std::string typedPath(const std::string& text, const std::string& home = homeFolder(), bool wsl = inWsl());
+
 // The path with ~ for the home folder, if it lies in there.
 std::string underHome(const std::string& path, const std::string& home);
 // The text with ~ wherever it names the home folder, whose name is often a person's.

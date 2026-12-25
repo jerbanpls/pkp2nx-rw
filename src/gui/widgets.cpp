@@ -8,8 +8,9 @@
 #include <cstdio>
 #include <cstdlib>
 
-namespace o2n::gui
-{
+using namespace o2n;
+using namespace o2n::gui;
+
 namespace
 {
 
@@ -42,7 +43,7 @@ bool isHomeBoundaryAfter(char c)
 
 } // namespace
 
-std::string consoleSize(double bytes)
+std::string gui::consoleSize(double bytes)
 {
     constexpr double kb = 1024.0;
     constexpr double mb = kb * 1024.0;
@@ -60,37 +61,30 @@ std::string consoleSize(double bytes)
 namespace
 {
 // "3 of 8 files"; empty when it is not known how much there is.
-std::string amount(const Task& t)
+std::string amount(const Progress& p)
 {
-    if (t.total <= 0.0)
+    if (p.total <= 0.0)
         return {};
-    if (t.unit == "bytes")
-        return decimalBytes(t.done) + " of " + decimalBytes(t.total);
+    if (p.unit == "bytes")
+        return decimalBytes(p.done) + " of " + decimalBytes(p.total);
     char numbers[96];
-    std::snprintf(numbers, sizeof(numbers), "%.0f of %.0f", t.done, t.total);
-    return t.unit.empty() ? numbers : numbers + (" " + t.unit);
+    std::snprintf(numbers, sizeof(numbers), "%.0f of %.0f", p.done, p.total);
+    return p.unit.empty() ? numbers : numbers + (" " + p.unit);
 }
 } // namespace
 
 // "Copying: 3 of 8 files, 2 min left", or what of it there is.
-std::string progressText(const Task& t)
+std::string gui::progressText(const Progress& p, const std::string& silent)
 {
-    const std::string count = amount(t);
-    const std::string now   = t.text + (t.text.empty() || count.empty() ? "" : ": ") + count;
+    const std::string count = amount(p);
+    const std::string now   = p.text + (p.text.empty() || count.empty() ? "" : ": ") + count;
     if (now.empty())
-        return "Working\u2026";
-    return t.left.empty() ? now : now + ", " + t.left;
-}
-
-float progressFraction(const Task& t)
-{
-    if (t.total > 0.0)
-        return static_cast<float>(t.done / t.total);
-    return -1.0f;
+        return silent;
+    return p.left.empty() ? now : now + ", " + p.left;
 }
 
 // Every mention of the home folder becomes ~.
-std::string tidy(const std::string& text)
+std::string gui::tidy(const std::string& text)
 {
     const std::string home = homeFolder();
     if (home.size() < 2)
@@ -109,7 +103,7 @@ std::string tidy(const std::string& text)
     return out.append(text, from);
 }
 
-std::string sentence(const std::string& s)
+std::string gui::sentence(const std::string& s)
 {
     std::string out = s;
     while (!out.empty() && (out.back() == ' ' || out.back() == '\n'))
@@ -124,7 +118,7 @@ std::string sentence(const std::string& s)
     return out;
 }
 
-std::string capital(const std::string& s)
+std::string gui::capital(const std::string& s)
 {
     size_t i = 0;
     while (i < s.size() && s[i] >= 'a' && s[i] <= 'z')
@@ -138,10 +132,15 @@ std::string capital(const std::string& s)
     return out;
 }
 
-std::string errorText(const Task& t)
+std::string gui::errorText(const Task& t)
 {
     const std::string what = sentence(t.trouble.text), fix = sentence(t.trouble.fix);
     return tidy(t.trouble.fix.empty() ? what : what + "\n" + fix);
+}
+
+void gui::showIf(brls::View* v, bool on)
+{
+    v->setVisibility(on ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
 }
 
 Problem::Problem() : brls::Box(brls::Axis::COLUMN)
@@ -156,29 +155,33 @@ Problem::Problem() : brls::Box(brls::Axis::COLUMN)
     fixText->setMarginTop(desk::gap::xs);
     addView(fixText);
 
-    setVisibility(brls::Visibility::GONE);
+    showIf(this, false);
 }
 
 void Problem::set(const Task* failed)
 {
-    if (!failed)
-        setText("", "");
-    else
-        setText(failed->trouble.text, failed->trouble.fix);
+    const Trouble none;
+    const Trouble& trouble = failed ? failed->trouble : none;
+    const std::string what = tidy(sentence(trouble.text)), fix = tidy(sentence(trouble.fix));
+    whatText->setText(what);
+    fixText->setText(fix);
+    showIf(fixText, !fix.empty());
+    showIf(this, !what.empty() || !fix.empty());
 }
 
-void Problem::setText(const std::string& what, const std::string& fix)
+brls::Box* gui::formRow(const std::string& label, bool first)
 {
-    std::string w = tidy(sentence(what));
-    std::string f = tidy(sentence(fix));
-    whatText->setText(w);
-    fixText->setText(f);
-    fixText->setVisibility(f.empty() ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
-    setVisibility((w.empty() && f.empty()) ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
+    auto* row = desk::hbox();
+    if (!first)
+        row->setMarginTop(desk::gap::m);
+    auto* words = desk::add(row, new desk::Text(label, desk::size::body, desk::color::text2()));
+    words->setWidth(112.0f);
+    words->setShrink(0.0f);
+    return row;
 }
 
-void updateTaskNote(const Task& t, desk::StatusLine* status, Problem* prob,
-                    const std::string& okText)
+void gui::updateTaskNote(const Task& t, desk::StatusLine* status, Problem* prob,
+                         const std::string& okText)
 {
     if (!t.running)
     {
@@ -189,7 +192,7 @@ void updateTaskNote(const Task& t, desk::StatusLine* status, Problem* prob,
     }
 
     if (t.running)
-        status->setProgress(progressFraction(t), progressText(t));
+        status->setProgress(t.progress.share(), progressText(t.progress));
     else if (t.ran && !t.ok && t.trouble.code == "stopped")
         status->setText("Stopped.", desk::color::text2());
     else if (t.ran && t.ok)
@@ -197,5 +200,3 @@ void updateTaskNote(const Task& t, desk::StatusLine* status, Problem* prob,
     else
         status->clear();
 }
-
-} // namespace o2n::gui

@@ -17,11 +17,11 @@
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
-extern char** environ;
+extern char** environ; // no header has it everywhere
 #endif
 
-namespace o2n::gui
-{
+using namespace o2n::gui;
+
 namespace
 {
 
@@ -104,8 +104,9 @@ std::vector<wchar_t> buildEnvBlock(const EnvList& overrides)
             entries.push_back(wk + L'=' + toWide(v));
     }
 
+    // Windows looks names up as in a sorted list, by this order.
     std::sort(entries.begin(), entries.end(), [](const std::wstring& a, const std::wstring& b) {
-        return _wcsicmp(a.c_str(), b.c_str()) < 0;
+        return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_LESS_THAN;
     });
 
     std::vector<wchar_t> block;
@@ -155,9 +156,8 @@ std::vector<char*> pointerList(std::vector<std::string>& texts)
 }
 
 // Starts the program, its output and errors into `output`, nothing to read, in a process group
-// of its own so that stop() reaches what it starts too. False with `error` set.
-bool spawnProgram(const std::vector<std::string>& argv, const EnvList& env, const std::string& cwd,
-                  int output, pid_t& child, std::string& error)
+// of its own so that stop() reaches what it starts too. Gives the reason if it cannot.
+std::string spawnProgram(const Command& command, int output, pid_t& child)
 {
     posix_spawn_file_actions_t streams;
     posix_spawn_file_actions_init(&streams);
@@ -165,14 +165,13 @@ bool spawnProgram(const std::vector<std::string>& argv, const EnvList& env, cons
     for (const int stream : {STDOUT_FILENO, STDERR_FILENO})
         posix_spawn_file_actions_adddup2(&streams, output, stream);
 
-    if (!cwd.empty())
+    if (!command.folder.empty())
     {
 #if defined(__APPLE__) || (defined(__GLIBC__) && (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 29))
-        posix_spawn_file_actions_addchdir_np(&streams, cwd.c_str());
+        posix_spawn_file_actions_addchdir_np(&streams, command.folder.c_str());
 #else
         posix_spawn_file_actions_destroy(&streams);
-        error = "this system cannot start a program in another folder";
-        return false;
+        return "this system cannot start a program in another folder";
 #endif
     }
 
@@ -181,8 +180,8 @@ bool spawnProgram(const std::vector<std::string>& argv, const EnvList& env, cons
     posix_spawnattr_setpgroup(&group, 0);
     posix_spawnattr_setflags(&group, POSIX_SPAWN_SETPGROUP);
 
-    std::vector<std::string> words    = argv;
-    std::vector<std::string> settings = buildEnv(env);
+    std::vector<std::string> words    = command.words;
+    std::vector<std::string> settings = buildEnv(command.env);
     const std::vector<char*> args     = pointerList(words);
     const std::vector<char*> environment = pointerList(settings);
     const int failed =
@@ -190,9 +189,7 @@ bool spawnProgram(const std::vector<std::string>& argv, const EnvList& env, cons
 
     posix_spawnattr_destroy(&group);
     posix_spawn_file_actions_destroy(&streams);
-    if (failed != 0)
-        error = "could not start " + argv[0] + ": " + std::strerror(failed);
-    return failed == 0;
+    return failed ? "could not start " + command.words[0] + ": " + std::strerror(failed) : "";
 }
 
 #endif
@@ -222,23 +219,19 @@ Process::~Process()
 #endif
 }
 
-bool Process::start(const std::vector<std::string>& argv, const EnvList& env, std::string& error,
-                    const std::string& cwd)
+std::string Process::start(const Command& command)
 {
-    if (argv.empty())
-    {
-        error = "nothing to start";
-        return false;
-    }
+    if (command.words.empty())
+        return "nothing to start";
 
+    // One at a time, or a program would inherit another's pipe.
     std::lock_guard<std::mutex> lock(g_spawnMutex);
 
 #ifdef _WIN32
     HANDLE j = CreateJobObjectW(nullptr, nullptr);
     if (!j)
     {
-        error = "no process job: " + winErrorText(GetLastError());
-        return false;
+        return "no process job: " + winErrorText(GetLastError());
     }
 
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
@@ -246,9 +239,9 @@ bool Process::start(const std::vector<std::string>& argv, const EnvList& env, st
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
     if (!SetInformationJobObject(j, JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
     {
-        error = "could not configure the process job: " + winErrorText(GetLastError());
+        const std::string why = "could not configure the process job: " + winErrorText(GetLastError());
         CloseHandle(j);
-        return false;
+        return why;
     }
 
     SECURITY_ATTRIBUTES sa{};
@@ -259,9 +252,9 @@ bool Process::start(const std::vector<std::string>& argv, const EnvList& env, st
     HANDLE writePipe = nullptr;
     if (!CreatePipe(&readPipe, &writePipe, &sa, 0))
     {
-        error = "no pipe: " + winErrorText(GetLastError());
+        const std::string why = "no pipe: " + winErrorText(GetLastError());
         CloseHandle(j);
-        return false;
+        return why;
     }
     SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
 
@@ -269,23 +262,23 @@ bool Process::start(const std::vector<std::string>& argv, const EnvList& env, st
                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (nulIn == INVALID_HANDLE_VALUE)
     {
-        error = "could not open NUL: " + winErrorText(GetLastError());
+        const std::string why = "could not open NUL: " + winErrorText(GetLastError());
         CloseHandle(readPipe);
         CloseHandle(writePipe);
         CloseHandle(j);
-        return false;
+        return why;
     }
 
     std::wstring cmdline;
-    for (size_t i = 0; i < argv.size(); ++i)
+    for (size_t i = 0; i < command.words.size(); ++i)
     {
         if (i > 0)
             cmdline.push_back(L' ');
-        cmdline += quoteArg(toWide(argv[i]));
+        cmdline += quoteArg(toWide(command.words[i]));
     }
 
-    std::vector<wchar_t> envBlock = buildEnvBlock(env);
-    std::wstring wcwd             = cwd.empty() ? std::wstring{} : toWide(cwd);
+    std::vector<wchar_t> envBlock = buildEnvBlock(command.env);
+    std::wstring wcwd             = toWide(command.folder);
 
     STARTUPINFOW si{};
     si.cb         = sizeof(si);
@@ -303,62 +296,59 @@ bool Process::start(const std::vector<std::string>& argv, const EnvList& env, st
     CloseHandle(writePipe);
     if (!ok)
     {
-        error = "could not start " + argv[0] + ": " + winErrorText(startCode);
+        const std::string why = "could not start " + command.words[0] + ": " + winErrorText(startCode);
         CloseHandle(readPipe);
         CloseHandle(j);
-        return false;
+        return why;
     }
 
     if (!AssignProcessToJobObject(j, pi.hProcess))
     {
-        error = "could not assign the process job: " + winErrorText(GetLastError());
+        const std::string why = "could not assign the process job: " + winErrorText(GetLastError());
         TerminateProcess(pi.hProcess, 1);
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
         CloseHandle(readPipe);
         CloseHandle(j);
-        return false;
+        return why;
     }
 
     if (ResumeThread(pi.hThread) == static_cast<DWORD>(-1))
     {
-        error = "could not resume the process: " + winErrorText(GetLastError());
+        const std::string why = "could not resume the process: " + winErrorText(GetLastError());
         TerminateProcess(pi.hProcess, 1);
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
         CloseHandle(readPipe);
         CloseHandle(j);
-        return false;
+        return why;
     }
 
     CloseHandle(pi.hThread);
     process = pi.hProcess;
     job     = j;
     out     = readPipe;
-    return true;
+    return {};
 #else
     int ends[2];
     if (pipe(ends) != 0)
-    {
-        error = std::string("no pipe: ") + std::strerror(errno);
-        return false;
-    }
+        return std::string("no pipe: ") + std::strerror(errno);
     for (const int end : ends)
         fcntl(end, F_SETFD, FD_CLOEXEC);
 
-    pid_t child        = -1;
-    const bool started = spawnProgram(argv, env, cwd, ends[1], child, error);
+    pid_t child           = -1;
+    const std::string why = spawnProgram(command, ends[1], child);
     // Only the program writes into the pipe, so that its end shows here.
     close(ends[1]);
-    if (!started)
+    if (!why.empty())
     {
         close(ends[0]);
-        return false;
+        return why;
     }
 
     fd = ends[0];
     pid.store(static_cast<int>(child));
-    return true;
+    return {};
 #endif
 }
 
@@ -381,7 +371,7 @@ bool Process::readMore()
     return count > 0;
 }
 
-bool Process::readLine(std::string& line)
+std::optional<std::string> Process::readLine()
 {
     size_t seen = 0; // in `buf`, without a line's end
     size_t end;
@@ -389,20 +379,18 @@ bool Process::readLine(std::string& line)
     {
         seen = buf.size();
         eof  = eof || !readMore();
-        if (eof)
-        {
-            // What is left is a line without an end.
-            line = std::exchange(buf, {});
-            return !line.empty();
-        }
+        if (eof && buf.empty())
+            return std::nullopt;
+        if (eof) // what is left is a line without an end
+            return std::exchange(buf, {});
     }
-    line.assign(buf, 0, end);
+    std::string line(buf, 0, end);
 #ifdef _WIN32
     if (!line.empty() && line.back() == '\r')
         line.pop_back();
 #endif
     buf.erase(0, end + 1);
-    return true;
+    return line;
 }
 
 int Process::wait()
@@ -451,5 +439,3 @@ void Process::stop()
         kill(-p, SIGTERM);
 #endif
 }
-
-} // namespace o2n::gui

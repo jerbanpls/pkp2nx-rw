@@ -18,6 +18,9 @@
 #include <SDL_main.h>
 #endif
 
+using namespace o2n;
+using namespace o2n::gui;
+
 namespace
 {
 
@@ -36,7 +39,6 @@ std::optional<std::string> checkoutForThisRun()
 
 void chooseCheckout()
 {
-    using namespace o2n::gui;
     std::string& repo = settings().repo;
     if (const auto given = checkoutForThisRun())
     {
@@ -44,7 +46,7 @@ void chooseCheckout()
         return;
     }
     // An app that brings a version of its own sets that up; others look for one near them.
-    if (!enginePath(repo).empty() || !payloadDir().empty())
+    if (!enginePath(repo).empty() || !payload().dir.empty())
         return;
     const std::string found = findRepo();
     if (found.empty())
@@ -56,7 +58,7 @@ void chooseCheckout()
 // borealis reads ./resources: in the app's folder, or in the bundle on macOS.
 void enterAppFolder()
 {
-    const std::string app = o2n::gui::appDir();
+    const std::string app = appDir();
     if (app.empty())
         return;
     std::error_code ignored;
@@ -68,14 +70,15 @@ void enterAppFolder()
     std::filesystem::current_path(folder, ignored);
 }
 
-// Whether the window is to stay open: work would be lost, so that is asked first.
-bool askBeforeClosing()
+// Closing would lose the work that runs, so that is asked first.
+std::optional<desk::Dialog> questionBeforeClosing()
 {
-    const auto work = o2n::gui::runningWork();
-    if (!work.empty() && !o2n::desk::dialogOpen())
-        o2n::desk::confirm("Close PKP2NX?", o2n::gui::joinAnd(work) + " would stop.",
-                           "Stop and close", o2n::desk::closeWindow, true);
-    return !work.empty();
+    const auto work = runningWork();
+    if (work.empty())
+        return std::nullopt;
+    desk::Dialog question{"Close PKP2NX?", joinAnd(work) + " would stop.", "Stop and close"};
+    question.look = desk::Kind::Danger;
+    return question;
 }
 
 #ifdef __APPLE__
@@ -120,8 +123,8 @@ void extendMacPath()
 
 int main(int argc, char* argv[])
 {
-    o2n::ui::readArguments(argc, argv);
-    o2n::gui::loadSettings();
+    ui::readArguments(argc, argv);
+    settings() = readSettings();
 #ifdef __APPLE__
     extendMacPath();
 #endif
@@ -130,20 +133,18 @@ int main(int argc, char* argv[])
 
     // The button symbols of the console are not needed here; borealis wants a font for them.
     brls::FontLoader::USER_ICON_PATH = brls::FontLoader::USER_FONT_PATH;
-    if (!o2n::ui::openWindow(brls::LOCALE_EN_US))
+    if (!ui::openWindow(brls::LOCALE_EN_US))
         return EXIT_FAILURE;
-    o2n::ui::applyStyle();
-    o2n::desk::install();
-    o2n::desk::setCloseGuard(askBeforeClosing);
-    o2n::desk::setEscapeHandler(o2n::gui::gamesShowList);
+    ui::applyStyle();
+    desk::install(questionBeforeClosing, gamesShowList);
 
-    brls::Application::pushActivity(o2n::gui::mainActivity());
-    o2n::ui::script::start();
-    o2n::gui::refreshDoctor();
-    o2n::gui::refreshGames();
+    brls::Application::pushActivity(mainActivity());
+    ui::script::start();
+    refreshDoctor();
+    refreshGames();
     while (brls::Application::mainLoop())
     {
     }
-    o2n::gui::shutdown();
+    shutdown();
     return EXIT_SUCCESS;
 }

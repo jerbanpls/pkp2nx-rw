@@ -8,16 +8,17 @@
 #include <string_view>
 #include <utility>
 
-namespace o2n::gui::json
-{
+using namespace o2n::gui::json;
+
 namespace
 {
 
-// What asking for a missing member or element gives.
-const Value& nothing()
+// What asking for something that is not there gives.
+template <typename T>
+const T& none()
 {
-    static const Value none;
-    return none;
+    static const T empty{};
+    return empty;
 }
 
 constexpr size_t DEEPEST = 64; // lists and objects in each other
@@ -47,7 +48,6 @@ class Reader
 
     bool document(Value& top)
     {
-        top         = Value{};
         Value* here = &top;
         blanks();
         while (here && value(*here))
@@ -85,13 +85,13 @@ class Reader
         return true;
     }
 
-    bool word(Value& v, std::string_view name, Value::Type type, bool b = false)
+    template <typename T>
+    bool word(Value& v, std::string_view name, T meaning)
     {
         if (rest.substr(0, name.size()) != name)
             return fail("unknown word");
         rest.remove_prefix(name.size());
-        v.type = type;
-        v.b    = b;
+        v.is = meaning;
         return true;
     }
 
@@ -104,20 +104,19 @@ class Reader
             return fail("unexpected end");
         switch (rest.front())
         {
-        case 'n': return word(v, "null", Value::Type::Null);
-        case 't': return word(v, "true", Value::Type::Bool, true);
-        case 'f': return word(v, "false", Value::Type::Bool);
-        case '"': v.type = Value::Type::String; return text(v.s);
-        case '[': return begin(v, Value::Type::Array);
-        case '{': return begin(v, Value::Type::Object);
-        default: v.type = Value::Type::Number; return number(v.n);
+        case 'n': return word(v, "null", std::monostate{});
+        case 't': return word(v, "true", true);
+        case 'f': return word(v, "false", false);
+        case '"': return text(v.is.emplace<std::string>());
+        case '[': v.is.emplace<Value::List>(); return begin(v);
+        case '{': v.is.emplace<Value::Members>(); return begin(v);
+        default: return number(v.is.emplace<double>());
         }
     }
 
-    bool begin(Value& v, Value::Type type)
+    bool begin(Value& v)
     {
         rest.remove_prefix(1);
-        v.type = type;
         open.push_back(&v);
         begun = true;
         return true;
@@ -129,8 +128,7 @@ class Reader
     {
         while (!open.empty())
         {
-            Value& in       = *open.back();
-            const bool list = in.type == Value::Type::Array;
+            auto* const list = std::get_if<Value::List>(&open.back()->is);
             const bool first = std::exchange(begun, false);
             blanks();
             if (take(list ? ']' : '}'))
@@ -144,12 +142,12 @@ class Reader
                 return nullptr;
             }
             blanks();
-            return list ? &in.a.emplace_back() : member(in);
+            return list ? &list->emplace_back() : member(std::get<Value::Members>(open.back()->is));
         }
         return nullptr;
     }
 
-    Value* member(Value& object)
+    Value* member(Value::Members& object)
     {
         std::string key;
         if (rest.empty() || rest.front() != '"')
@@ -160,7 +158,7 @@ class Reader
             if (take(':'))
             {
                 blanks();
-                return &object.o.emplace_back(std::move(key), Value{}).second;
+                return &object.emplace_back(std::move(key), Value{}).second;
             }
             fail("expected :");
         }
@@ -253,44 +251,62 @@ class Reader
 
 const Value& Value::operator[](const std::string& key) const
 {
-    for (const auto& [name, value] : o)
+    for (const auto& [name, value] : members())
         if (name == key)
             return value;
-    return nothing();
+    return none<Value>();
 }
 
 const Value& Value::operator[](size_t index) const
 {
-    return index < a.size() ? a[index] : nothing();
+    return index < list().size() ? list()[index] : none<Value>();
 }
 
-bool Value::has(const std::string& key) const { return &(*this)[key] != &nothing(); }
+bool Value::has(const std::string& key) const { return &(*this)[key] != &none<Value>(); }
 
-bool Value::isNull() const { return type == Type::Null; }
+bool Value::isNull() const { return std::holds_alternative<std::monostate>(is); }
 
-// Arrays and objects count by what they hold (size() is 0 for everything else).
 bool Value::truthy() const
 {
-    const bool yes    = type == Type::Bool && b;
-    const bool number = type == Type::Number && n != 0.0;
-    const bool text   = type == Type::String && !s.empty();
-    return yes || number || text || size() != 0;
+    if (const bool* yes = std::get_if<bool>(&is))
+        return *yes;
+    return num() != 0.0 || !str().empty() || size() != 0;
 }
 
-std::string Value::str(const std::string& def) const { return type == Type::String ? s : def; }
-
-double Value::num(double def) const { return type == Type::Number ? n : def; }
-
-// Only one of the two is ever filled.
-size_t Value::size() const { return a.size() + o.size(); }
-
-bool parse(const std::string& text, Value& out, std::string* error)
+std::string Value::str(const std::string& def) const
 {
-    Reader reader(text);
-    const bool good = reader.document(out);
-    if (!good && error)
-        *error = reader.error;
-    return good;
+    const auto* text = std::get_if<std::string>(&is);
+    return text ? *text : def;
 }
 
-} // namespace o2n::gui::json
+double Value::num(double def) const
+{
+    const double* number = std::get_if<double>(&is);
+    return number ? *number : def;
+}
+
+const Value::List& Value::list() const
+{
+    const auto* elements = std::get_if<List>(&is);
+    return elements ? *elements : none<List>();
+}
+
+const Value::Members& Value::members() const
+{
+    const auto* named = std::get_if<Members>(&is);
+    return named ? *named : none<Members>();
+}
+
+// It is one of the two at most.
+size_t Value::size() const { return list().size() + members().size(); }
+
+std::optional<Value> o2n::gui::json::parse(const std::string& text, std::string* error)
+{
+    Value all;
+    Reader reader(text);
+    if (reader.document(all))
+        return all;
+    if (error)
+        *error = reader.error;
+    return std::nullopt;
+}

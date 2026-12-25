@@ -2,8 +2,10 @@
 // Copyright (C) 2026 PKP2NX contributors
 #pragma once
 
+#include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 // The little JSON the engine's lines need: read only.
@@ -11,39 +13,29 @@ namespace o2n::gui::json
 {
 
 // One value. Asking it for what it is not gives a default, never an error.
-struct Value
+class Value
 {
-    enum class Type
-    {
-        Null,
-        Bool,
-        Number,
-        String,
-        Array,
-        Object,
-    };
-
-    // What it is, and the member that then holds it.
-    Type type = Type::Null;
-    std::string s;
-    double n = 0.0;
-    bool b   = false;
-    // An object's members keep the order they came in.
-    std::vector<std::pair<std::string, Value>> o;
-    std::vector<Value> a;
+  public:
+    using List    = std::vector<Value>;
+    using Members = std::vector<std::pair<std::string, Value>>; // in the order they came in
+    // Null, yes or no, a number, a text, a list, an object.
+    std::variant<std::monostate, bool, double, std::string, List, Members> is;
 
     bool isNull() const;
-    bool truthy() const;
+    bool truthy() const; // in the sense of a script: not null, false, zero or empty
     std::string str(const std::string& def = "") const;
     double num(double def = 0.0) const;
+    const List& list() const;
+    const Members& members() const;
 
-    size_t size() const;
+    size_t size() const; // of a list or an object
     bool has(const std::string& key) const;
+    // Null for what is not there, so questions can go on from it.
     const Value& operator[](size_t index) const;
     const Value& operator[](const std::string& key) const;
 };
 
-// False with `error` set when the text is not one JSON value.
-bool parse(const std::string& text, Value& out, std::string* error = nullptr);
+// Nothing, with `error` set, when the text is not one JSON value.
+std::optional<Value> parse(const std::string& text, std::string* error = nullptr);
 
 } // namespace o2n::gui::json

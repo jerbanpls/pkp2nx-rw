@@ -14,7 +14,7 @@ namespace o2n::gui
 
 enum class Screen
 {
-    Games = 0,
+    Games,
     Setup,
     Console,
     Activity,
@@ -22,7 +22,7 @@ enum class Screen
 };
 
 brls::Activity* mainActivity();
-void goTo(Screen s);
+void goTo(Screen screen);
 
 brls::View* makeGamesTab();
 brls::View* makeSetupTab();
@@ -35,16 +35,17 @@ std::string consoleReason();
 
 // ---- The Games page, told from outside ----
 
-void gamesChanged();
+void gamesChanged(); // which ones are listed
 void gamesShowList();
-// Also forgets which game was open.
-void gamesForget();
 
 // ---- Choosing the checkout ----
 
 bool usingBundled();
 void useBundled();
-bool useRepo(const std::string& path, std::string& why, std::function<void()> after = nullptr);
+// Why it cannot be used, or nothing. Even then the user may have to be asked first; `then` comes
+// when it is in use, and at once if it was already.
+std::string useRepo(const std::string& path, std::function<void()> then = {});
+// Whether what was downloaded may run on this computer. `then` comes after a yes.
 void askTrust(const std::string& path, std::function<void()> then);
 
 // ---- Wording ----

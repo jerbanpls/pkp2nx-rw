@@ -8,13 +8,15 @@
 #include "tasks.hpp"
 #include "widgets.hpp"
 
-#include <memory>
+#include <algorithm>
+#include <iterator>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
-namespace o2n::gui
-{
+using namespace o2n;
+using namespace o2n::gui;
+
 namespace
 {
 
@@ -61,16 +63,14 @@ bool needsAttention(const std::string& id, const json::Value& check)
            (id == "shader_python" && (python.running || (python.ran && !python.ok)));
 }
 
+// Whether PKP2NX can be built on this computer.
 bool canBuildApp()
 {
-    if (protocolMinor() < 3)
-        return false;
-    if (hello()["platform"].str() == "windows")
-        return false;
-    for (const char* tool : {"devkitpro", "make", "cmake", "ninja"})
-        if (doctorCheck(tool)["status"].str() != "ok")
-            return false;
-    return true;
+    static constexpr const char* kTools[] = {"devkitpro", "make", "cmake", "ninja"};
+    return protocolMinor() >= 3 && hello()["platform"].str() != "windows" &&
+           std::all_of(std::begin(kTools), std::end(kTools), [](const char* tool) {
+               return doctorCheck(tool)["status"].str() == "ok";
+           });
 }
 
 void triggerBuildApp()
@@ -83,26 +83,12 @@ void triggerBuildApp()
 class SetupTab : public brls::Box
 {
   public:
-    SetupTab()
-        : brls::Box(brls::Axis::COLUMN),
-          alive(std::make_shared<bool>(true)),
-          listener([this](const std::string& key) {
-              if (key.empty() || key == "doctor" || key == "setup-python")
-                  refreshChecks();
-              if (key == "build-app" || key.rfind("nsp:", 0) == 0)
-                  refreshBuildBox();
-              if (key.empty() || key == "doctor" || key == "games" || key == "bundled")
-                  refreshCheckout();
-              if (key.empty() || key == "doctor" || isCardTask(key))
-                  refreshLoadingScreen();
-          })
+    SetupTab() : brls::Box(brls::Axis::COLUMN)
     {
-        desk::Page pg = desk::page();
-        pg.root->setGrow(1.0f);
-        addView(pg.root);
-        auto head = desk::pageHead(pg.header, "Setup");
+        const desk::Page page(this);
+        const desk::PageHead head(page.header, "Setup");
         head.actions->addView(new desk::Segmented({"Normal", "Dev"}, devView() ? 1 : 0, [this](int i) {
-            settings().view = (i == 1) ? "dev" : "";
+            settings().view = i == 1 ? "dev" : "";
             saveSettings();
             refreshCheckout();
             refreshChecks();
@@ -111,7 +97,7 @@ class SetupTab : public brls::Box
         refreshBtn->setMarginLeft(desk::gap::m);
         head.actions->addView(refreshBtn);
 
-        buildCheckoutSection(pg.column);
+        buildCheckoutSection(page.column);
 
         auto* compHeadRow = desk::hbox();
         compHeadRow->setHeight(desk::LINE_HEIGHT + 2.0f);
@@ -120,25 +106,35 @@ class SetupTab : public brls::Box
         compSummary = desk::caption("");
         compSummary->setMarginLeft(desk::gap::m);
         compHeadRow->addView(compSummary);
-        pg.column->addView(compHeadRow);
+        page.column->addView(compHeadRow);
 
         checksArea = desk::vbox();
-        pg.column->addView(checksArea);
+        page.column->addView(checksArea);
 
-        buildLoadingScreen(pg.column);
+        buildLoadingScreen(page.column);
 
         refreshCheckout();
         refreshChecks();
         refreshLoadingScreen();
-    }
 
-    ~SetupTab() override
-    {
-        *alive = false;
+        listener = tasksChanged().listen([this](const std::string& key) { taskChanged(key); });
     }
 
   private:
-    std::shared_ptr<bool> alive;
+    void taskChanged(const std::string& key)
+    {
+        const bool all = key.empty() || key == "doctor";
+        if (all || key == "setup-python")
+            refreshChecks();
+        if (key == "build-app" || key.rfind("nsp:", 0) == 0)
+            refreshBuildBox();
+        if (all || key == "games" || key == "bundled")
+            refreshCheckout();
+        if (all || isCardTask(key))
+            refreshLoadingScreen();
+    }
+
+    desk::Life life;
     TaskListener listener;
 
     desk::Button* refreshBtn = nullptr;
@@ -239,7 +235,7 @@ class SetupTab : public brls::Box
         const std::string reason = consoleReason();
         const bool ready         = reason.empty();
         for (auto* b : loadingBtns)
-            desk::enable(b, !cardBusy() && ready);
+            b->setEnabled(!cardBusy() && ready);
         const Task& t = task("loading-screen");
         updateTaskNote(t, loadingSt, loadingProb,
                        "On the card: " + t.result["loading_screen"].str() + ".");
@@ -258,23 +254,21 @@ class SetupTab : public brls::Box
         h->setMarginBottom(desk::gap::m);
         col->addView(h);
 
-        auto* p    = desk::panel();
-        auto guard = alive;
+        auto* p = desk::panel();
         repoPf     = new desk::PathField(
             "The folder of a PKP2NX clone",
             [](desk::PathField::Take take) {
                 pick(Pick::Folder, "The PKP2NX folder", settings().repo, take);
             },
-            [this, guard](const std::string& path) {
+            [this, here = life.watch()](const std::string& path) {
                 // The page may be gone by the time a folder is picked.
                 if (path.empty())
                     return;
-                std::string why;
-                bool ok = useRepo(path, why);
-                if (!*guard)
+                const std::string why = useRepo(path);
+                if (here.expired())
                     return;
                 refreshCheckout();
-                if (!ok)
+                if (!why.empty())
                 {
                     repoNote->setText(tidy(why));
                     repoNote->setTextColor(desk::color::bad());
@@ -310,7 +304,7 @@ class SetupTab : public brls::Box
 
     void refreshCheckout()
     {
-        desk::enable(refreshBtn, !running("doctor") && !settings().repo.empty());
+        refreshBtn->setEnabled(!running("doctor") && !settings().repo.empty());
         repoPf->field->setText(settings().repo);
         repoPf->browse->setKind(settings().repo.empty() ? desk::Kind::Primary
                                                        : desk::Kind::Secondary);
@@ -338,7 +332,7 @@ class SetupTab : public brls::Box
                 std::string commit = src["commit"].str().substr(0, 12);
                 if (origin == "app")
                 {
-                    if (src["commit"].str() == payloadCommit())
+                    if (src["commit"].str() == payload().commit)
                         line += ", this app's version (commit " + commit + ").";
                     else
                         line += ", from another version of the app (commit " + commit + ").";
@@ -366,34 +360,29 @@ class SetupTab : public brls::Box
         }
 
         const Task& bundT = task("bundled");
-        bool showBund = !payloadCommit().empty() &&
+        bool showBund = !payload().commit.empty() &&
                         (bundT.running || (bundT.ran && !bundT.ok) || !usingBundled() ||
                          !bundledToolsReady());
-        bundledBox->setVisibility(showBund ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+        showIf(bundledBox, showBund);
         if (showBund)
         {
             if (bundT.running)
             {
-                std::string txt = (bundT.text.empty() && bundT.total <= 0.0)
-                                      ? "Setting up this app's version\u2026"
-                                      : progressText(bundT);
-                bundSt->setProgress(progressFraction(bundT), txt);
+                bundSt->setProgress(bundT.progress.share(),
+                                    progressText(bundT.progress, "Setting up this app's version\u2026"));
             }
             else
             {
-                bundSt->setText("This app's version: commit " + payloadCommit().substr(0, 12) + ".",
+                bundSt->setText("This app's version: commit " + payload().commit.substr(0, 12) + ".",
                                 desk::color::text2());
             }
-            desk::enable(bundUseBtn, !bundT.running);
+            bundUseBtn->setEnabled(!bundT.running);
             if (!bundT.running)
                 bundProb->set((bundT.ran && !bundT.ok) ? &bundT : nullptr);
         }
 
         const Task& doc = task("doctor");
-        checkoutBox->setVisibility(devView() || showBund || settings().repo.empty() ||
-                                           (doc.ran && !doc.ok)
-                                       ? brls::Visibility::VISIBLE
-                                       : brls::Visibility::GONE);
+        showIf(checkoutBox, devView() || showBund || settings().repo.empty() || (doc.ran && !doc.ok));
     }
 
     void refreshBuildBox()
@@ -405,19 +394,20 @@ class SetupTab : public brls::Box
                           doctorCheck("settings_app")["status"].str() != "ok");
 
         for (auto* b : buildItBtns)
-            desk::enable(b, !building && !nspBusy);
+            b->setEnabled(!building && !nspBusy);
 
         if (!buildAppBtn)
             return;
 
         buildAppBtn->setKind((can && needBuild) ? desk::Kind::Primary : desk::Kind::Secondary);
-        desk::enable(buildAppBtn, can && !building && !nspBusy);
-        buildAppBtn->setVisibility(building ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
-        stopBuildBtn->setVisibility(building ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+        buildAppBtn->setEnabled(can && !building && !nspBusy);
+        showIf(buildAppBtn, !building);
+        showIf(stopBuildBtn, building);
 
         const Task& t = task("build-app");
         if (building)
-            buildSt->setProgress(progressFraction(t), t.text.empty() ? "Starting\u2026" : t.text);
+            buildSt->setProgress(t.progress.share(),
+                                 t.progress.text.empty() ? "Starting\u2026" : t.progress.text);
         else if (nspBusy)
             buildSt->setText("Waits for the title build.", desk::color::text2());
         else if (!t.ran)
@@ -521,7 +511,7 @@ class SetupTab : public brls::Box
             }
 
             auto* p = desk::panel();
-            p->addView(desk::text("The check could not run", desk::size::lead, desk::color::bad(),
+            p->addView(new desk::Text("The check could not run", desk::size::lead, desk::color::bad(),
                                   desk::Face::SemiBold));
             auto* pr = new Problem();
             pr->setMarginTop(desk::gap::s);
@@ -653,7 +643,7 @@ class SetupTab : public brls::Box
                 hdr->addView(desk::heading(g.title));
                 hdr->addView(desk::spacer());
                 if (allOk)
-                    hdr->addView(desk::text("Ready", 13.0f, desk::color::ok()));
+                    hdr->addView(new desk::Text("Ready", 13.0f, desk::color::ok()));
                 p->addView(hdr);
             }
 
@@ -746,10 +736,10 @@ class SetupTab : public brls::Box
 
         auto* top = desk::hbox();
         std::string title = chk["title"].str();
-        top->addView(desk::text(title.empty() ? id : title, desk::size::body, desk::color::text(),
+        top->addView(new desk::Text(title.empty() ? id : title, desk::size::body, desk::color::text(),
                                 desk::Face::SemiBold));
         top->addView(desk::spacer());
-        top->addView(desk::text(pyBusy ? "Setting up" : look.word, 13.0f,
+        top->addView(new desk::Text(pyBusy ? "Setting up" : look.word, 13.0f,
                                 pyBusy ? desk::color::accent() : look.color));
         col->addView(top);
 
@@ -840,7 +830,7 @@ class SetupTab : public brls::Box
             auto* b = desk::button("Set it up", desk::Kind::Secondary, []() {
                 startTask("setup-python", {"setup-python"}, [](const Task&) { afterTools(); });
             });
-            desk::enable(b, !pyBusy);
+            b->setEnabled(!pyBusy);
             action = b;
         }
         else if (id == "console" && stat != "ok")
@@ -863,9 +853,4 @@ class SetupTab : public brls::Box
 
 } // namespace
 
-brls::View* makeSetupTab()
-{
-    return new SetupTab();
-}
-
-} // namespace o2n::gui
+brls::View* gui::makeSetupTab() { return new SetupTab(); }

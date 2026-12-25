@@ -3,16 +3,17 @@
 
 #include "desk.hpp"
 #include "engine.hpp"
+#include "paths.hpp"
 #include "pick.hpp"
 #include "screens.hpp"
+#include "widgets.hpp"
 
-#include <filesystem>
 #include <fstream>
-#include <memory>
 #include <string>
 
-namespace o2n::gui
-{
+using namespace o2n;
+using namespace o2n::gui;
+
 namespace
 {
 
@@ -27,101 +28,76 @@ const char* levelPrefix(LogLevel lvl)
 
 NVGcolor levelColor(LogLevel lvl)
 {
-    switch (lvl)
-    {
-    case LogLevel::Command:
+    if (lvl == LogLevel::Command)
         return desk::color::text();
-    case LogLevel::Error:
+    if (lvl == LogLevel::Error)
         return desk::color::bad();
-    case LogLevel::Warn:
-    case LogLevel::Fix:
-        return desk::color::warn();
-    default:
-        return desk::color::text2();
+    return lvl == LogLevel::Info ? desk::color::text2() : desk::color::warn();
+}
+
+// All of the log, not only what the page shows. False if it could not be written.
+bool writeLog(const std::string& file)
+{
+    std::ofstream out(fromUtf8(file));
+    for (const auto& entry : logLines())
+    {
+        if (entry.level == LogLevel::Command)
+            out << entry.when << " ";
+        out << levelPrefix(entry.level) << entry.text << "\n";
     }
+    out.close();
+    return !out.fail();
 }
 
 class LogTab : public brls::Box
 {
   public:
-    LogTab() : brls::Box(brls::Axis::COLUMN), alive(std::make_shared<bool>(true))
+    LogTab() : brls::Box(brls::Axis::COLUMN)
     {
-        desk::Page pg = desk::page(true);
-        pg.root->setGrow(1.0f);
-        addView(pg.root);
-
-        desk::PageHead head = desk::pageHead(pg.header, "Activity");
+        const desk::Page page(this, true);
+        const desk::PageHead head(page.header, "Activity");
         head.title->setShrink(0.0f);
         head.actions->setShrink(1.0f);
         head.actions->setMinWidth(0.0f);
 
-        statusLine = new desk::StatusLine();
+        statusLine = desk::add(head.actions, new desk::StatusLine());
         statusLine->setWidth(320.0f);
         statusLine->setShrink(1.0f);
         statusLine->setMinWidth(0.0f);
         statusLine->setMarginRight(desk::gap::m);
-        head.actions->addView(statusLine);
 
-        auto guard = alive;
-        auto* saveBtn =
-            desk::button("Save\u2026", desk::Kind::Secondary, [this, guard]() {
-                pick(Pick::SaveAs, "Save the activity", "ounce2nx-activity.txt",
-                             [this, guard](const std::string& file) {
-                                 if (file.empty())
-                                     return;
-#ifdef _WIN32
-                                 std::ofstream out(std::filesystem::u8path(file));
-#else
-                                 std::ofstream out(file);
-#endif
-                                 bool ok = static_cast<bool>(out);
-                                 if (ok)
-                                 {
-                                     for (const auto& entry : logLines())
-                                     {
-                                         if (entry.level == LogLevel::Command)
-                                             out << entry.when << " ";
-                                         out << levelPrefix(entry.level) << entry.text << "\n";
-                                     }
-                                     out.close();
-                                     ok = !out.fail();
-                                 }
-                                 if (!*guard)
-                                     return;
-                                 if (ok)
-                                     statusLine->setText("Saved to " + desk::homeShort(file),
-                                                         desk::color::text3());
-                                 else
-                                     statusLine->setText("Could not write " + desk::homeShort(file),
-                                                         desk::color::bad());
-                             });
-            });
-        head.actions->addView(saveBtn);
+        const auto save = [this, here = life.watch()](const std::string& file) {
+            if (file.empty())
+                return;
+            const bool written = writeLog(file);
+            if (here.expired()) // the page was left while the dialog was open
+                return;
+            statusLine->setText((written ? "Saved to " : "Could not write ") + desk::homeShort(file),
+                                written ? desk::color::text3() : desk::color::bad());
+        };
+        head.actions->addView(desk::button("Save\u2026", desk::Kind::Secondary, [save]() {
+            pick(Pick::SaveAs, "Save the activity", "ounce2nx-activity.txt", save);
+        }));
 
         auto* clearBtn = desk::button("Clear", desk::Kind::Secondary, []() { clearLog(); });
         clearBtn->setMarginLeft(desk::gap::s);
         head.actions->addView(clearBtn);
 
         auto* box = desk::panel();
-        emptyNote = desk::text("Nothing yet.", desk::size::body, desk::color::text3());
+        emptyNote = new desk::Text("Nothing yet.", desk::size::body, desk::color::text3());
         box->addView(emptyNote);
 
         linesBox = desk::vbox();
         box->addView(linesBox);
-        pg.column->addView(box);
+        page.column->addView(box);
 
         rebuildAll();
-        setLogListener([this]() { onLogChanged(); });
-    }
-
-    ~LogTab() override
-    {
-        *alive = false;
-        setLogListener({});
+        listener = logChanged().listen([this]() { onLogChanged(); });
     }
 
   private:
-    std::shared_ptr<bool> alive;
+    desk::Life life;
+    Signal<>::Ear listener;
     desk::StatusLine* statusLine = nullptr;
     desk::Text* emptyNote        = nullptr;
     brls::Box* linesBox          = nullptr;
@@ -135,7 +111,7 @@ class LogTab : public brls::Box
         line += levelPrefix(entry.level);
         line += entry.text;
 
-        auto* lbl = desk::text(line, 12.5f, levelColor(entry.level), desk::Face::Mono);
+        auto* lbl = new desk::Text(line, 12.5f, levelColor(entry.level), desk::Face::Mono);
         lbl->setIsWrapping(true);
         lbl->setLineHeight(1.45f);
         if (shownCount > 0)
@@ -149,8 +125,7 @@ class LogTab : public brls::Box
 
     void updateEmpty()
     {
-        emptyNote->setVisibility(shownCount == 0 ? brls::Visibility::VISIBLE
-                                                 : brls::Visibility::GONE);
+        showIf(emptyNote, shownCount == 0);
     }
 
     void rebuildAll()
@@ -181,9 +156,4 @@ class LogTab : public brls::Box
 
 } // namespace
 
-brls::View* makeLogTab()
-{
-    return new LogTab();
-}
-
-} // namespace o2n::gui
+brls::View* gui::makeLogTab() { return new LogTab(); }

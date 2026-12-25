@@ -10,8 +10,8 @@
 #include <fstream>
 #include <regex>
 
-namespace o2n::gui
-{
+using namespace o2n;
+
 namespace
 {
 
@@ -73,7 +73,7 @@ std::string fromWindows(const std::string& path)
 
 } // namespace
 
-std::filesystem::path fromUtf8(const std::string& text)
+std::filesystem::path gui::fromUtf8(const std::string& text)
 {
 #ifdef __cpp_char8_t
     return std::u8string(text.begin(), text.end());
@@ -82,18 +82,18 @@ std::filesystem::path fromUtf8(const std::string& text)
 #endif
 }
 
-std::string toUtf8(const std::filesystem::path& path)
+std::string gui::toUtf8(const std::filesystem::path& path)
 {
     const auto text = path.u8string();
     return {text.begin(), text.end()};
 }
 
-std::string trimmed(const std::string& text)
+std::string gui::trimmed(const std::string& text)
 {
     return without(BLANKS, text);
 }
 
-std::string bare(std::string folder)
+std::string gui::bare(std::string folder)
 {
     const size_t last = folder.find_last_not_of(SLASHES);
     const size_t size = last == std::string::npos ? 1 : last + 1;
@@ -101,12 +101,12 @@ std::string bare(std::string folder)
     return folder;
 }
 
-bool sameFolder(const std::string& a, const std::string& b)
+bool gui::sameFolder(const std::string& a, const std::string& b)
 {
     return bare(a) == bare(b);
 }
 
-std::string homeFolder()
+std::string gui::homeFolder()
 {
 #ifdef _WIN32
     const char* home = std::getenv("USERPROFILE");
@@ -116,7 +116,7 @@ std::string homeFolder()
     return home ? bare(home) : "";
 }
 
-std::string underHome(const std::string& path, const std::string& home)
+std::string gui::underHome(const std::string& path, const std::string& home)
 {
     if (home.empty() || path.compare(0, home.size(), home) != 0)
         return path;
@@ -124,7 +124,7 @@ std::string underHome(const std::string& path, const std::string& home)
     return rest.empty() || rest.find_first_of(SLASHES) == 0 ? "~" + rest : path;
 }
 
-std::string withoutHome(const std::string& text, const std::string& home)
+std::string gui::withoutHome(const std::string& text, const std::string& home)
 {
     // Programs write a path with either slash, a quoted one with two of them,
     // and Windows takes any case.
@@ -150,7 +150,7 @@ std::string withoutHome(const std::string& text, const std::string& home)
     return std::regex_replace(text, std::regex(pattern + R"((?![\w.-]))", std::regex::icase), "~");
 }
 
-std::string typedPath(const std::string& text, const std::string& home, bool wsl)
+std::string gui::typedPath(const std::string& text, const std::string& home, bool wsl)
 {
     const std::string path = unquoted(trimmed(text));
     if (wsl)
@@ -163,26 +163,28 @@ std::string typedPath(const std::string& text, const std::string& home, bool wsl
     return atHome && !home.empty() ? bare(home) + path.substr(1) : path;
 }
 
-std::string typedPath(const std::string& text)
+#ifndef _WIN32
+namespace
 {
-    return typedPath(text, homeFolder(), inWsl());
+// WSL gives each program the distribution's name, and has a kernel of Microsoft's.
+bool looksLikeWsl()
+{
+    const char* distribution = std::getenv("WSL_DISTRO_NAME");
+    if (distribution && *distribution)
+        return true;
+    std::string kernel;
+    std::ifstream("/proc/sys/kernel/osrelease") >> kernel;
+    return lower(kernel).find("microsoft") != std::string::npos;
 }
+} // namespace
+#endif
 
-bool inWsl()
+bool gui::inWsl()
 {
 #ifdef _WIN32
     return false;
 #else
-    static const bool there = [] {
-        const char* name = std::getenv("WSL_DISTRO_NAME");
-        if (name && *name)
-            return true;
-        std::string kernel;
-        std::ifstream("/proc/sys/kernel/osrelease") >> kernel;
-        return lower(kernel).find("microsoft") != std::string::npos;
-    }();
-    return there;
+    static const bool it = looksLikeWsl(); // it stays so
+    return it;
 #endif
 }
-
-} // namespace o2n::gui

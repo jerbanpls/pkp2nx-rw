@@ -7,30 +7,20 @@
 #include "screens.hpp"
 #include "selfupdate.hpp"
 #include "tasks.hpp"
+#include "widgets.hpp"
 
 #include <algorithm>
 #include <cstdlib>
-#include <memory>
+#include <functional>
 #include <string>
 #include <thread>
 #include <vector>
 
-namespace o2n::gui
-{
+using namespace o2n;
+using namespace o2n::gui;
+
 namespace
 {
-
-brls::Box* formRow(const std::string& label, bool first)
-{
-    auto* r = desk::hbox();
-    if (!first)
-        r->setMarginTop(desk::gap::m);
-    auto* lbl = desk::text(label, desk::size::body, desk::color::text2());
-    lbl->setWidth(112.0f);
-    lbl->setShrink(0.0f);
-    r->addView(lbl);
-    return r;
-}
 
 brls::Box* numberRow(const std::string& label, bool first, const std::string& placeholder,
                      const std::string& unit, int lo, int hi, const std::string& ruleText,
@@ -45,18 +35,18 @@ brls::Box* numberRow(const std::string& label, bool first, const std::string& pl
 
     if (!unit.empty())
     {
-        auto* u = desk::text(unit, desk::size::body, desk::color::text2());
+        auto* u = new desk::Text(unit, desk::size::body, desk::color::text2());
         u->setMarginLeft(desk::gap::s);
         u->setShrink(0.0f);
         r->addView(u);
     }
 
-    auto* err = desk::text("", desk::size::body, desk::color::bad());
+    auto* err = new desk::Text("", desk::size::body, desk::color::bad());
     err->setMarginLeft(desk::gap::m);
     err->setShrink(0.0f);
     r->addView(err);
 
-    tf->onCommit([tf, err, lo, hi, ruleText, field](const std::string& val) {
+    tf->onCommit = [tf, err, lo, hi, ruleText, field](const std::string& val) {
         bool valid = val.empty();
         if (!valid && val.size() <= 6)
         {
@@ -84,198 +74,176 @@ brls::Box* numberRow(const std::string& label, bool first, const std::string& pl
         err->setText("");
         *field = val;
         saveSettings();
-    });
+    };
 
     return r;
+}
+
+// One of two, kept in a setting. `usual` holds for any text the setting may have but the other's.
+struct TwoWays
+{
+    const char* label;
+    std::string Settings::*kept;
+    const char* names[2];
+    const char* texts[2];
+    int usual;
+};
+
+int chosenOf(const TwoWays& ways)
+{
+    const int other = 1 - ways.usual;
+    return settings().*ways.kept == ways.texts[other] ? other : ways.usual;
+}
+
+void choose(const TwoWays& ways, int which)
+{
+    settings().*ways.kept = ways.texts[which];
+    saveSettings();
+}
+
+// `then` is told after a choice.
+brls::Box* choiceRow(const TwoWays& ways, bool first, const std::function<void()>& then = {})
+{
+    auto* row = formRow(ways.label, first);
+    row->addView(new desk::Segmented({ways.names[0], ways.names[1]}, chosenOf(ways), [ways, then](int i) {
+        choose(ways, i);
+        if (then)
+            then();
+    }));
+    return row;
+}
+
+constexpr TwoWays BEST_OF_TWO{"Best of two", &Settings::bestOfTwo, {"On", "Off"}, {"on", ""}, 1};
+constexpr TwoWays REBUILDS{"Rebuilds", &Settings::fixPack, {"Full pack", "Fix pack"}, {"", "on"}, 0};
+constexpr TwoWays EXPERIMENTAL{"Experimental", &Settings::experimental, {"Hidden", "Shown"}, {"off", "on"}, 1};
+constexpr TwoWays CHECK_AT_START{"Check at start", &Settings::autoUpdate, {"Off", "On"}, {"off", "on"}, 0};
+constexpr TwoWays TEST_BUILDS{"Test builds", &Settings::testBuilds, {"Off", "On"}, {"", "on"}, 0};
+
+// A part of the page under its heading; gives the panel for what is in it.
+brls::Box* section(const desk::Page& page, const std::string& title)
+{
+    auto* head = desk::add(page.column, desk::heading(title), desk::gap::xl);
+    head->setMarginBottom(desk::gap::m);
+    return desk::add(page.column, desk::panel());
 }
 
 class SettingsTab : public brls::Box
 {
   public:
-    SettingsTab()
-        : brls::Box(brls::Axis::COLUMN),
-          alive(std::make_shared<bool>(true)),
-          listener([this](const std::string& key) {
-              if (key.empty() || key == "updates")
-                  refreshUpdates();
-          })
+    SettingsTab() : brls::Box(brls::Axis::COLUMN)
     {
-        desk::Page pg = desk::page();
-        pg.root->setGrow(1.0f);
-        addView(pg.root);
-        desk::pageHead(pg.header, "Settings");
+        const desk::Page page(this);
+        const desk::PageHead head(page.header, "Settings");
+        addCommunity(section(page, "Community"));
+        addShaderPacks(section(page, "Shader packs"));
+        section(page, "Games")->addView(choiceRow(EXPERIMENTAL, true, gamesChanged));
+        // Only what brings a version of its own can update itself.
+        if (!payload().repo.empty())
+            addUpdates(section(page, "Updates"));
+    }
 
-        // Community
-        auto* commHead = desk::heading("Community");
-        commHead->setMarginBottom(desk::gap::m);
-        pg.column->addView(commHead);
-        auto* commPanel = desk::panel();
-        commPanel->addView(
+  private:
+    static void addCommunity(brls::Box* panel)
+    {
+        panel->addView(
             desk::body("Join the NX2NX1 Discord, a study and research community for porting NX2 "
                        "games to NX1, mostly through Ounce2NX forks like PKP2NX. Ask for help, "
                        "share test results, and show off your fork. Bring your own copy of the "
                        "game: no game files, keys, or piracy."));
-        auto* joinBtn = desk::button("Join the Discord", desk::Kind::Primary,
-                                     []() { openFolder("https://discord.pkp2nx.com"); });
-        joinBtn->setMarginTop(desk::gap::m);
-        commPanel->addView(joinBtn);
-        pg.column->addView(commPanel);
-
-        // Shader packs
-        auto* packHead = desk::heading("Shader packs");
-        packHead->setMarginTop(desk::gap::xl);
-        packHead->setMarginBottom(desk::gap::m);
-        pg.column->addView(packHead);
-        auto* packPanel = desk::panel();
-        int hw          = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
-        int defThreads  = std::max(1, hw - 2);
-        packPanel->addView(numberRow("Threads", true, std::to_string(defThreads), "", 1, hw,
-                                     "1 to " + std::to_string(hw), &settings().threads));
-        packPanel->addView(
-            numberRow("Memory", false, "Auto", "GiB", 1, 4096, "Whole GiB", &settings().memory));
-
-        {
-            auto* r   = formRow("Best of two", false);
-            auto* seg = new desk::Segmented({"On", "Off"}, settings().bestOfTwo == "on" ? 0 : 1,
-                                            [](int i) {
-                                                settings().bestOfTwo = (i == 0) ? "on" : "";
-                                                saveSettings();
-                                            });
-            r->addView(seg);
-            packPanel->addView(r);
-        }
-        {
-            auto* r = formRow("Rebuilds", false);
-            auto* seg =
-                new desk::Segmented({"Full pack", "Fix pack"}, settings().fixPack == "on" ? 1 : 0,
-                                    [](int i) {
-                                        settings().fixPack = (i == 1) ? "on" : "";
-                                        saveSettings();
-                                    });
-            r->addView(seg);
-            packPanel->addView(r);
-        }
-        pg.column->addView(packPanel);
-
-        // Games
-        auto* gamesHead = desk::heading("Games");
-        gamesHead->setMarginTop(desk::gap::xl);
-        gamesHead->setMarginBottom(desk::gap::m);
-        pg.column->addView(gamesHead);
-        auto* gamesPanel = desk::panel();
-        {
-            auto* r   = formRow("Experimental", true);
-            auto* seg = new desk::Segmented({"Hidden", "Shown"},
-                                            settings().experimental == "off" ? 0 : 1, [](int i) {
-                                                settings().experimental = (i == 0) ? "off" : "on";
-                                                saveSettings();
-                                                gamesChanged();
-                                            });
-            r->addView(seg);
-            gamesPanel->addView(r);
-        }
-        pg.column->addView(gamesPanel);
-
-        // Updates
-        if (!payloadRepo().empty())
-        {
-            auto* updHead = desk::heading("Updates");
-            updHead->setMarginTop(desk::gap::xl);
-            updHead->setMarginBottom(desk::gap::m);
-            pg.column->addView(updHead);
-            auto* updPanel = desk::panel();
-            updPanel->addView(
-                desk::body("This is PKP2NX " O2N_UI_VERSION
-                           ". The app can update itself: it asks before installing, and checks "
-                           "that each download is signed by PKP2NX. It asks GitHub for a newer "
-                           "version only when you press the button, or at each start if you "
-                           "switch that on."));
-
-            {
-                auto* r   = formRow("Check at start", false);
-                auto* seg = new desk::Segmented({"Off", "On"},
-                                                settings().autoUpdate == "on" ? 1 : 0, [](int i) {
-                                                    settings().autoUpdate = (i == 0) ? "off" : "on";
-                                                    saveSettings();
-                                                });
-                r->addView(seg);
-                updPanel->addView(r);
-            }
-            {
-                auto* r = formRow("Test builds", false);
-                auto guard = alive;
-                testSeg    = new desk::Segmented(
-                    {"Off", "On"}, settings().testBuilds == "on" ? 1 : 0, [this, guard](int i) {
-                        if (i == 0)
-                        {
-                            settings().testBuilds = "";
-                            saveSettings();
-                            refreshUpdates();
-                            return;
-                        }
-                        testSeg->setChosen(0);
-                        desk::confirm(
-                            "Include test builds?",
-                            "Test builds are early versions for testers. They can have bugs. The "
-                            "check will also name a test build when it is newer than the full "
-                            "release.",
-                            "Include",
-                            [this, guard]() {
-                                settings().testBuilds = "on";
-                                saveSettings();
-                                if (!*guard)
-                                    return;
-                                testSeg->setChosen(1);
-                                refreshUpdates();
-                            },
-                            false, false);
-                    });
-                r->addView(testSeg);
-                updPanel->addView(r);
-            }
-
-            auto* btnRow = desk::hbox();
-            btnRow->setMarginTop(desk::gap::m);
-            auto* checkBtn = desk::button("Check for updates", desk::Kind::Secondary, []() {
-                std::vector<std::string> args = {"updates", payloadRepo(), O2N_UI_VERSION};
-                if (settings().testBuilds == "on")
-                    args.emplace_back("--testing");
-                startFetchTask("updates", args);
-            });
-            btnRow->addView(checkBtn);
-
-            openPageBtn = desk::button("Open download page", desk::Kind::Secondary, []() {
-                std::string url = task("updates").result["url"].str();
-                if (url.rfind("https://github.com/", 0) == 0)
-                    openFolder(url);
-            });
-            openPageBtn->setMarginLeft(desk::gap::s);
-            btnRow->addView(openPageBtn);
-
-            updateNowBtn = desk::button("Update now", desk::Kind::Primary, []() {
-                const auto& r = task("updates").result;
-                offerAppUpdate(r["version"].str(), r["state"].str() == "test");
-            });
-            updateNowBtn->setMarginLeft(desk::gap::s);
-            btnRow->addView(updateNowBtn);
-            updPanel->addView(btnRow);
-
-            updateStatus = new desk::StatusLine(2);
-            updateStatus->setMarginTop(desk::gap::s);
-            updPanel->addView(updateStatus);
-            pg.column->addView(updPanel);
-
-            refreshUpdates();
-        }
+        desk::add(panel, desk::button("Join the Discord", desk::Kind::Primary,
+                                      []() { openFolder("https://discord.pkp2nx.com"); }),
+                  desk::gap::m);
     }
 
-    ~SettingsTab() override
+    static void addShaderPacks(brls::Box* panel)
     {
-        *alive = false;
+        const int cores = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+        panel->addView(numberRow("Threads", true, std::to_string(std::max(1, cores - 2)), "", 1, cores,
+                                 "1 to " + std::to_string(cores), &settings().threads));
+        panel->addView(
+            numberRow("Memory", false, "Auto", "GiB", 1, 4096, "Whole GiB", &settings().memory));
+        panel->addView(choiceRow(BEST_OF_TWO, false));
+        panel->addView(choiceRow(REBUILDS, false));
     }
 
-  private:
-    std::shared_ptr<bool> alive;
+    void addUpdates(brls::Box* updPanel)
+    {
+        updPanel->addView(
+            desk::body("This is PKP2NX " O2N_UI_VERSION
+                       ". The app can update itself: it asks before installing, and checks "
+                       "that each download is signed by PKP2NX. It asks GitHub for a newer "
+                       "version only when you press the button, or at each start if you "
+                       "switch that on."));
+        updPanel->addView(choiceRow(CHECK_AT_START, false));
+        updPanel->addView(testBuildsRow());
+
+        auto* btnRow = desk::hbox();
+        btnRow->setMarginTop(desk::gap::m);
+        auto* checkBtn = desk::button("Check for updates", desk::Kind::Secondary, []() {
+            std::vector<std::string> args = {"updates", payload().repo, O2N_UI_VERSION};
+            if (settings().testBuilds == "on")
+                args.emplace_back("--testing");
+            startTask("updates", args, {}, Program::Fetcher);
+        });
+        btnRow->addView(checkBtn);
+
+        openPageBtn = desk::button("Open download page", desk::Kind::Secondary, []() {
+            std::string url = task("updates").result["url"].str();
+            if (url.rfind("https://github.com/", 0) == 0)
+                openFolder(url);
+        });
+        openPageBtn->setMarginLeft(desk::gap::s);
+        btnRow->addView(openPageBtn);
+
+        updateNowBtn = desk::button("Update now", desk::Kind::Primary, []() {
+            const auto& r = task("updates").result;
+            offerAppUpdate(r["version"].str(), r["state"].str() == "test");
+        });
+        updateNowBtn->setMarginLeft(desk::gap::s);
+        btnRow->addView(updateNowBtn);
+        updPanel->addView(btnRow);
+
+        updateStatus = new desk::StatusLine(2);
+        updateStatus->setMarginTop(desk::gap::s);
+        updPanel->addView(updateStatus);
+
+        listener = tasksChanged().listen([this](const std::string& key) {
+            if (key.empty() || key == "updates")
+                refreshUpdates();
+        });
+        refreshUpdates();
+    }
+
+    // Off is taken at once, on only after a question.
+    brls::Box* testBuildsRow()
+    {
+        const auto take = [this, here = life.watch()]() {
+            choose(TEST_BUILDS, 1);
+            if (here.expired())
+                return;
+            testSeg->setChosen(1);
+            refreshUpdates();
+        };
+        const auto chosen = [this, take](int i) {
+            if (i == 0)
+            {
+                choose(TEST_BUILDS, 0);
+                refreshUpdates();
+                return;
+            }
+            testSeg->setChosen(0);
+            desk::confirm("Include test builds?",
+                          "Test builds are early versions for testers. They can have bugs. The "
+                          "check will also name a test build when it is newer than the full "
+                          "release.",
+                          "Include", take, desk::Care::Think);
+        };
+        auto* row = formRow(TEST_BUILDS.label);
+        testSeg   = desk::add(row, new desk::Segmented({"Off", "On"}, chosenOf(TEST_BUILDS), chosen));
+        return row;
+    }
+
+    desk::Life life;
     TaskListener listener;
     desk::Segmented* testSeg      = nullptr;
     desk::Button* openPageBtn     = nullptr;
@@ -284,8 +252,6 @@ class SettingsTab : public brls::Box
 
     void refreshUpdates()
     {
-        if (!updateStatus)
-            return;
         const Task& t     = task("updates");
         std::string state = t.result["state"].str();
         std::string ver   = t.result["version"].str();
@@ -294,8 +260,8 @@ class SettingsTab : public brls::Box
         if (state == "test" && settings().testBuilds != "on")
             state.clear(); // found before the choice was turned off
         bool canAct = !t.running && t.ok && (state == "release" || state == "test") && !url.empty();
-        openPageBtn->setVisibility(canAct ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
-        updateNowBtn->setVisibility(canAct ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+        showIf(openPageBtn, canAct);
+        showIf(updateNowBtn, canAct);
 
         if (t.running)
         {
@@ -328,9 +294,4 @@ class SettingsTab : public brls::Box
 
 } // namespace
 
-brls::View* makeSettingsTab()
-{
-    return new SettingsTab();
-}
-
-} // namespace o2n::gui
+brls::View* gui::makeSettingsTab() { return new SettingsTab(); }
