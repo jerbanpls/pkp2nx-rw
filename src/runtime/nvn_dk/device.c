@@ -36,7 +36,7 @@
 #define C2_SIZE 0xA00u     /* O2N_PACK_C2_END */
 #define C2_GFX_BASE (DkStage_MaxGraphics * C0_GFX_SIZE)
 #define PUSH_GFX_BASE (C2_GFX_BASE + DkStage_MaxGraphics * C2_SIZE)
-#define C0_GFX_BLOCK (PUSH_GFX_BASE + O2N_PUSH_GROUP)
+#define C0_GFX_BLOCK (PUSH_GFX_BASE + O2N_PUSH_GROUP) /* a queue's banks for graphics */
 
 /* Where bank 0 of a deko3d stage has the table of storage buffers. 0: that is
    not known, as for tessellation. */
@@ -96,7 +96,7 @@ static struct {
     uint32_t c2[O2N_PACK_C2_END / 4];
     uint8_t push[O2N_PUSH_GROUP];
 } g_cs_banks;
-static uint64_t g_c0_groups_sent, g_c0_groups_copied; /* for the log */
+static uint64_t g_c0_groups_sent, g_c0_groups_copied;
 
 /* Waits until no list reads this part of the ring. */
 static void cs_part_wait(uint32_t part)
@@ -261,7 +261,7 @@ static void cs_ring_drop(void)
 
 /* The word at byte off of bank 2 for NVN stage ns. A row is 8 bytes: the low
    32 bits of a handle, then 0. */
-static uint32_t c2_word(const NvnReplayState *rs, uint32_t ns, uint32_t off)
+static inline uint32_t c2_word(const NvnReplayState *rs, uint32_t ns, uint32_t off)
 {
     if (ns >= NVN_STAGES || off % 8 || off < O2N_PACK_C2_TEX || off >= O2N_PACK_C2_END) {
         return 0;
@@ -320,6 +320,7 @@ static inline DkBufExtents c2_graphics(DkCmdBuf cb, NvnReplayState *rs, uint32_t
     const DkGpuAddr bank = rs->own.gpu + C2_GFX_BASE + st * C2_SIZE;
     const uint32_t lo = rs->bound.c2_lo[ns], hi = rs->bound.c2_hi[ns], n = hi > lo ? hi - lo : 0;
     if (n) {
+        /* Off the stack, which is short here; only the service thread draws. */
         static uint32_t w[O2N_PACK_C2_END / 4];
         for (uint32_t i = 0; i < n / 4; i += 2) {
             w[i] = c2_word(rs, ns, lo + i * 4);
@@ -461,13 +462,13 @@ static void c0_copy_groups(DkCmdBuf cb, const NvnShader *cs, DkGpuAddr from)
     if (c0_read_by(cs) && slot && g_cs_banks.groups[0] == UINT32_MAX) {
         g_c0_groups_copied++;
         dkCmdBufCopyBuffer(cb, from, slot + C0_CS_GROUPS, sizeof(g_cs_banks.groups));
-        dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader);
+        dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader); /* the dispatch reads them */
     }
 }
 
 /* --- the device ----------------------------------------------------------------- */
 
-static uint32_t g_gpu_sms, g_gpu_warps; /* the GPU's SMs and warps an SM; 0: not known */
+static uint32_t g_gpu_warps, g_gpu_sms;
 
 /* The support buffer of the translated shaders, binding 0 in each: a page, of
    which they read this much. */
@@ -606,7 +607,7 @@ static bool device_make(uint32_t origin, uint32_t depth)
     cs_ring_make();
     dummy_make();
     own_queues(true);
-    g_nvn.origin = origin; /* what device_ready asks for again */
+    g_nvn.origin = origin;
     g_nvn.depth = depth;
     /* Game threads use all of the above once they see this. */
     __atomic_store_n(&g_nvn.device_up, true, __ATOMIC_RELEASE);
