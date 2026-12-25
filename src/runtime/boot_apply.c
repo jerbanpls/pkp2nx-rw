@@ -190,7 +190,7 @@ void boot_apply_ipc(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
     o2n_ro_setup(&(O2nRoPlan){
-        .opt = &g_boot.opt,
+        .opt = g_boot.opt,
         .patches = {g_boot.nro_patches, g_boot.nro_patch_n},
         .text = boot_text,
         .game_log = {gi->game_log, gi->game_log_count},

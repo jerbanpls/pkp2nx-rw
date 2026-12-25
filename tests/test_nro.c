@@ -8,26 +8,27 @@ static unsigned failures;
 #define CHECK(c) do{if(!(c)){fprintf(stderr,"%d: %s\n",__LINE__,#c);++failures;}}while(0)
 static _Alignas(4096) unsigned char image[12288],nrr[4096],bss[4096],patch_mem[65536];
 static int maps,unmaps,allocated,locks,held,fail_at,protections;
-static uint32_t commit(void*c,uint64_t a,uint64_t n){return 0;}
-static void hold(void*c,uint64_t a,uint64_t n,uint64_t b,uint64_t m){held=!!(n||m);}
-static bool yes(void*c,uint64_t a,uint64_t n){return true;}
-static void sha(void*c,const void*d,uint64_t n,uint8_t out[32]){memset(out,0,32);}
-static void *alloc(void*c,uint64_t n){CHECK(n<=sizeof patch_mem);++allocated;memset(patch_mem,0,sizeof patch_mem);return patch_mem;}
-static void release(void*c,void*p){--allocated;}
-static void lock(void*c,bool on){locks+=on?1:-1;}
-static uint64_t find(void*c,uint64_t n){CHECK(locks==1);return 0x100000000ull;}
-static uint32_t map(void*c,uint64_t d,uint64_t a,uint64_t n){++maps;return 0;}
-static uint32_t unmap(void*c,uint64_t d,uint64_t a,uint64_t n){++unmaps;return 0;}
-static uint32_t protect(void*c,uint64_t d,uint64_t n,uint32_t perm){return ++protections==fail_at?77:0;}
+static uint32_t commit(O2nRoRange r){return 0;}
+static void hold(O2nRoRange i,O2nRoRange b){held=!!(i.size||b.size);}
+static bool yes(O2nRoRange r){return true;}
+static void sha(O2nRoRange r,uint8_t out[32]){memset(out,0,32);}
+static void *alloc(uint64_t n){CHECK(n<=sizeof patch_mem);++allocated;memset(patch_mem,0,sizeof patch_mem);return patch_mem;}
+static void release(void*p){--allocated;}
+static void claim(void){++locks;}
+static void settle(void){--locks;}
+static uint64_t find(uint64_t n){CHECK(locks==1);return 0x100000000ull;}
+static uint32_t map(O2nRoAlias a){++maps;return 0;}
+static uint32_t unmap(O2nRoAlias a){++unmaps;return 0;}
+static uint32_t protect(O2nRoRange r,uint32_t perm){return ++protections==fail_at?77:0;}
 int main(void)
 {
-    static O2nRo ro;O2nNro parsed;O2nRoLoadInfo info;char err[256]={0};
-    O2nRoOps ops={NULL,commit,hold,yes,yes,sha,alloc,release,lock,find,map,unmap,protect,NULL};
+    static O2nRo ro;O2nNsoHeader parsed;O2nRoLoadInfo info;char err[256]={0};
+    O2nRoOps ops={commit,hold,yes,yes,sha,alloc,release,claim,find,settle,map,unmap,protect,NULL};
     memcpy(image+16,"NRO0",4);o2n_wr32(image+24,sizeof image);
     for(int i=0;i<3;++i){o2n_wr32(image+32+8*i,i*4096);o2n_wr32(image+36+8*i,4096);}
     o2n_wr32(image+56,4096);
     CHECK(!o2n_nro_parse(image,sizeof image,sizeof bss,&parsed,err,sizeof err));
-    CHECK(parsed.image_size==sizeof image&&parsed.hdr.seg[1].mem_off==4096&&parsed.hdr.bss_size==4096);
+    CHECK(parsed.seg[1].mem_off==4096&&parsed.bss_size==4096);
     CHECK(o2n_nro_parse(image,sizeof image,0,&parsed,err,sizeof err)<0);
     o2n_wr32(image+40,4097);CHECK(o2n_nro_parse(image,sizeof image,sizeof bss,&parsed,err,sizeof err)<0);o2n_wr32(image+40,4096);
     memcpy(nrr,"NRR0",4);o2n_wr32(nrr+0x340,0x350);o2n_wr32(nrr+0x344,1);
