@@ -43,7 +43,7 @@ void show(Framebuffer &screen, View &view, const Words &words, float held) {
 int main() {
   using namespace swupd;
   constexpr float HOLD = 1.2f; // seconds; A opened this app, so one press must not be enough
-  padConfigureInput(8, HidNpadStyleSet_NpadStandard); // padInitializeAny reads all eight
+  padConfigureInput(1, HidNpadStyleSet_NpadStandard);
   PadState pad;
   padInitializeAny(&pad);
   Framebuffer screen{};
