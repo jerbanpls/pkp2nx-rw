@@ -47,10 +47,9 @@ typedef struct {
 /* one output buffer of the game */
 typedef struct {
     bool reg;            /* registered */
-    bool filled;         /* with `show` */
     uint32_t gen;        /* one more each time it is emptied; never 0 then */
     uint32_t pool, pidx; /* the image it stands for */
-    O2nVdPicture show;
+    O2nVdPicture show;   /* neither a picture nor the end: it is empty */
 } O2nVdBuf;
 
 /* a submitted packet */
@@ -76,8 +75,8 @@ typedef struct {
     uint32_t nheld;               /* pictures that wait for a buffer, */
     bool end_waits;               /* and behind them the end of the stream */
     bool busy;                    /* the decoder has a packet */
-    bool reopen;                  /* it must start anew with the next one */
-    uint32_t epoch;               /* grows with each reset */
+    uint32_t epoch;               /* grows with each reset, */
+    uint32_t decoding;            /* and the one that the decoder is in */
     uint64_t submits;             /* totals */
     uint64_t pictures;
     uint32_t refused;
@@ -122,7 +121,7 @@ typedef struct {
     O2nVdPacket packet;
     uint32_t place; /* not used again before the job is done */
     uint32_t epoch;
-    bool reopen;
+    bool reopen;    /* a reset came since the last job: the decoder is to start anew */
 } O2nVdJob;
 bool o2n_vd_take(O2nVdCore *c, O2nVdJob *job);
 /* pic: what was decoded, or O2N_VD_NO_PIC. */

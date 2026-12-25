@@ -310,7 +310,7 @@ static void events_drop(const O2nMovieDec *d) {
    the decoder's, so it changes with both. */
 static void events_end(O2nMovieDec *d) {
     o2n_spin_lock(&g_later_lk);
-    o2n_mv_stop(mv_enter(d));
+    o2n_mv_run(mv_enter(d), false);
     mv_leave(d);
     o2n_mv_later_drop(&g_later, d->key);
     o2n_spin_unlock(&g_later_lk);
@@ -368,10 +368,8 @@ static O2nMovieDec *slot_take(int codec, int mode) {
 /* Frees the slot, and the first `inputs` of its input buffers. */
 static void slot_give_up(O2nMovieDec *d, uint32_t inputs) {
     mv_enter(d);
-    for (uint32_t i = 0; i < O2N_MV_NIN; i++) {
-        if (i < inputs) o2n_gpu_arena_free(d->in[i]);
-        d->in[i] = NULL;
-    }
+    for (uint32_t i = 0; i < inputs; i++) o2n_gpu_arena_free(d->in[i]);
+    memset(d->in, 0, sizeof(d->in));
     d->key = 0u;
     mv_leave(d);
 }
@@ -522,7 +520,7 @@ static uint32_t hk_events(Client *self, void **list) {
 static uint32_t hk_start(Client *self) {
     O2nMovieDec *const d = dec_of(self);
     if (!d) return RC_START;
-    o2n_mv_start(mv_enter(d)); /* buffers can be taken from here on */
+    o2n_mv_run(mv_enter(d), true); /* buffers can be taken from here on */
     mv_leave(d);
     TRACE(d, CALL_START, "Start");
     tell_soon(d, (O2nMvNews){.input = true}, vpx_now());

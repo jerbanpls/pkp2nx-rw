@@ -11,10 +11,9 @@ static O2nMvJob job;
 static void begin(int outputs)
 {
     o2n_mv_init(&c, 64, outputs);
-    o2n_mv_start(&c);
+    o2n_mv_run(&c, true);
 }
 
-/* Without data there is nothing to decode, so any time stamp will do. */
 static O2nMvSent send(int32_t in, int32_t off, int32_t size, int64_t pts, uint32_t flags)
 {
     return o2n_mv_send(&c, &(O2nMvPacket){.in = in, .off = off, .size = size, .flags = flags, .pts = pts});
@@ -43,7 +42,7 @@ static void packets_and_pictures(void)
 {
     o2n_mv_init(&c, 64, 2);
     CHECK(o2n_mv_get_input(&c, 1).idx == -1);
-    o2n_mv_start(&c);
+    o2n_mv_run(&c, true);
     O2nMvInput in = o2n_mv_get_input(&c, 1);
     CHECK(in.idx == 0 && in.left == 3 && !in.again);
     CHECK(send(0, 60, 5, 0, 0) == O2N_MV_REFUSED && !c.kick);
@@ -86,6 +85,9 @@ static void packets_and_pictures(void)
 static void shown(bool releases)
 {
     begin(2);
+    o2n_mv_run(&c, false);
+    CHECK(o2n_mv_get_input(&c, 1).idx == -1);
+    o2n_mv_run(&c, true);
     for (int i = 0; i < 2; i++) {
         CHECK(send(i, 0, 8, i, 0) == O2N_MV_ACCEPTED && o2n_mv_take(&c, &job));
         o2n_mv_done(&c, &job, true);

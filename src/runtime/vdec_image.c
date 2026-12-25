@@ -108,7 +108,7 @@ static int frame_take(const void *pool, uint32_t i, VdFrame *copy)
     for (uint32_t k = 0; n && found < 0 && k < VD_MAX_DEC; k++) {
         const O2nVdBuf *b = g_vd.dec[k].core.buf, *const end = b + O2N_VD_BUFS;
         for (; g_vd.dec[k].key && found < 0 && b < end; b++) {
-            if (b->reg && b->filled && b->pool == n && b->pidx == i && b->show.pic < VD_FRAMES &&
+            if (b->reg && b->pool == n && b->pidx == i && b->show.pic < VD_FRAMES &&
                 g_vd.frame[b->show.pic].room.at) {
                 found = b->show.pic;
                 g_vd.frame[found].users++;

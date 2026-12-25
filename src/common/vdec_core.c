@@ -70,7 +70,6 @@ static void fill(O2nVdCore *c, O2nVdPicture p, O2nVdOutcome *out)
 {
     const uint8_t i = c->empty[ring_next(&c->empties, O2N_VD_BUFS)];
     c->buf[i].show = p;
-    c->buf[i].filled = true;
     out->filled[out->nfilled++] = i;
     c->pictures += p.pic != O2N_VD_NO_PIC;
 }
@@ -93,16 +92,19 @@ static void transfer(O2nVdCore *c, O2nVdOutcome *out)
 
 /* --- output buffers -------------------------------------------------------------- */
 
+static bool is_filled(const O2nVdBuf *b)
+{
+    return b->show.pic != O2N_VD_NO_PIC || b->show.eos;
+}
+
 /* Empties a buffer, wherever it is. */
 static void renew(O2nVdCore *c, uint32_t i, O2nVdOutcome *out)
 {
-    O2nVdBuf *b = &c->buf[i];
     ring_erase(&c->offers, c->offered, O2N_VD_FIFO, i);
     ring_erase(&c->empties, c->empty, O2N_VD_BUFS, i);
-    discard(out, b->show.pic);
-    b->show.pic = O2N_VD_NO_PIC;
-    b->filled = false;
-    b->gen += b->gen == UINT32_MAX ? 2 : 1;
+    discard(out, c->buf[i].show.pic);
+    c->buf[i].show = (O2nVdPicture){.pic = O2N_VD_NO_PIC};
+    c->buf[i].gen += c->buf[i].gen == UINT32_MAX ? 2 : 1;
 }
 
 /* It can be acquired and waits for a picture, which may be there already. */
@@ -167,12 +169,12 @@ bool o2n_vd_acquire(O2nVdCore *c, O2nVdTicket *t)
 bool o2n_vd_reached(const O2nVdCore *c, O2nVdTicket t)
 {
     const O2nVdBuf *b = t.buf < O2N_VD_BUFS ? &c->buf[t.buf] : NULL;
-    return !b || (b->filled && b->gen >= t.gen);
+    return !b || (is_filled(b) && b->gen >= t.gen);
 }
 
 const O2nVdPicture *o2n_vd_picture(const O2nVdCore *c, uint32_t i)
 {
-    const bool there = i < O2N_VD_BUFS && c->buf[i].reg && c->buf[i].filled;
+    const bool there = i < O2N_VD_BUFS && c->buf[i].reg && is_filled(&c->buf[i]);
     return there ? &c->buf[i].show : NULL;
 }
 
@@ -202,8 +204,8 @@ bool o2n_vd_take(O2nVdCore *c, O2nVdJob *job)
         return false;
     const uint32_t place = ring_next(&c->packets, O2N_VD_HOLD);
     *job = (O2nVdJob){.packet = c->packet[place], .place = place, .epoch = c->epoch,
-                      .reopen = c->reopen};
-    c->reopen = false;
+                      .reopen = c->epoch != c->decoding};
+    c->decoding = c->epoch;
     c->busy = true;
     return true;
 }
@@ -245,7 +247,6 @@ void o2n_vd_reset(O2nVdCore *c, O2nVdOutcome *out)
         discard(out, c->held[k].pic);
     c->packets.count = c->nheld = 0;
     c->end_waits = false;
-    c->reopen = true;
     c->epoch++; /* what the decoder has now is dropped when it comes back */
     out->ev = O2N_VD_EV_SIGNAL;
 }

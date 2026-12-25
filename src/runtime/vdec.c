@@ -48,12 +48,18 @@ bool vd_once(int kind)
     return !(__atomic_fetch_or(&said, bit, __ATOMIC_RELAXED) & bit);
 }
 
+/* Most calls have two results. */
+static uint32_t accepted(bool yes)
+{
+    return yes ? 0 : O2N_VD_RC_BAD_ARG;
+}
+
 uint32_t vd_refuse(int kind, const char *text)
 {
     if (vd_once(kind)) {
         O2N_ERR("vdec: %s", text);
     }
-    return O2N_VD_RC_BAD_ARG;
+    return accepted(false);
 }
 
 VdDec *vd_enter(const VdType *type)
@@ -142,7 +148,7 @@ static VdDec *place_take(VdType *type, int codec, uint16_t w, uint16_t h)
     d->w = w;
     d->h = h;
     d->event = type->event;
-    d->ev_pend = false;
+    d->ev_left = O2N_VD_EV_KEEP;
     d->quit = false;
     d->decoded = (VpxTally){0};
     d->no_picture = 0;
@@ -170,28 +176,37 @@ static bool publish(VdType *type, VdDec *d)
     return made;
 }
 
-static uint32_t initialize(VdType *type, int codec, uint16_t w, uint16_t h, uint32_t in_format,
-                           uint32_t out_format)
+/* A place, if a decoder can be had now; else NULL and a line in the log. */
+static VdDec *place_for(VdType *type, int codec, uint16_t w, uint16_t h)
 {
-    VdDec *d = NULL;
-    if (type && !vpx_worker_runs(&g_vd.worker)) {
+    if (!vpx_worker_runs(&g_vd.worker)) {
         if (vd_once(VD_ONCE_NO_WORKER)) {
             O2N_ERR("vdec: the decoder's worker is not running: no %s decoder", g_vd_codec[codec]);
         }
-    } else if (type && vd_events_up()) {
-        d = place_take(type, codec, w, h);
-        if (!d) {
-            O2N_ERR("vdec: %u decoders are in use, there is no place for a %s one", VD_MAX_DEC,
-                    g_vd_codec[codec]);
-        }
+        return NULL;
     }
-    if (!d || !publish(type, d)) {
-        return O2N_VD_RC_BAD_ARG;
+    if (!vd_events_up()) {
+        return NULL;
     }
-    O2N_INFO("vdec: decoder %u is for %s, %ux%u, input format %u, output format %u "
-             "(decoded with libvpx, by the runtime's worker)",
-             vd_number(d), g_vd_codec[codec], w, h, in_format, out_format);
-    return 0;
+    VdDec *d = place_take(type, codec, w, h);
+    if (!d) {
+        O2N_ERR("vdec: %u decoders are in use, there is no place for a %s one", VD_MAX_DEC,
+                g_vd_codec[codec]);
+    }
+    return d;
+}
+
+static uint32_t initialize(VdType *type, int codec, uint16_t w, uint16_t h, uint32_t in_format,
+                           uint32_t out_format)
+{
+    VdDec *d = type ? place_for(type, codec, w, h) : NULL;
+    const bool made = d && publish(type, d);
+    if (made) {
+        O2N_INFO("vdec: decoder %u is for %s, %ux%u, input format %u, output format %u "
+                 "(decoded with libvpx, by the runtime's worker)",
+                 vd_number(d), g_vd_codec[codec], w, h, in_format, out_format);
+    }
+    return accepted(made);
 }
 
 /* The SDK has each with and without a work buffer, which is not needed here. */
@@ -253,7 +268,7 @@ static uint32_t start(VdType *type)
         vd_event_dec(d, o2n_vd_wants_more(&d->core) ? O2N_VD_EV_SIGNAL : O2N_VD_EV_KEEP, true);
         vd_leave();
     }
-    return d ? 0 : O2N_VD_RC_BAD_ARG;
+    return accepted(d);
 }
 
 /* Stop and Flush: what waits is forgotten, the buffers stay registered. */
@@ -275,21 +290,20 @@ static uint32_t ready_event(void **event, VdType *type)
     if (d) {
         vd_leave();
     }
-    return d ? 0 : O2N_VD_RC_BAD_ARG;
+    return accepted(d);
 }
 
 /* --- packets --------------------------------------------------------------------- */
 
 /* Enters the decoder, with memory for a packet of `size` bytes at the place it
-   will get, or a full queue. NULL, and *rc: neither can be had. */
-static VdDec *enter_to_submit(const VdType *type, uint64_t size, uint32_t *rc)
+   will get, or with a full queue. Else the result for the game. */
+static uint32_t enter_to_submit(const VdType *type, uint64_t size, VdDec **entered)
 {
     for (int tries = 0; tries < SUBMIT_TRIES; tries++) {
-        VdDec *d = vd_enter(type);
+        VdDec *d = *entered = vd_enter(type);
         const int32_t place = d ? o2n_vd_next_place(&d->core) : -1;
         if (place < 0 || d->packet[place].cap >= size) {
-            *rc = O2N_VD_RC_BAD_ARG;
-            return d;
+            return accepted(d);
         }
         /* Memory is the worker's to make, and it needs the lock. The queue may
            move on meanwhile and the packet's place be another: look again. */
@@ -297,27 +311,25 @@ static VdDec *enter_to_submit(const VdType *type, uint64_t size, uint32_t *rc)
         if (!ask_worker(d, VD_REQ_GROW, (uint32_t)place, size)) {
             O2N_ERR("vdec: decoder %u: no memory for a packet of %lu bytes: refused",
                     vd_number(d), size);
-            *rc = O2N_VD_RC_BUSY;
-            return NULL;
+            return O2N_VD_RC_BUSY;
         }
     }
     O2N_ERR("vdec: a packet of %lu bytes found no room after %u tries: refused", size,
             SUBMIT_TRIES);
-    *rc = O2N_VD_RC_BUSY;
-    return NULL;
+    return O2N_VD_RC_BUSY;
 }
 
 static uint32_t submit(uint64_t *count, VdType *type, const void *data, uint64_t size,
                        int64_t time, bool eos)
 {
-    uint32_t rc = O2N_VD_RC_BAD_ARG;
-    const bool sound = size <= PACKET_MAX && (data || !size);
-    if (!sound) {
+    if (size > PACKET_MAX || (!data && size)) {
         O2N_ERR("vdec: a packet of %lu bytes: refused", size);
+        return accepted(false);
     }
-    VdDec *d = sound ? enter_to_submit(type, size, &rc) : NULL;
-    if (!d) {
-        return rc;
+    VdDec *d;
+    const uint32_t refusal = enter_to_submit(type, size, &d);
+    if (refusal) {
+        return refusal;
     }
     O2nVdCore *c = &d->core;
     const int32_t place = o2n_vd_next_place(c);
@@ -369,7 +381,7 @@ static uint32_t register_buffer(VdType *type, uint32_t i, const void *pool, uint
                     i, O2N_VD_FIFO);
         }
     }
-    return known ? 0 : O2N_VD_RC_BAD_ARG;
+    return accepted(known);
 }
 
 static uint32_t unregister_buffer(VdType *type, uint32_t i)
@@ -381,24 +393,22 @@ static uint32_t unregister_buffer(VdType *type, uint32_t i)
         known = o2n_vd_unregister(&d->core, i, &led);
         finish(d, &led);
     }
-    return known ? 0 : O2N_VD_RC_BAD_ARG;
+    return accepted(known);
 }
 
 static uint32_t acquire_output(uint32_t *index, VdSync *sync, VdType *type)
 {
     VdDec *d = vd_enter(type);
-    uint32_t rc = O2N_VD_RC_BAD_ARG;
+    O2nVdTicket ticket;
+    const bool any = d && o2n_vd_acquire(&d->core, &ticket);
+    if (any) {
+        *index = ticket.buf;
+        *sync = (VdSync){.magic = VD_SYNC_MAGIC, .key = d->key, .ticket = ticket};
+    }
     if (d) {
-        O2nVdTicket ticket;
-        rc = O2N_VD_RC_NONE;
-        if (o2n_vd_acquire(&d->core, &ticket)) {
-            *index = ticket.buf;
-            *sync = (VdSync){.magic = VD_SYNC_MAGIC, .key = d->key, .ticket = ticket};
-            rc = 0;
-        }
         vd_leave();
     }
-    return rc;
+    return d && !any ? O2N_VD_RC_NONE : accepted(any);
 }
 
 /* The handle says when the game is done reading; here a picture was copied out
@@ -415,7 +425,7 @@ static uint32_t release_output(VdType *type, uint32_t i, VdSync sync)
     if (!known) {
         O2N_ERR("vdec: Release…DecoderOutputBuffer: buffer %u is not registered", i);
     }
-    return known ? 0 : O2N_VD_RC_BAD_ARG;
+    return accepted(known);
 }
 
 /* The picture's size comes twice: all of it, and what of it to show. */
@@ -423,27 +433,24 @@ static uint32_t output_properties(uint16_t *w, uint16_t *h, uint16_t *show_w, ui
                                   int64_t *time, bool *eos, VdType *type, uint32_t i)
 {
     VdDec *d = vd_enter(type);
-    if (!d || i >= O2N_VD_BUFS) {
-        if (d) {
-            vd_leave();
-        }
-        return O2N_VD_RC_BAD_ARG;
-    }
-    const O2nVdPicture *p = o2n_vd_picture(&d->core, i);
+    const O2nVdPicture *p = d ? o2n_vd_picture(&d->core, i) : NULL;
+    const bool early = d && !p && i < O2N_VD_BUFS;
+    const bool first_early = early && ++d->props_early == 1;
     if (p) {
         *w = *show_w = p->w;
         *h = *show_h = p->h;
         *time = p->ts;
         *eos = p->eos;
     }
-    const bool first_early = !p && ++d->props_early == 1;
-    vd_leave();
+    if (d) {
+        vd_leave();
+    }
     if (first_early) {
         O2N_ERR("vdec: decoder %u: picture properties asked for buffer %u before its picture "
                 "came (result 3604); a movie player may then read a frame it never got",
                 vd_number(d), i);
     }
-    return p ? 0 : O2N_VD_RC_NONE;
+    return early ? O2N_VD_RC_NONE : accepted(p);
 }
 
 /* --- what needs no decoder ------------------------------------------------------------ */

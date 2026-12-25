@@ -60,9 +60,8 @@ typedef struct VdDec {
     O2nVdCore core;
     VpxRoom packet[O2N_VD_HOLD]; /* by the core's place */
 
-    void *event;   /* the game's "submission ready" */
-    int ev_want;   /* what the notifier has to do with it, */
-    bool ev_pend;  /* if so */
+    void *event;   /* the game's "submission ready", */
+    int ev_left;   /* and what the notifier has to do with it (O2N_VD_EV_*) */
 
     VpxAsk ask;
     struct {       /* what belongs to VD_REQ_GROW: */

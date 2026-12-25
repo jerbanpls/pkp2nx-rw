@@ -283,7 +283,7 @@ static void free_decoder(VdDec *d)
     for (uint32_t i = 0; i < O2N_VD_HOLD; i++) {
         loosen(&loose, &d->packet[i]);
     }
-    d->ev_pend = false;
+    d->ev_left = O2N_VD_EV_KEEP;
     d->key = 0;
     const uint32_t packets = loose.n;
     const bool last = !any_decoder();

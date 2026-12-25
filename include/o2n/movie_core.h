@@ -71,8 +71,7 @@ typedef struct {
 } O2nMvCore;
 
 void o2n_mv_init(O2nMvCore *c, uint32_t in_cap, int nout);
-void o2n_mv_start(O2nMvCore *c);
-void o2n_mv_stop(O2nMvCore *c); /* no buffer is handed out until the next start */
+void o2n_mv_run(O2nMvCore *c, bool on); /* off, as at first: no buffer is handed out */
 /* All buffers are free again. Flush: the client may still read a picture it had;
    close: the pictures are gone as well. */
 void o2n_mv_flush(O2nMvCore *c, uint64_t now);

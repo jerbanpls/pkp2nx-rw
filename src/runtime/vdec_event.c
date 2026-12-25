@@ -48,16 +48,14 @@ void vd_event_set(void *ev, int what)
 
 bool vd_event_dec(VdDec *d, int ev, bool sdk)
 {
-    if (ev == O2N_VD_EV_KEEP) {
-        return false;
+    const bool left = ev != O2N_VD_EV_KEEP && !sdk;
+    if (ev != O2N_VD_EV_KEEP) { /* what was left before is out of date */
+        d->ev_left = left ? ev : O2N_VD_EV_KEEP;
     }
-    d->ev_pend = !sdk;
     if (sdk) {
         vd_event_set(d->event, ev);
-    } else {
-        d->ev_want = ev;
     }
-    return !sdk;
+    return left;
 }
 
 /* --- sync point events ------------------------------------------------------- */
@@ -133,8 +131,8 @@ static void notifier_main(void *arg)
         const uint32_t heard = vpx_heard(&g_vd.notifier);
         vd_hold();
         for (VdDec *d = g_vd.dec; d < g_vd.dec + VD_MAX_DEC; d++) {
-            if (d->key && d->ev_pend) {
-                vd_event_dec(d, d->ev_want, true);
+            if (d->key) {
+                vd_event_dec(d, d->ev_left, true);
             }
         }
         for (uint32_t k = 0; k < ARMED_MAX; k++) {

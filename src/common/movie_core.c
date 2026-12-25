@@ -9,7 +9,7 @@
 
 #include "o2n/movie_core.h"
 
-#include <string.h>
+#include <stddef.h>
 
 static void move(O2nMvCore *c, O2nMvBuffer *b, O2nMvWhere to)
 {
@@ -43,20 +43,14 @@ static Found packets(const O2nMvCore *c)
 
 void o2n_mv_init(O2nMvCore *c, uint32_t in_cap, int nout)
 {
-    memset(c, 0, sizeof(*c));
-    c->in_cap = in_cap;
-    c->nout = nout >= 1 && nout <= O2N_MV_NOUT ? nout : O2N_MV_NOUT;
+    const bool sound = nout >= 1 && nout <= O2N_MV_NOUT;
+    *c = (O2nMvCore){.in_cap = in_cap, .nout = sound ? nout : O2N_MV_NOUT};
     o2n_mv_flush(c, 0);
 }
 
-void o2n_mv_start(O2nMvCore *c)
+void o2n_mv_run(O2nMvCore *c, bool on)
 {
-    c->started = true;
-}
-
-void o2n_mv_stop(O2nMvCore *c)
-{
-    c->started = false;
+    c->started = on;
 }
 
 void o2n_mv_flush(O2nMvCore *c, uint64_t now)
