@@ -111,6 +111,20 @@ void listsOfBackups()
     check(twice.size() == 2 && twice[0].here() && twice[1].here(), "one here stands for both on the card");
     resetTasks();
 }
+
+const char* const BUILDS = R"({"job":{"state":"running","id":"1"}})";
+
+void buildsOverAReset()
+{
+    refreshGame("g");
+    answer("state", BUILDS);
+    check(running("watch:g"), "a build that runs is followed");
+    resetTasks();
+    refreshGame("g");
+    answer("state", BUILDS);
+    check(running("watch:g"), "also after the checkout changed");
+    resetTasks();
+}
 } // namespace
 
 // ---- The engine ----
@@ -138,6 +152,7 @@ Settings& o2n::gui::settings()
 int main()
 {
     listsOfBackups();
+    buildsOverAReset();
     std::puts(g_bad ? "GUI_TASKS_FAIL" : "GUI_TASKS_PASS");
     return g_bad != 0;
 }

@@ -250,6 +250,7 @@ void gui::resetTasks()
 {
     abandonAll();
     g_tasks.clear();
+    g_watchedJobs.clear(); // a build that goes on is found again
     g_changed.tell("");
 }
 
