@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PKP2NX contributors
 """The shaders in Camelot's CRA archives (the format itself: ../o2n_cra.py)."""
-import struct
 import sys
 
 import o2n_cra
@@ -23,7 +22,7 @@ def _member(data, label, out):
             for number, member in enumerate(o2n_cra.narc_members(data, label)):
                 _member(member, "%s/%d" % (label, number), out)
             return
-    except Exception as e:  # also what zlib, zstd and LZ4 raise
+    except o2n_cra.Error as e:  # any other ends the run: no shader is lost in silence
         _problem(out, "member", label, e)
         return
     blob.scan(data, label, out)
@@ -53,7 +52,7 @@ def jobs(path, label, modules, parts=64):
         try:
             entries = o2n_cra.Index(module).files()
             break
-        except (o2n_cra.Error, ValueError, IndexError, struct.error):  # as o2n_movies.py
+        except o2n_cra.Error:
             continue
     else:
         return None

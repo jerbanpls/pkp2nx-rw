@@ -37,7 +37,7 @@ LOW64 = 0xffffffffffffffff
 NRO_HEAD = struct.Struct("<16x4s16xI")  # its magic and the size of its code
 
 
-class Error(Exception):
+class Error(ValueError):
     """An archive, module or member that does not read as expected."""
 
 

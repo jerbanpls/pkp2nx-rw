@@ -156,7 +156,8 @@ def _lslgs(data, label, out):
 
 
 def _shaders(data, label, out, archive, numbers):
-    source = "%s#%s" % (label, archive.name)
+    # The label is a cell of shaders.tsv: a tab or line end in the name would break it.
+    source = "%s#%s" % (label, archive.name.encode("unicode_escape").decode("ascii"))
     for number in numbers:
         offset, stored, length, _ = ENTRY.unpack_from(data, archive.table + number * ENTRY.size)
         start = archive.payload + offset
