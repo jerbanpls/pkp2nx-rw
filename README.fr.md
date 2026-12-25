@@ -1,4 +1,4 @@
-<!-- i18n source: d10fe98822cf792e7eaa156efac5bfe43a783e96d2667dcbc968a4a2d74a1349 -->
+<!-- i18n source: 91e0d5bf48a39d1791d504c099aa34fc0e17dcdb20ee54c7445046cdb4d062d9 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)

@@ -570,7 +570,8 @@ without the desktop app in [docs/usage.md](docs/usage.md).
 
 ## Legal
 
-Only use dumps of games you own, on a console you own.
+PKP2NX is for people who own the game. The dump you use must come from a game
+you own, and the console must be yours.
 
 PKP2NX contains no game files, keys, certificates, or Nintendo code. Your keys
 stay on your PC and are only used to pack the title. What you build from your
@@ -581,7 +582,7 @@ hardware you control; it does not connect to official Nintendo online services
 or bypass console bans. Keep Nintendo servers blocked on emuMMC
 (`127.0.0.1 *nintendo*`).
 
-Questions about getting games, keys or dumps will be closed.
+Issues that ask where to get a game, keys or a dump are closed.
 
 PKP2NX is an independent project. It is not affiliated with, endorsed by or
 sponsored by Nintendo, Creatures Inc., GAME FREAK inc. or The Pokémon
