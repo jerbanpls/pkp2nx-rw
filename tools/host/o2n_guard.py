@@ -134,9 +134,10 @@ def threads():
 
 
 def default_jobs(count=None):
-    """Programs at once: half of up to four threads, else all but two."""
+    """Programs at once: all threads but one of up to four, else all but two. They run behind the
+    other programs (step_back), so what is in use stays quick."""
     count = count or threads()
-    return max(1, count // 2) if count <= 4 else count - 2
+    return max(1, count - (1 if count <= 4 else 2))
 
 
 def room_for_others(total):

@@ -278,7 +278,7 @@ class Guarding(Quick):
 
     def test_jobs_for_threads(self):
         self.assertEqual([guard.default_jobs(n) for n in (1, 2, 4, 6, 8, 16)],
-                         [1, 1, 2, 4, 6, 14])
+                         [1, 1, 3, 4, 6, 14])
 
     def test_this_computer(self):
         total, free = guard.memory()
