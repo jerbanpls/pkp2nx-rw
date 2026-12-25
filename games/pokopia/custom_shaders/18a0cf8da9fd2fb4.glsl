@@ -9,8 +9,8 @@
 // their number at once. At the end thread n adds the tile's count of bin n
 // to the frame's histogram, and skips a count of 0.
 #version 450 core
-#extension GL_ARB_gpu_shader_int64 : enable
-#extension GL_ARB_shader_ballot : enable
+#extension GL_ARB_gpu_shader_int64 : require // ballots are 64-bit masks
+#extension GL_ARB_shader_ballot : require
 #pragma optionNV(fastmath off)
 
 layout (local_size_x = 8, local_size_y = 8) in;
@@ -79,13 +79,13 @@ void main()
     bool left_in = uint(left) < width, right_in = uint(right) < width;
     bool top_in = uint(top) < height, bottom_in = uint(bottom) < height;
     // Every tile counter is zero before any lane adds to one.
-    memoryBarrier();
+    memoryBarrierShared();
     barrier();
     tally(bin_of(left, top, left_in && top_in));
     tally(bin_of(right, top, right_in && top_in));
     tally(bin_of(left, bottom, left_in && bottom_in));
     tally(bin_of(right, bottom, right_in && bottom_in));
-    memoryBarrier();
+    memoryBarrierShared(); // and every count is in before a total is read
     barrier();
     uint total = tile_bins[thread];
     if (total != 0u) {
