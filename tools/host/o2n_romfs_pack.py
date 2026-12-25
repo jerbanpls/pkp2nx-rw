@@ -67,6 +67,8 @@ def parts_text(count):
 
 def list_folder(root):
     """An Entry for each file, and for each folder that holds nothing."""
+    if not os.path.isdir(root):  # os.walk would find nothing and say nothing
+        raise Error(root + " is not a folder")
     found = []
 
     def note(full, folder):
@@ -163,8 +165,6 @@ class Pack:
     def update(self, src):
         """Makes this the pack of the folder src. Returns the sizes of its
         parts and whether anything had to be written."""
-        if not os.path.isdir(src):
-            raise Error("%s is not a folder" % src)
         plan = make_plan(list_folder(src))
         made_from = {"source": os.path.abspath(src), "tree": fingerprint(plan.entries),
                      "parts": plan.parts}

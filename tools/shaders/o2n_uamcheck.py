@@ -39,8 +39,8 @@ def read_source(store, key):
     next build to find, or if uam does not compile its stage."""
     with contextlib.suppress(ValueError, LookupError, TypeError, OSError, EOFError, zlib.error):
         stage = json.loads(store.get(key, NOTE) or b"")["stage"]
-        if stage in sb.UAM_STAGE:
-            return stage, gzip.decompress(store.get(key, GLSL))
+        text = gzip.decompress(store.get(key, GLSL))
+        return (stage, text) if stage in sb.UAM_STAGE else None
     return None
 
 

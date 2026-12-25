@@ -313,21 +313,24 @@ def archive_entries(indexes, size):
     return None
 
 
-def archive_movies(f, name, size, indexes):
+def archive_movies(full, name, indexes):
+    size = os.path.getsize(full)
     entries = archive_entries(indexes, size)
     if not entries:
         raise Error("%s: the list of this archive's files is in none of the game's modules "
                     "here; get them from the console (sdftp.py pull-modules)" % name)
-    return [Movie("%s#%s" % (name, entry[1]), name, size, entry[3], entry[2], entry)
-            for entry in entries if entry.first_block(f).startswith(EBML)]
+    with open(full, "rb") as archive:
+        return [Movie("%s#%s" % (name, entry.path), name, size, entry.offset, entry.size, entry)
+                for entry in entries if entry.first_block(archive).startswith(EBML)]
 
 
-def movies_in(f, name, indexes):
-    """The movies in one open file of the RomFS: itself, or an archive's."""
-    size, kind = os.fstat(f.fileno()).st_size, f.read(4)
-    if kind == o2n_cra.MAGIC:
-        return archive_movies(f, name, size, indexes)
-    return [Movie(name, name, size, 0, size)] if kind == EBML else []
+def movies_of(full, name, indexes):
+    """The movies in one file of the RomFS: itself, or members of an archive."""
+    kind = read_at(full, 0, 4)
+    if kind == EBML:
+        size = os.path.getsize(full)
+        return [Movie(name, name, size, 0, size)]
+    return archive_movies(full, name, indexes) if kind == o2n_cra.MAGIC else []
 
 
 def find_movies(romfs, nros):
@@ -341,8 +344,7 @@ def find_movies(romfs, nros):
         subfolders.sort()
         for full in (os.path.join(folder, name) for name in sorted(names)):
             relative = os.path.relpath(full, romfs).replace(os.sep, "/")
-            with open(full, "rb") as f:
-                movies += movies_in(f, relative, indexes)
+            movies += movies_of(full, relative, indexes)
     return movies
 
 
