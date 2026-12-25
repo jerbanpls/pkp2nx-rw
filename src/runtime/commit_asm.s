@@ -13,7 +13,7 @@
      crash      to libnx's entry, with x0, x1, x9..x30 and sp as they came. A
                 second thread is sent to sleep instead (see crash below).
      fix-up     a read of o2n_safe_all_zero or o2n_safe_copy that faulted goes
-                on at its fix-up.
+                on where both answer that they could not read.
 
    An SVC clears x8..x17, so everything but x2..x8 (which the frame has) is
    saved on the way in, and kept values are in x19..x28. The stack is the
@@ -51,7 +51,10 @@
     .equ C_REPEAT_FAR, 0x50
     .equ C_REPEAT_RUN, 0x58
     .equ C_GAVE_UP,    0x5c
-    .equ C_PCS,        0x60         /* 64 of {pc, count, lr, seen} */
+    .equ C_PCS,        0x60         /* 64 of these: */
+    .equ PC_COUNT,     0x08
+    .equ PC_LR,        0x10
+    .equ PC_SIZE_LOG2, 5
     .equ C_OOM_WANT,   0x860
     .equ C_OOM_GEN,    0x864
     .equ C_OOM_WAITS,  0x868
@@ -135,12 +138,20 @@
     \op     x27, x28, [sp, #0xa0]
     .endm
 
-    /* A function that others call, too; its end is a .size line. */
+    /* A function that others call, too: from "entry", or with a section of its own
+       from "function", to "done", which gives crash reports and scripts its size. */
     .macro entry name
     .global \name
     .type   \name, %function
-    .balign 4
+    .balign 8
 \name:
+    .endm
+    .macro function name
+    .section .text.\name, "ax", %progbits
+    entry   \name
+    .endm
+    .macro done name
+    .size   \name, . - \name
     .endm
 
     .section .text.o2n_commit_entry, "ax", %progbits
@@ -162,15 +173,12 @@
     b.ne    crash
 
     ldr     x2, [x19, #F_PC]
-    adr     x3, o2n_safe_copy_load
-    adr     x4, o2n_safe_copy_fix
+    adr     x3, .Lcopy_read
+    adr     x4, .Lzero_read
     cmp     x2, x3
-    b.eq    .Lfix_up
-    adr     x3, o2n_safe_all_zero_load
-    adr     x4, o2n_safe_all_zero_fix
-    cmp     x2, x3
+    ccmp    x2, x4, #4, ne
     b.ne    .Lnot_ours
-.Lfix_up:
+    adr     x4, .Lunreadable
     str     x4, [x19, #F_PC]
     b       resume
 .Lnot_ours:
@@ -284,26 +292,25 @@
     tst     x2, #3
     csel    x2, x2, xzr, eq
     eor     x3, x1, x2
-    lsr     x3, x3, #2
+    lsl     x3, x3, #(PC_SIZE_LOG2 - 2) /* the place in bytes; pcs are multiples of 4 */
+    add     x9, x20, #C_PCS
     mov     w4, #PC_PROBES
-2:  and     x3, x3, #63
-    add     x5, x20, #C_PCS
-    add     x5, x5, x3, lsl #5
-    ldr     x6, [x5]
+2:  and     x3, x3, #(63 << PC_SIZE_LOG2)
+    add     x10, x9, x3
+    ldr     x6, [x10]
     cbz     x6, 3f
-    ldr     x7, [x5, #16]
+    ldr     x7, [x10, #PC_LR]
     cmp     x6, x1
     ccmp    x7, x2, #0, eq
     b.eq    4f
-    add     x3, x3, #1
+    add     x3, x3, #(1 << PC_SIZE_LOG2)
     subs    w4, w4, #1
     b.ne    2b
     count   x20, C_PC_OTHER
     b       .Lmarked
-3:  str     x2, [x5, #16]           /* before the pc, by which a pair is found */
-    str     x1, [x5]
-4:  mov     x3, x5
-    count   x3, 8
+3:  str     x2, [x10, #PC_LR]       /* before the pc, by which a pair is found */
+    str     x1, [x10]
+4:  count   x10, PC_COUNT
 
 .Lmarked:
     str     xzr, [x20, #C_REPEAT_FAR]
@@ -436,7 +443,7 @@ crash:
 
 .Llibnx:
     b       __real___libnx_exception_entry
-    .size   __wrap___libnx_exception_entry, . - __wrap___libnx_exception_entry
+    done    __wrap___libnx_exception_entry
 
     /* --- what the entry calls --- */
 
@@ -496,7 +503,7 @@ map_chunk:
     count   x2, 0
     b       1b
 6:  ret     x28
-    .size   map_chunk, . - map_chunk
+    done    map_chunk
 
     /* The map of x22 failed with w0. */
     .type   note_failure, %function
@@ -510,7 +517,7 @@ note_failure:
     add     w2, w2, #1
     str     w2, [x20, #C_FAIL_COUNT]
     ret
-    .size   note_failure, . - note_failure
+    done    note_failure
 
     /* The C function x7 with x0 and x1, on a stack of the runtime's. C keeps
        x19..x29; the entry has saved x9..x17; the rest that the thread needs
@@ -551,79 +558,76 @@ run_c:
     msr     fpcr, x4
     mov     sp, x2
     ret     x26
-    .size   run_c, . - run_c
+    done    run_c
 
     /* --- where other threads sleep during a crash report --- */
 
     /* A pinned thread may not sleep, and keeps its core from every other thread
        of the process, the reporting one too. This unpins it; the kernel refuses
-       it to a thread that is not pinned, and that faults here. */
+       it to a thread that is not pinned, and that faults here. Then it is like
+       any other and runs on into the next function. */
     entry   o2n_crash_park_pinned
     svc     #SVC_SYNC_PREEMPTION
-    b       o2n_crash_park
-    .size   o2n_crash_park_pinned, . - o2n_crash_park_pinned
 
     /* For good: the report ends the game. Uses no stack. */
     entry   o2n_crash_park
-    mov     x0, #0x7fffffffffffffff
+1:  mov     x0, #0x7fffffffffffffff
     svc     #SVC_SLEEP
-    b       o2n_crash_park
-    .size   o2n_crash_park, . - o2n_crash_park
+    b       1b
+    done    o2n_crash_park
+    done    o2n_crash_park_pinned
 
     /* --- reads that may fault --- */
 
-    /* Each has one instruction that reads, *_load, and goes on at *_fix when
-       that faults: -1. */
+    /* Each has one instruction that reads, .L*_read. When that faults, the entry
+       has it go on at .Lunreadable. No stack is used, so that serves both. */
 
     /* int o2n_safe_all_zero(const void *p, size_t n): whether n bytes are all
        zero; p and n are multiples of 8. */
     entry   o2n_safe_all_zero
     add     x1, x0, x1
     b       2f
-o2n_safe_all_zero_load:
+.Lzero_read:
     ldr     x2, [x0], #8
     cbnz    x2, 3f
 2:  cmp     x0, x1
-    b.lo    o2n_safe_all_zero_load
+    b.lo    .Lzero_read
     mov     w0, #1
     ret
 3:  mov     w0, #0
     ret
-o2n_safe_all_zero_fix:
+.Lunreadable:
     mov     w0, #-1
     ret
-    .size   o2n_safe_all_zero, . - o2n_safe_all_zero
+    done    o2n_safe_all_zero
 
     /* int o2n_safe_copy(void *dst, const void *src, size_t n): 0; n is a
        multiple of 16. */
     entry   o2n_safe_copy
-    add     x2, x2, x1              /* the end of src */
+    mov     x3, #0                  /* how far both are */
     b       2f
-o2n_safe_copy_load:
-    ldp     x3, x4, [x1], #16
-    stp     x3, x4, [x0], #16       /* dst is ours: this one cannot fault */
-2:  cmp     x1, x2
-    b.lo    o2n_safe_copy_load
+.Lcopy_read:
+    ldr     q0, [x1, x3]
+    str     q0, [x0, x3]            /* dst is ours: this one cannot fault */
+    add     x3, x3, #16
+2:  cmp     x3, x2
+    b.lo    .Lcopy_read
     mov     w0, #0
     ret
-o2n_safe_copy_fix:
-    mov     w0, #-1
-    ret
-    .size   o2n_safe_copy, . - o2n_safe_copy
+    done    o2n_safe_copy
 
     /* --- the SVCs for C, also on game threads --- */
 
     /* uint32_t o2n_commit_svc_map(uint64_t addr, uint64_t size), and _unmap */
-    .section .text.o2n_commit_svc, "ax", %progbits
-    entry   o2n_commit_svc_map
+    function o2n_commit_svc_map
     svc     #SVC_MAP_PHYSICAL
     ret
-    .size   o2n_commit_svc_map, . - o2n_commit_svc_map
+    done    o2n_commit_svc_map
 
-    entry   o2n_commit_svc_unmap
+    function o2n_commit_svc_unmap
     svc     #SVC_UNMAP_PHYSICAL
     ret
-    .size   o2n_commit_svc_unmap, . - o2n_commit_svc_unmap
+    done    o2n_commit_svc_unmap
 
     /* --- the self-test's fault --- */
 
@@ -631,8 +635,11 @@ o2n_safe_copy_fix:
        its own, stores to addr, which is not mapped, and then writes them there
        as commit_test.c reads them: x<n> at 8n, NZCV at 0x100, q<n> at
        0x200 + 16n. Not x18, which is the platform's. */
-    .section .text.o2n_commit_test_regs, "ax", %progbits
+    .equ DUMP_NZCV, 0x100
+    .equ DUMP_Q,    0x200
+    .equ KEPT, 0xa0
     .macro kept_regs op
+    \op     x29, x30, [sp, #0x00]
     \op     x19, x20, [sp, #0x10]
     \op     x21, x22, [sp, #0x20]
     \op     x23, x24, [sp, #0x30]
@@ -643,34 +650,51 @@ o2n_safe_copy_fix:
     \op     d12, d13, [sp, #0x80]
     \op     d14, d15, [sp, #0x90]
     .endm
-    entry   o2n_commit_test_regs
-    stp     x29, x30, [sp, #-0xa0]!
-    kept_regs stp
-    mov     w1, #0x60000000         /* Z and C */
-    msr     nzcv, x1
-    /* The q registers first: their values are made in x1. */
-    .irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
-    mov     x1, #(\n + 0x5100)
+
+    /* The macro \what for each register that is tested: q0 to q31, or the x
+       registers but for x0, which has the address, and x18. */
+    .macro each_q what
+    .irp    n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    \what   \n
+    .endr
+    .endm
+    .macro each_x what
+    .irp    n, 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,19,20,21,22,23,24,25,26,27,28,29,30
+    \what   \n
+    .endr
+    .endm
+    .macro q_value n
+    mov     x1, #(0x5100 + \n)
     dup     v\n\().2d, x1
-    .endr
-    .irp n, 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,19,20,21,22,23,24,25,26,27,28,29,30
-    mov     x\n, #(\n + 0xa500)
-    .endr
+    .endm
+    .macro x_value n
+    mov     x\n, #(0xa500 + \n)
+    .endm
+    .macro q_dump n
+    str     q\n, [x0, #(DUMP_Q + 16 * \n)]
+    .endm
+    .macro x_dump n
+    str     x\n, [x0, #(8 * \n)]
+    .endm
+
+    function o2n_commit_test_regs
+    sub     sp, sp, #KEPT
+    kept_regs stp
+    mov     w1, #0x60000000         /* Z and C; nothing below sets flags */
+    msr     nzcv, x1
+    each_q  q_value                 /* first: made in x1 */
+    each_x  x_value
 
     str     x0, [x0]                /* the fault */
 
-    .irp n, 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,19,20,21,22,23,24,25,26,27,28,29,30
-    str     x\n, [x0, #(8 * \n)]
-    .endr
+    each_x  x_dump
     mrs     x1, nzcv
-    str     x1, [x0, #0x100]
-    .irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
-    str     q\n, [x0, #(0x200 + 16 * \n)]
-    .endr
+    str     x1, [x0, #DUMP_NZCV]
+    each_q  q_dump
     kept_regs ldp
-    ldp     x29, x30, [sp], #0xa0
+    add     sp, sp, #KEPT
     ret
-    .size   o2n_commit_test_regs, . - o2n_commit_test_regs
+    done    o2n_commit_test_regs
 
     .section .bss.o2n_commit_save, "aw", %nobits
     .balign 16
