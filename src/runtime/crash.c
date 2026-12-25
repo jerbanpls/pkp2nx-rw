@@ -311,13 +311,13 @@ static bool tell_heap(const ThreadExceptionDump *ctx)
         return false;
     }
     if (c->fail_count) {
-        O2N_ERR("lazy memory: no memory for the chunk at 0x%lx (map result 0x%x) with %lu "
-                "MiB mapped: the game ran out of memory here",
+        O2N_ERR("  lazy memory: no memory for a chunk, %u time(s) by now; first at 0x%lx, with "
+                "result 0x%x; %lu MiB are mapped", c->fail_count,
                 LU(c->fail_addr), c->fail_rc, LU(o2n_commit_bytes(c) >> 20));
         return true;
     }
     if (c->gave_up) {
-        O2N_ERR("lazy memory: the chunk is marked mapped but the access kept faulting");
+        O2N_ERR("  lazy memory: this access faulted over and over although its chunk is mapped");
     }
     return false;
 }
@@ -325,10 +325,10 @@ static bool tell_heap(const ThreadExceptionDump *ctx)
 static void tell_game_memory(void)
 {
 #define NOW(x) LU(__atomic_load_n(&(x), __ATOMIC_RELAXED))
-    const O2nGatePhys *p = &g_o2n_gate_phys;
+    const O2nGatePhys *const p = &g_o2n_gate_phys;
     if (NOW(p->maps)) {
-        O2N_ERR("game memory: %lu MiB mapped by the game itself (%lu MiB of it given back by the "
-                "runtime; peak %lu MiB), %lu failed map(s)%s",
+        O2N_ERR("  game memory: the game itself has %lu MiB mapped, of which %lu MiB are given "
+                "back (at most %lu MiB so far); %lu maps failed%s",
                 NOW(p->mapped) >> 20, NOW(g_o2n_gb.out) >> 20, NOW(p->peak) >> 20,
                 NOW(p->failed),
                 NOW(p->pending) ? ", the last one too: no map has succeeded since" : "");
@@ -340,9 +340,9 @@ static void tell_game_memory(void)
 static OWN_FRAME void tell_fault(const ThreadExceptionDump *ctx, uint32_t n, u64 thread)
 {
     const Place pc = place_of(ctx->pc.x), lr = place_of(ctx->lr.x);
-    O2N_ERR("crash #%u on thread %lu: %s (desc 0x%x, esr 0x%x) at %s, lr %s, far 0x%lx", n,
-            LU(thread), cause_name(ctx->esr >> 26), ctx->error_desc, ctx->esr, pc.text,
-            lr.text, LU(ctx->far.x));
+    O2N_ERR("crash %u: thread %lu, %s (kind 0x%x, esr 0x%x) at %s, called from %s; address 0x%lx",
+            n + 1, LU(thread), cause_name(ctx->esr >> 26), ctx->error_desc, ctx->esr,
+            pc.text, lr.text, LU(ctx->far.x));
 }
 
 /* All that can be read of the thread's state. */
