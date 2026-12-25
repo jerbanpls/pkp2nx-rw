@@ -525,6 +525,13 @@ static bool prepare(void)
     return boot_find_game() && boot_load_modules() && map_game();
 }
 
+/* What the user reads if the game never comes back here; the app knows the text. */
+void boot_summary_entered(void)
+{
+    o2n_summary_write("Game entered but the runtime did not write a final report. It was closed "
+                      "from outside, or it hung. See last.log.");
+}
+
 /* Does not come back once the game's thread is there. */
 static int enter_game(const O2nBootHooks *hooks)
 {
@@ -537,9 +544,7 @@ static int enter_game(const O2nBootHooks *hooks)
     if (!thread) {
         return finish_failed();
     }
-    /* What the user reads if the game never comes back here; the app knows the text. */
-    o2n_summary_write("Game entered but the runtime did not write a final report. It was closed "
-                      "from outside, or it hung. See last.log.");
+    boot_summary_entered();
     o2n_logfile_pump();
     if (!start_graphics(hooks->release_display)) {
         svcCloseHandle(thread); /* it never ran */

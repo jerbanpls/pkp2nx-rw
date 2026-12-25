@@ -177,8 +177,33 @@ static void status_memory(bool final)
     o2n_nvn_pkg_status(final, o2n_commit_safe_reads() ? o2n_safe_copy : NULL);
 }
 
+/* The game's threads wait for memory all the time, and for long: with too much
+   in use it goes on for ever, a step now and then, and the player sees a loading
+   screen that does not end. A few waits in between are normal. */
+static void status_out_of_memory(void)
+{
+    enum { MANY_WAITS = 100, TIMES = 12 }; /* between two status lines, for a minute */
+    static uint64_t waits_last;
+    static uint32_t times;
+    const uint64_t waits = __atomic_load_n(&g_o2n_commit.oom_waits, __ATOMIC_ACQUIRE);
+    const bool many = waits - waits_last >= MANY_WAITS;
+    waits_last = waits;
+    if (times == TIMES) {
+        return; /* told */
+    }
+    times = many ? times + 1 : 0;
+    if (times == TIMES) {
+        O2N_ERR("memory: for a minute the game's threads have waited for memory all the time "
+                "(%lu waits so far): what the game has loaded does not fit",
+                LU(waits));
+        o2n_summary_note("The game ran out of memory. Choose a lower Texture detail.");
+        boot_summary_entered();
+    }
+}
+
 static void status(void)
 {
+    status_out_of_memory();
     status_ipc();
     status_romfs();
     if (g_boot.cfg->gpu_pool_premap) {

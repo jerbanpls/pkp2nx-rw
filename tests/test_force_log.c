@@ -112,6 +112,18 @@ int main(int argc, char **argv)
     assert(o2n_log_force_info("x"));
     assert(o2n_log_get_level() == O2N_LOG_DEBUG);
 
+    /* A summary has the run's notes in its first line, and the build in the second. */
+    o2n_summary_attempt("b1", "a1");
+    o2n_summary_write("Plain.");
+    assert(has("last-summary.txt", "Plain.\nBuild b1 attempt a1\n"));
+    o2n_summary_note("One.");
+    o2n_summary_note("Two.");
+    o2n_summary_write("Text.");
+    assert(has("last-summary.txt", "Text. One. Two.\nBuild b1 attempt a1\n"));
+    o2n_summary_attempt("b1", "a2"); /* the next start */
+    o2n_summary_write("Text.");
+    assert(has("last-summary.txt", "Text.\nBuild b1 attempt a2\n"));
+
     puts("test_force_log: all passed");
     return 0;
 }

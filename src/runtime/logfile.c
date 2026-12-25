@@ -25,6 +25,7 @@ static uint64_t g_lost_told; /* lines the ring dropped, as last written */
 static atomic_bool g_writing; /* one thread works on the file (writer_take) */
 
 static char g_attempt_line[64];
+static char g_notes[320]; /* o2n_summary_note */
 static char g_run_build[24];
 static char g_run_attempt[24];
 
@@ -210,6 +211,13 @@ void o2n_summary_attempt(const char *build, const char *attempt)
     snprintf(g_run_build, sizeof(g_run_build), "%s", build ? build : "");
     snprintf(g_run_attempt, sizeof(g_run_attempt), "%s", attempt ? attempt : "");
     snprintf(g_attempt_line, sizeof(g_attempt_line), O2N_RUN_ID_FMT, g_run_build, g_run_attempt);
+    g_notes[0] = '\0';
+}
+
+void o2n_summary_note(const char *note)
+{
+    const size_t used = strlen(g_notes);
+    snprintf(g_notes + used, sizeof(g_notes) - used, " %s", note);
 }
 
 void o2n_summary_ids(const char **build, const char **attempt)
@@ -252,7 +260,7 @@ void o2n_summary_write(const char *text)
 {
     FILE *const out = summary_file();
     if (out) {
-        fprintf(out, "%s\n%s", text ? text : "", g_attempt_line);
+        fprintf(out, "%s%s\n%s", text ? text : "", g_notes, g_attempt_line);
         fflush(out);
         fsync(fileno(out));
         fclose(out);

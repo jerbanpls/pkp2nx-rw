@@ -71,6 +71,9 @@ static inline uint8_t *boot_image(const O2nModuleLayout *ml)
 /* A module's (or the cave's) text once mapped and its size, for the patches. */
 uint64_t boot_text(void *ctx, const char *name, uint32_t *size);
 
+/* boot.c. The summary while the game runs. */
+void boot_summary_entered(void);
+
 /* boot_load.c. The two steps, in this order: what the folder has, then the
    modules in the heap. False: boot_fail was called. */
 bool boot_find_game(void);
