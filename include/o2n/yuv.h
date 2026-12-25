@@ -16,9 +16,13 @@ typedef enum {
 } O2nYuvMatrix;
 
 /* ---- sizes ---- */
-bool o2n_vp9_frame_size(const uint8_t *p, size_t n, int *w, int *h);
-bool o2n_vp8_frame_size(const uint8_t *p, size_t n, int *w, int *h);
-size_t o2n_nv12_size(int w, int h);
+/* From a key frame's packet of VP9, or else VP8. False: it is none, w and h untouched. */
+bool o2n_key_frame_size(bool vp9, const uint8_t *packet, size_t n, int *w, int *h);
+/* Bytes of an NV12 picture without gaps: its first plane, and both. 0 without a size. */
+typedef struct {
+    size_t luma, all;
+} O2nNv12Bytes;
+O2nNv12Bytes o2n_nv12_bytes(int w, int h);
 /* ---- conversions, fastest way there is ---- */
 void o2n_i420_to_nv12(const uint8_t *y, int ys, const uint8_t *u, int us, const uint8_t *v, int vs,
                       int pw, int ph, uint8_t *dst, int w, int h);

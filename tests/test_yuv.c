@@ -21,14 +21,14 @@ static void headers(void)
 {
     uint8_t vp8[10]={0,0,0,0x9d,0x01,0x2a,0x80,0x82,0xe0,0x41};
     int w,h;
-    CHECK(o2n_vp8_frame_size(vp8,sizeof vp8,&w,&h) && w==640 && h==480);
-    for(size_t i=0;i<sizeof vp8;i++) CHECK(!o2n_vp8_frame_size(vp8,i,&w,&h));
+    CHECK(o2n_key_frame_size(false,vp8,sizeof vp8,&w,&h) && w==640 && h==480);
+    for(size_t i=0;i<sizeof vp8;i++) CHECK(!o2n_key_frame_size(false,vp8,i,&w,&h));
     vp8[0]=1;
-    CHECK(!o2n_vp8_frame_size(vp8,sizeof vp8,&w,&h));
+    CHECK(!o2n_key_frame_size(false,vp8,sizeof vp8,&w,&h));
     vp8[0]=0;vp8[3]=0;
-    CHECK(!o2n_vp8_frame_size(vp8,sizeof vp8,&w,&h));
+    CHECK(!o2n_key_frame_size(false,vp8,sizeof vp8,&w,&h));
     vp8[3]=0x9d;vp8[6]=0;vp8[7]=0;
-    CHECK(!o2n_vp8_frame_size(vp8,sizeof vp8,&w,&h));
+    CHECK(!o2n_key_frame_size(false,vp8,sizeof vp8,&w,&h));
     for(unsigned profile=0;profile<4;profile++)for(unsigned color=0;color<8;color++){
         if(color==7 && !(profile&1))continue;
         uint8_t vp9[16]={0}; unsigned n=0;
@@ -45,10 +45,10 @@ static void headers(void)
         }else bits(vp9,&n,0,1);
         bits(vp9,&n,1919,16);bits(vp9,&n,1079,16);
         unsigned length=(n+7)/8;
-        CHECK(o2n_vp9_frame_size(vp9,length,&w,&h) && w==1920 && h==1080);
-        for(unsigned i=0;i<length;i++)CHECK(!o2n_vp9_frame_size(vp9,i,&w,&h));
+        CHECK(o2n_key_frame_size(true,vp9,length,&w,&h) && w==1920 && h==1080);
+        for(unsigned i=0;i<length;i++)CHECK(!o2n_key_frame_size(true,vp9,i,&w,&h));
         vp9[0]^=0x80;
-        CHECK(!o2n_vp9_frame_size(vp9,length,&w,&h));
+        CHECK(!o2n_key_frame_size(true,vp9,length,&w,&h));
     }
 }
 static uint8_t clip(int n){return n<0?0:n>255?255:(uint8_t)n;}
@@ -86,7 +86,7 @@ static void layout(void)
     for(unsigned i=0;i<sizeof v;i++)v[i]=160+i;
     for(int pw=2;pw<=6;pw+=2)for(int ph=2;ph<=6;ph+=2){
         for(int w=2;w<=8;w+=2)for(int h=2;h<=6;h+=2){
-            CHECK(o2n_nv12_size(w,h)==(size_t)w*h*3/2);
+            CHECK(o2n_nv12_bytes(w,h).all==(size_t)w*h*3/2);
             memset(d,0xee,sizeof d);memset(ref,0xee,sizeof ref);
             o2n_i420_to_nv12(y,8,u,4,v,5,pw,ph,d,w,h);
             o2n_i420_to_nv12_c(y,8,u,4,v,5,pw,ph,ref,w,h);
@@ -97,7 +97,7 @@ static void layout(void)
                 CHECK(d[w*h+j*w+i*2]==(i<pw/2&&j<ph/2?u[j*4+i]:128));
                 CHECK(d[w*h+j*w+i*2+1]==(i<pw/2&&j<ph/2?v[j*5+i]:128));
             }
-            CHECK(d[o2n_nv12_size(w,h)]==0xee);
+            CHECK(d[o2n_nv12_bytes(w,h).all]==0xee);
         }
     }
 }

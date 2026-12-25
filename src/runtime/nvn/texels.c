@@ -4,21 +4,30 @@
 
 /* --- texels read and written by the CPU ------------------------------------------------------- */
 
-/* A linear texture's texels at region r: rows of *bytes, *row apart. NULL for
-   any other texture. */
-static uint8_t *texel_base(const NvnTex *t, const NvnCopyRegion *r, size_t *row, size_t *bytes)
+/* A region's texels where the CPU finds them in a row. No larger than two
+   registers: some games read and write texels on small stacks. */
+typedef struct {
+    uint8_t *first; /* NULL: the CPU does not */
+    uint32_t row;   /* bytes from one row to the next */
+    uint32_t bytes; /* of the region in each */
+} TexelRows;
+
+/* Region r of a linear texture; of any other texture nothing. */
+static TexelRows texel_rows(const NvnTex *t, const NvnCopyRegion *r)
 {
-    if (!r || !t->pool || t->stride <= 0 ||
-        !(t->flags & (NVN_TEX_LINEAR | NVN_TEX_LINEAR_RENDER_TARGET))) {
-        return NULL;
+    const bool linear =
+        t->stride > 0 && (t->flags & (NVN_TEX_LINEAR | NVN_TEX_LINEAR_RENDER_TARGET));
+    if (!r || !t->pool || !linear) {
+        return (TexelRows){0};
     }
-    size_t stride = (size_t)t->stride, texel = stride / at_least_one(t->width);
+    const uint32_t texel = t->stride / at_least_one(t->width);
     if (!texel) {
-        return NULL;
+        return (TexelRows){0};
     }
-    *row = stride;
-    *bytes = (size_t)r->width * texel;
-    return t->pool->mem + t->off + (size_t)r->y * stride + (size_t)r->x * texel;
+    uint8_t *const level = t->pool->mem + t->off;
+    return (TexelRows){.first = level + (size_t)r->y * t->stride + (size_t)r->x * texel,
+                       .row = t->stride,
+                       .bytes = (uint32_t)r->width * texel};
 }
 
 /* Who reads and writes texels, how often and how long it takes, by the
@@ -123,7 +132,7 @@ static uint32_t g_bl_busy;
 static uint32_t g_bl_cpu, g_bl_gpu; /* textures settled either way, for the log */
 
 /* Level 0 of a texture the CPU can read. */
-typedef struct {
+typedef struct BlTex {
     NvnTexHost *h;       /* the runtime's record of it */
     const uint8_t *base; /* its storage */
     uint32_t texel, width, rows; /* bytes per texel; bytes per row of texels */
@@ -150,7 +159,7 @@ static bool bl_inside(int32_t at, int32_t n, uint32_t size)
 static const char *bl_tex_refused(const NvnTex *t)
 {
     enum { FLAT = 1u << NVN_TARGET_2D | 1u << NVN_TARGET_RECTANGLE };
-    if (t->pool->flags & NVN_POOL_CPU_NO_ACCESS) {
+    if (t->pool->flags & NVN_POOL_CPU_NO_ACCESS) { /* maybe there is no memory at all */
         return "its pool has no CPU access";
     }
     if (t->cut) {
@@ -360,15 +369,14 @@ static void nvnTextureWriteTexels(const NvnTex *t, const NvnView *v, const NvnCo
     const uint64_t start = armGetSystemTick();
     tex_gpu_written(t, "nvnTextureWriteTexels");
     uint32_t how = TEXELS_LINEAR;
-    size_t row, bytes;
-    uint8_t *const dst = texel_base(t, r, &row, &bytes);
-    if (!dst) {
+    const TexelRows to = texel_rows(t, r);
+    if (!to.first) {
         FIRST("nvnTextureWriteTexels, by the GPU as the texture is block-linear");
         NvnCall copy = {.op = NC_TEXELS, .a = {[1] = tex_slot(t)}, .p = {v, r, src}};
         rpc(&copy);
         how = TEXELS_GPU;
     } else {
-        copy_rows(dst, row, src, bytes, bytes, r->height);
+        copy_rows(to.first, to.row, src, to.bytes, to.bytes, r->height);
     }
     texel_count(t, r, (uint64_t)(uintptr_t)__builtin_return_address(0), false, how, start);
 }
@@ -402,10 +410,9 @@ static void nvnTextureReadTexels(const NvnTex *t, const NvnView *v, const NvnCop
     const uint64_t start = armGetSystemTick();
     const uint64_t lr = (uint64_t)(uintptr_t)__builtin_return_address(0);
     uint32_t how = TEXELS_LINEAR;
-    size_t row, bytes;
-    const uint8_t *src = texel_base(t, r, &row, &bytes);
-    if (src) {
-        copy_rows(out, bytes, src, row, bytes, r->height);
+    const TexelRows from = texel_rows(t, r);
+    if (from.first) {
+        copy_rows(out, from.bytes, from.first, from.row, from.bytes, r->height);
     } else if (bl_cpu_read(t, v, r, out)) {
         how = TEXELS_TILED;
     } else {
@@ -422,7 +429,7 @@ static void nvnTextureInvalidateTexels(const NvnTex *t, const NvnView *view,
 {
     (void)part;
     (void)view;
-    cache_flush(t->pool, t->off, (size_t)t->storage_size);
+    cache_flush(t->pool, t->off, t->storage_size);
 }
 
 static void nvnTextureFlushTexels(const NvnTex *t, const NvnView *view, const NvnCopyRegion *part)

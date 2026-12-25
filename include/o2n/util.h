@@ -30,6 +30,19 @@ int o2n_strcmp(const char *a, const char *b);
 /* copy and append that always terminate; the length wanted is returned */
 size_t o2n_strlcpy(char *dst, const char *src, size_t dstsz);
 size_t o2n_strlcat(char *dst, const char *src, size_t dstsz);
+/* behind the spaces and tabs at s */
+static inline const char *o2n_skip_blanks(const char *s)
+{
+    while (*s == ' ' || *s == '\t')
+        ++s;
+    return s;
+}
+/* 0 to 15, or 16 for a character that is no hexadecimal digit */
+static inline unsigned o2n_hex_digit(char c)
+{
+    const unsigned digit = (unsigned char)c - (unsigned)'0', letter = ((unsigned char)c | 32u) - 'a';
+    return digit < 10 ? digit : letter < 6 ? letter + 10 : 16;
+}
 /* "dir/name"; false when it does not fit */
 bool o2n_path_join(char *dst, size_t dstsz, const char *dir, const char *name);
 
@@ -39,6 +52,15 @@ bool o2n_path_join(char *dst, size_t dstsz, const char *dir, const char *name);
 int o2n_snprintf(char *dst, size_t dstsz, const char *fmt, ...)
     __attribute__((format(printf, 3, 4)));
 int o2n_vsnprintf(char *dst, size_t dstsz, const char *fmt, __builtin_va_list ap);
+/* For "return o2n_refuse(...)": the reason goes to err, if there is one, and the answer is -1. */
+int o2n_refuse(char *err, size_t errsz, const char *fmt, ...)
+    __attribute__((format(printf, 3, 4)));
+
+/* ---- hashing ---- */
+
+/* FNV-1a over n more bytes; the first h is O2N_FNV64_INIT */
+#define O2N_FNV64_INIT 0xcbf29ce484222325ull
+uint64_t o2n_fnv64(uint64_t h, const void *p, size_t n);
 
 /* ---- little-endian numbers at any address ---- */
 

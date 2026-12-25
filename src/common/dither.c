@@ -30,23 +30,29 @@ static int tile(const uint8_t *bytes, unsigned count)
            permutation(bytes,count,1,count+1);
 }
 
-uint32_t o2n_dither_flatten(uint8_t *c, uint32_t n, uint32_t *first)
+/* Floats in the table that starts here, 0 if none does. */
+static unsigned table_at(const uint8_t *bytes, uint32_t left)
 {
-    const float threshold = O2N_DITHER_THRESHOLD;
-    unsigned tables = 0, pos = 0;
-    while (n-pos >= 64) {
-        unsigned words = 0;
-        if (n-pos >= 256 && tile(c+pos,64)) words = 64;
-        else if (tile(c+pos,16)) words = 16;
-        if (!words) {
-            pos += 16;
+    static const uint8_t counts[] = {64, 16}; /* a small one may look like part of a large one */
+    for (unsigned i=0; i<sizeof counts; ++i)
+        if (left >= 4u*counts[i] && tile(bytes,counts[i])) return counts[i];
+    return 0;
+}
+
+uint32_t o2n_dither_flatten(uint8_t *constants, uint32_t n, uint32_t *first)
+{
+    const float flat = O2N_DITHER_THRESHOLD;
+    uint32_t tables = 0;
+    for (uint32_t at=0; n-at >= 64;) {
+        const unsigned floats = table_at(constants+at,n-at);
+        if (!floats) {
+            at += 16;
             continue;
         }
-        if (!tables && first) *first = pos;
+        if (first && !tables) *first = at;
         ++tables;
-        for (unsigned i=0; i<words; ++i)
-            __builtin_memcpy(c+pos+4*i,&threshold,4);
-        pos += words*4;
+        for (const uint32_t end=at+4*floats; at != end; at+=4)
+            __builtin_memcpy(constants+at,&flat,sizeof flat);
     }
     return tables;
 }

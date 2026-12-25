@@ -9,6 +9,7 @@
 static void gpu_pend_set(uint64_t addr, uint64_t size);
 static bool g_gpu_pools_on;       /* zram_pools: o2n_nvn_gpu_spans */
 static uint32_t g_gpu_map_waited; /* maps that had to wait for memory */
+static uint64_t g_blk_ticks;      /* in making blocks (range_get): the frame pacing report */
 /* gpu_map_quick (o2n/gpumap.h): the maps it made at once, and those the
    kernel then refused, so that they waited after all. */
 static bool g_map_quick;
@@ -325,7 +326,7 @@ void o2n_nvn_premap_stats(uint64_t *made, uint64_t *used, uint64_t *dropped)
 /* The driver or a game thread is out of memory. Any thread. */
 static bool memory_wanted(void)
 {
-    return RLX(g_o2n_commit.oom_want) || __atomic_load_n(&g_nv_oom, __ATOMIC_ACQUIRE);
+    return RLX(g_o2n_commit.oom_want) || driver_full();
 }
 
 /* On game threads: whether it is worth a service call to ask for a block. */
@@ -396,9 +397,8 @@ static void early_make(uint32_t slot, NvnPoolHost *h, uint32_t frame)
 {
     DkMemBlockMaker mk;
     pool_block_maker(&mk, h, 0, h->size);
-    g_space_pool = slot;
     g_premap_making = true;
-    const DkMemBlock mb = memblock_create(&mk);
+    const DkMemBlock mb = memblock_for_pool(&mk, slot);
     g_premap_making = false;
     if (!mb) {
         return;
@@ -458,12 +458,10 @@ static DkMemBlock pool_memblock(uint32_t slot, const NvnPoolHost *h, uint64_t of
 {
     DkMemBlockMaker mk;
     pool_block_maker(&mk, h, off, size);
-    g_space_pool = slot;
-    DkMemBlock mb = memblock_create(&mk);
+    DkMemBlock mb = memblock_for_pool(&mk, slot);
     if (!mb && (mk.flags & DkMemBlockFlags_Image)) {
         mk.flags &= ~DkMemBlockFlags_Image;
-        g_space_pool = slot;
-        mb = memblock_create(&mk);
+        mb = memblock_for_pool(&mk, slot);
     }
     *flags = mk.flags;
     return mb;
@@ -519,12 +517,6 @@ static bool range_windows(NvnPoolHost *h)
         }
     }
     return h->part.win != NULL;
-}
-
-/* Whether deko3d's device is there, made if it is not: no block without it. */
-static bool device_ready(void)
-{
-    return make_device(g_nvn.origin, g_nvn.depth) == 0;
 }
 
 /* deko3d's blocks have a size of 32 bits, in whole pages. */

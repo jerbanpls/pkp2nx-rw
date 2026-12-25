@@ -1,333 +1,285 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 PKP2NX contributors */
 
-/* What a movie decoder of the game has where: its inputs, packets and pictures.
+/* What a movie decoder of the game has where: see o2n/movie_core.h.
 
-   Three lines, each first in, first out: inputs the client may have (infree),
-   packets for the decoder (pend), pictures for the client (outq). An input or
-   output stands in a line at most once, so none of them can run over. The
-   caller holds the decoder's lock, and that of the events for O2nMvDefer. */
+   A buffer is in exactly one place, which it says itself; there are no lists
+   that could disagree with it. The caller holds the decoder's lock, and that of
+   the events for O2nMvLaters. */
 
 #include "o2n/movie_core.h"
 
-#include <string.h>
+#include <stddef.h>
 
-/* Takes entry `at` out of a line of n; those behind it move up. The lines are
-   short, and one macro does it for each type without a call. */
-#define CUT(line, n, at)                                 \
-    do {                                                 \
-        (n)--;                                           \
-        for (int32_t to_ = (at); to_ < (n); to_++) {     \
-            (line)[to_] = (line)[to_ + 1];               \
-        }                                                \
-    } while (0)
-
-/* --- inputs ------------------------------------------------------------------ */
-
-static bool is_input(int32_t i)
+static void move(O2nMvCore *c, O2nMvBuffer *b, O2nMvWhere to)
 {
-    return i >= 0 && i < O2N_MV_NIN;
+    b->where = to;
+    b->turn = c->turns++;
 }
 
-/* Where input i stands in the free line, or -1. */
-static int32_t free_place(const O2nMvCore *c, int32_t i)
+/* Of the n buffers, how many are there, and which came first (-1: none). */
+typedef struct {
+    int32_t count, first;
+} Found;
+
+static Found find(const O2nMvBuffer *b, int32_t n, O2nMvWhere where)
 {
-    for (int32_t k = 0; k < c->ninfree; k++) {
-        if (c->infree[k] == i) {
-            return k;
+    Found f = {.first = -1};
+    for (int32_t i = 0; i < n; i++) {
+        if (b[i].where == where) {
+            f.count++;
+            f.first = f.first < 0 || b[i].turn < b[f.first].turn ? i : f.first;
         }
     }
-    return -1;
+    return f;
 }
 
-static bool has_packet(const O2nMvCore *c, int32_t i)
+static Found packets(const O2nMvCore *c)
 {
-    for (int32_t k = 0; k < c->npend; k++) {
-        if (c->pend[k].in == i) {
-            return true;
-        }
-    }
-    return false;
+    return find(c->in, O2N_MV_NIN, O2N_MV_QUEUED);
 }
 
-/* The client had it when a reset took it back, and may still write to it. */
-static bool is_stale(const O2nMvCore *c, int32_t i, uint64_t now)
-{
-    return c->instale[i] != 0 && now - c->instale[i] < O2N_MV_STALE_NS;
-}
-
-static void all_inputs_free(O2nMvCore *c)
-{
-    for (int32_t i = 0; i < O2N_MV_NIN; i++) {
-        c->infree[i] = i;
-        c->inown[i] = false;
-    }
-    c->ninfree = O2N_MV_NIN;
-}
+/* --- the whole decoder ------------------------------------------------------- */
 
 void o2n_mv_init(O2nMvCore *c, uint32_t in_cap, int nout)
 {
-    memset(c, 0, sizeof(*c));
-    c->in_cap = in_cap;
-    c->nout = nout >= 1 && nout <= O2N_MV_NOUT ? nout : O2N_MV_NOUT;
-    all_inputs_free(c);
+    const bool sound = nout >= 1 && nout <= O2N_MV_NOUT;
+    *c = (O2nMvCore){.in_cap = in_cap, .nout = sound ? nout : O2N_MV_NOUT};
+    o2n_mv_flush(c, 0);
 }
 
-void o2n_mv_start(O2nMvCore *c)
+void o2n_mv_run(O2nMvCore *c, bool on)
 {
-    c->started = true;
+    c->started = on;
 }
 
-uint32_t o2n_mv_acquire_input(O2nMvCore *c, uint64_t now, int32_t *idx, int32_t *left,
-                              uint64_t *wake)
+void o2n_mv_flush(O2nMvCore *c, uint64_t now)
 {
-    *idx = -1;
-    *left = 0;
-    *wake = 0;
-    if (!c->started || c->in_eos) {
-        return O2N_MV_NO_INPUT;
+    for (O2nMvBuffer *b = c->in; b < c->in + O2N_MV_NIN; b++) {
+        const uint64_t since = now ? now : 1; /* 0 is "none did" */
+        b->taken_at = b->where == O2N_MV_CLIENT ? since : 0;
+        move(c, b, O2N_MV_FREE);
     }
-    int32_t at = 0;
-    while (at < c->ninfree && is_stale(c, c->infree[at], now)) {
-        at++;
+    for (O2nMvBuffer *b = c->out; b < c->out + c->nout; b++) {
+        b->where = O2N_MV_FREE;
     }
-    if (at == c->ninfree) {
-        /* All stale ones are of the same reset, so any of them says when. */
-        if (at > 0) {
-            *wake = c->instale[c->infree[0]] + O2N_MV_STALE_NS;
-        }
-        return O2N_MV_NO_INPUT;
+    c->ended = false;
+}
+
+void o2n_mv_close(O2nMvCore *c, uint64_t now)
+{
+    o2n_mv_flush(c, now);
+    for (int32_t i = 0; i < c->nout; i++) {
+        c->out[i].pic = false;
     }
-    const int32_t i = c->infree[at];
-    CUT(c->infree, c->ninfree, at);
-    c->inown[i] = true;
-    c->instale[i] = 0;
-    *idx = i;
-    *left = c->ninfree;
-    return 0;
 }
 
 /* --- packets ------------------------------------------------------------------ */
 
-uint32_t o2n_mv_send(O2nMvCore *c, int32_t i, int32_t off, int32_t size, int64_t pts,
-                     uint32_t flags, uint32_t *what)
+O2nMvInput o2n_mv_get_input(O2nMvCore *c, uint64_t now)
 {
-    *what = 0;
-    if (!is_input(i) || off < 0 || size < 0 || (int64_t)off + size > (int64_t)c->in_cap ||
-        has_packet(c, i)) {
-        return O2N_MV_BAD_ARG;
+    O2nMvInput got = {.idx = -1};
+    uint64_t rested = 0; /* the same for all that rest: one reset took them */
+    const bool open = c->started && !c->ended;
+    for (int32_t i = 0; open && i < O2N_MV_NIN; i++) {
+        const O2nMvBuffer *b = &c->in[i];
+        if (b->where != O2N_MV_FREE) {
+            continue;
+        }
+        got.left++;
+        if (b->taken_at && now - b->taken_at < O2N_MV_STALE_NS) {
+            rested = b->taken_at + O2N_MV_STALE_NS;
+        } else if (got.idx < 0 || b->turn < c->in[got.idx].turn) {
+            got.idx = i;
+        }
     }
-    /* Behind the end nothing is decoded: the client only gives the input back,
-       which it can do once. No line needs it, for only a reset hands out again. */
-    if (c->in_eos && !c->inown[i] && c->instale[i] == 0) {
-        return O2N_MV_BAD_ARG;
+    if (got.idx < 0) {
+        return (O2nMvInput){.idx = -1, .again = rested};
     }
-    c->inown[i] = false;
-    c->instale[i] = 0;
-    if (c->in_eos) {
-        return 0;
-    }
-    /* An input from before a reset, or never acquired, is taken as well; it may
-       still stand in the free line then. */
-    const int32_t at = free_place(c, i);
-    if (at >= 0) {
-        CUT(c->infree, c->ninfree, at);
-    }
-    c->pend[c->npend++] =
-        (O2nMvPacket){.in = i, .off = off, .size = size, .flags = flags, .pts = pts};
-    c->in_eos = (flags & O2N_MV_FLAG_EOS) != 0;
-    *what = O2N_MV_SENT_QUEUED;
-    return 0;
+    c->in[got.idx].where = O2N_MV_CLIENT;
+    c->in[got.idx].taken_at = 0;
+    got.left--;
+    return got;
 }
 
-bool o2n_mv_pending(const O2nMvCore *c)
+/* An end mark without data comes with no time, or with the whole buffer. */
+static bool is_bare_end(const O2nMvCore *c, const O2nMvPacket *p)
 {
-    return c->npend > 0;
+    return (p->flags & O2N_MV_FLAG_EOS) && (p->pts < 0 || p->size >= (int64_t)c->in_cap);
 }
 
-bool o2n_mv_take(O2nMvCore *c, O2nMvPacket *pk, int32_t *slot)
+/* The client may also send an input it never got, or had before a reset. */
+O2nMvSent o2n_mv_send(O2nMvCore *c, const O2nMvPacket *p)
 {
-    int32_t o = 0;
-    while (o < c->nout && c->out[o].used) {
-        o++;
+    O2nMvBuffer *const b = p->in >= 0 && p->in < O2N_MV_NIN ? &c->in[p->in] : NULL;
+    if (!b || b->where == O2N_MV_QUEUED || p->off < 0 || p->size < 0 ||
+        (int64_t)p->off + p->size > c->in_cap) {
+        return O2N_MV_REFUSED;
     }
-    if (c->npend == 0 || o == c->nout) {
+    if (!c->ended) {
+        b->packet = *p;
+        b->packet.size = is_bare_end(c, p) ? 0 : p->size;
+        b->taken_at = 0;
+        move(c, b, O2N_MV_QUEUED);
+        c->ended = p->flags & O2N_MV_FLAG_EOS;
+        c->kick = true;
+        return O2N_MV_ACCEPTED;
+    }
+    /* Behind the end nothing is decoded: the client only gives back what it has,
+       or had when a reset came, and that once. */
+    if (b->where == O2N_MV_CLIENT || b->taken_at) {
+        b->where = O2N_MV_SPENT;
+        b->taken_at = 0;
+        return O2N_MV_TAKEN_BACK;
+    }
+    return O2N_MV_REFUSED;
+}
+
+int32_t o2n_mv_waiting(const O2nMvCore *c)
+{
+    return packets(c).count;
+}
+
+/* --- the worker's side ---------------------------------------------------------- */
+
+bool o2n_mv_take(O2nMvCore *c, O2nMvJob *job)
+{
+    const int32_t in = packets(c).first;
+    int32_t out = 0;
+    while (out < c->nout && c->out[out].where != O2N_MV_FREE) {
+        out++;
+    }
+    if (in < 0 || out == c->nout) {
         return false;
     }
-    c->out[o].used = 1;
-    *slot = o;
-    *pk = c->pend[0];
-    CUT(c->pend, c->npend, 0);
-
-    /* An end mark without data comes with no time, or with the whole buffer. */
-    if ((pk->flags & O2N_MV_FLAG_EOS) && (pk->pts < 0 || (uint32_t)pk->size >= c->in_cap)) {
-        pk->size = 0;
-    }
+    c->in[in].where = c->out[out].where = O2N_MV_WORKER;
+    *job = (O2nMvJob){.packet = c->in[in].packet, .out = out};
     return true;
 }
 
-/* The decoder is through with input i. A client may have sent it once more in
-   the meantime, or got it back: then it is in use, or in the line already, and
-   a second place would hand it out twice. */
-static void input_done(O2nMvCore *c, int32_t i)
+O2nMvNews o2n_mv_done(O2nMvCore *c, const O2nMvJob *job, bool got)
 {
-    if (is_input(i) && !c->inown[i] && !has_packet(c, i) && free_place(c, i) < 0) {
-        c->infree[c->ninfree++] = i;
+    /* Sent once more in the meantime it waits again, and is not free. */
+    O2nMvBuffer *const in = &c->in[job->packet.in];
+    if (in->where == O2N_MV_WORKER) {
+        move(c, in, O2N_MV_FREE);
     }
-}
-
-uint32_t o2n_mv_done(O2nMvCore *c, const O2nMvPacket *pk, int32_t slot, bool got)
-{
-    input_done(c, pk->in);
-    uint32_t events = c->in_eos ? 0 : 1u << O2N_MV_EV_INPUT;
-    if (slot < 0 || slot >= c->nout) {
-        return events;
+    O2nMvNews news = {.input = !c->ended};
+    if (job->out < 0 || job->out >= c->nout) {
+        return news;
     }
-    /* The end is handed out also when no picture came with it. */
-    if (!got && !(pk->flags & O2N_MV_FLAG_EOS)) {
-        c->out[slot].used = 0; /* pic stays: what was there before a flush is still whole */
-        return events;
+    O2nMvBuffer *const out = &c->out[job->out];
+    if (got || (job->packet.flags & O2N_MV_FLAG_EOS)) { /* the end is handed out in any case */
+        /* With one waiting already the client is told as it fetches that. */
+        news.output = find(c->out, c->nout, O2N_MV_QUEUED).count == 0;
+        out->packet = job->packet;
+        out->pic = got;
+        move(c, out, O2N_MV_QUEUED);
+    } else {
+        out->where = O2N_MV_FREE; /* a picture from before a flush is still whole */
     }
-    c->out[slot] = (O2nMvOut){.used = 1, .pic = got, .flags = pk->flags, .pts = pk->pts};
-    /* With more than one waiting the client is told as it fetches them. */
-    if (c->noutq == 0) {
-        events |= 1u << O2N_MV_EV_OUTPUT;
-    }
-    c->outq[c->noutq++] = slot;
-    return events;
+    return news;
 }
 
 /* --- pictures ----------------------------------------------------------------- */
 
-static bool is_held(const O2nMvCore *c, int32_t i)
+O2nMvPicture o2n_mv_get_output(O2nMvCore *c)
 {
-    return i >= 0 && i < c->nout && c->out[i].cli;
+    const Found ready = find(c->out, c->nout, O2N_MV_QUEUED);
+    if (!c->started || !ready.count) {
+        return (O2nMvPicture){.idx = -1};
+    }
+    O2nMvBuffer *const b = &c->out[ready.first];
+    b->where = O2N_MV_CLIENT;
+    const int32_t held = find(c->out, c->nout, O2N_MV_CLIENT).count +
+                         find(c->out, c->nout, O2N_MV_SHOWN).count;
+    c->held_max = c->held_max < held ? held : c->held_max;
+    return (O2nMvPicture){.idx = ready.first,
+                          .left = ready.count - 1,
+                          .flags = b->packet.flags,
+                          .pts = b->packet.pts};
 }
 
-static void output_back(O2nMvCore *c, int32_t i)
+/* The worker may have waited for an output. */
+static void output_back(O2nMvCore *c, O2nMvBuffer *b)
 {
-    c->out[i] = (O2nMvOut){0};
-    c->held--;
-}
-
-uint32_t o2n_mv_acquire_output(O2nMvCore *c, int32_t *idx, int64_t *pts, uint32_t *flags,
-                               int32_t *left, bool *next)
-{
-    if (!c->started || c->noutq == 0) {
-        *idx = -1;
-        *left = 0;
-        *next = false;
-        return O2N_MV_NO_OUTPUT;
-    }
-    const int32_t i = c->outq[0];
-    CUT(c->outq, c->noutq, 0);
-    c->out[i].cli = 1;
-    c->held++;
-    if (c->held > c->held_max) {
-        c->held_max = c->held;
-    }
-    *idx = i;
-    *pts = c->out[i].pts;
-    *flags = c->out[i].flags;
-    *left = c->noutq;
-    *next = c->noutq > 0;
-    return 0;
+    b->where = O2N_MV_FREE;
+    b->pic = false;
+    c->kick |= packets(c).count > 0;
 }
 
 bool o2n_mv_release(O2nMvCore *c, int32_t i)
 {
-    if (!is_held(c, i)) {
-        return false;
+    O2nMvBuffer *const b = i >= 0 && i < c->nout ? &c->out[i] : NULL;
+    const bool held = b && (b->where == O2N_MV_CLIENT || b->where == O2N_MV_SHOWN);
+    if (held) {
+        c->releases |= b->where == O2N_MV_SHOWN;
+        output_back(c, b);
     }
-    /* tex_rel: this client gives back what it has shown, see o2n_mv_rendered. */
-    c->tex_rel |= c->out[i].rnd;
-    output_back(c, i);
-    return true;
+    return held;
 }
 
 /* Some clients never release. For them a picture is done with when the next one
    is in the texture; for one that does release, that would be too early. */
-int o2n_mv_rendered(O2nMvCore *c, int32_t i)
+void o2n_mv_shown(O2nMvCore *c, int32_t i)
 {
-    if (i < 0 || i >= c->nout) {
-        return 0;
-    }
-    int freed = 0;
-    for (int32_t k = 0; k < c->nout && !c->tex_rel; k++) {
-        if (k != i && c->out[k].cli && c->out[k].rnd) {
-            output_back(c, k);
-            freed++;
+    const bool known = i >= 0 && i < c->nout;
+    for (int32_t k = 0; known && k < c->nout; k++) {
+        O2nMvBuffer *const b = &c->out[k];
+        if (k == i) {
+            b->where = b->where == O2N_MV_CLIENT ? O2N_MV_SHOWN : b->where;
+        } else if (b->where == O2N_MV_SHOWN && !c->releases) {
+            output_back(c, b);
         }
     }
-    c->out[i].rnd = c->out[i].cli;
-    return freed;
-}
-
-/* --- reset --------------------------------------------------------------------- */
-
-void o2n_mv_reset(O2nMvCore *c, uint64_t now, bool close)
-{
-    for (int32_t i = 0; i < O2N_MV_NIN; i++) {
-        c->instale[i] = !c->inown[i] ? 0 : now ? now : 1; /* 0 is "not stale" */
-    }
-    all_inputs_free(c);
-    c->npend = 0;
-    c->in_eos = false;
-
-    /* After a flush the client may still read a picture it had. */
-    for (int32_t i = 0; i < c->nout; i++) {
-        c->out[i] = (O2nMvOut){.pic = close ? 0 : c->out[i].pic};
-    }
-    c->noutq = 0;
-    c->held = 0;
 }
 
 /* --- events for later ------------------------------------------------------------ */
 
-bool o2n_mv_defer_add(O2nMvDefer *d, uint32_t dec, int32_t ev, uint64_t due)
+static void later_cut(O2nMvLaters *l, int32_t at)
+{
+    for (l->n--; at < l->n; at++) {
+        l->list[at] = l->list[at + 1];
+    }
+}
+
+bool o2n_mv_later_add(O2nMvLaters *l, O2nMvLater e)
 {
     /* Each OUTPUT stands for a picture; of the others the earliest is enough. */
-    for (int32_t k = 0; k < d->n && ev != O2N_MV_EV_OUTPUT; k++) {
-        if (d->q[k].dec == dec && d->q[k].ev == ev && d->q[k].due <= due) {
+    for (int32_t k = 0; k < l->n && e.ev != O2N_MV_EV_OUTPUT; k++) {
+        const O2nMvLater *there = &l->list[k];
+        if (there->dec == e.dec && there->ev == e.ev && there->due <= e.due) {
             return true;
         }
     }
-    if (d->n >= O2N_MV_DEFER_MAX) {
-        return false;
+    const bool room = l->n < O2N_MV_LATER_MAX;
+    if (room) {
+        l->list[l->n++] = e;
     }
-    d->q[d->n].dec = dec;
-    d->q[d->n].ev = ev;
-    d->q[d->n].due = due;
-    d->n++;
-    return true;
+    return room;
 }
 
-void o2n_mv_defer_drop(O2nMvDefer *d, uint32_t dec)
+void o2n_mv_later_drop(O2nMvLaters *l, uint32_t dec)
 {
-    int32_t kept = 0;
-    for (int32_t k = 0; k < d->n; k++) {
-        if (d->q[k].dec != dec) {
-            d->q[kept++] = d->q[k];
+    for (int32_t k = l->n - 1; k >= 0; k--) {
+        if (l->list[k].dec == dec) {
+            later_cut(l, k);
         }
     }
-    d->n = kept;
 }
 
-bool o2n_mv_defer_next(O2nMvDefer *d, uint64_t now, uint32_t *dec, int32_t *ev, uint64_t *next)
+bool o2n_mv_later_next(O2nMvLaters *l, uint64_t now, O2nMvLater *next)
 {
     uint64_t earliest = 0;
-    for (int32_t k = 0; k < d->n; k++) {
-        const uint64_t due = d->q[k].due;
-        if (due <= now) {
-            *dec = d->q[k].dec;
-            *ev = d->q[k].ev;
-            CUT(d->q, d->n, k);
+    for (int32_t k = 0; k < l->n; k++) {
+        const O2nMvLater e = l->list[k];
+        if (e.due <= now) {
+            *next = e;
+            later_cut(l, k);
             return true;
         }
-        if (k == 0 || due < earliest) {
-            earliest = due;
-        }
+        earliest = k && earliest < e.due ? earliest : e.due;
     }
-    *next = earliest;
+    next->due = earliest;
     return false;
 }

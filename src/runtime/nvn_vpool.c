@@ -29,8 +29,8 @@
 #define UL(v) ((unsigned long)(v))
 #define PAGE_REST (O2N_VMAP_PAGE - 1)
 
-/* Logs at its first use only, by place. */
-#define ONCE_AT(level, ...)     \
+/* A line at the first use of a place in the code only (one thread). */
+#define ONCE_AT(level, ...)    \
     do {                        \
         static bool told;       \
         if (!told) {            \
@@ -38,11 +38,12 @@
             level(__VA_ARGS__); \
         }                       \
     } while (0)
-#define ONCE_INFO(...) ONCE_AT(O2N_INFO, __VA_ARGS__)
-#define ONCE(...) ONCE_AT(O2N_ERR, __VA_ARGS__)
+#define ONCE(...) ONCE_AT(O2N_ERR, __VA_ARGS__)       /* something is wrong */
+#define ONCE_INFO(...) ONCE_AT(O2N_INFO, __VA_ARGS__) /* good to know */
 
-/* The result of what cannot be done. */
-static const Result k_fail = MAKERESULT(Module_Libnx, LibnxError_BadInput);
+/* The result of what cannot be done: the caller logs it, and the line here
+   before it says why. */
+enum { REFUSED = MAKERESULT(Module_Libnx, LibnxError_BadInput) };
 
 /* An nvmap handle's size has 32 bits; the most in whole pages. */
 #define HANDLE_MAX 0xFFFF0000ull
@@ -62,9 +63,9 @@ typedef struct {
 } BlockHead;
 
 /* dk_image.h: ImageLayout::m_memKind, and Image::m_iova behind the layout. */
-#define LAYOUT_KIND 37u
-#define IMAGE_IOVA 64u
-_Static_assert(sizeof(DkImageLayout) >= 64 && sizeof(DkImage) >= IMAGE_IOVA + 8, "deko3d image");
+enum { LAYOUT_KIND = 37, IMAGE_IOVA = 64 };
+_Static_assert(LAYOUT_KIND < sizeof(DkImageLayout), "the page kind is in the layout");
+_Static_assert(IMAGE_IOVA + sizeof(uint64_t) <= sizeof(DkImage), "the address is in the image");
 
 #define KIND_PITCH 0x00
 #define KIND_GENERIC 0xFE
@@ -85,7 +86,8 @@ static bool kind_is_depth(uint8_t kind)
 enum { VIEW_LINEAR, VIEW_TILED, VIEW_DEPTH, VIEWS };
 static const char *const k_view_name[VIEWS] = {"linear", "block-linear", "depth"};
 
-typedef struct {
+/* Physical pages at their place in a virtual pool. */
+typedef struct VpRun {
     O2nVmapRun r;
     NvMap map; /* over the physical pages */
     /* A bit for each view that shows it. 0: it waits. Its pages have no memory
@@ -98,7 +100,7 @@ struct NvnVPool {
     uint64_t at[VIEWS]; /* where the views are on the GPU, 0 for none */
     bool sparse;        /* the linear one: pages without memory read zero */
     VpRun *run;
-    uint32_t n, cap;
+    uint32_t n, cap;    /* runs; room for so many */
     uint32_t textures, rekinded; /* how many it had; whose pages got their kind */
     uint8_t *kinds; /* the kind of each page in the depth view, 0: generic or none. NULL: all 0 */
 };
@@ -152,6 +154,7 @@ static NvAddressSpace *gpu_space(void)
     return g_space.as;
 }
 
+/* deko3d's device goes. */
 void o2n_nvn_vpool_device_reset(void)
 {
     const DkMemBlock carrier = g_carrier;
@@ -281,7 +284,7 @@ static uint32_t run_wait(NvnPoolHost *v, struct NvnVPool *vp, const O2nVmapRun *
     if (room) {
         run_add(v, vp, &(VpRun){.r = *r});
     }
-    return room ? 0 : k_fail;
+    return room ? 0 : REFUSED;
 }
 
 /* Gives the pages of e memory, and e the nvmap handle over them. The CPU's
@@ -305,7 +308,7 @@ static uint32_t run_handle(uint32_t slot, VpRun *e)
     O2N_ERR("NVN: virtual memory pool %u: nvmap gave no handle for 0x%lx bytes of pool %u: "
             "0x%x",
             slot, UL(e->r.size), from, rc);
-    return k_fail;
+    return REFUSED;
 }
 
 /* Maps r, pages of a physical pool, into every view there is. The place in the
@@ -319,7 +322,7 @@ static uint32_t run_map(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, cons
              slot, UL(r->size));
     }
     if (!space || !fits || !runs_room(vp)) {
-        return k_fail;
+        return REFUSED;
     }
     VpRun e = {.r = *r};
     const uint32_t refused = run_handle(slot, &e);
@@ -332,7 +335,7 @@ static uint32_t run_map(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, cons
                 "0x%x",
                 slot, UL(r->size), r->pslot, UL(vp->at[VIEW_LINEAR] + r->voff), rc);
         nvMapClose(&e.map);
-        return k_fail;
+        return REFUSED;
     }
     for (uint32_t view = VIEW_TILED; view < VIEWS; view++) {
         if (vp->at[view]) {
@@ -502,7 +505,7 @@ static uint32_t alias_again(uint32_t slot, const NvnPoolHost *v, const NvnVmapRe
     ONCE("NVN: virtual memory pool %u already stands for pool %u + 0x%lx; to move it to pool %u + "
          "0x%lx at 0x%lx takes GPU page mapping, which is off; not done",
          slot, v->virt.alias, UL(v->virt.alias_off), q->pslot, UL(q->poff), UL(q->voff));
-    return k_fail;
+    return REFUSED;
 }
 
 /* The first requests to one: the first that brings memory decides. */
@@ -517,14 +520,14 @@ static uint32_t alias_make(uint32_t slot, NvnPoolHost *v, const NvnVmapReq *q, u
     }
     const NvnPoolHost *const p = request_source(slot, q->pslot);
     if (!p) {
-        return k_fail;
+        return REFUSED;
     }
     const bool all = !q->voff && q->size == v->size;
     if (!all || q->poff < 0 || q->poff % 0x1000 || (uint64_t)q->poff + q->size > p->size) {
         ONCE("NVN: virtual memory pool %u: GPU page mapping is off, so memory can only be given to "
              "all of it at once, and this mapping has 0x%lx bytes at 0x%lx; not done",
              slot, UL(q->size), UL(q->voff));
-        return k_fail;
+        return REFUSED;
     }
     v->virt.alias = q->pslot;
     v->virt.alias_off = (uint64_t)q->poff;
@@ -548,7 +551,7 @@ static uint32_t vmap_one(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, con
     request_log(slot, q);
     const NvnPoolHost *const p = q->pslot ? request_source(slot, q->pslot) : NULL;
     if (q->pslot && !p) {
-        return k_fail;
+        return REFUSED;
     }
     const uint32_t why =
         o2n_vmap_check(q->voff, q->size, v->size, p != NULL, q->poff, p ? p->size : 0);
@@ -556,7 +559,7 @@ static uint32_t vmap_one(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, con
         ONCE("NVN: MapVirtual, pool %u: a mapping of 0x%lx bytes at 0x%lx (out of pool %u + 0x%lx) "
              "is %s and is not made",
              slot, UL(q->size), UL(q->voff), q->pslot, UL(q->poff), o2n_vmap_why(why));
-        return k_fail;
+        return REFUSED;
     }
     bool known = true;
     if (p) {
@@ -620,7 +623,7 @@ uint32_t o2n_nvn_vmap(uint32_t slot, const NvnVmapReq *q, uint32_t n)
             return alias_make(slot, v, q, n);
         }
         ONCE("NVN: MapVirtual into pool %u is refused: it has no GPU range", slot);
-        return k_fail;
+        return REFUSED;
     }
     uint32_t rc = 0;
     for (uint32_t i = 0; i < n && !rc; i++) {
@@ -674,7 +677,7 @@ uint32_t o2n_nvn_vpool_reserve(uint32_t slot)
                   "failed in the self-test at boot: it is usable once one physical pool fills all "
                   "of it",
                   slot);
-        return k_fail;
+        return REFUSED;
     }
     NvnPoolHost *const h = &g_nvn.pools[slot - 1];
     struct NvnVPool *const vp = vpool_make(slot, h->size);
@@ -687,7 +690,7 @@ uint32_t o2n_nvn_vpool_reserve(uint32_t slot)
     /* Game threads use h from here on, or see that it failed. */
     __atomic_store_n(&h->state, vp ? 1 : 2, __ATOMIC_RELEASE);
     if (!vp) {
-        return k_fail;
+        return REFUSED;
     }
     const uint64_t first = vp->at[VIEW_LINEAR];
     O2N_INFO("NVN: virtual memory pool %u: has the GPU addresses 0x%lx..0x%lx (%s), to be filled "
@@ -828,8 +831,8 @@ static bool view_shows(const struct NvnVPool *vp, uint32_t view, uint64_t lo, ui
 /* Gives the pages of [lo, hi) in the depth view, which shows them, a kind. */
 static bool pages_rekind(uint32_t slot, struct NvnVPool *vp, uint64_t lo, uint64_t hi, uint8_t kind)
 {
-    for (uint32_t i = 0; i < vp->n; i++) {
-        const O2nVmapRun *const r = &vp->run[i].r;
+    for (const VpRun *e = vp->run, *const last = e + vp->n; e < last; e++) {
+        const O2nVmapRun *const r = &e->r;
         if (!o2n_vmap_overlaps(r, lo, hi)) {
             continue;
         }
@@ -956,7 +959,7 @@ static bool image_place(DkImage *img, uint64_t gpu, uint8_t kind)
     uint8_t *const in = (uint8_t *)img;
     memcpy(in + IMAGE_IOVA, &gpu, sizeof(gpu));
     in[LAYOUT_KIND] = kind;
-    return dkImageGetGpuAddr(img) == gpu;
+    return dkImageGetGpuAddr(img) == gpu; /* deko3d reads it where we wrote it */
 }
 
 bool o2n_nvn_vtex(DkImage *img, const DkImageLayout *l, uint32_t slot, uint64_t off)

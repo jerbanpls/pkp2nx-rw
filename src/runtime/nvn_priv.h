@@ -25,15 +25,22 @@
  *
  * Objects go by slot, counted from 1: that number is in the game's object and
  * in the records, and 0 means none. */
-#define NVN_MAX_WINDOWS 2
-#define NVN_MAX_QUEUES  8
-#define NVN_MAX_SYNCS   4096
-#define NVN_MAX_POOLS   O2N_NVN_MAX_POOLS
-/* Textures and programs come in blocks, made as they are needed. */
-#define NVN_TEX_BLOCK   1024
-#define NVN_TEX_BLOCKS  64
-#define NVN_PROG_BLOCK  1024
-#define NVN_PROG_BLOCKS 32
+enum {
+    NVN_MAX_WINDOWS = 2,
+    NVN_MAX_QUEUES  = 8, /* a game makes one to three */
+    NVN_MAX_SYNCS   = 4096,
+    NVN_MAX_POOLS   = O2N_NVN_MAX_POOLS,
+    /* Textures and programs come in blocks of so many, made as they are needed. */
+    NVN_TEX_BLOCK   = 1024,
+    NVN_TEX_BLOCKS  = 64,
+    NVN_PROG_BLOCK  = 1024,
+    NVN_PROG_BLOCKS = 32,
+    NVN_SH_MAX_BIND = 32, /* textures of a shader: deko3d's DK_NUM_TEXTURE_BINDINGS */
+    /* Rows of tables that are only for the log. */
+    NVN_CENSUS_POOLS = 8,
+    NVN_TOP_KINDS    = 64,
+    NVN_TEXEL_SITES  = 32
+};
 
 /* --- the recording -----------------------------------------------------------------
  *
@@ -127,7 +134,7 @@ enum {
 
 typedef struct RecTarget {
     uint32_t tex;
-    uint32_t reserved;
+    uint32_t reserved; /* 0, like all that only fills up */
     NvnView  view;
 } RecTarget;
 
@@ -152,7 +159,7 @@ typedef struct RecInts {
 typedef struct RecClearColor {
     uint32_t index;
     uint32_t mask;
-    uint32_t rgba[4];
+    uint32_t rgba[4]; /* floats or integers, as the target's format has it */
 } RecClearColor;
 
 typedef struct RecClearDs {
@@ -164,7 +171,7 @@ typedef struct RecClearDs {
 
 typedef struct RecProgram {
     uint32_t prog;
-    uint32_t stages;
+    uint32_t stages; /* NVN's bits for them */
 } RecProgram;
 
 typedef struct RecBuffer {
@@ -192,13 +199,15 @@ typedef struct RecDefer {
 
 /* NVN2's push constants: one group for all graphics stages and one for compute,
    each of 8 blocks. Shaders read them as constant bank 24. */
-#define O2N_PUSH_BLOCK 0x100u
-#define O2N_PUSH_GROUP 0x800u
+enum {
+    O2N_PUSH_BLOCK = 0x100,
+    O2N_PUSH_GROUP = 8 * O2N_PUSH_BLOCK
+};
 typedef struct RecPush {
-    uint16_t compute;
+    uint16_t compute; /* 1: that group, 0: the graphics one */
     uint16_t offset; /* in the group; like size in whole words */
     uint32_t size;
-    uint8_t  data[];
+    uint8_t  data[]; /* begins at a multiple of 8, as do those below */
 } RecPush;
 
 typedef struct RecWords {
@@ -342,11 +351,10 @@ struct NvnVPool;
 #define NVN_RANGE_SHIFT        21
 #define NVN_SHADER_POOL_GPU(s) ((1ull << 40) + ((uint64_t)(s) << 32))
 #define NVN_SHADER_POOL_LO     NVN_SHADER_POOL_GPU(1)
-#define NVN_SHADER_POOL_HI     NVN_SHADER_POOL_GPU((uint64_t)NVN_MAX_POOLS + 1)
+#define NVN_SHADER_POOL_HI     NVN_SHADER_POOL_GPU(NVN_MAX_POOLS + 1)
 /* NC_RANGE a[4]: use a stand-in block if there is no memory; map data of a
    shader code pool. */
-#define NVN_RANGE_STANDIN      1u
-#define NVN_RANGE_DATA         2u
+enum { NVN_RANGE_STANDIN = 1 << 0, NVN_RANGE_DATA = 1 << 1 };
 
 /* A block over some windows of a pool: lo and hi are offsets in it. The service
    thread makes it; game threads find it in NvnPoolHost.part.win. ximg: the
@@ -359,11 +367,11 @@ typedef struct NvnRange {
     uint64_t         gpu;
     bool             image;
     struct NvnXImg  *ximg;
-    struct NvnRange *next;
+    struct NvnRange *next; /* in NvnPoolHost.part.list */
 } NvnRange;
 
 typedef struct NvnPoolHost {
-    uint32_t used;
+    uint32_t used;  /* the slot is; the end of nvnMemoryPoolFinalize gives it back */
     uint32_t flags; /* the game's NVN_POOL_* */
     uint8_t *cpu;   /* the game's memory, NULL for a virtual pool */
     uint64_t size;
@@ -411,7 +419,6 @@ enum {
     O2N_SPACE_XIMG_GONE
 };
 
-#define NVN_CENSUS_POOLS 8
 #define NVN_CENSUS_SIDES 6
 /* What the game has put in a pool, by its slot (0: all from NVN_CENSUS_POOLS
    on), for the log. Only ever added to. The service thread counts textures
@@ -477,7 +484,6 @@ typedef struct NvnTexHost {
 
 /* The log's list of the largest kinds of texture (nvn_dk.c), by row: which
    list a row is of (gen), and how many of its textures were finalized since. */
-#define NVN_TOP_KINDS   64
 #define NVN_TEX_CALLERS 4 /* of the game, noted for a kind */
 typedef struct NvnTopGone {
     uint64_t freed_bytes[NVN_TOP_KINDS];
@@ -486,9 +492,8 @@ typedef struct NvnTopGone {
 } NvnTopGone;
 
 /* A place in the game that reads or writes texels, for the log. */
-#define NVN_TEXEL_SITES 32
 typedef struct NvnTexelSite {
-    uint32_t state;
+    uint32_t state; /* nvn.c texel_site: free, being filled, ready */
     uint32_t slot;
     uint32_t kind;
     uint32_t width;
@@ -500,7 +505,7 @@ typedef struct NvnTexelSite {
     uint64_t calls;
     uint64_t texels;
     uint64_t ns;
-    uint64_t calls_all;
+    uint64_t calls_all; /* since the start; pacing.c zeroes the three above */
 } NvnTexelSite;
 
 /* The descriptor pools' ids: a directory by id >> NVN_REG_PAGE_BITS gives the
@@ -534,17 +539,17 @@ typedef struct NvnFencePoint {
 
 typedef struct NvnSyncHost {
     uint32_t used;
-    uint32_t state;
+    uint32_t state;      /* 0 no fence, 1 fence, 2 signalled, 3 present_at has to run */
     uint32_t present_at; /* a window texture's: free once this present has run */
     uint32_t cmd_fenced; /* its fence is in a command buffer */
     uint32_t posted;     /* fences queued by game threads, */
     uint32_t done;       /* and those the service thread is through with */
     uint32_t ahead;      /* gpu_sync_ahead: the last was of a shown frame */
-    DkFence fence;
+    DkFence fence;       /* the service thread's alone */
     /* For waits in the game's threads: the last fence and the one before. A
        reader takes both whole, as point_seq is odd while they are written. */
     uint32_t point_seq;
-    uint32_t last_number; /* the last one's, of its queue (g_nvn_sync_pub) */
+    uint32_t last_number; /* the last one's, of its queue (fences_published) */
     NvnFencePoint last;
     NvnFencePoint before;
 } NvnSyncHost;
@@ -601,7 +606,6 @@ typedef struct NvnTimestamps {
 
 /* --- programs ------------------------------------------------------------------------ */
 
-#define NVN_SH_MAX_BIND 32
 typedef struct NvnBind {
     uint8_t binding;
     uint8_t slot;
@@ -616,7 +620,7 @@ typedef struct NvnC2Tex {
 
 typedef struct NvnShader {
     DkShader          shader;
-    uint32_t          dk_stage;
+    DkStage           dk_stage;
     uint32_t          scratch;
     uint64_t          key;
     uint8_t           ncbuf;
@@ -630,9 +634,9 @@ typedef struct NvnShader {
     NvnBind           sbuf[16];
     uint64_t          c1_gpu;
     uint32_t          c1_size;     /* the shader's own constants, at c1_gpu */
-    uint16_t          img_fmt[8];
+    uint16_t          img_fmt[8];  /* NVN's, as the shader declares its images; 0 not known */
     uint32_t          pitch_noted; /* a bit per texture already logged */
-    uint16_t          bisect;
+    uint16_t          bisect;      /* its number for gpu_bisect, 0 none */
     uint8_t           skip, kept;
     uint32_t          attr_in;
     uint32_t          attr_out;
@@ -650,14 +654,13 @@ typedef struct NvnProgHost {
     NvnShader *sh[NVN_STAGES];     /* once loaded */
     uint64_t   c1[NVN_STAGES];     /* where the CPU finds their constants, */
     uint32_t   c1n[NVN_STAGES];    /* and how many bytes */
-    uint8_t    pg_keep;
+    uint8_t    pg_keep;            /* passes.c prog_kept */
 } NvnProgHost;
 
 /* --- queues -------------------------------------------------------------------------- */
 
 /* NvnReplayState.dirty: what of the stages is to be bound again. */
-#define NVN_DIRTY_GFX     1u
-#define NVN_DIRTY_COMPUTE 2u
+enum { NVN_DIRTY_GFX = 1 << 0, NVN_DIRTY_COMPUTE = 1 << 1 };
 /* NvnReplayState.vtx.nattr_sent, nstream_sent: nothing sent that still counts. */
 #define NVN_VTX_UNSENT 0xFFu
 
@@ -702,7 +705,7 @@ typedef struct NvnReplayState {
     } vtx;
     struct { /* buffers and handles by NVN stage and slot */
         uint64_t ubo[6][16][2];
-        uint64_t ssbo[6][16][2];
+        uint64_t ssbo[6][16][2]; /* address and size, as in ubo */
         uint64_t tex[6][32];
         uint64_t img[6][8];
         uint32_t sep_tex[6][128]; /* NVN2's separate ones */
@@ -717,14 +720,14 @@ typedef struct NvnReplayState {
         uint32_t rows[DkStage_MaxGraphics][16][4]; /* what c0 holds now, */
         uint8_t rows_count[DkStage_MaxGraphics];   /* if this is set */
         uint32_t base_instance;
-        uint8_t support_sent;
-        uint8_t push_cs[O2N_PUSH_GROUP];
+        uint8_t support_sent; /* a bit for each stage that has its c0 constants */
+        uint8_t push_cs[O2N_PUSH_GROUP]; /* a dispatch gets a copy */
     } own;
     struct {
         DkRasterizerState state; /* as set; discard is put in when it is sent */
         uint32_t discard;
         uint8_t depth_clamp;
-        uint8_t provoking;
+        uint8_t provoking; /* 1 first vertex, 2 last, 0 not set */
     } rast;
     struct {
         DkDepthStencilState state;
@@ -791,10 +794,10 @@ typedef struct NvnWinHost {
     int32_t     ntex;
     uint32_t    tex[NVN_WINDOW_TEXTURES];
     int32_t     next, interval; /* the texture taken next; the present interval asked for */
-    int32_t     crop[4];
+    int32_t     crop[4];        /* x, y, width, height; all 0: the whole texture */
     DkSwapchain sc;             /* on images in mem, made at the first present */
     DkMemBlock  mem;
-    DkImage     images[NVN_SC_IMAGES_MAX];
+    DkImage     images[NVN_SC_IMAGES_MAX]; /* sc has their addresses */
     uint32_t    nimg;
     int32_t     sc_interval; /* what the swapchain has now */
     uint32_t    img_w;
@@ -871,11 +874,11 @@ typedef struct NvnLive {
 /* The frame trace: events of the service thread, and how a count and a time
    go into one of an event's words. */
 enum {
-    NVN_FT_SV_ACQUIRE = 1,
-    NVN_FT_SV_REPLAY  = 2,
-    NVN_FT_SV_CPU     = 3,
-    NVN_FT_SV_GPU     = 4,
-    NVN_FT_SV_LOAD    = 5,
+    NVN_FT_SV_ACQUIRE = 1, /* a wait for an image of the display */
+    NVN_FT_SV_REPLAY,      /* a submit was replayed */
+    NVN_FT_SV_CPU,         /* CPU time in it, waits for the ring */
+    NVN_FT_SV_GPU,         /* lists given to the GPU, blocks made */
+    NVN_FT_SV_LOAD,        /* shaders loaded, reads of the pack */
     NVN_FT_SV_FRAME   = 6
 };
 #define NVN_FT_NUS(n, us)       ((((uint32_t)(n) > 255u ? 255u : (uint32_t)(n)) << 24) | \
@@ -991,6 +994,7 @@ typedef struct NvnState {
     uint32_t pools_top;
     NvnQueueHost queues[NVN_MAX_QUEUES];
     NvnSyncHost syncs[NVN_MAX_SYNCS]; /* also those of window textures */
+    uint32_t fences_published[NVN_MAX_QUEUES]; /* on each queue, for its syncs */
     NvnWinHost wins[NVN_MAX_WINDOWS];
     NvnTexHost *tex[NVN_TEX_BLOCKS]; /* nvn_tex_host finds one by slot */
     NvnProgHost *prog[NVN_PROG_BLOCKS];
@@ -1035,7 +1039,6 @@ extern uint16_t g_nvn_reg_tex_dir[NVN_REG_IDS >> NVN_REG_PAGE_BITS];
 extern uint16_t g_nvn_reg_img_dir[NVN_REG_IDS >> NVN_REG_PAGE_BITS];
 extern NvnDummy g_nvn_dummy;
 
-extern uint32_t g_nvn_sync_pub[NVN_MAX_QUEUES];
 extern NvnFrameAhead g_nvn_fa;
 extern NvnTimestamps g_nvn_ts;
 
@@ -1178,7 +1181,7 @@ bool o2n_up_scene(const NvnUpWork *w, NvnUpFences *f);
 bool o2n_up_dlss_ready(const NvnUpWork *w);
 bool o2n_up_dlss(const NvnUpWork *w, NvnUpFences *f);
 void o2n_up_window_log(uint64_t frames);
-void o2n_up_failed(void);
+void o2n_up_failed(void); /* it is not used again */
 void o2n_up_fini(void);
 
 /* Pool memory that goes back to the system, or already did. */
@@ -1192,7 +1195,7 @@ void     o2n_nvn_nocpu_pool_gone(uint32_t slot);
 void     o2n_nvn_nocpu_sweep(void);
 
 /* Addresses and textures as the game's side sees them (nvn.c). */
-int            o2n_nvn_gpu_pool(uint64_t gpu);
+int            o2n_nvn_gpu_pool(uint64_t gpu); /* its slot; 0 none, -1 cannot say */
 const uint8_t *o2n_nvn_gpu_to_cpu(uint64_t gpu, uint64_t bytes);
 void           o2n_nvn_block_size(uint32_t format, uint32_t *w, uint32_t *h);
 uint32_t       o2n_nvn_texture_size(void);

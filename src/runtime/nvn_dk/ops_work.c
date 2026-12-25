@@ -67,7 +67,7 @@ static inline void op_draw(NvnQueueHost *q, uint32_t op, const void *pl)
                          scene_stretch_begin(q, x->count, x->instances, &ss);
     if (indexed) {
         dkCmdBufBindIdxBuffer(q->cb, (DkIdxFormat)x->type, x->ib);
-        note_uncached_buf(x->ib, 2, "index");
+        note_buffer(x->ib, USED_AS_INDEX);
     }
     c0_base_instance(q->cb, &q->rs, x->base_instance);
     if (indexed) {
@@ -131,13 +131,9 @@ static bool dispatch_shader(NvnQueueHost *q, const uint32_t *groups, NvnShader *
 static void dispatch_bind(NvnQueueHost *q, const NvnShader *cs, const uint32_t *groups)
 {
     const uint32_t qi = (uint32_t)(q - g_nvn.queues);
-    if (c0_cs_groups(cs, groups) || !cs_bound_by(qi)) {
-        q->rs.dirty |= NVN_DIRTY_COMPUTE;
-    }
-    if (q->rs.dirty & NVN_DIRTY_COMPUTE) {
-        flush_bindings(q, true);
-    } else {
-        cs_bound_use(qi);
+    const bool counts = c0_want_groups(cs, groups);
+    if (counts || q->rs.dirty & NVN_DIRTY_COMPUTE || !cs_bound_use(qi)) {
+        bind_compute(q);
     }
 }
 
@@ -166,14 +162,12 @@ static __attribute__((noinline)) void op_dispatch(NvnQueueHost *q, const RecWord
         return;
     }
     const uint64_t key = cs ? cs->key : 0;
-    compute_order_cs(q, key);
+    compute_before_dispatch(q, key);
     fp_dispatch(q, key, g);
     mk_mark(q, true);
-    const bool timed = oq_start(q, key);
+    const DkGpuAddr end = oq_start(q, key);
     dkCmdBufDispatchCompute(q->cb, g[0], g[1], g[2]);
-    if (timed) {
-        oq_end(q);
-    }
+    oq_end(q, end);
     q->draws++;
     compute_open(q, key);
 }
@@ -198,17 +192,13 @@ static __attribute__((noinline)) void op_dispatch_indirect(NvnQueueHost *q, cons
     }
     dispatch_bind(q, cs, NULL);
     const uint64_t key = cs ? cs->key : 0;
-    compute_order_cs(q, key);
-    if (cs && reads_bank(cs, 0)) {
-        c0_cs_copy_groups(q->cb, r->addr);
-    }
+    compute_before_dispatch(q, key);
+    c0_copy_groups(q->cb, cs, r->addr);
     mk_mark(q, true);
     mk_indirect(q, r->addr);
-    const bool timed = oq_start(q, key);
+    const DkGpuAddr end = oq_start(q, key);
     dkCmdBufDispatchComputeIndirect(q->cb, r->addr);
-    if (timed) {
-        oq_end(q);
-    }
+    oq_end(q, end);
     q->draws++;
     compute_open(q, key);
 }
@@ -306,7 +296,7 @@ static bool copy_texels(NvnQueueHost *q, const LinearCopy *c)
 /* True: an image was copied. */
 static __attribute__((noinline)) bool linear_copy(NvnQueueHost *q, const LinearCopy *c)
 {
-    fp_note(q, true);
+    fp_copy(q);
     if (copy_texels(q, c)) {
         return false;
     }
@@ -366,8 +356,8 @@ static __attribute__((noinline)) void op_copy_t2b(NvnQueueHost *q, const RecCopy
    the one of the destination. */
 static void copy_blocks(NvnQueueHost *q, const RecCopyT2T *r, CopySide *src, CopySide *dst)
 {
-    src->r = block_rect(src->r, src->bw, src->bh);
-    dst->r = block_rect(dst->r, dst->bw, dst->bh);
+    rect_to_blocks(&src->r, src->bw, src->bh);
+    rect_to_blocks(&dst->r, dst->bw, dst->bh);
     DkImageRect *const sr = &src->r, *const dr = &dst->r;
     if (sr->width != dr->width || sr->height != dr->height) {
         ONCE("NVN: a copy between block-compressed textures cannot scale (%ux%u blocks to %ux%u): "
@@ -389,7 +379,7 @@ static void copy_blocks(NvnQueueHost *q, const RecCopyT2T *r, CopySide *src, Cop
 
 static __attribute__((noinline)) void op_copy_t2t(NvnQueueHost *q, const RecCopyT2T *r)
 {
-    fp_note(q, true);
+    fp_copy(q);
     const RecTarget *s = &r->src, *d = &r->dst;
     DkImageView sv, dv;
     if (!target_view(s, &sv) || !target_view(d, &dv)) {
@@ -411,7 +401,7 @@ static __attribute__((noinline)) void op_copy_t2t(NvnQueueHost *q, const RecCopy
     CopySide from = {.t = s, .v = &sv, .r = sr}, to = {.t = d, .v = &dv, .r = dr};
     copy_block(s, &from.bw, &from.bh);
     copy_block(d, &to.bw, &to.bh);
-    const bool converts = copy_converts(r); /* logs a pair of formats once, blocks or not */
+    const bool converts = copy_converts(s, d); /* logs a pair of formats once, blocks or not */
     if (from.bw * from.bh > 1 || to.bw * to.bh > 1) {
         copy_blocks(q, r, &from, &to);
         return;
@@ -428,7 +418,7 @@ static __attribute__((noinline)) void op_copy_t2t(NvnQueueHost *q, const RecCopy
 
 static inline void op_copy_buf(NvnQueueHost *q, const RecCopyBuf *r)
 {
-    fp_note(q, true);
+    fp_copy(q);
     if (r->size && r->size <= UINT32_MAX) {
         wlog_buf(q, W_BUF, r->dst, r->size);
         dkCmdBufCopyBuffer(q->cb, r->src, r->dst, (uint32_t)r->size);
@@ -581,7 +571,7 @@ static __attribute__((noinline)) void op_resolve(NvnQueueHost *q, const RecResol
              s.samples, s.size.w, s.size.h, d.samples, d.size.w, d.size.h, layered);
         return;
     }
-    fp_note(q, true);
+    fp_copy(q);
     wlog_tex(q, W_RESOLVE, &r->dst, NULL);
     color_seen_note(q, &r->dst);
     dkCmdBufResolveImage(q->cb, &from, &to);
@@ -595,7 +585,7 @@ static __attribute__((noinline)) void op_unsupported(const RecWords *r)
     if (!(told >> what & 1)) {
         told |= 1u << what;
         O2N_ERR("NVN: the Switch 1 has nothing for %s; the command is passed over",
-                k_unsupported[what]);
+                unsupported_name(what));
     }
     g_nvn.unsupported[OP_UNSUPPORTED]++;
 }

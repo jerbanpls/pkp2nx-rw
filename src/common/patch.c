@@ -5,12 +5,6 @@
 #include <o2n/log.h>
 #include <string.h>
 
-static const char *spaces(const char *p)
-{
-    while (*p==' ' || *p=='\t') ++p;
-    return p;
-}
-
 static bool decimal(char c)
 {
     return c >= '0' && c <= '9';
@@ -39,24 +33,21 @@ int o2n_patch_split_nro(O2nPatch *patches, uint32_t *count, O2nPatch *out, uint3
     return (int)move;
 }
 
+/* "0x" and up to eight digits, up to a blank or the end, and the blanks behind. */
 static bool number(const char **cursor, uint32_t *word)
 {
     const char *s = *cursor;
     if (s[0]!='0' || (s[1]!='x' && s[1]!='X')) return false;
-    s += 2;
-    unsigned digits = 0;
+    const char *const digits = s += 2;
     uint32_t value = 0;
-    while (*s && *s!=' ' && *s!='\t') {
-        unsigned lower = (unsigned char)*s | 32;
-        if (++digits > 8) return false;
-        if (decimal(*s)) value = value*16 + (*s-'0');
-        else if (lower >= 'a' && lower <= 'f') value = value*16 + lower-'a'+10;
-        else return false;
-        ++s;
+    for (; o2n_hex_digit(*s) < 16; ++s) {
+        if (s-digits == 8) return false;
+        value = value<<4 | o2n_hex_digit(*s);
     }
-    *cursor = spaces(s);
+    if (s == digits || (*s && *s!=' ' && *s!='\t')) return false;
+    *cursor = o2n_skip_blanks(s);
     *word = value;
-    return digits != 0;
+    return true;
 }
 
 static bool location(const char **cursor, char *module, uint32_t *offset)
@@ -88,76 +79,102 @@ static bool replacement(const char **cursor, O2nPatch *patch)
     return location(cursor,patch->target,&patch->target_offset);
 }
 
-static bool parse(const char *line, O2nPatch *out, bool entry)
+/* The place and the word that is there now, which every kind of line starts with. */
+static const char *site(const char *line, O2nPatch *patch)
 {
-    const char *p = spaces(line);
-    O2nPatch item = {0};
-    if (!location(&p,item.module,&item.offset) || !number(&p,&item.old_word) ||
-        (!entry && !replacement(&p,&item))) return false;
-    o2n_strlcpy(item.note,p,sizeof item.note);
-    *out = item;
-    return true;
+    const char *p = o2n_skip_blanks(line);
+    *patch = (O2nPatch){0};
+    return location(&p,patch->module,&patch->offset) && number(&p,&patch->old_word) ? p : NULL;
+}
+
+/* The rest of a good line is its note; only then the caller gets the patch. */
+static void accept(O2nPatch *out, O2nPatch *patch, const char *note)
+{
+    o2n_strlcpy(patch->note,note,sizeof patch->note);
+    *out = *patch;
 }
 
 bool o2n_patch_parse(const char *value, O2nPatch *out)
 {
-    return parse(value,out,false);
+    O2nPatch patch;
+    const char *rest = site(value,&patch);
+    if (!rest || !replacement(&rest,&patch)) return false;
+    accept(out,&patch,rest);
+    return true;
 }
 
 bool o2n_patch_parse_entry(const char *value, O2nPatch *out)
 {
-    return parse(value,out,true);
+    O2nPatch patch;
+    const char *const note = site(value,&patch);
+    if (note) accept(out,&patch,note);
+    return note != NULL;
 }
 
-static uint32_t extent(uint32_t end, const char *name, uint32_t offset)
+/* Lets *bytes reach behind the word at a place, if that is in the cave. */
+static void reach(uint32_t *bytes, const char *module, uint32_t offset)
 {
-    if (strcmp(name,O2N_PATCH_CAVE)) return end;
-    if (offset > UINT32_MAX-4) return UINT32_MAX;
-    return offset+4 > end ? offset+4 : end;
+    if (strcmp(module,O2N_PATCH_CAVE)) return;
+    const uint32_t end = offset > UINT32_MAX-4 ? UINT32_MAX : offset+4;
+    if (*bytes < end) *bytes = end;
 }
 
-uint32_t o2n_patch_cave_bytes(const O2nPatch *p, uint32_t count)
+/* The same for all that a list writes in the cave or jumps to there. */
+static void reach_all(uint32_t *bytes, const O2nPatch *patches, uint32_t count)
 {
-    uint32_t end = 0;
-    for (; count; --count,++p) {
-        end = extent(end,p->module,p->offset);
-        if (p->branch) end = extent(end,p->target,p->target_offset);
+    for (const O2nPatch *p=patches; p!=patches+count; ++p) {
+        reach(bytes,p->module,p->offset);
+        if (p->branch) reach(bytes,p->target,p->target_offset);
     }
-    return end;
+}
+
+uint32_t o2n_patch_cave_bytes(const O2nPatch *patches, uint32_t count)
+{
+    uint32_t bytes = 0;
+    reach_all(&bytes,patches,count);
+    return bytes;
 }
 
 bool o2n_code_has(const O2nCode *code, uint32_t off)
 {
-    return off < O2N_PATCH_CAVE_MAX && !(off%4) && (code->set[off/32] & (1u<<((off/4)%8)));
+    const uint32_t word = off/4;
+    return off%4 == 0 && word < O2N_CODE_WORDS && (code->set[word/8]>>(word%8) & 1);
+}
+
+static void put_word(O2nCode *code, const O2nPatch *p)
+{
+    const uint32_t word = p->offset/4;
+    code->word[word] = p->new_word; /* a branch's is worked out when the cave is placed */
+    code->set[word/8] |= (uint8_t)(1u<<word%8);
+    if (p->branch) code->branch[code->branch_count++] = *p;
+    ++code->count;
+    if (code->bytes < p->offset+4) code->bytes = p->offset+4;
+}
+
+/* Reads the words of a line, from the first one's place on: how many, or 0 if one is bad. */
+static unsigned read_words(const char *p, const O2nCode *code, uint32_t offset,
+                           O2nPatch items[O2N_CODE_LINE_WORDS])
+{
+    unsigned n = 0, branches = code->branch_count;
+    for (; *p; ++n, offset+=4) {
+        if (n == O2N_CODE_LINE_WORDS || offset >= O2N_PATCH_CAVE_MAX || o2n_code_has(code,offset))
+            return 0;
+        items[n] = (O2nPatch){.module=O2N_PATCH_CAVE,.offset=offset};
+        if (!replacement(&p,&items[n])) return 0;
+        if (items[n].branch && ++branches > O2N_CODE_BRANCH_MAX) return 0;
+    }
+    return n;
 }
 
 bool o2n_code_parse(const char *value, O2nCode *code)
 {
-    const char *p = spaces(value);
-    char module[O2N_PATCH_MODULE_MAX];
-    uint32_t offset;
-    if (!location(&p,module,&offset) || strcmp(module,O2N_PATCH_CAVE) || !*p) return false;
-    /* Stage the whole line before updating any occupancy bits. */
-    O2nPatch items[O2N_CODE_LINE_WORDS];
-    unsigned n = 0, branches = code->branch_count;
-    while (*p) {
-        if (n == O2N_CODE_LINE_WORDS || offset >= O2N_PATCH_CAVE_MAX ||
-            o2n_code_has(code,offset)) return false;
-        O2nPatch *item = items+n++;
-        *item = (O2nPatch){.module=O2N_PATCH_CAVE,.offset=offset};
-        if (!replacement(&p,item)) return false;
-        if (item->branch && ++branches > O2N_CODE_BRANCH_MAX) return false;
-        offset += 4;
-    }
-    for (unsigned i=0; i<n; ++i) {
-        uint32_t at = items[i].offset/4;
-        code->word[at] = items[i].new_word;
-        code->set[at/8] |= 1u<<(at%8);
-        if (items[i].branch) code->branch[code->branch_count++] = items[i];
-    }
-    code->count += n;
-    if (offset > code->bytes) code->bytes = offset;
-    return true;
+    const char *p = o2n_skip_blanks(value);
+    O2nPatch start, items[O2N_CODE_LINE_WORDS];
+    if (!location(&p,start.module,&start.offset) || strcmp(start.module,O2N_PATCH_CAVE)) return false;
+    /* All of the line is read before any of it is stored. */
+    const unsigned n = read_words(p,code,start.offset,items);
+    for (unsigned i=0; i<n; ++i) put_word(code,items+i);
+    return n != 0;
 }
 
 int o2n_code_clash(const O2nCode *code, const O2nPatch *p, uint32_t count)
@@ -169,18 +186,17 @@ int o2n_code_clash(const O2nCode *code, const O2nPatch *p, uint32_t count)
 
 bool o2n_patch_branch(uint64_t site, uint64_t target, bool link, uint32_t *word)
 {
-    if ((site|target)%4) return false;
-    uint64_t reach = UINT64_C(1)<<27;
-    if (target >= site ? target-site >= reach : site-target > reach) return false;
-    uint32_t displacement = (uint32_t)((target-site)>>2) & 0x03ffffffu;
-    *word = displacement | (link ? 0x94000000u : 0x14000000u);
+    /* The instruction has 26 bits for the way in words, with a sign. */
+    const uint64_t half = UINT64_C(1)<<27, way = target-site;
+    const bool aligned = site%4 == 0 && target%4 == 0;
+    if (!aligned || way+half >= 2*half) return false;
+    *word = (link ? 0x94000000u : 0x14000000u) | ((uint32_t)(way>>2) & 0x03ffffffu);
     return true;
 }
 
 static int error_at(char *err, size_t cap, const O2nPatch *p, const char *why)
 {
-    if (err && cap) o2n_snprintf(err,cap,"%s+0x%x: %s",p->module,p->offset,why);
-    return -1;
+    return o2n_refuse(err,cap,"%s+0x%x: %s",p->module,p->offset,why);
 }
 
 int o2n_patch_branches(O2nPatch *p, uint32_t count, O2nPatchTextFn text, void *ctx,
@@ -202,56 +218,60 @@ int o2n_patch_branches(O2nPatch *p, uint32_t count, O2nPatchTextFn text, void *c
     return 0;
 }
 
-int o2n_patch_apply(uint8_t *image, size_t text_size, size_t ro_off, size_t ro_size,
-                    const char *name, const O2nPatch *patches, uint32_t count, bool *applied,
-                    char *err, size_t errsz)
+/* What stands against a patch of this image, or NULL. */
+static const char *objection(const O2nPatchImage *image, const O2nPatch *p)
 {
-    for (uint32_t i=0; i<count; ++i) {
-        const O2nPatch *p = patches+i;
-        if (strcmp(name,p->module)) continue;
-        size_t at = p->offset;
-        bool in_text = at <= text_size && text_size-at >= 4;
-        bool in_ro = at >= ro_off && ro_size >= 4 && at-ro_off <= ro_size-4;
-        if (at%4 || (!in_text && !in_ro)) return error_at(err,errsz,p,"outside patchable regions");
-        if (o2n_rd32(image+at) != p->old_word) return error_at(err,errsz,p,"original word differs");
+    const size_t at = p->offset;
+    const bool in_text = image->text_size >= 4 && at <= image->text_size-4;
+    const bool in_ro = image->ro_size >= 4 && at >= image->ro_off &&
+                       at-image->ro_off <= image->ro_size-4;
+    if (at%4 || !(in_text || in_ro)) return "outside patchable regions";
+    return o2n_rd32(image->bytes+at) == p->old_word ? NULL : "original word differs";
+}
+
+int o2n_patch_apply(const O2nPatchImage *image, const O2nPatch *patches, uint32_t count,
+                    bool *applied, char *err, size_t errsz)
+{
+    /* All are checked before the first write: a wrong version of the game stays as it is. */
+    const O2nPatch *const end = patches+count;
+    for (const O2nPatch *p=patches; p!=end; ++p) {
+        const char *const why = strcmp(p->module,image->name) ? NULL : objection(image,p);
+        if (why) return error_at(err,errsz,p,why);
     }
-    int changed = 0;
-    for (uint32_t i=0; i<count; ++i) {
-        const O2nPatch *p = patches+i;
-        if (strcmp(name,p->module)) continue;
-        o2n_wr32(image+p->offset,p->new_word);
-        if (applied) applied[i] = true;
-        O2N_INFO("patch %s+0x%x %s",name,p->offset,p->note);
-        ++changed;
+    int written = 0;
+    for (const O2nPatch *p=patches; p!=end; ++p) {
+        if (strcmp(p->module,image->name)) continue;
+        o2n_wr32(image->bytes+p->offset,p->new_word);
+        O2N_INFO("patch %s+0x%x %s",image->name,p->offset,p->note);
+        if (applied) applied[p-patches] = true;
+        ++written;
     }
-    return changed;
+    return written;
 }
 
 uint32_t o2n_cave_need(const O2nCode *code, const O2nPatch *patches, uint32_t count)
 {
-    uint32_t end = o2n_patch_cave_bytes(patches,count);
-    uint32_t branches = o2n_patch_cave_bytes(code->branch,code->branch_count);
-    if (branches > end) end = branches;
-    return end > code->bytes ? end : code->bytes;
+    uint32_t bytes = code->bytes;
+    reach_all(&bytes,code->branch,code->branch_count);
+    reach_all(&bytes,patches,count);
+    return bytes;
 }
 
-int o2n_code_place(const O2nCode *code, uint32_t *cave, uint32_t cave_bytes, O2nPatchTextFn text,
-                   void *ctx, char *err, size_t errsz)
+int o2n_code_place(const O2nCode *code, uint32_t *cave, uint32_t cave_bytes,
+                   O2nPatchTextFn text, void *ctx, char *err, size_t errsz)
 {
-    if (code->bytes > cave_bytes || code->bytes > O2N_PATCH_CAVE_MAX ||
-        code->branch_count > O2N_CODE_BRANCH_MAX) {
-        if (err && errsz) o2n_strlcpy(err,"code exceeds cave",errsz);
-        return -1;
+    const uint32_t room = cave_bytes < O2N_PATCH_CAVE_MAX ? cave_bytes : O2N_PATCH_CAVE_MAX;
+    if (code->bytes > room || code->branch_count > O2N_CODE_BRANCH_MAX)
+        return o2n_refuse(err,errsz,"code exceeds cave");
+    /* Before anything is written, all branches have to reach. */
+    uint32_t jump[O2N_CODE_BRANCH_MAX];
+    for (uint32_t i=0; i<code->branch_count; ++i) {
+        O2nPatch branch = code->branch[i];
+        if (o2n_patch_branches(&branch,1,text,ctx,err,errsz)) return -1;
+        jump[i] = branch.new_word;
     }
-    uint32_t resolved[O2N_CODE_BRANCH_MAX];
-    for (unsigned i=0; i<code->branch_count; ++i) {
-        O2nPatch p = code->branch[i];
-        if (o2n_patch_branches(&p,1,text,ctx,err,errsz)) return -1;
-        resolved[i] = p.new_word;
-    }
-    for (unsigned offset=0; offset<code->bytes; offset+=4)
-        if (o2n_code_has(code,offset)) cave[offset/4] = code->word[offset/4];
-    for (unsigned i=0; i<code->branch_count; ++i)
-        cave[code->branch[i].offset/4] = resolved[i];
+    for (uint32_t at=0; at<code->bytes; at+=4)
+        if (o2n_code_has(code,at)) cave[at/4] = code->word[at/4];
+    for (uint32_t i=0; i<code->branch_count; ++i) cave[code->branch[i].offset/4] = jump[i];
     return 0;
 }

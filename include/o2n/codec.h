@@ -16,8 +16,7 @@ typedef struct {
         struct {
             uint32_t h[8];  /* chaining value */
             uint64_t total; /* bytes taken so far */
-            uint8_t buf[64]; /* the block being filled */
-            size_t fill;     /* bytes in it */
+            uint8_t buf[64]; /* the total % 64 bytes that fill no block yet */
         };
         uint64_t room[16];
     };

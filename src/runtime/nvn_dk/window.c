@@ -20,11 +20,11 @@ static bool docked(void)
    origin deko3d flips the window vertically, that part included. */
 static void output_follow(NvnWinHost *w, bool first)
 {
-    if (w->img_w == SC_WIDTH && w->img_h == SC_HEIGHT) {
+    if (w->img_w == O2N_OUTPUT_WIDTH && w->img_h == O2N_OUTPUT_HEIGHT) {
         return; /* no room for another size */
     }
     const bool big = docked();
-    const uint32_t width = big ? w->img_w : SC_WIDTH, height = big ? w->img_h : SC_HEIGHT;
+    const uint32_t width = big ? w->img_w : O2N_OUTPUT_WIDTH, height = big ? w->img_h : O2N_OUTPUT_HEIGHT;
     if (first || w->width != width || w->height != height) {
         static uint32_t told;
         dkSwapchainSetCrop(w->sc, 0, 0, (int32_t)width, (int32_t)height);
@@ -119,7 +119,7 @@ static DkSwapchain win_swapchain(NvnWinHost *w, void *nwin, const DkImage *const
 /* The swapchain of window slot: 0, or k_fail. */
 static uint32_t win_init(uint32_t slot)
 {
-    if (make_device(g_nvn.origin, g_nvn.depth)) {
+    if (!device_ready()) {
         return k_fail;
     }
     NvnWinHost *const w = &g_nvn.wins[slot - 1];
@@ -129,15 +129,15 @@ static uint32_t win_init(uint32_t slot)
         return k_fail;
     }
     const bool full = g_o2n_gfx.docked_output != 720;
-    w->img_w = full ? O2N_OUTPUT_DOCKED_WIDTH : SC_WIDTH;
-    w->img_h = full ? O2N_OUTPUT_DOCKED_HEIGHT : SC_HEIGHT;
+    w->img_w = full ? O2N_OUTPUT_DOCKED_WIDTH : O2N_OUTPUT_WIDTH;
+    w->img_h = full ? O2N_OUTPUT_DOCKED_HEIGHT : O2N_OUTPUT_HEIGHT;
 
     /* The game's own number of window textures, 2 or 3, unless
        gpu_swapchain_images names another. The memory has room for the game's
        number as well, for when the system refuses the other one. */
     const uint32_t asked = w->ntex <= 2 ? 2 : 3;
     const DkImage *list[NVN_SC_IMAGES_MAX];
-    w->nimg = g_sc_images ? g_sc_images : asked;
+    w->nimg = swapchain_images(asked);
     if (!win_images_make(w, w->nimg > asked ? w->nimg : asked, list)) {
         O2N_ERR("NVN: there is no memory for the swapchain's images");
         return k_fail;
@@ -153,8 +153,8 @@ static uint32_t win_init(uint32_t slot)
     /* Nothing is shown yet. */
     memset(w->shown_crop, 0, sizeof(w->shown_crop));
     w->shown_interval = w->interval;
-    w->width = SC_WIDTH;
-    w->height = SC_HEIGHT;
+    w->width = O2N_OUTPUT_WIDTH;
+    w->height = O2N_OUTPUT_HEIGHT;
     O2N_INFO("NVN: window %u has a swapchain of %u images of %ux%u (the docked output's size) for "
              "the game's %d texture(s), at interval %d",
              slot, w->nimg, w->img_w, w->img_h, w->ntex, w->interval);

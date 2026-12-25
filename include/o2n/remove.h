@@ -28,6 +28,13 @@ enum {
     O2N_RM_GAME = O2N_RM_PARTS
 };
 
+/* whose files: the folder on the card with games/ and install/, the game's in games/, and its title's name */
+typedef struct {
+    const char *root;
+    const char *folder;
+    const char *title;
+} O2nRemoveGame;
+
 typedef struct {
     char path[O2N_PATH_MAX];         /* to delete */
     uint8_t part;                    /* O2N_RM_* */
@@ -37,6 +44,7 @@ typedef struct {
 typedef struct {
     O2nRemoveTarget t[O2N_RM_TARGET_MAX];
     uint32_t count;
+    bool full;                       /* there was more */
 } O2nRemovePlan;
 
 /* called while deleting */
@@ -47,10 +55,9 @@ const char *o2n_remove_title(unsigned part);
 void o2n_title_file_name(const char *name, const char *folder, char *out, size_t size);
 /* ---- the guard: nothing outside the game's own places ---- */
 bool o2n_remove_folder_ok(const char *folder);
-bool o2n_remove_allowed(const char *root, const char *folder, const char *title, const char *path);
+bool o2n_remove_allowed(const O2nRemoveGame *game, const char *path);
 /* ---- plan, then run ---- */
-int o2n_remove_plan(const char *root, const char *folder, const char *title,
-                    uint32_t parts, O2nRemovePlan *plan, char *err, size_t errsz);
-int o2n_remove_run(const char *root, const char *folder, const char *title,
-                   const O2nRemovePlan *plan, O2nRemoveProgress progress, void *ctx,
-                   char *err, size_t errsz);
+int o2n_remove_plan(const O2nRemoveGame *game, uint32_t parts, O2nRemovePlan *plan, char *err,
+                    size_t errsz);
+int o2n_remove_run(const O2nRemoveGame *game, const O2nRemovePlan *plan,
+                   O2nRemoveProgress progress, void *ctx, char *err, size_t errsz);

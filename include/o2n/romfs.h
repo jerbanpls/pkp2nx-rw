@@ -8,6 +8,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "o2n/util.h" /* o2n_fnv64 for the overlay's checks */
+
 /* ---- the RomFS layout ---- */
 #define O2N_ROMFS_HEADER_SIZE 0x50u
 #define O2N_ROMFS_PARTITION 0x200u
@@ -29,7 +31,6 @@
 #define O2N_ROVL_PATH 0x100u
 #define O2N_ROVL_CHECK 4096u
 #define O2N_ROVL_MAX 256u
-#define O2N_FNV64_INIT 0xcbf29ce484222325ull /* start value of o2n_fnv64 */
 
 /* what a stretch of the image comes from */
 enum {
@@ -69,6 +70,13 @@ typedef struct {
     uint32_t file;                   /* for FILE: which */
     uint64_t file_off;               /* and from where */
 } O2nRomfsSpan;
+
+/* where a byte of a file in parts is */
+typedef struct {
+    uint32_t part;                   /* in this one */
+    uint64_t offset;                 /* here */
+    uint64_t left;                   /* bytes from there to the part's end */
+} O2nRomfsPartSpot;
 
 typedef struct {
     uint32_t count;                  /* items */
@@ -116,15 +124,13 @@ bool o2n_romfs_span(const O2nRomfsImage *img, uint64_t off, uint64_t len,
 /* ---- split files ---- */
 size_t o2n_romfs_parts_base(const char *name);
 int o2n_romfs_part_index(const char *name);
-bool o2n_romfs_part_at(const uint64_t *sizes, uint32_t n, uint64_t off,
-                       uint32_t *part, uint64_t *in_part, uint64_t *left);
+bool o2n_romfs_part_at(const uint64_t *sizes, uint32_t n, uint64_t off, O2nRomfsPartSpot *spot);
 /* ---- packs ---- */
 int o2n_romfs_pack_open(const uint8_t *d, size_t len, O2nRomfsPackIndex *ix,
                         char *err, size_t errsz);
 int o2n_romfs_pack_next(const uint8_t *d, size_t len, O2nRomfsPackIndex *ix,
                         O2nRomfsPackItem *it, char *err, size_t errsz);
 /* ---- overlays ---- */
-uint64_t o2n_fnv64(uint64_t h, const void *p, size_t n);
 int o2n_rovl_parse(const uint8_t *d, size_t n, uint64_t pack_size,
                    O2nRovlEntry *out, uint32_t max, char *err, size_t errsz);
 /* the next replaced piece in a range */
