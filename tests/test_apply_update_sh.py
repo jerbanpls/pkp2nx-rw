@@ -48,6 +48,33 @@ class ApplyUpdateSh(unittest.TestCase):
         self.assertEqual((self.app / "Contents" / "version").read_text(), "old")
         self.assertIn("no PKP2NX.app", (self.d / "pkp2nx-update.log").read_text())
 
+    def test_a_failure_is_shown_and_the_old_app_opens(self):
+        """No folder can be made beside the app (macOS runs one from Downloads read-only)."""
+        tools = self.d / "bin"
+        tools.mkdir()
+        for name, text in (("osascript", 'for last; do :; done; echo "$last" > "$SAID"'),
+                           ("open", 'echo "$1" >> "$SAID"'), ("mktemp", "exit 1")):
+            (tools / name).write_text("#!/bin/sh\n%s\n" % text)
+            (tools / name).chmod(0o755)
+        env = dict(os.environ, TMPDIR=str(self.d), SAID=str(self.d / "said"),
+                   PATH="%s:%s" % (tools, os.environ["PATH"]))
+        env.pop("NO_START", None)
+        r = subprocess.run(["sh", str(SCRIPT), "0", "none.zip", str(self.app)], env=env)
+        self.assertEqual(r.returncode, 1)
+        shown, opened = (self.d / "said").read_text().splitlines()
+        self.assertIn("The update did not install", shown)
+        self.assertEqual(opened, str(self.app))
+
+    def test_the_apps_copy_of_the_download_goes(self):
+        script = self.d / "apply-update.sh"
+        shutil.copy(SCRIPT, script)
+        z = self.d / "PKP2NX-macos-arm64.zip"
+        with zipfile.ZipFile(z, "w") as f:
+            f.writestr("PKP2NX.app/Contents/version", "new")
+        env = dict(os.environ, NO_START="1", TMPDIR=str(self.d))
+        subprocess.run(["sh", str(script), "0", str(z), str(self.app)], env=env, check=True)
+        self.assertFalse(z.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
