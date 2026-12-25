@@ -11,7 +11,7 @@
 #include <stdint.h>
 
 /* Bytes written in one tick at most. */
-#define O2N_DIAGFILE_STEP (256u << 10)
+#define O2N_DIAGFILE_STEP (64u << 10)
 
 /* A stretch of memory that goes into the file as it is. */
 typedef struct {
