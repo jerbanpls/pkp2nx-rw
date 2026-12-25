@@ -305,6 +305,16 @@ class Folder(Case):
         self.assertIsNone(self.on_card(TITLE))
         self.assertEqual([p.name for p in (self.sd / "switch/pkp2nx/games").iterdir()], ["other"])
 
+    def test_removed_game_data_leaves_nothing_behind(self):
+        self.assertEqual(self.sdftp("--via", self.sd, "push-romfs", self.profile)[0], 0)
+        romfs = "%s/games/demo/base/romfs" % HOME
+        self.assertIsNotNone(self.on_card(romfs + ".o2n-expect"))
+        self.write("card%s.o2n-expect.part" % romfs, b"x")
+        code, said = self.sdftp("--via", self.sd, "rm-game", self.profile, "romfs", "--yes")
+        self.assertEqual(code, 0, said)
+        self.assertEqual(list(self.sd.rglob("romfs*")), [])
+        self.assertFalse((self.sd / romfs.lstrip("/")).parent.exists())
+
     def test_the_guard_of_removal(self):
         game = HOME + "/games/demo"
         for path in (game, game + "/base/romfs", TITLE, TITLE + ".part", RECEIPT, RECEIPT + ".part"):

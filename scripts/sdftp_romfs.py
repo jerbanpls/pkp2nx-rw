@@ -16,11 +16,10 @@ import tempfile
 import time
 from ftplib import error_temp
 
-from sdftp_common import ROMFS_PACK_SUFFIX, beside_exefs, die
+from sdftp_common import EXPECT_SUFFIX, ROMFS_PACK_SUFFIX, beside_exefs, die
 
 PARTS_SUFFIX = ".o2n-parts"    # a folder with the parts of one file
 PARTS_LIMIT = 64
-EXPECT_SUFFIX = ".o2n-expect"  # what the folder should hold, for the launcher
 FOLDER_LIMIT = 32768           # files and empty folders the runtime takes
 
 say = functools.partial(print, flush=True)
