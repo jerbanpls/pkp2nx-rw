@@ -166,6 +166,24 @@ static uint64_t read_lifo_buttons(const HidNpadCommonStateAtomicStorage *storage
     return best_btn;
 }
 
+/* A single Joy-Con has lists of its own. The mods do not get them: whether the
+   game takes one at all, and how it turns the buttons of one held sideways, is
+   not known. This tells both, from a tester's log. */
+static void note_single_joycon(int player, const HidNpadInternalState *st) {
+    static uint64_t was[9];
+    static uint32_t lines;
+    const uint64_t left = read_lifo_buttons(st->joy_left_lifo.storage);
+    const uint64_t right = read_lifo_buttons(st->joy_right_lifo.storage);
+    const uint64_t down = left | right;
+    if (down == __atomic_exchange_n(&was[player], down, __ATOMIC_RELAXED) || !down ||
+        __atomic_load_n(&lines, __ATOMIC_RELAXED) >= 16u)
+        return;
+    __atomic_fetch_add(&lines, 1u, __ATOMIC_RELAXED);
+    O2N_INFO("mods: a single Joy-Con, player %d (style 0x%x): left 0x%lx, right 0x%lx is down; the "
+             "Save prompt and the crafting search do not answer to it",
+             player + 1, st->style_set, (unsigned long)left, (unsigned long)right);
+}
+
 static uint64_t host_pad_buttons(void) {
     uint64_t addr = __atomic_load_n(&g_o2n_hid_shmem, __ATOMIC_ACQUIRE);
     if (!addr) return 0ull;
@@ -176,6 +194,7 @@ static uint64_t host_pad_buttons(void) {
         mask |= read_lifo_buttons(st->full_key_lifo.storage);
         mask |= read_lifo_buttons(st->handheld_lifo.storage);
         mask |= read_lifo_buttons(st->joy_dual_lifo.storage);
+        note_single_joycon(p, st);
     }
     return mask;
 }
