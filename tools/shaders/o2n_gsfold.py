@@ -6,7 +6,7 @@ draw pass-through geometry shaders as plain draws.
 usage:
   o2n_gsfold.py <out shaders.gsfold> <work dir> [<work dir> ...]
   o2n_gsfold.py --update <shaders.gsfold> <work dir> [...]
-  o2n_gsfold.py --show <key>.glsl[.gz] [...]
+  o2n_gsfold.py --show <file.glsl or .glsl.gz> [...]
 
 A <work dir> is one of o2n_shbuild.py. Each shader there marked
 "gs_passthrough" gets an entry if o2n_gsfold_read.py finds its recipe;
