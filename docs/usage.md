@@ -332,7 +332,7 @@ with your choices, `settings.ini`, and every row shows its default again. The
 game itself and its saves stay as they are.
 
 **Remove**, at the end of a game's page, makes room on the SD card. With **Remove
-files** you choose what goes: the game's data or code, the shader pack or its fix
+files** you choose what goes: the game's data (with its add-ons) or code, the shader pack or its fix
 pack, the movie pack, logs, settings, or the title file in `install/` with its
 receipt. **Uninstall game** takes all of it. The title on the home screen stays until you delete it in
 the console's own System Settings, under Data Management.
