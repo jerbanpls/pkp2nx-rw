@@ -111,9 +111,9 @@ def _warnings(folder, info, movies):
         # Shown as done, not as a missing file: the game plays right.
         movies.update(status="complete", text=packs.ON_CONSOLE % "movie pack")
     elif movies["status"] == "missing":
-        text = "The game needs its movie pack: %s to play right." % movies["text"][:-1]
+        text = "The game needs its movie pack: %s to run properly." % movies["text"][:-1]
     elif movies["status"] in ("incomplete", "no_file"):
-        text = movies["text"] + " The game needs its movie pack to play right."
+        text = movies["text"] + " The game needs its movie pack to run properly."
     if text:
         found.append({"id": "movies", "text": text})
     return found

@@ -860,7 +860,7 @@ def cmd_app_update(repository, version, parent, testing=False, key=PROD_KEY):
     if digest != sums[want]:
         os.remove(partial)
         raise Failure("hash_mismatch", "The download does not match its checksum.",
-                      "Try again; if it stays, the release is broken.")
+                      "Try again; if it happens again, the release is broken.")
     path = os.path.join(folder, want)
     os.replace(partial, path)
     return dict(found, file=path, asset=want)

@@ -145,7 +145,7 @@ void install(const std::string& file, int waits = 0)
     const char* image = std::getenv("APPIMAGE");
     if (!image || !*image) {
         alert("Update downloaded",
-              "This copy of the app does not run as the AppImage, so it cannot replace "
+              "This copy of the app is not running as an AppImage, so it cannot replace "
               "itself. The new AppImage is here: " + file);
         return;
     }
