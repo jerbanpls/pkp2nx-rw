@@ -424,7 +424,7 @@ static void nvnTexturePoolRegisterImage(const NvnDescPool *pool, int id, const N
     if (!__atomic_load_n(&told, __ATOMIC_RELAXED)) {
         /* First the note: another thread is not to tell it, too, meanwhile. */
         __atomic_store_n(&told, true, __ATOMIC_RELEASE);
-        o2n_nvn_rx_first_image();
+        o2n_nvn_rx_put(RX_FIRST, RX_FIRST);
     }
     register_tex(pool, id, tex, view, true);
 }

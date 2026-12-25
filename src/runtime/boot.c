@@ -56,21 +56,30 @@ static bool gone(Result rc, const char *what)
     return false;
 }
 
-static bool unmap_stack(void)
+/* The two steps back: true if nothing stays mapped, also if nothing was. */
+static bool undo_stack(void)
 {
+    if (!g_boot.stack_mapped) {
+        return true;
+    }
+    g_boot.stack_mapped = false;
     return gone(svcUnmapMemory((void *)g_boot.stack_dst, (void *)g_boot.stack_src,
                                g_boot.stack_size),
                 "stack");
 }
 
 /* All of it is tried, whatever fails. */
-static bool unmap_code(void)
+static bool undo_code(void)
 {
+    if (!g_boot.code_mapped) {
+        return true;
+    }
+    g_boot.code_mapped = false;
     const O2nArenaLayout *lay = &g_boot.lay;
     bool all = true;
     for (const O2nModuleLayout *ml = lay->mod; ml < lay->mod + lay->count; ml++) {
         all &= gone(o2n_loader_unmap_module(g_boot.dst + ml->offset, g_boot.src + ml->offset,
-                                            &ml->hdr, ml->size),
+                                            ml),
                     ml->name);
     }
     all &= gone(svcUnmapProcessCodeMemory(g_boot.self, g_boot.dst + lay->patch_offset,
@@ -79,25 +88,19 @@ static bool unmap_code(void)
     return all;
 }
 
-/* Undoes what the boot has done so far, the last first. The heap gets smaller
-   only if nothing of it is mapped elsewhere any more. */
-static void cleanup(void)
+/* Everything back, the last first. The heap gets smaller only if none of it is
+   mapped elsewhere any more; if some is, it stays as it is. */
+static void undo_boot(void)
 {
-    bool heap_free = true;
-    if (g_boot.stack_mapped) {
-        heap_free &= unmap_stack();
+    bool loose = undo_stack();
+    loose &= undo_code();
+    const bool shrink = g_boot.heap && loose;
+    g_boot.heap = false;
+    const Result rc = shrink ? o2n_heap_set_extra(0) : 0;
+    if (R_FAILED(rc)) {
+        O2N_ERR("cleanup: shrink heap: 0x%x", rc);
     }
-    if (g_boot.code_mapped) {
-        heap_free &= unmap_code();
-    }
-    if (g_boot.heap && heap_free) {
-        const Result rc = o2n_heap_set_extra(0, NULL);
-        if (R_FAILED(rc)) {
-            O2N_ERR("cleanup: shrink heap: 0x%x", rc);
-        }
-    }
-    g_boot.stack_mapped = g_boot.code_mapped = g_boot.heap = false;
-    o2n_gate_reset();
+    o2n_gate_reset(); /* last: the unmaps go by its state */
 }
 
 /* --- mapped -------------------------------------------------------------------- */
@@ -111,7 +114,7 @@ static bool protect_code(void)
     for (uint32_t m = 0; m < lay->count && R_SUCCEEDED(rc); m++) {
         const O2nModuleLayout *ml = &lay->mod[m];
         const uint64_t at = g_boot.dst + ml->offset;
-        rc = o2n_loader_protect_module(at, &ml->hdr, ml->size);
+        rc = o2n_loader_protect_module(at, ml);
         if (R_FAILED(rc)) {
             part = ml->name;
         } else {
@@ -145,8 +148,7 @@ static bool map_stack(void)
 
 static bool map_game(void)
 {
-    uint32_t rc;
-    g_boot.self = o2n_loader_self(&rc);
+    const Result rc = o2n_own_process(&g_boot.self);
     if (!g_boot.self) {
         return boot_fail("own process handle: 0x%x", rc);
     }
@@ -155,10 +157,10 @@ static bool map_game(void)
     }
     /* threadCreate takes the lock that boot_make_code held. */
     if (g_boot.movie_hooks > 0) {
-        o2n_movie_start();
+        g_o2n_movie_player.start();
     }
     if (g_boot.vdec_hooks > 0) {
-        o2n_vdec_start();
+        g_o2n_vdec_player.start();
     }
     o2n_mods_start();
     if (!protect_code() || !map_stack()) {
@@ -298,20 +300,25 @@ static Handle make_thread(void)
     return thread;
 }
 
+/* It can hang or crash the console: the lines before it are on the card first. */
+static void test_graphics(void)
+{
+    o2n_logfile_pump();
+    o2n_nvn_selftest();
+    o2n_logfile_pump();
+}
+
 /* The boot console shares the window with the graphics service, which needs the
    applet and sm: so it starts between the ends of the two. */
-static void start_graphics(const O2nBootHooks *hooks)
+static void start_graphics(void (*release_display)(void))
 {
     o2n_logfile_set_mirror(NULL);
-    if (hooks && hooks->release_display) {
-        hooks->release_display();
+    if (release_display) {
+        release_display();
     }
     boot_apply_display();
-    const bool running = o2n_gfx_service_start();
-    if (running) {
-        o2n_logfile_pump();
-        o2n_nvn_selftest();
-        o2n_logfile_pump();
+    if (o2n_gfx_service_start()) {
+        test_graphics();
     }
     if (g_boot.cfg->diagnostics) {
         o2n_stall_relief_self_test();
@@ -348,7 +355,7 @@ static void wait_for_applet(void)
 /* What still needs the launcher's applet or sm. */
 static void last_calls(void)
 {
-    o2n_saltynx_find();
+    g_o2n_fps.block = o2n_saltynx_find();
     boot_handheld_clocks();
     o2n_nvn_clocks_open();
 }
@@ -365,7 +372,7 @@ static void log_entry_state(void)
     boot_log_limits("at game entry");
     svcGetInfo(&region, InfoType_HeapRegionAddress, CUR_PROCESS_HANDLE, 0);
     O2N_INFO("heap region start at game entry: 0x%lx (launcher base 0x%lx)", LU(region),
-             LU(o2n_heap_base()));
+             LU(o2n_heap_at(0)));
 }
 
 /* The game opens appletOE and sm itself, and an application gets one session
@@ -433,28 +440,32 @@ static void set_probes(void)
    features switch); absent, its address is NULL. */
 extern bool o2n_mods_want_log(const char *game_dir) __attribute__((weak));
 
-static bool open_log(const O2nBootHooks *hooks)
+static int log_level(void)
 {
-    char path[O2N_PATH_MAX];
-    int level = g_boot.cfg->log_level;
-    if (level < O2N_LOG_INFO && o2n_mods_want_log) {
-        snprintf(path, sizeof(path), "%s/%s", O2N_GAMES_DIR, g_boot.game);
-        if (o2n_mods_want_log(path)) {
-            level = O2N_LOG_INFO;
-        }
+    char dir[O2N_PATH_MAX];
+    const int set = g_boot.cfg->log_level;
+    if (set >= O2N_LOG_INFO || !o2n_mods_want_log) {
+        return set;
     }
+    snprintf(dir, sizeof(dir), "%s/%s", O2N_GAMES_DIR, g_boot.game);
+    return o2n_mods_want_log(dir) ? O2N_LOG_INFO : set;
+}
+
+static bool open_log(O2nLogPrint mirror)
+{
+    const int level = log_level();
     mkdir(O2N_SD_ROOT, 0777);
     mkdir(O2N_LOG_DIR, 0777);
-    o2n_log_set_dir(g_boot.game); /* its own folder, or the shared one */
-    snprintf(path, sizeof(path), "%s/last.log", o2n_log_dir());
     /* log_level off: no last.log, and the older ones stay. The summary for the
        settings app is written all the same. */
-    if (level != O2N_LOG_OFF && !o2n_logfile_open(path)) {
+    if (!o2n_log_begin(g_boot.game, level != O2N_LOG_OFF)) {
+        char path[O2N_PATH_MAX];
+        o2n_log_path(path, sizeof(path), "last.log");
         snprintf(g_boot.err, g_boot.errsz, "cannot create %s", path);
         return false;
     }
     o2n_log_set_level(level);
-    o2n_logfile_set_mirror(hooks ? hooks->print : NULL);
+    o2n_logfile_set_mirror(mirror);
     boot_apply_network();
     boot_log_header();
     if (level != g_boot.cfg->log_level) {
@@ -462,12 +473,19 @@ static bool open_log(const O2nBootHooks *hooks)
                  "detail is %s and stays so in the settings",
                  o2n_level_name(g_boot.cfg->log_level));
     }
-    o2n_logfile_pump();
+    o2n_logfile_pump(); /* the header is on the card, whatever comes */
     return true;
 }
 
-static int finish(int result, const char *summary)
+/* The end of a run that did not become the game. The summary, a file of its
+   own, is there even if closing the log hangs. */
+__attribute__((format(printf, 2, 3))) static int finish(int result, const char *fmt, ...)
 {
+    char summary[300];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(summary, sizeof(summary), fmt, ap);
+    va_end(ap);
     o2n_summary_write(summary);
     o2n_logfile_close();
     return result;
@@ -476,10 +494,8 @@ static int finish(int result, const char *summary)
 /* Back to the launcher as it was, with the reason in g_boot.err. */
 static int finish_failed(void)
 {
-    char summary[300];
-    snprintf(summary, sizeof(summary), "Boot failed: %s", g_boot.err);
-    cleanup();
-    return finish(-1, summary);
+    undo_boot();
+    return finish(-1, "Boot failed: %s", g_boot.err);
 }
 
 /* Everything up to the mapped code. */
@@ -507,48 +523,48 @@ static int enter_game(const O2nBootHooks *hooks)
     o2n_summary_write("Game entered but the runtime did not write a final report "
                       "(hang, or the app was closed). See last.log.");
     o2n_logfile_pump();
-    start_graphics(hooks);
+    start_graphics(hooks->release_display);
     hand_over();
     run_game(thread);
 }
 
-int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
-             const O2nBootHooks *hooks, char *err, size_t errsz)
+int o2n_boot(const O2nBootJob *job, char *err, size_t errsz)
 {
-    err[0] = '\0';
+    const O2nBootStop stop = job->cfg->boot_stop;
     memset(&g_boot, 0, sizeof(g_boot));
-    g_boot.cfg = cfg;
-    g_boot.gi = gi;
-    g_boot.game = game;
+    g_boot.cfg = job->cfg;
+    g_boot.gi = job->gi;
+    g_boot.game = job->game;
     g_boot.err = err;
     g_boot.errsz = errsz;
-    if (!envIsNso()) {
-        /* Under hbloader the heap and the NPDM are another process's. */
+    err[0] = '\0';
+
+    if (!envIsNso()) { /* started by hbloader: heap and rights are another program's */
         snprintf(err, errsz, "the runtime needs the game's installed NSP (this is the NRO build)");
         return -1;
     }
-    if (!open_log(hooks)) {
+    if (!open_log(job->hooks.print)) {
         return -1;
     }
     if (o2n_selftest(err, errsz) != 0) {
         return finish(-1, "Self-test failed; see last.log.");
     }
-    if (cfg->boot_stop == O2N_STOP_SELFTEST) {
+    if (stop == O2N_STOP_SELFTEST) {
         return finish(0, "Self-test passed (boot_stop = selftest).");
     }
     if (!prepare()) {
         return finish_failed();
     }
-    if (cfg->boot_stop == O2N_STOP_MAP) {
-        O2N_INFO("boot_stop = map: everything mapped; undoing");
-        cleanup();
-        boot_log_memory("after unmap");
-        return finish(0, "Map test passed (boot_stop = map).");
+    if (stop != O2N_STOP_MAP) {
+        return enter_game(&job->hooks);
     }
-    return enter_game(hooks);
+    O2N_INFO("boot_stop = map: everything mapped; undoing");
+    undo_boot();
+    boot_log_memory("after unmap");
+    return finish(0, "Map test passed (boot_stop = map).");
 }
 
-/* From libnx's exception handler, on the launcher's side. */
+/* From libnx's exception handler, on its small stack: no formatting here. */
 void o2n_on_launcher_crash(void)
 {
     o2n_summary_write("The runtime itself crashed, not the game; see last.log.");

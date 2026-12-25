@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 #include <o2n/pgate.h>
+#include <o2n/util.h>
 
 #define REFRESH O2N_PGATE_FRAME_US
 
@@ -153,11 +154,8 @@ int o2n_sgt_step(O2nSgtCount *state, uint64_t ns, uint64_t high, uint64_t low,
 
 uint64_t o2n_repeat_hash(const void *p, uint32_t n, uint64_t seed)
 {
-    const uint8_t *bytes = p;
-    uint64_t result = UINT64_C(14695981039346656037) ^ seed;
-    for (uint32_t i = 0; i < n; ++i)
-        result = (result ^ bytes[i]) * UINT64_C(1099511628211);
-    return result ? result : 1;
+    const uint64_t hash = o2n_fnv64(O2N_FNV64_INIT ^ seed, p, n);
+    return hash ? hash : 1; /* 0 marks an empty slot */
 }
 
 /* Preserve an existing match, otherwise select an unused or oldest slot. */

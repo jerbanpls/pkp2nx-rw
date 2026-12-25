@@ -39,13 +39,15 @@ static uint32_t g_files_read;
 static uint64_t g_reads, g_bytes, g_ticks, g_longest;
 
 /* Its last reads, to see later which of them wrote to an address. */
-typedef struct {
-    uint64_t addr, off;
-    uint32_t size;
-    uint32_t seq; /* the read's number from 1; 0: being written */
-} Recent;
-static Recent g_recent[O2N_ROMFS_RECENT];
-static uint32_t g_recent_next;
+static struct {
+    uint32_t next; /* how many there have been */
+    struct Recent {
+        uint64_t off;  /* in the image */
+        uint64_t addr; /* in the game's memory */
+        uint32_t size;
+        uint32_t seq; /* the read's number from 1; 0: being written */
+    } read[O2N_ROMFS_RECENT];
+} g_recent;
 
 /* The overlay: ranges of files that come from a pack file instead. */
 static struct {
@@ -126,14 +128,14 @@ static uint32_t handle_read(const O2nRomfsHandle *h, uint64_t off, uint64_t addr
                             uint64_t *got) {
     off += h->base;
     if (h->nparts) {
-        uint32_t part;
-        uint64_t left;
-        if (!o2n_romfs_part_at(h->part_sizes, h->nparts, off, &part, &off, &left)) {
+        O2nRomfsPartSpot at;
+        if (!o2n_romfs_part_at(h->part_sizes, h->nparts, off, &at)) {
             *got = 0;
             return 0;
         }
-        h = &h->parts[part];
-        size = left < size ? left : size;
+        h = &h->parts[at.part];
+        off = at.offset;
+        size = at.left < size ? at.left : size;
     }
     return o2n_romfs_file_read(h, off, addr, size, got);
 }
@@ -476,8 +478,8 @@ static uint32_t image_read(uint32_t slot, const O2nRomfsImage *img, Reader who, 
 }
 
 static void note_recent(uint64_t off, uint64_t addr, uint64_t size) {
-    const uint32_t n = __atomic_fetch_add(&g_recent_next, 1u, __ATOMIC_RELAXED);
-    Recent *const r = &g_recent[n % O2N_ROMFS_RECENT];
+    const uint32_t n = __atomic_fetch_add(&g_recent.next, 1u, __ATOMIC_RELAXED);
+    struct Recent *const r = &g_recent.read[n % O2N_ROMFS_RECENT];
     __atomic_store_n(&r->seq, 0u, __ATOMIC_RELAXED);
     r->size = size < UINT32_MAX ? (uint32_t)size : UINT32_MAX;
     r->off = off;
@@ -643,15 +645,15 @@ void o2n_romfs_io_report(void) {
 }
 
 /* Read number n + 1, if the ring still has it, whole. */
-static bool recent_get(uint32_t n, Recent *r) {
-    const Recent *const at = &g_recent[n % O2N_ROMFS_RECENT];
+static bool recent_get(uint32_t n, struct Recent *r) {
+    const struct Recent *const at = &g_recent.read[n % O2N_ROMFS_RECENT];
     if (__atomic_load_n(&at->seq, __ATOMIC_ACQUIRE) != n + 1u)
         return false;
     *r = *at;
     return r->seq == n + 1u;
 }
 
-static void log_recent(const O2nRomfsImage *img, const char *why, uint32_t ago, const Recent *r) {
+static void log_recent(const O2nRomfsImage *img, const char *why, uint32_t ago, const struct Recent *r) {
     const unsigned long to = r->addr, end = r->addr + r->size;
     O2nRomfsSpan s = {.kind = -1};
     o2n_romfs_span(img, r->off, r->size + !r->size, &s);
@@ -668,9 +670,9 @@ void o2n_romfs_io_log_recent(uint64_t lo, uint64_t hi, uint32_t max, uint32_t la
     const O2nRomfsImage *const img = __atomic_load_n(&g_slot[0].img, __ATOMIC_ACQUIRE);
     if (!img)
         return;
-    const uint32_t next = __atomic_load_n(&g_recent_next, __ATOMIC_ACQUIRE);
+    const uint32_t next = __atomic_load_n(&g_recent.next, __ATOMIC_ACQUIRE);
     const uint32_t have = next < O2N_ROMFS_RECENT ? next : O2N_ROMFS_RECENT;
-    Recent r;
+    struct Recent r;
     uint32_t shown = 0;
     for (uint32_t ago = 1; ago <= have && shown < max; ago++) {
         if (recent_get(next - ago, &r) && r.addr < hi && lo < r.addr + r.size) {

@@ -5,15 +5,26 @@
 #include <stdarg.h>
 #include <stdatomic.h>
 
-enum { CAPACITY = 8192, RAW_LIMIT = 246 };
-/* Tickets start at one. The low byte of a stamp is the committed
- * length, or 255 while a writer owns the slot. */
-typedef struct {
-    _Atomic uint64_t stamp;
-    _Atomic uint64_t words[31];
-} Slot;
+/* Places in the ring: enough for a burst between two visits of the reader. */
+enum { CAPACITY = 8192 };
+/* A place's text is kept in words, for a reader may meet a writer there. Two bytes
+ * less than they hold are used: one for the reader's end mark, and no length may
+ * be BUSY. */
+enum { TEXT_WORDS = 31, TEXT_ROOM = 8 * TEXT_WORDS, LONGEST = TEXT_ROOM - 2, BUSY = 255 };
 
-static Slot ring[CAPACITY];
+/* A stamp says whose line a place has: the ticket, counted from one and never given
+ * twice, and in its low byte the length, or BUSY while the text is being written. */
+static uint64_t stamped(uint64_t ticket, unsigned length) { return ticket << 8 | length; }
+static uint64_t ticket_of(uint64_t stamp) { return stamp >> 8; }
+static unsigned length_of(uint64_t stamp) { return stamp & 0xff; }
+
+struct place {
+    _Atomic uint64_t stamp, text[TEXT_WORDS];
+};
+_Static_assert(LONGEST < BUSY, "a length would look like a line being written");
+
+static struct place ring[CAPACITY];
+/* For each place the last ticket whose writer gave up, so that nobody waits for its line. */
 static _Atomic uint64_t skipped[CAPACITY];
 static _Alignas(64) _Atomic uint64_t issued;
 static _Alignas(64) _Atomic uint64_t discarded;
@@ -35,36 +46,51 @@ uint64_t o2n_log_dropped(void)
     return atomic_load_explicit(&discarded, memory_order_relaxed);
 }
 
+/* Takes the place for a ticket. Not when a later line is there, and not while
+ * another writer is at work: that one may be suspended for ever, and two must
+ * never write the same text. */
+static bool claim(struct place *place, uint64_t ticket)
+{
+    uint64_t found = atomic_load_explicit(&place->stamp, memory_order_relaxed);
+    if (ticket_of(found) >= ticket || length_of(found) == BUSY) return false;
+    return atomic_compare_exchange_strong_explicit(&place->stamp, &found, stamped(ticket, BUSY),
+                                                   memory_order_relaxed, memory_order_relaxed);
+}
+
+/* Only upwards: after several rounds writers can give up out of order. */
+static void give_up(_Atomic uint64_t *last, uint64_t ticket)
+{
+    uint64_t known = atomic_load_explicit(last, memory_order_relaxed);
+    while (known < ticket &&
+           !atomic_compare_exchange_weak_explicit(last, &known, ticket, memory_order_release,
+                                                  memory_order_relaxed)) {}
+}
+
+static void store_text(struct place *place, const char *text, size_t length)
+{
+    size_t word = 0;
+    for (; length - 8 * word >= 8; ++word)
+        atomic_store_explicit(&place->text[word], o2n_rd64(text + 8 * word), memory_order_relaxed);
+    if (length % 8) {
+        uint64_t rest = 0;
+        o2n_memcpy(&rest, text + 8 * word, length % 8);
+        atomic_store_explicit(&place->text[word], rest, memory_order_relaxed);
+    }
+}
+
 void o2n_log_raw(const char *text, size_t len)
 {
-    if (len > RAW_LIMIT) len = RAW_LIMIT;
-    uint64_t ticket = atomic_fetch_add_explicit(&issued, 1, memory_order_relaxed) + 1;
-    size_t index = ticket % CAPACITY;
-    Slot *slot = ring + index;
-    uint64_t prior = atomic_load_explicit(&slot->stamp, memory_order_relaxed);
-    /* A preempted producer can be lapped. Never let two producers
-     * write the same payload, or wait for the preempted thread. */
-    if ((prior >> 8) >= ticket || (prior & 255) == 255 ||
-        !atomic_compare_exchange_strong_explicit(&slot->stamp, &prior,
-            (ticket << 8) | 255, memory_order_relaxed, memory_order_relaxed)) {
-        /* Reservations can fail out of order after multiple wraps. */
-        uint64_t mark = atomic_load_explicit(&skipped[index], memory_order_relaxed);
-        while (mark < ticket &&
-               !atomic_compare_exchange_weak_explicit(&skipped[index], &mark, ticket,
-                   memory_order_release, memory_order_relaxed)) {
-            /* A failed exchange refreshed mark. */
-        }
+    const unsigned length = len < LONGEST ? (unsigned)len : LONGEST;
+    const uint64_t ticket = 1 + atomic_fetch_add_explicit(&issued, 1, memory_order_relaxed);
+    struct place *const place = &ring[ticket % CAPACITY];
+    if (!claim(place, ticket)) {
+        give_up(&skipped[ticket % CAPACITY], ticket);
         return;
     }
+    /* Who reads a new word has to see BUSY on the second look at the stamp. */
     atomic_thread_fence(memory_order_release);
-    for (size_t i = 0; i < len; i += 8) {
-        uint64_t word = 0;
-        size_t take = len-i < 8 ? len-i : 8;
-        if (take == 8) __builtin_memcpy(&word, text+i, 8);
-        else o2n_memcpy(&word, text+i, take);
-        atomic_store_explicit(&slot->words[i/8], word, memory_order_relaxed);
-    }
-    atomic_store_explicit(&slot->stamp, (ticket << 8) | len, memory_order_release);
+    store_text(place, text, length);
+    atomic_store_explicit(&place->stamp, stamped(ticket, length), memory_order_release);
 }
 
 /* -1 means overwritten, -2 means still pending. The payload itself
@@ -72,25 +98,25 @@ void o2n_log_raw(const char *text, size_t len)
 static int read_line(uint64_t ticket, char *buffer)
 {
     size_t index = ticket % CAPACITY;
-    Slot *slot = ring + index;
-    uint64_t stamp = atomic_load_explicit(&slot->stamp, memory_order_acquire);
-    if ((stamp >> 8) > ticket) return -1;
-    unsigned len = stamp & 255;
-    if ((stamp >> 8) != ticket || len == 255)
+    struct place *const place = &ring[index];
+    const uint64_t stamp = atomic_load_explicit(&place->stamp, memory_order_acquire);
+    if (ticket_of(stamp) > ticket) return -1;
+    const unsigned len = length_of(stamp);
+    if (ticket_of(stamp) != ticket || len == BUSY)
         return atomic_load_explicit(&skipped[index], memory_order_acquire) >= ticket ? -1 : -2;
     for (unsigned i = 0; i < len; i += 8) {
-        uint64_t word = atomic_load_explicit(&slot->words[i/8], memory_order_relaxed);
+        uint64_t word = atomic_load_explicit(&place->text[i/8], memory_order_relaxed);
         __builtin_memcpy(buffer + i, &word, 8);
     }
     atomic_thread_fence(memory_order_acquire);
-    if (atomic_load_explicit(&slot->stamp, memory_order_relaxed) != stamp) return -1;
+    if (atomic_load_explicit(&place->stamp, memory_order_relaxed) != stamp) return -1;
     buffer[len] = 0;
     return (int)len;
 }
 
 size_t o2n_log_drain(O2nLogSink sink, void *ctx)
 {
-    char buffer[248];
+    char buffer[TEXT_ROOM];
     uint64_t end = atomic_load_explicit(&issued, memory_order_relaxed);
     size_t sent = 0;
     uint64_t start = consumed;
@@ -111,18 +137,18 @@ size_t o2n_log_drain(O2nLogSink sink, void *ctx)
 
 size_t o2n_log_recent(char *out, size_t cols, size_t n)
 {
-    if (!cols || !n) return 0;
-    char buffer[248];
-    uint64_t end = atomic_load_explicit(&issued, memory_order_relaxed);
-    size_t available = end < CAPACITY ? end : CAPACITY;
-    if (available > n) available = n;
-    size_t rows = 0;
-    for (uint64_t ticket = end - available + 1; ticket <= end; ++ticket) {
-        if (read_line(ticket, buffer) < 0) continue;
-        o2n_strlcpy(out + rows*cols, buffer, cols);
-        ++rows;
+    if (!cols) return 0;
+    const uint64_t newest = atomic_load_explicit(&issued, memory_order_relaxed);
+    /* What the ring can still have of the lines asked for. */
+    uint64_t back = newest < CAPACITY ? newest : CAPACITY;
+    if (back > n) back = n;
+    char line[TEXT_ROOM], *row = out;
+    for (; back; --back) {
+        if (read_line(newest - back + 1, line) < 0) continue; /* lost, or not ready */
+        o2n_strlcpy(row, line, cols);
+        row += cols;
     }
-    return rows;
+    return (size_t)(row - out) / cols;
 }
 
 static char marker(int level)

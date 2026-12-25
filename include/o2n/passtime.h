@@ -113,6 +113,40 @@ typedef struct {
     uint64_t ctr[O2N_DT_CTRS];
 } O2nDrawPassSum;
 
+/* The stamps of one frame, in the order they were put into the command lists. A stamp
+   is 0 until the GPU has written it. */
+typedef struct {
+    uint32_t n;
+    const uint64_t *ts;
+    const uint8_t *kind;             /* what each marks */
+    const uint8_t *pass;             /* whose time ends at it */
+    const uint8_t *from;             /* at the start of a submit: why it began */
+    const uint64_t *const *ctr;      /* counters read with each, NULL without; one may be NULL too */
+} O2nPassStamps;
+
+/* The same with a stamp at each draw. */
+typedef struct {
+    uint32_t n;
+    const uint64_t *ts;
+    const bool *start;               /* the first of a submit */
+    const uint16_t *draw;            /* the entry whose time begins at it */
+    const uint64_t *const *ctr;
+} O2nDrawStamps;
+
+/* the submits whose stamps are all there and in order */
+typedef struct {
+    uint64_t busy;
+    uint64_t end;                    /* of the last one */
+    uint32_t submits;
+} O2nPassTime;
+
+/* the GPU without work, by why the next submit came no sooner */
+typedef struct {
+    uint64_t split, split_unshown;   /* we cut the list; those before the frame was shown */
+    uint64_t late;                   /* the game submitted late */
+    uint64_t first;                  /* start of the first submit */
+} O2nPassGaps;
+
 /* ---- passes ---- */
 void o2n_pt_init(O2nPassTable *t);
 uint32_t o2n_pt_find(O2nPassTable *t, const O2nPassShape *s,
@@ -123,25 +157,20 @@ void o2n_pt_draw(O2nPassTable *t, uint32_t i, uint64_t key);
 void o2n_pt_draw_vs(O2nPassTable *t, uint32_t i, uint64_t key);
 void o2n_pt_dispatch(O2nPassTable *t, uint32_t i, uint64_t groups);
 void o2n_pt_draw_vp(O2nPassTable *t, uint32_t i, uint32_t w, uint32_t h);
-/* give the time between stamps to passes; false when the stamps make no sense */
-bool o2n_pt_charge(O2nPassTable *t, const uint64_t *ts, const uint8_t *kind,
-                   const uint8_t *shape, uint32_t n,
-                   const uint64_t *const *ctr, uint64_t *busy,
-                   uint64_t *end, uint32_t *timed);
+/* Gives the time between stamps to passes. False, and nothing counted, while the last
+   stamp is not written: ask again. */
+bool o2n_pt_charge(O2nPassTable *t, const O2nPassStamps *s, O2nPassTime *out);
 /* time not inside any pass */
-void o2n_pt_gaps(const uint64_t *ts, const uint8_t *kind, const uint8_t *from,
-                 uint32_t n, uint64_t *split, uint64_t *split_unshown,
-                 uint64_t *submit, uint64_t *first);
-uint32_t o2n_pt_order(const O2nPassTable *t, uint8_t *order, uint32_t max); /* most time first */
+O2nPassGaps o2n_pt_gaps(const O2nPassStamps *s);
+uint32_t o2n_pt_order(const O2nPassTable *t, uint16_t *order, uint32_t max); /* most time first */
 void o2n_pt_reset(O2nPassTable *t);
 
 /* ---- draws ---- */
 void o2n_dt_init(O2nDrawTable *t);
 uint16_t o2n_dt_find(O2nDrawTable *t, uint8_t pass, uint64_t vs,
                      uint64_t ps, uint64_t frame);
-bool o2n_dt_charge(O2nDrawTable *t, const uint64_t *ts, const uint16_t *ent,
-                   const bool *start, uint32_t n,
-                   const uint64_t *const *ctr, uint64_t *busy);
+/* As o2n_pt_charge; the sums are in the table. */
+bool o2n_dt_charge(O2nDrawTable *t, const O2nDrawStamps *s);
 uint32_t o2n_dt_order(const O2nDrawTable *t, uint16_t *order, uint32_t max); /* most time first */
 void o2n_dt_reset(O2nDrawTable *t, uint64_t keep_after); /* drop old ones */
 uint32_t o2n_dt_by_pass(const O2nDrawTable *t, O2nDrawPassSum out[256], uint64_t *all);

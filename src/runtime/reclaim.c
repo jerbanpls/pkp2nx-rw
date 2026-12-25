@@ -40,7 +40,7 @@
 #define US(n) ((uint64_t)(n) * 1000ull)
 
 /* Passes run below this much free memory. The graphics service keeps 128 MiB
-   free for the game's heap when it maps GPU memory (GPU_MAP_HEADROOM), so this
+   free for the game's heap when it maps GPU memory (map_headroom), so this
    leaves room for GPU memory on top. */
 #define PASS_BELOW O2N_RPACE_BELOW
 #define PASS_MOST MIB(512)
@@ -601,7 +601,7 @@ const O2nReclaimOps *o2n_reclaim_ops(void)
 static Run g_held_room[MAX_HELD];
 static RunList g_held = {.at = g_held_room, .room = MAX_HELD};
 
-static void held_range(void *ctx, uint64_t addr, uint64_t size)
+static void held_range(void *ctx, const O2nGateNamer *who, uint64_t addr, uint64_t size)
 {
     keep_range(NULL, addr, size);
     if (g_own_on && size) {
@@ -761,6 +761,7 @@ static void give_kept(Job *j)
         j->left = j->list_busy = true; /* the service thread notes a pool */
         return;
     }
+    const uint64_t before = g_stat.kept_bytes;
     while (j->next < k->n && j->got < j->want) {
         const O2nGbKept e = k->e[j->next];
         if (in_a_pool(e.addr, e.size) || named_by_svc(e.addr, e.size)) {
@@ -780,7 +781,6 @@ static void give_kept(Job *j)
             j->got += e.size;
             g_stat.kept_bytes += e.size;
             g_stat.kept_reused += reused;
-            o2n_nvn_kept_given(e.size);
         }
         if (res == O2N_RECLAIM_FAILED) {
             j->next++;
@@ -792,7 +792,7 @@ static void give_kept(Job *j)
             break;
         }
     }
-    o2n_nvn_kept_unlock();
+    o2n_nvn_kept_unlock(g_stat.kept_bytes - before);
 }
 
 /* RAM compression works on this many chunks at a time: their addresses and
@@ -944,8 +944,6 @@ static void scan_quiet(uint64_t want)
              LU(k_light.gap_ns / MS(1)), LU(O2N_RPACE_LIGHT >> 20),
              LU(k_background.pause_ns / MS(1)), LU(k_background.gap_ns / MS(1)));
 }
-
-extern uint64_t g_o2n_launcher_tid;
 
 /* Announces a step before its first run. Only the launcher thread writes the
    log file, so there the line reaches the card at once. */

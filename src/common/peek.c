@@ -3,38 +3,38 @@
 #include <o2n/peek.h>
 #include <o2n/util.h>
 
-static const char *skip_space(const char *s)
-{
-    while (*s==' ' || *s=='\t') ++s;
-    return s;
-}
-
+/* "0x" and up to limit digits. The cursor stands behind them then. */
 static bool read_hex(const char **cursor, unsigned limit, uint64_t *number)
 {
     const char *s = *cursor;
     if (*s!='0' || (s[1]!='x' && s[1]!='X')) return false;
-    s += 2;
+    const char *const digits = s += 2;
     uint64_t value = 0;
-    unsigned n = 0;
-    for (;;) {
-        unsigned digit = (unsigned)(*s-'0');
-        if (digit > 9) {
-            unsigned letter = (unsigned)((*s|32)-'a');
-            if (letter >= 6) break;
-            digit = letter+10;
-        }
-        if (++n > limit) return false;
-        value = (value<<4) | digit;
-        ++s;
+    for (unsigned digit; (digit = o2n_hex_digit(*s)) < 16; ++s) {
+        if (s-digits == limit) return false;
+        value = value<<4 | digit;
     }
     *cursor = s;
     *number = value;
-    return n != 0;
+    return s != digits;
+}
+
+/* One step of an expression: 1, or 0 at its end, or -1 for a bad one, which leaves *step. */
+static int read_step(const char **cursor, O2nPeekStep *step)
+{
+    const char sign = **cursor;
+    uint64_t distance = 0;
+    if (sign!='>' && sign!='+' && sign!='-') return 0;
+    ++*cursor;
+    if (sign!='>' && !read_hex(cursor,8,&distance)) return -1;
+    step->load = sign=='>';
+    step->add = sign=='-' ? -(int64_t)distance : (int64_t)distance;
+    return 1;
 }
 
 static bool expression(const char *line, O2nPeek *p, const char **begin, const char **end)
 {
-    const char *s = skip_space(line);
+    const char *s = o2n_skip_blanks(line);
     *p = (O2nPeek){0};
     unsigned length = 0;
     while (*s!='+') {
@@ -45,9 +45,9 @@ static bool expression(const char *line, O2nPeek *p, const char **begin, const c
     }
     ++s;
     uint64_t value;
-    if (!length || !read_hex(&s,8,&value) || value%4 || skip_space(s)==s) return false;
+    if (!length || !read_hex(&s,8,&value) || value%4 || o2n_skip_blanks(s)==s) return false;
     p->offset = value;
-    *begin = s = skip_space(s);
+    *begin = s = o2n_skip_blanks(s);
     if (*s=='s' && s[1]=='p') {
         p->reg = O2N_PEEK_REG_SP;
         s += 2;
@@ -62,63 +62,75 @@ static bool expression(const char *line, O2nPeek *p, const char **begin, const c
         if (reg>30) return false;
         p->reg = reg;
     }
-    while (*s=='>' || *s=='+' || *s=='-') {
-        if (p->nsteps >= O2N_PEEK_STEPS) return false;
-        O2nPeekStep *step = p->step+p->nsteps++;
-        char op = *s++;
-        if (op=='>') step->load = true;
-        else {
-            if (!read_hex(&s,8,&value)) return false;
-            step->add = op=='-' ? -(int64_t)value : (int64_t)value;
-        }
+    O2nPeekStep step = {0};
+    for (int more; (more = read_step(&s,&step)) != 0;) {
+        if (p->nsteps == O2N_PEEK_STEPS) return false;
+        p->step[p->nsteps++] = step;
+        if (more < 0) return false;
     }
     *end = s;
     return true;
 }
 
+/* Nothing but blanks is left. */
+static bool at_end(const char *s)
+{
+    return !*o2n_skip_blanks(s);
+}
+
 bool o2n_peek_parse(const char *value, O2nPeek *out)
 {
-    const char *first, *s;
+    const char *from, *s;
+    if (!expression(value,out,&from,&s) || *s!=':') return false;
     uint64_t size;
-    if (!expression(value,out,&first,&s) || *s++!=':' || !read_hex(&s,8,&size) ||
-        *skip_space(s) || !size || size%8 || size>O2N_PEEK_FILE_MAX) return false;
-    out->size = size;
-    o2n_snprintf(out->text,sizeof out->text,"%s+0x%x %.*s",out->module,out->offset,
-                 (int)(s-first),first);
+    ++s;
+    if (!read_hex(&s,8,&size)) return false;
+    const int length = (int)(s-from);
+    if (!at_end(s)) return false;
+    if (size%8 || size<8 || size>O2N_PEEK_FILE_MAX) return false;
+    out->size = (uint32_t)size;
+    o2n_snprintf(out->text,sizeof out->text,"%s+0x%x %.*s",out->module,out->offset,length,from);
     return true;
 }
 
 bool o2n_peek_parse_value(const char *value, O2nPeek *out)
 {
-    const char *first, *s;
-    if (!expression(value,out,&first,&s) || *skip_space(s)) return false;
-    o2n_snprintf(out->text,sizeof out->text,"%.*s",(int)(s-first),first);
-    return true;
+    const char *from, *s;
+    const bool good = expression(value,out,&from,&s) && at_end(s);
+    if (good) o2n_snprintf(out->text,sizeof out->text,"%.*s",(int)(s-from),from);
+    return good;
+}
+
+/* Reads a comparison; its number, or -1. */
+static int read_comparison(const char **cursor)
+{
+    static const char signs[][3] = {
+        [O2N_PEEK_OP_EQ]="==",[O2N_PEEK_OP_NE]="!=",[O2N_PEEK_OP_GE]=">=",[O2N_PEEK_OP_LT]="<",
+    };
+    for (unsigned op=0; op<O2N_ARRAY_SIZE(signs); ++op) {
+        const size_t length = o2n_strlen(signs[op]);
+        if (o2n_strncmp(*cursor,signs[op],length)) continue;
+        *cursor += length;
+        return (int)op;
+    }
+    return -1;
 }
 
 bool o2n_peek_parse_cond(const char *value, O2nPeekCond *out)
 {
-    const char *first, *s;
-    if (!expression(value,&out->at,&first,&s)) return false;
+    const char *from, *s;
+    if (!expression(value,&out->at,&from,&s)) return false;
     out->mask = UINT64_MAX;
-    if (*s=='&') {
-        ++s;
-        if (!read_hex(&s,16,&out->mask)) return false;
-    }
-    if (skip_space(s)==s) return false;
-    s = skip_space(s);
-    char op = *s++;
-    if (op=='<') out->op = O2N_PEEK_OP_LT;
-    else {
-        if (!op || *s++!='=') return false;
-        if (op=='!') out->op = O2N_PEEK_OP_NE;
-        else if (op=='=') out->op = O2N_PEEK_OP_EQ;
-        else if (op=='>') out->op = O2N_PEEK_OP_GE;
-        else return false;
-    }
-    s = skip_space(s);
-    if (!read_hex(&s,16,&out->value) || *skip_space(s)) return false;
-    o2n_snprintf(out->text,sizeof out->text,"%.*s",(int)(s-first),first);
+    if (*s=='&' && (++s, !read_hex(&s,16,&out->mask))) return false;
+    if (*s!=' ' && *s!='\t') return false;
+    s = o2n_skip_blanks(s);
+    const int op = read_comparison(&s);
+    if (op < 0) return false;
+    out->op = (uint8_t)op;
+    s = o2n_skip_blanks(s);
+    if (!read_hex(&s,16,&out->value) || !at_end(s)) return false;
+    /* The whole condition as it was written, for the log. */
+    o2n_snprintf(out->text,sizeof out->text,"%.*s",(int)(s-from),from);
     return true;
 }
 

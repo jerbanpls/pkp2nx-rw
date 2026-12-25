@@ -40,8 +40,8 @@ void o2n_nvn_gpu_brief(char *out, size_t n)
 {
     Text t = text_in(out, n);
     uint32_t s;
-    if (mk_passed(&s)) {
-        const struct MkSlot *m = &g_mk.w[s % MK_N];
+    const struct MkSlot *const m = mk_passed(&s);
+    if (m) {
         text_add(&t, "mark %u of %u passed (", s, g_mk.next);
         if (m->at) {
             text_add(&t, "present step %u); ", m->at);
@@ -115,9 +115,8 @@ static uint64_t fr_find_back(uint32_t qi, uint64_t from, uint32_t kind)
 {
     const uint64_t oldest = from >= FR_N - 1 ? from - (FR_N - 2) : 1;
     for (uint64_t rec = from; rec >= oldest; rec--) {
-        uint8_t start[16];
-        uint32_t op = 0, size, kept;
-        if (fr_get(qi, rec, &op, &size, start, sizeof(start), &kept) && op == kind) {
+        FrEntry e;
+        if (fr_find(qi, rec, &e) && e.op == kind) {
             return rec;
         }
     }
@@ -129,11 +128,11 @@ static uint64_t fr_find_back(uint32_t qi, uint64_t from, uint32_t kind)
 static void mark_records_dump(const struct MkSlot *m)
 {
     const uint64_t rec = m->rec, around = 24;
-    fr_dump_range(m->q, rec > around ? rec - around : 1, rec + around,
-                  "near what follows the last mark that the GPU came by", 2 * around + 1, false);
-    const uint64_t bind = m->q < FR_QUEUES ? fr_find_back(m->q, rec, OP_RENDER_TARGETS) : 0;
+    fr_dump(m->q, (FrRange){rec > around ? rec - around : 1, rec + around, false},
+            "near what follows the last mark that the GPU came by");
+    const uint64_t bind = fr_find_back(m->q, rec, OP_RENDER_TARGETS);
     if (bind) {
-        fr_dump_range(m->q, bind, bind, "the last render-target bind before it", 1, false);
+        fr_dump(m->q, (FrRange){bind, bind, false}, "the last render-target bind before it");
     }
 }
 
@@ -162,19 +161,19 @@ static void hang_lists(uint32_t qi)
 }
 
 /* A queue's oldest list not passed is where it stopped, known without
-   gpu_marks too. All its records (not only FR_DUMP_MAX): room is made in the
+   gpu_marks too. Its records can be thousands of lines: room is made in the
    log ring first. */
 static void hang_records(uint32_t qi)
 {
     const QueueRing *const r = &g_rings[qi];
     const uint32_t passed = newest_passed(r, r->seq);
-    if (qi >= FR_QUEUES || passed == ~0u || passed + 1 >= r->seq || list_passed(r, passed + 1)) {
+    if (qi >= DIAG_QUEUES || passed == ~0u || passed + 1 >= r->seq || list_passed(r, passed + 1)) {
         return;
     }
-    const uint64_t done = r->list_rec[passed % PROG_N];
+    const uint64_t done = r->lists[passed % PROG_N].last_rec;
     o2n_logfile_pump();
-    fr_dump_range(qi, done + 1, r->list_rec[(passed + 1) % PROG_N],
-                  "the first list that the GPU did not finish", 4096u, false);
+    fr_dump(qi, fr_newest(done + 1, r->lists[(passed + 1) % PROG_N].last_rec, false),
+            "the first list that the GPU did not finish");
 }
 
 static void hang_events(uint32_t qi)
@@ -195,7 +194,7 @@ void o2n_nvn_hang_report(void)
     }
     mk_report();
     uint32_t s;
-    const struct MkSlot *const m = mk_passed(&s) ? &g_mk.w[s % MK_N] : NULL;
+    const struct MkSlot *const m = mk_passed(&s);
     if (m && !m->at) {
         mark_records_dump(m);
     }
@@ -233,12 +232,10 @@ static void queue_fault_log(uint32_t qi, const struct QueueFault *f)
     queue_channel_log(qi);
     O2N_ERR("NVN: queue %u: replay came as far as record %lu (op %u); at submit %lu its "
             "channel was found dead (records %lu-%lu had gone out just before)",
-            qi + 1, UL(g_rec_index), g_rec_op, UL(f->submit), UL(f->recs[0]), UL(f->recs[1]));
-    if (g_cap_on) {
-        cap_stop("the GPU channel failed");
-    }
+            qi + 1, UL(g_rec_now.index), g_rec_now.op, UL(f->submit), UL(f->recs[0]), UL(f->recs[1]));
+    cap_stop("the GPU channel failed");
     if (!f->submit) { /* fault_seen has not dumped them */
-        fr_dump(qi, last > 400 ? last - 400 : 1, last,
+        fr_dump(qi, (FrRange){last > 400 ? last - 400 : 1, last, false},
                 "what was replayed last when the GPU channel was found dead");
     }
     fault_report_end();
@@ -268,15 +265,13 @@ static void fault_seen(uint32_t qi, const NvnQueueHost *q, struct QueueFault *f)
     O2N_ERR("NVN: queue %u: an error of its GPU channel came to light as submit %lu was to be made "
             "(records %lu-%lu went with the submit before)",
             qi + 1, UL(f->submit), UL(f->recs[0]), UL(f->recs[1]));
-    if (g_cap_on) {
-        cap_stop("there is an error on the GPU channel");
-    }
+    cap_stop("there is an error on the GPU channel");
     queue_channel_log(qi);
     const QueueRing *r = &g_rings[qi];
     const uint64_t sent = f->last[1];
     /* From 2 back: the newest list is this submit's own, not sent yet. */
     const uint32_t back = back_to_passed(r, r->seq, 2, PROG_N), list = r->seq - back;
-    const uint64_t done = back ? r->list_rec[list % PROG_N] : 0;
+    const uint64_t done = back ? r->lists[list % PROG_N].last_rec : 0;
     if (back && done < sent) {
         const uint64_t end = sent - done > FR_FAULT_MAX ? done + FR_FAULT_MAX : sent;
         O2N_ERR("NVN: queue %u: list %u, up to record %lu, is the last the GPU reported as done, "
@@ -288,19 +283,20 @@ static void fault_seen(uint32_t qi, const NvnQueueHost *q, struct QueueFault *f)
                 qi + 1, f->behind, UL(f->behind_at));
         list_table_log(qi, r, true);
         wlog_dump(qi, done + 1, g_fault_addr);
-        fr_dump_range(qi, done + 1, end, "records of the lists the GPU did not report as done; "
-                                         "what failed is one of these", FR_FAULT_MAX, true);
+        fr_dump(qi, (FrRange){done + 1, end, true},
+                "records of the lists the GPU did not report as done; what failed is one of these");
     } else {
         if (back) {
             O2N_ERR("NVN: queue %u: all lists sent were reported as done, up to list %u and its "
                     "last record %lu; what failed came later",
                     qi + 1, list, UL(done));
-            fr_dump_writes(qi, sent, "what had been submitted last when the GPU channel reported "
-                                     "its error");
+            fr_dump(qi, fr_newest(1, sent, true), "what had been submitted last when the GPU "
+                                                  "channel reported its error");
         } else {
-            fr_dump_writes(qi, sent, "the last records submitted before the GPU channel signalled "
-                           "its error (no progress report tells which): the GPU is behind, so the "
-                           "one that failed is one of them");
+            fr_dump(qi, fr_newest(1, sent, true),
+                    "the last records submitted before the GPU channel signalled its error (no "
+                    "progress report tells which): the GPU is behind, so the one that failed is "
+                    "one of them");
         }
         list_table_log(qi, r, true);
         wlog_dump(qi, sent > 4000 ? sent - 4000 : 1, g_fault_addr);
@@ -347,7 +343,7 @@ void o2n_nvn_fault_report_wait(uint32_t ms)
 /* A CPU fault in a service call, back at the guard: the call is over. */
 static void service_guard_hit(NvnCall *c)
 {
-    guard_log(c->op < NC_OPS && k_nc_names[c->op] ? k_nc_names[c->op] : "service call");
+    guard_log(call_name(c->op, "service call"));
     if (c->op == NC_SUBMIT) {
         /* The jump went past replay_list's end: without this every later list
            would be refused as one replayed inside another. */
@@ -359,7 +355,7 @@ static void service_guard_hit(NvnCall *c)
                                                              : "is fine";
         O2N_ERR("NVN: ... in queue %u at record %lu (record op %u): the submit ends there, and "
                 "what follows is dropped; the GPU channel %s",
-                slot, UL(g_rec_index), g_rec_op, chan);
+                slot, UL(g_rec_now.index), g_rec_now.op, chan);
     }
     c->result = k_fail;
     gpu_error_report();
@@ -453,7 +449,7 @@ static NvnSyncHost *sync_answerable(const NvnCall *c)
    call in its turn. */
 static bool sync_wait_defer(const NvnCall *c)
 {
-    if (!c->a[1] || g_serialize ||
+    if (!c->a[1] || g_serial.mode ||
         g_nvn_post.tail == __atomic_load_n(&g_nvn_post.head, __ATOMIC_ACQUIRE)) {
         return false;
     }
@@ -506,8 +502,7 @@ static void post_note_waiting(void)
    before it. */
 static bool post_run(NvnCall *c)
 {
-    if (c->op == NC_PRESENT && g_nvn_present_game && (pp_any() || !o2n_gfx_image_wait(0)) &&
-        pp_add(c)) {
+    if (c->op == NC_PRESENT && pp_put(c)) {
         return false;
     }
     o2n_nvn_service(c);
@@ -529,8 +524,7 @@ static void sync_fence_done(uint32_t sync)
    image, or the oldest call. False: there is none. */
 bool o2n_nvn_post_step(void)
 {
-    if (pp_ready()) {
-        pp_run();
+    if (pp_step()) {
         return true;
     }
     NvnPost *const post = &g_nvn_post;
@@ -541,10 +535,10 @@ bool o2n_nvn_post_step(void)
     post_note_waiting();
     NvnPostEntry *const e = &post->e[n % NVN_POST_SLOTS];
     NvnCall c = e->c;
-    if (e->need && pp_any()) {
+    if (e->need) {
         /* Queued by a thread that has a window texture again before the
            present that frees it ran: that present comes first. */
-        pp_flush(e->need);
+        pp_show_to(e->need);
     }
     if (c.op == NC_SUBMIT) {
         c.p[0] = e->handles; /* in post->ctl, the game's until ctl_tail passes them */
@@ -620,7 +614,7 @@ static bool tex_init_waits(const NvnCall *c, uint32_t seq)
 /* The early answer to a sync wait; false: not yet. */
 static bool sync_early(NvnCall *c, uint32_t seq)
 {
-    const uint32_t r = sync_poll((uint32_t)c->a[0], 0, c->a[2] != 0);
+    const uint32_t r = sync_poll(c, 0);
     if (r == NVN_SYNC_TIMEOUT_EXPIRED && c->a[1]) {
         /* A timed wait goes on, unless it is the one that let later work run
            (sync_wait_defer) and its time is up. */
@@ -664,7 +658,7 @@ bool o2n_nvn_serve_early(void)
         return sync_answerable(c) && sync_early(c, seq);
     case NC_TEX_INIT:
     case NC_RANGE:
-        if (g_serialize || (op == NC_TEX_INIT && tex_init_waits(c, seq))) {
+        if (g_serial.mode || (op == NC_TEX_INIT && tex_init_waits(c, seq))) {
             return false; /* in its turn */
         }
         (void)o2n_nvn_service(c);

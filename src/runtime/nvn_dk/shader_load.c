@@ -4,10 +4,11 @@
 
 /* --- loading shaders ---------------------------------------------------------------- */
 
-/* For the frame pacing report: service thread ticks in loads, those of them
-   in pack reads, the loads, those of a kept shader; and the ticks in making
-   GPU memory blocks. */
-static uint64_t g_ld_ticks, g_ld_read_ticks, g_ld_n, g_ld_reused, g_blk_ticks;
+/* For the frame pacing report, since the start. */
+static struct {
+    uint64_t n, reused;         /* loads, and those of a shader that was kept */
+    uint64_t ticks, read_ticks; /* the service thread's in loads; of them in pack reads */
+} g_loads;
 
 static uint32_t g_shaders_loaded;
 static uint32_t g_shaders_fix;     /* of them from the fix pack */
@@ -22,20 +23,23 @@ static uint32_t g_gfx_scratch_max;
 /* Loaded shaders stay for the run, by key: games free programs and make them
    again, and a load reads the SD card and takes code memory, which is never
    given back. All in the record comes from the key and the pack, so the
-   programs with a key share it. Once the table is full, a new one belongs
-   to its program. Service thread. */
-static uint32_t g_sh_table_n;
-#define SH_TABLE 16384u
-static NvnShader *g_sh_table[SH_TABLE];
+   programs with a key share it. A quarter of the table stays free, so that a
+   search ends soon; once the rest is taken, a new one belongs to its
+   program. Service thread. */
+#define KEPT_PLACES 16384u
+static struct {
+    uint32_t n;
+    NvnShader *shader[KEPT_PLACES];
+} g_kept;
 
 /* The place of key's shader, or the free one for it. */
 static NvnShader **sh_place(uint64_t key)
 {
-    uint32_t i = key_home(key, SH_TABLE);
-    while (g_sh_table[i] && g_sh_table[i]->key != key) {
-        i = (i + 1) & (SH_TABLE - 1);
+    uint32_t i = key_home(key, KEPT_PLACES);
+    while (g_kept.shader[i] && g_kept.shader[i]->key != key) {
+        i = (i + 1) % KEPT_PLACES;
     }
-    return &g_sh_table[i];
+    return &g_kept.shader[i];
 }
 
 static NvnShader *sh_kept(uint64_t key)
@@ -43,31 +47,35 @@ static NvnShader *sh_kept(uint64_t key)
     return *sh_place(key);
 }
 
-static void sh_keep(NvnShader *s)
+/* Keeps a new shader, if there is room. */
+static bool sh_keep(NvnShader *s)
 {
-    if (g_sh_table_n < SH_TABLE / 4 * 3) {
-        g_sh_table_n++;
-        s->kept = 1;
+    const bool room = g_kept.n < KEPT_PLACES / 4 * 3;
+    if (room) {
         *sh_place(s->key) = s;
+        g_kept.n++;
     } else {
         ONCE("NVN: %u loaded shaders fill their table; each further one is read again whenever "
              "a program loads it",
-             g_sh_table_n);
+             g_kept.n);
     }
+    return room;
 }
+
+/* NvnProgHost.state */
+enum { PROG_NOT_TRIED = 0, PROG_LOADED = 1, PROG_FAILED = 2 };
 
 /* A program lets go of its shaders. Those in the table of loaded shaders stay
    there; the others were its alone. */
 static void prog_unload(NvnProgHost *p)
 {
-    for (uint32_t i = 0; i < NVN_STAGES; i++) {
-        NvnShader *const s = p->sh[i];
-        if (s && !s->kept) {
-            free(s);
+    for (NvnShader **s = p->sh; s < p->sh + NVN_STAGES; s++) {
+        if (*s && !(*s)->kept) {
+            free(*s);
         }
-        p->sh[i] = NULL;
+        *s = NULL;
     }
-    p->state = 0;
+    p->state = PROG_NOT_TRIED;
 }
 
 /* A device reset takes the code memory away: all shaders go, and programs
@@ -81,11 +89,11 @@ static void sh_table_reset(void)
         }
     }
     /* After the programs: they still ask a shader whether it is in here. */
-    for (uint32_t i = 0; i < SH_TABLE; i++) {
-        free(g_sh_table[i]);
+    for (NvnShader **s = g_kept.shader; s < g_kept.shader + KEPT_PLACES; s++) {
+        free(*s);
+        *s = NULL;
     }
-    memset(g_sh_table, 0, sizeof(g_sh_table));
-    g_sh_table_n = 0;
+    g_kept.n = 0;
     g_prog_gen++;
 }
 
@@ -137,7 +145,7 @@ static void sh_attrs(NvnShader *s, const uint8_t *mod, const O2nDkshHeader *dh)
    (a shader swap). NULL: nowhere, which is noted. */
 static const O2nPackIndex *load_find(uint64_t key, uint64_t *src, PackPart **part)
 {
-    *src = swap_key(key);
+    *src = pack_key(key);
     const O2nPackIndex *ix = pack_find(*src, part);
     if (*src != key) {
         if (ix) {
@@ -174,7 +182,7 @@ static uint8_t *load_read(uint64_t src, const O2nPackIndex *ix, FILE *f)
             buf = NULL;
         }
     }
-    g_ld_read_ticks += armGetSystemTick() - start;
+    g_loads.read_ticks += armGetSystemTick() - start;
     return buf;
 }
 
@@ -202,7 +210,7 @@ static uint8_t *entry_module(uint8_t *buf, uint32_t size)
 /* Whether a queue has the scratch per warp the shader needs. */
 static bool load_scratch_ok(uint64_t key, bool compute, uint32_t scratch)
 {
-    if (scratch <= g_queue_scratch) {
+    if (scratch <= g_first_queue.scratch) {
         return true;
     }
     if (compute && scratch <= BIG_SCRATCH_MAX) {
@@ -215,7 +223,7 @@ static bool load_scratch_ok(uint64_t key, bool compute, uint32_t scratch)
     if (g_shaders_scratch <= 8) {
         O2N_ERR("NVN: shader %016lx is not loaded: it needs 0x%x bytes of scratch per warp, and "
                 "the queues have 0x%x (0x%x for compute shaders)%s",
-                LU(key), scratch, g_queue_scratch, BIG_SCRATCH_MAX,
+                LU(key), scratch, g_first_queue.scratch, BIG_SCRATCH_MAX,
                 g_shaders_scratch == 8 ? " (later ones are counted only)" : "");
     }
     return false;
@@ -225,7 +233,7 @@ static bool load_scratch_ok(uint64_t key, bool compute, uint32_t scratch)
 static void load_depth_off(uint64_t key, uint8_t *mod, const O2nDkshHeader *dh)
 {
     static uint32_t done;
-    if (key_index(g_depth_off, g_ndepth_off, key) == g_ndepth_off) {
+    if (key_index(g_no_depth.key, g_no_depth.n, key) == g_no_depth.n) {
         return;
     }
     if (!o2n_dksh_drop_depth(mod, dh->control_size, mod + dh->control_size, dh->code_size)) {
@@ -279,15 +287,14 @@ static uint32_t module_scratch(const uint8_t *mod, const O2nDkshHeader *dh)
 /* deko3d's shader from module mod, whose code goes into code memory. */
 static bool load_code(NvnShader *s, uint64_t key, const uint8_t *mod, const O2nDkshHeader *dh)
 {
-    DkMemBlock mb;
-    uint32_t off;
-    if (!code_alloc(dh->code_size, &mb, &off)) {
+    const CodePlace at = code_place(dh->code_size);
+    if (!at.mb) {
         return false;
     }
-    memcpy((uint8_t *)dkMemBlockGetCpuAddr(mb) + off, mod + dh->control_size, dh->code_size);
+    memcpy((uint8_t *)dkMemBlockGetCpuAddr(at.mb) + at.off, mod + dh->control_size, dh->code_size);
     const uint32_t errors_before = g_dk_errors;
     DkShaderMaker maker;
-    dkShaderMakerDefaults(&maker, mb, off);
+    dkShaderMakerDefaults(&maker, at.mb, at.off);
     maker.control = mod;
     dkShaderInitialize(&s->shader, &maker);
     if (errors_before == g_dk_errors && dkShaderIsValid(&s->shader)) {
@@ -308,7 +315,7 @@ static void gfx_scratch_note(const NvnShader *s)
     if (s->scratch >= GFX_SCRATCH_NOTE) {
         O2N_INFO("NVN: no graphics shader so far needs as much scratch as %016lx (stage %u): "
                  "0x%x bytes per warp; the first queue has 0x%x",
-                 LU(s->key), s->dk_stage, s->scratch, g_queue_scratch);
+                 LU(s->key), s->dk_stage, s->scratch, g_first_queue.scratch);
     }
 }
 
@@ -355,7 +362,7 @@ static NvnShader *load_shader(uint64_t key)
 {
     NvnShader *s = sh_kept(key);
     if (s) {
-        g_ld_reused++;
+        g_loads.reused++;
         return s;
     }
     pack_open();
@@ -378,7 +385,7 @@ static NvnShader *load_shader(uint64_t key)
     g_shaders_loaded++;
     g_shaders_fix += from_fix(part);
     note_loaded(key, part);
-    sh_keep(s);
+    s->kept = sh_keep(s);
     if (g_shaders_loaded <= 4 || !(g_shaders_loaded & (g_shaders_loaded - 1))) {
         O2N_INFO("NVN: %u shader(s) loaded from the pack so far (%u of them from %s), %u were "
                  "missing and %u over the scratch limit; at most 0x%x bytes of graphics scratch "
@@ -399,18 +406,19 @@ static NvnShader *load_shader(uint64_t key)
  * few KiB at most, all of them about 1% of the code. */
 #define C1_BLOCKS 32u
 #define C1_BLOCK (1u << 20)
-static uint32_t g_c1_n, g_c1_used; /* blocks, and bytes used in the last */
-static DkMemBlock g_c1[C1_BLOCKS];
-
-/* Where the copy of a key's segment is: an open table of C1_MAP entries. */
-#define C1_MAP (1u << 15)
+/* Where the copy of a key's segment is: an open table of C1_PLACES entries. */
+#define C1_PLACES (1u << 15)
 typedef struct {
     uint64_t key;
     uint64_t gpu;  /* the copy */
     uint32_t size; /* the segment's */
     uint32_t used; /* 1: there is a key here */
 } C1Ent;
-static C1Ent *g_c1_map;
+static struct {
+    DkMemBlock block[C1_BLOCKS];
+    uint32_t n, used; /* blocks, and bytes used in the last */
+    C1Ent *table;     /* made with the first copy */
+} g_c1;
 
 static uint32_t g_dither; /* gpu_ordered_dither */
 
@@ -420,27 +428,27 @@ BOOT_OPTION(o2n_nvn_set_dither, uint32_t, g_dither)
    full, or there is no memory for it. */
 static C1Ent *c1_entry(uint64_t key)
 {
-    if (!g_c1_map && !(g_c1_map = calloc(C1_MAP, sizeof(*g_c1_map)))) {
-        return NULL;
+    if (!g_c1.table) {
+        g_c1.table = calloc(C1_PLACES, sizeof(C1Ent));
     }
-    uint32_t i = key_home(key, C1_MAP);
-    for (uint32_t n = 0; n < C1_MAP; n++, i = (i + 1) % C1_MAP) {
-        C1Ent *e = &g_c1_map[i];
-        if (!e->used || e->key == key) {
-            return e;
+    const uint32_t home = key_home(key, C1_PLACES);
+    for (uint32_t n = 0; g_c1.table && n < C1_PLACES; n++) {
+        C1Ent *const at = &g_c1.table[(home + n) % C1_PLACES];
+        if (!at->used || at->key == key) {
+            return at;
         }
     }
     return NULL;
 }
 
-/* Room for size bytes in the blocks: at g_c1_used of the last one. */
+/* Room for size bytes in the blocks: at g_c1.used of the last one. */
 static bool c1_room(uint32_t size)
 {
-    if (g_c1_n && size <= C1_BLOCK - g_c1_used) {
+    if (g_c1.n && size <= C1_BLOCK - g_c1.used) {
         return true;
     }
     DkMemBlock mb = NULL;
-    if (g_c1_n < C1_BLOCKS) {
+    if (g_c1.n < C1_BLOCKS) {
         DkMemBlockMaker mk;
         dkMemBlockMakerDefaults(&mk, g_nvn.dev, C1_BLOCK);
         mb = memblock_create(&mk);
@@ -453,42 +461,64 @@ static bool c1_room(uint32_t size)
              C1_BLOCKS * C1_BLOCK >> 20);
     }
     if (mb) {
-        g_c1[g_c1_n++] = mb;
-        g_c1_used = 0;
+        g_c1.block[g_c1.n++] = mb;
+        g_c1.used = 0;
     }
     return mb != NULL;
+}
+
+/* The device goes: the copies do, and where they were. */
+static void c1_drop(void)
+{
+    while (g_c1.n) {
+        dkMemBlockDestroy(g_c1.block[--g_c1.n]);
+    }
+    g_c1.used = 0;
+    free(g_c1.table);
+    g_c1.table = NULL;
+}
+
+static bool all_zero(const uint8_t *p, uint32_t n)
+{
+    uint32_t i = 0;
+    while (i < n && !p[i]) {
+        i++;
+    }
+    return i == n;
+}
+
+/* gpu_ordered_dither flat: makes the dither tables in a copy even. The game's
+   own memory stays as it is. */
+static void c1_flatten(uint8_t *copy, uint32_t n)
+{
+    static uint32_t told;
+    uint32_t first = 0;
+    const uint32_t tables = g_dither == O2N_DITHER_FLAT ? o2n_dither_flatten(copy, n, &first) : 0;
+    if (tables && told++ < 4) {
+        O2N_INFO("NVN: gpu_ordered_dither flat: %u dither matrix(es) in a shader's constants made "
+                 "even, beginning at +0x%x",
+                 tables, first);
+    }
 }
 
 /* Copies the n bytes at cpu for the free entry e, which is key's then. */
 static bool c1_fill(C1Ent *e, uint64_t key, uint64_t cpu, uint32_t n)
 {
-    static uint32_t count, zero, flattened;
+    static uint32_t count, zero;
     static uint64_t bytes;
     const uint32_t size = (n + DK_UNIFORM_BUF_ALIGNMENT - 1) & ~(DK_UNIFORM_BUF_ALIGNMENT - 1);
     if (!cpu || !n || n > 0x10000 || !c1_room(size)) {
         return false;
     }
-    const uint8_t *src = (const uint8_t *)(uintptr_t)cpu;
-    uint8_t *dst = (uint8_t *)dkMemBlockGetCpuAddr(g_c1[g_c1_n - 1]) + g_c1_used;
-    uint8_t any = 0;
-    for (uint32_t i = 0; i < n; i++) {
-        any |= src[i];
-    }
-    memcpy(dst, src, n);
-    memset(dst + n, 0, size - n);
-    if (g_dither == O2N_DITHER_FLAT) {
-        uint32_t first = 0;
-        const uint32_t tables = o2n_dither_flatten(dst, n, &first);
-        if (tables && flattened++ < 4) {
-            O2N_INFO("NVN: gpu_ordered_dither flat: %u dither matrix(es) in a shader's constants "
-                     "made even, beginning at +0x%x",
-                     tables, first);
-        }
-    }
-    *e = (C1Ent){key, dkMemBlockGetGpuAddr(g_c1[g_c1_n - 1]) + g_c1_used, size, 1};
-    g_c1_used += size;
+    const DkMemBlock mb = g_c1.block[g_c1.n - 1];
+    uint8_t *const copy = (uint8_t *)dkMemBlockGetCpuAddr(mb) + g_c1.used;
+    memcpy(copy, (const void *)(uintptr_t)cpu, n);
+    memset(copy + n, 0, size - n);
+    c1_flatten(copy, n);
+    *e = (C1Ent){key, dkMemBlockGetGpuAddr(mb) + g_c1.used, size, 1};
+    g_c1.used += size;
     bytes += size;
-    zero += !any;
+    zero += all_zero((const void *)(uintptr_t)cpu, n);
     count++;
     if (!(count & (count - 1))) {
         O2N_INFO("NVN: %u shader constant segment(s) kept (%u all zero), %lu KiB", count, zero,
@@ -500,54 +530,53 @@ static bool c1_fill(C1Ent *e, uint64_t key, uint64_t cpu, uint32_t n)
 /* The CPU address of a copy's GPU address; NULL for any other. */
 static const void *c1_cpu(uint64_t gpu)
 {
-    for (uint32_t i = 0; i < g_c1_n; i++) {
-        const uint64_t off = gpu - dkMemBlockGetGpuAddr(g_c1[i]);
+    for (const DkMemBlock *mb = g_c1.block; mb < g_c1.block + g_c1.n; mb++) {
+        const uint64_t off = gpu - dkMemBlockGetGpuAddr(*mb);
         if (off < C1_BLOCK) {
-            return (const uint8_t *)dkMemBlockGetCpuAddr(g_c1[i]) + off;
+            return (const uint8_t *)dkMemBlockGetCpuAddr(*mb) + off;
         }
     }
     return NULL;
 }
 
-/* NC_SHADER_SEEN: the shader key has its code at `code` (ncode bytes), its
-   constants from +c1a on. False: they have no copy, so the code has to
-   stay. */
-static bool c1_keep(uint64_t key, uint64_t code, uint64_t ncode, uint64_t c1a)
+/* The game registered the shader, whose constants are at the end of its code.
+   False: they have no copy, so the code has to stay. */
+static bool c1_keep(const NvnPrekey *s)
 {
-    if (ncode <= c1a) {
+    if (s->ncode <= s->c1a) {
         return true;
     }
-    C1Ent *e = g_nvn.dev ? c1_entry(key) : NULL;
+    C1Ent *e = g_nvn.dev ? c1_entry(s->key) : NULL;
     if (!e) {
         ONCE("NVN: no copy of the shader constants was made (%s), so the memory of that code stays "
              "taken",
              g_nvn.dev ? "no room is left in the table" : "no device yet");
         return false;
     }
-    return e->used || c1_fill(e, key, code + c1a, (uint32_t)(ncode - c1a));
+    return e->used || c1_fill(e, s->key, s->cpu + s->c1a, s->ncode - s->c1a);
 }
 
-/* At a program load. Without a copy yet (the code was seen before there was
-   a device, or has its key from no cache) the code is still there:
-   nvnProgramSetShaders found n bytes of constants at cpu. */
-static bool c1_upload(NvnShader *s, uint64_t cpu, uint32_t n)
+/* At a program load: the copy of key's constants, NULL if there is none.
+   Without one yet (the code was seen before there was a device, or has its key
+   from no cache) the code is still there: nvnProgramSetShaders found n bytes
+   of constants at cpu. */
+static const C1Ent *c1_find(uint64_t key, uint64_t cpu, uint32_t n)
 {
-    C1Ent *e = c1_entry(s->key);
-    if (!e || (!e->used && !c1_fill(e, s->key, cpu, n))) {
-        return false;
-    }
-    s->c1_gpu = e->gpu;
-    s->c1_size = e->size;
-    /* A few, to compare with what the offline tools see. */
+    C1Ent *const e = c1_entry(key);
+    return e && (e->used || c1_fill(e, key, cpu, n)) ? e : NULL;
+}
+
+/* A few, to compare with what the offline tools see. */
+static void c1_log(const C1Ent *e)
+{
     static uint32_t told;
     const uint32_t *w = told < 6 && e->size >= 32 ? c1_cpu(e->gpu) : NULL;
     if (w) {
         told++;
         O2N_INFO("NVN: shader %016lx has %u bytes of constants, the first words: %08x %08x %08x "
                  "%08x %08x %08x %08x %08x",
-                 LU(s->key), e->size, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+                 LU(e->key), e->size, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
     }
-    return true;
 }
 
 /* --- programs ------------------------------------------------------------------------ */
@@ -574,15 +603,29 @@ static bool reads_bank(const NvnShader *s, uint32_t bank)
     return b < end;
 }
 
+/* Gives a loaded shader its own constants: what is at cpu, or an earlier copy. */
+static void prog_own_bank(NvnShader *s, uint64_t cpu, uint32_t n)
+{
+    static uint32_t missing;
+    const C1Ent *const own = c1_find(s->key, cpu, n);
+    if (own) {
+        s->c1_gpu = own->gpu;
+        s->c1_size = own->size;
+        c1_log(own);
+    } else if (missing++ < 8) {
+        O2N_ERR("NVN: shader %016lx uses constants of its own, but they are nowhere to be found "
+                "(%u bytes at 0x%lx)",
+                LU(s->key), n, LU(cpu));
+    }
+}
+
 /* Finds the constant banks a loaded shader of p needs besides the game's. */
 static void prog_banks(const NvnProgHost *p, uint32_t i)
 {
-    static uint32_t missing, drivers;
+    static uint32_t drivers;
     NvnShader *s = p->sh[i];
-    if (reads_bank(s, O2N_PACK_CBUF_OWN) && !c1_upload(s, p->c1[i], p->c1n[i]) && missing++ < 8) {
-        O2N_ERR("NVN: shader %016lx uses constants of its own, but they are nowhere to be found "
-                "(%u bytes at 0x%lx)",
-                LU(s->key), p->c1n[i], LU(p->c1[i]));
+    if (reads_bank(s, O2N_PACK_CBUF_OWN)) {
+        prog_own_bank(s, p->c1[i], p->c1n[i]);
     }
     if (reads_bank(s, 0) && drivers++ < 8) {
         O2N_INFO("NVN: shader %016lx uses constant bank 0, the driver's; it gets the base instance "
@@ -591,42 +634,57 @@ static void prog_banks(const NvnProgHost *p, uint32_t i)
     }
 }
 
-/* Loads the program's shaders, if that was not tried before. True: all are
-   there. state: 0 not tried, 1 loaded, 2 failed. */
-static bool prog_load(NvnProgHost *p)
+/* Loads the shader of the program's i-th stage. */
+static bool prog_load_stage(NvnProgHost *p, uint32_t i)
 {
-    enum { ALL_THERE = 1, NOT_ALL = 2 };
-    if (p->state) {
-        return p->state == ALL_THERE;
-    }
-    g_prog_gen++;
-    p->state = NOT_ALL; /* for every way out but the last */
-    uint32_t keys = 0;
-    while (keys < p->n && p->keyed[keys]) {
-        keys++;
-    }
-    if (keys < p->n) {
-        return false;
-    }
-    uint32_t stages = 0;
-    for (uint32_t i = 0; i < p->n; i++) {
-        const uint64_t start = armGetSystemTick();
-        NvnShader *s = load_shader(p->key[i]);
-        g_ld_n++;
-        g_ld_ticks += armGetSystemTick() - start;
-        if (!s) {
-            g_nvn.programs_missing++;
-            return false;
-        }
-        p->sh[i] = s;
-        stages |= 1u << s->dk_stage; /* the pack knows the stage */
+    const uint64_t start = armGetSystemTick();
+    p->sh[i] = load_shader(p->key[i]);
+    g_loads.ticks += armGetSystemTick() - start;
+    g_loads.n++;
+    if (p->sh[i]) {
         prog_banks(p, i);
+    } else {
+        g_nvn.programs_missing++;
     }
+    return p->sh[i] != NULL;
+}
+
+/* Loads the program's shaders, in the game's order of stages. The first that
+   fails ends it for good, and the ones before it stay. */
+static __attribute__((noinline)) void prog_try(NvnProgHost *p)
+{
+    /* As after a failure from here on, also if an error of deko3d's jumps out
+       of a load. Draws look at their programs again, now and once it is
+       there: a shader can come to lie where another was. */
+    p->state = PROG_FAILED;
     g_prog_gen++;
-    p->state = ALL_THERE;
-    p->pg_keep = 0;
-    p->dk_mask = stages;
-    return true;
+    uint32_t good = 0;
+    while (good < p->n && p->keyed[good]) {
+        good++;
+    }
+    if (good < p->n) {
+        return;
+    }
+    uint32_t mask = 0;
+    for (good = 0; good < p->n && prog_load_stage(p, good); good++) {
+        mask |= 1u << p->sh[good]->dk_stage; /* the pack knows the stage */
+    }
+    if (good == p->n) {
+        p->dk_mask = mask;
+        p->pg_keep = 0;
+        p->state = PROG_LOADED;
+        g_prog_gen++;
+    }
+}
+
+/* Whether the program has all its shaders; they are loaded if that was not
+   tried before. At each bind of a program. */
+static inline bool prog_load(NvnProgHost *p)
+{
+    if (p->state == PROG_NOT_TRIED) {
+        prog_try(p);
+    }
+    return p->state == PROG_LOADED;
 }
 
 /* --- state deko3d needs help with ------------------------------------------------------ */

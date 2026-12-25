@@ -582,14 +582,14 @@ static uint32_t pack(const Chunk *c) {
 
 /* One range that somebody named; of those the gate knows the widest is kept,
    for the log. */
-static void named_fn(void *ctx, uint64_t addr, uint64_t size) {
+static void named_fn(void *ctx, const O2nGateNamer *who, uint64_t addr, uint64_t size) {
     Named *n = (Named *)ctx;
     const bool meets = size != 0u && addr < n->hi && addr + size > n->lo;
     n->hit = n->hit || meets;
     if (meets && n->gate && n->size <= size) {
         n->size = size;
         n->at = addr;
-        o2n_gate_inflight_namer(&n->who);
+        n->who = *who;
     }
 }
 

@@ -15,14 +15,15 @@
 
 /* --- pools --------------------------------------------------------------------- */
 
+/* The game's object of each pool; NULL: that number is free. Under g_vd.lk. */
+static const void *g_pool[64];
+enum { POOLS = sizeof(g_pool) / sizeof(g_pool[0]) };
+
 uint32_t vd_pool_of(const void *type)
 {
-    const VdTypeHead *h = type;
-    if (!h || h->magic != VD_MAGIC || !h->key || h->key > VD_MAX_POOL) {
-        return 0;
-    }
-    const VdPool *p = &g_vd.pool[h->key - 1];
-    return p->magic == VD_MAGIC && p->type == type ? h->key : 0;
+    const VdMark m = type ? *(const VdMark *)type : (VdMark){0};
+    const bool ours = m.magic == VD_MAGIC && m.key && m.key <= POOLS && g_pool[m.key - 1] == type;
+    return ours ? m.key : 0;
 }
 
 VdPref vd_pref(uint16_t w, uint16_t h, uint32_t fmt, uint32_t mode)
@@ -48,22 +49,17 @@ uint32_t vd_pool_init(void *t, void *mem, uint64_t size, const VdPref *p, uint32
         O2N_ERR("vdec: an image pool from a preference the runtime did not make");
     }
     uint32_t k = 0;
-    o2n_spin_lock(&g_vd.lk);
-    while (k < VD_MAX_POOL && g_vd.pool[k].magic) {
+    vd_hold();
+    while (k < POOLS && g_pool[k]) {
         k++;
     }
-    if (k < VD_MAX_POOL) {
-        g_vd.pool[k] = (VdPool){.magic = VD_MAGIC,
-                                .w = p->w,
-                                .h = p->h,
-                                .fmt = p->fmt,
-                                .count = n ? n : 1,
-                                .type = t};
-        *(VdTypeHead *)t = (VdTypeHead){.magic = VD_MAGIC, .key = k + 1};
+    if (k < POOLS) {
+        g_pool[k] = t;
+        *(VdMark *)t = (VdMark){.magic = VD_MAGIC, .key = k + 1};
     }
-    o2n_spin_unlock(&g_vd.lk);
-    if (k == VD_MAX_POOL) {
-        O2N_ERR("vdec: more than %u image pools at once", VD_MAX_POOL);
+    vd_leave();
+    if (k == POOLS) {
+        O2N_ERR("vdec: more than %u image pools at once", POOLS);
         return O2N_VD_RC_BAD_ARG;
     }
     return 0;
@@ -73,22 +69,19 @@ uint32_t vd_pool_init(void *t, void *mem, uint64_t size, const VdPref *p, uint32
    read through then. */
 void vd_pool_fin(void *t)
 {
-    o2n_spin_lock(&g_vd.lk);
+    vd_hold();
     const uint32_t n = vd_pool_of(t);
     if (n) {
-        g_vd.pool[n - 1] = (VdPool){0};
-        ((VdTypeHead *)t)->magic = 0;
+        g_pool[n - 1] = NULL;
+        ((VdMark *)t)->magic = 0;
     }
-    o2n_spin_unlock(&g_vd.lk);
+    vd_leave();
 }
 
 uint32_t vd_pool_alias(void)
 {
-    if (vd_once(VD_ONCE_ALIAS)) {
-        O2N_ERR("vdec: InitializeDecoderAliasImagePool: pools over native images are not "
-                "served");
-    }
-    return O2N_VD_RC_BAD_ARG;
+    return vd_refuse(VD_ONCE_ALIAS, "InitializeDecoderAliasImagePool: pools over native images "
+                                    "are not served");
 }
 
 uint32_t vd_pool_native(void)
@@ -110,29 +103,29 @@ uint32_t vd_pool_native(void)
 static int frame_take(const void *pool, uint32_t i, VdFrame *copy)
 {
     int found = NO_FRAME;
-    o2n_spin_lock(&g_vd.lk);
+    vd_hold();
     const uint32_t n = vd_pool_of(pool);
     for (uint32_t k = 0; n && found < 0 && k < VD_MAX_DEC; k++) {
-        const O2nVdBuf *b = g_vd.dec[k].c.buf, *const end = b + O2N_VD_BUFS;
+        const O2nVdBuf *b = g_vd.dec[k].core.buf, *const end = b + O2N_VD_BUFS;
         for (; g_vd.dec[k].key && found < 0 && b < end; b++) {
-            if (b->reg && b->filled && b->pool == n && b->pidx == i && b->pic < VD_MAX_FRAMES &&
-                g_vd.frm[b->pic].mem) {
-                found = (int)b->pic;
-                g_vd.frm[found].refs++;
-                *copy = g_vd.frm[found];
+            if (b->reg && b->pool == n && b->pidx == i && b->show.pic < VD_FRAMES &&
+                g_vd.frame[b->show.pic].room.at) {
+                found = b->show.pic;
+                g_vd.frame[found].users++;
+                *copy = g_vd.frame[found];
             }
         }
     }
-    o2n_spin_unlock(&g_vd.lk);
+    vd_leave();
     return found;
 }
 
 static void frame_drop(int at)
 {
     if (at >= 0) {
-        o2n_spin_lock(&g_vd.lk);
-        g_vd.frm[at].refs -= g_vd.frm[at].refs != 0;
-        o2n_spin_unlock(&g_vd.lk);
+        vd_hold();
+        g_vd.frame[at].users -= g_vd.frame[at].users != 0;
+        vd_leave();
     }
 }
 
@@ -207,9 +200,9 @@ static void tell_first(const VdFrame *f, uint32_t x, uint32_t y, const Plane *lu
     const uint32_t cx = (luma->w / 2) & ~1u, cy = luma->h / 2;
     const uint32_t sx = x + cx < f->w ? x + cx : f->w - 1u;
     const uint32_t sy = y + cy < f->h ? y + cy : f->h - 1u;
-    const uint8_t *from = f->mem + (size_t)sy * f->w + sx;
+    const uint8_t *from = f->room.at + (size_t)sy * f->w + sx;
     const uint8_t *from_uv =
-        f->mem + (size_t)f->w * f->h + (size_t)(sy / 2) * f->w + (sx & ~1u);
+        f->room.at + (size_t)f->w * f->h + (size_t)(sy / 2) * f->w + (sx & ~1u);
     const volatile uint8_t *got = luma->at + cy * luma->stride + cx;
     const volatile uint8_t *got_uv = chroma->at + cy / 2 * chroma->stride + cx;
     O2N_INFO("vdec: the game's first picture read: %ux%u into 0x%lx / 0x%lx (strides %lu / %lu); "
@@ -261,8 +254,8 @@ uint32_t vd_read_nv12(const void *t, uint32_t i, uint16_t x, uint16_t y, uint16_
         plane_fill(&yp, 16);
         plane_fill(&uvp, 128);
     } else {
-        const uint8_t *uv = f.mem + (size_t)f.w * f.h;
-        plane_copy(&yp, f.mem + (size_t)y * f.w + x, f.w, f.w - x, f.h - y, EDGE);
+        const uint8_t *uv = f.room.at + (size_t)f.w * f.h;
+        plane_copy(&yp, f.room.at + (size_t)y * f.w + x, f.w, f.w - x, f.h - y, EDGE);
         plane_copy(&uvp, uv + (size_t)(y / 2) * f.w + x, f.w, f.w - x, f.h / 2u - y / 2u, 128);
     }
     clean(luma, plane_bytes(&yp));
@@ -298,8 +291,8 @@ static uint32_t read_rgb(const void *t, uint32_t i, uint16_t x, uint16_t y, uint
     if (at < 0) {
         memset(dst, 0, bytes);
     } else {
-        o2n_nv12_to_rgba(f.mem, f.w, f.h, dst, w, h, f.bt709 ? O2N_YUV_BT709 : O2N_YUV_BT601,
-                         f.full, bgr);
+        o2n_nv12_to_rgba(f.room.at, f.w, f.h, dst, w, h, f.colours.bt709 ? O2N_YUV_BT709 : O2N_YUV_BT601,
+                         f.colours.full, bgr);
         frame_drop(at);
     }
     clean(dst, bytes);
@@ -320,8 +313,5 @@ uint32_t vd_read_bgra(const void *t, uint32_t i, uint16_t x, uint16_t y, uint16_
 
 uint32_t vd_read_hdr(void)
 {
-    if (vd_once(VD_ONCE_HDR)) {
-        O2N_ERR("vdec: ReadDecoderOutputImageRgbaHdr: HDR pictures are not served");
-    }
-    return O2N_VD_RC_BAD_ARG;
+    return vd_refuse(VD_ONCE_HDR, "ReadDecoderOutputImageRgbaHdr: HDR pictures are not served");
 }

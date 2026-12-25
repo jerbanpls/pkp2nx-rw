@@ -10,10 +10,12 @@
 #define HAVE_NEON 0
 #endif
 
+/* --- the size in a key frame ------------------------------------------------ */
+
 /* VP8 frame tag and uncompressed key-frame header (RFC 6386, section 9). */
-bool o2n_vp8_frame_size(const uint8_t *p, size_t n, int *w, int *h)
+static bool vp8_size(const uint8_t *p, size_t n, int *w, int *h)
 {
-    if (!p || n < 10 || (p[0] & 1) || p[3] != 0x9d || p[4] != 1 || p[5] != 0x2a)
+    if (n < 10 || (p[0] & 1) || p[3] != 0x9d || p[4] != 1 || p[5] != 0x2a)
         return false;
     int width = p[6] | ((p[7] & 63) << 8);
     int height = p[8] | ((p[9] & 63) << 8);
@@ -24,69 +26,66 @@ bool o2n_vp8_frame_size(const uint8_t *p, size_t n, int *w, int *h)
     return true;
 }
 
+/* Bits, the highest of a byte first. Behind the end they are 0, and `at` tells. */
 typedef struct {
-    const uint8_t *data;
-    size_t left;
-    unsigned bit;
-    bool exhausted;
-} HeaderReader;
+    const uint8_t *from;
+    size_t at, end;
+} Bits;
 
-static unsigned read_bits(HeaderReader *r, unsigned count)
+static unsigned bits(Bits *b, unsigned count)
 {
     unsigned value = 0;
-    while (count--) {
-        if (!r->left) {
-            r->exhausted = true;
-            return 0;
-        }
-        value = (value << 1) | ((*r->data >> (7 - r->bit)) & 1);
-        if (++r->bit == 8) {
-            r->bit = 0;
-            r->data++;
-            r->left--;
-        }
+    for (const size_t stop = b->at + count; b->at < stop; b->at++) {
+        const unsigned byte = b->at < b->end ? b->from[b->at / 8] : 0;
+        value = value << 1 | (byte >> (7 - b->at % 8) & 1);
     }
     return value;
 }
 
 /* VP9 uncompressed key-frame header, WebM bitstream specification. */
-bool o2n_vp9_frame_size(const uint8_t *p, size_t n, int *w, int *h)
+static bool vp9_size(const uint8_t *p, size_t n, int *w, int *h)
 {
-    HeaderReader r = { .data = p, .left = n };
-    if (!p || read_bits(&r, 2) != 2)
+    Bits b = {.from = p, .end = n * 8};
+    if (bits(&b, 2) != 2)
         return false;
-    unsigned profile = read_bits(&r, 1);
-    profile |= read_bits(&r, 1) << 1;
-    if (profile == 3)
-        read_bits(&r, 1);
+    const unsigned low = bits(&b, 1), high = bits(&b, 1);
+    if (low && high)
+        bits(&b, 1); /* reserved */
     /* A displayed reference frame or an inter frame has no key-frame size. */
-    if (read_bits(&r, 1) || read_bits(&r, 1))
+    if (bits(&b, 2))
         return false;
-    read_bits(&r, 2);
-    if (read_bits(&r, 24) != 0x498342)
+    bits(&b, 2); /* shown, error resilient */
+    if (bits(&b, 24) != 0x498342)
         return false;
-    if (profile >= 2)
-        read_bits(&r, 1);
-    unsigned space = read_bits(&r, 3);
-    if (space != 7) {
-        read_bits(&r, 1);
-        if (profile & 1)
-            read_bits(&r, 3);
-    } else if (profile & 1) {
-        read_bits(&r, 1);
-    }
-    unsigned width = 1 + read_bits(&r, 16);
-    unsigned height = 1 + read_bits(&r, 16);
-    if (r.exhausted)
+    if (high)
+        bits(&b, 1); /* 10 or 12 bits a sample */
+    const bool rgb = bits(&b, 3) == 7;
+    /* The range, but for RGB; then the subsampling (rgb: only a reserved bit). */
+    bits(&b, rgb ? low : low ? 4 : 1);
+    const int width = 1 + (int)bits(&b, 16);
+    const int height = 1 + (int)bits(&b, 16);
+    if (b.at > b.end)
         return false;
     *w = width;
     *h = height;
     return true;
 }
 
-size_t o2n_nv12_size(int w, int h)
+bool o2n_key_frame_size(bool vp9, const uint8_t *packet, size_t n, int *w, int *h)
 {
-    return w > 0 && h > 0 ? (size_t)w * h * 3 / 2 : 0;
+    return packet && (vp9 ? vp9_size : vp8_size)(packet, n, w, h);
+}
+
+/* --- conversions ------------------------------------------------------------- */
+
+O2nNv12Bytes o2n_nv12_bytes(int w, int h)
+{
+    O2nNv12Bytes b = {0, 0};
+    if (w > 0 && h > 0) {
+        b.luma = (size_t)w * (size_t)h;
+        b.all = b.luma * 3 / 2;
+    }
+    return b;
 }
 
 static int smaller(int a, int b) { return a < b ? a : b; }

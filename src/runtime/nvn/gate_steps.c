@@ -396,9 +396,9 @@ uint64_t o2n_nvn_live_addr(void)
 void o2n_nvn_live_setup(const O2nLiveRange *r)
 {
     /* One that stays has nowhere to go: its floor is where it starts. */
-    const uint32_t floor_w = r->dynamic ? r->floor_w : r->w;
-    const uint32_t floor_h = r->dynamic ? r->floor_h : r->h;
-    o2n_live_init(&g_live_ctl, r->w, r->h, floor_w, floor_h, r->step_w, r->step_h);
+    const O2nLiveDim largest = {r->w, r->h}, floor = {r->floor_w, r->floor_h};
+    const O2nLiveDim step = {r->step_w, r->step_h};
+    o2n_live_init(&g_live_ctl, largest, r->dynamic ? floor : largest, step);
     __atomic_store_n(&g_nvn_live.size, o2n_live_size(&g_live_ctl), __ATOMIC_RELEASE);
     __atomic_store_n(&g_nvn_live.on, g_live_ctl.steps != 0, __ATOMIC_RELEASE);
 }

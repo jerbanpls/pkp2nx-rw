@@ -39,7 +39,12 @@
 #define SAVE_PIECE       (1u << 20)
 #define PART_SUFFIX      ".part"
 
-static O2nRo g_ro;
+/* What nro.c keeps. The parts that no boot changes are here from the start. */
+static O2nRo g_ro = {
+    .hooks = g_o2n_gfx_hooks,
+    .game_log_target = (uintptr_t)&o2n_game_log_entry,
+    .probe_target = (uintptr_t)&o2n_probe_entry,
+};
 
 static uint64_t ms_since(u64 begun)
 {
@@ -136,11 +141,7 @@ static void sys_release(void *ctx, void *pages)
 static void sys_lock(void *ctx, bool on)
 {
     (void)ctx;
-    if (on) {
-        virtmemLock();
-    } else {
-        virtmemUnlock();
-    }
+    (on ? virtmemLock : virtmemUnlock)();
 }
 
 static uint64_t sys_find(void *ctx, uint64_t size)
@@ -149,47 +150,52 @@ static uint64_t sys_find(void *ctx, uint64_t size)
     return (uint64_t)(uintptr_t)virtmemFindCodeMemory(size, FIND_GUARD);
 }
 
-/* With the heap shown twice, the kernel takes the memory where it really lies,
-   and it must not be shown to the game as long as it is code. */
+/* With the heap shown twice, the kernel takes the memory where it really lies
+   (`from`), and it must not be shown to the game as long as it is code. */
+static void show_again(uint64_t src, uint64_t from, uint64_t size)
+{
+    if (from != src) {
+        o2n_heap_reshow(src, size); /* counts and tells a failure itself */
+    }
+}
+
 static uint32_t sys_map(void *ctx, uint64_t dst, uint64_t src, uint64_t size)
 {
-    uint32_t rc;
-    const Handle self = o2n_loader_self(&rc);
+    Handle self;
+    uint32_t rc = o2n_own_process(&self);
     (void)ctx;
     if (!self) {
         return rc;
     }
     const uint64_t from = o2n_heap_lend(src, size, &rc);
-    if (!from) {
-        return rc;
-    }
-    rc = svcMapProcessCodeMemory(self, dst, from, size);
-    if (R_FAILED(rc) && from != src) {
-        o2n_heap_reshow(src, size);
+    if (from) {
+        rc = svcMapProcessCodeMemory(self, dst, from, size);
+        if (R_FAILED(rc)) {
+            show_again(src, from, size);
+        }
     }
     return rc;
 }
 
 static uint32_t sys_unmap(void *ctx, uint64_t dst, uint64_t src, uint64_t size)
 {
-    uint32_t rc;
-    const Handle self = o2n_loader_self(&rc);
-    (void)ctx;
-    if (!self) {
-        return rc;
-    }
     const uint64_t from = o2n_heap_b(src);
-    rc = svcUnmapProcessCodeMemory(self, dst, from, size);
-    if (R_SUCCEEDED(rc) && from != src) {
-        o2n_heap_reshow(src, size); /* counts and tells a failure itself */
+    Handle self;
+    uint32_t rc = o2n_own_process(&self);
+    (void)ctx;
+    if (self) {
+        rc = svcUnmapProcessCodeMemory(self, dst, from, size);
+        if (R_SUCCEEDED(rc)) {
+            show_again(src, from, size);
+        }
     }
     return rc;
 }
 
 static uint32_t sys_protect(void *ctx, uint64_t addr, uint64_t size, uint32_t perm)
 {
-    uint32_t rc;
-    const Handle self = o2n_loader_self(&rc);
+    Handle self;
+    const uint32_t rc = o2n_own_process(&self);
     (void)ctx;
     return self ? svcSetProcessMemoryPermission(self, addr, size, perm) : rc;
 }
@@ -208,10 +214,10 @@ typedef struct {
 
 static bool copy_path(CopyPath *p, const char *id)
 {
-    const char *game = o2n_nvn_game_dir();
-    const int chars = snprintf(p->part, sizeof(p->part), "%s/%s/%s.nro" PART_SUFFIX, game,
+    const char *const base = o2n_nvn_game_dir(); /* "": none */
+    const int chars = snprintf(p->part, sizeof(p->part), "%s/%s/%s.nro" PART_SUFFIX, base,
                                O2N_MODULE_DIR, id);
-    if (!game[0] || chars < 0 || (size_t)chars >= sizeof(p->part)) {
+    if (!*base || chars < 0 || (size_t)chars >= sizeof(p->part)) {
         return false;
     }
     o2n_strlcpy(p->file, p->part, (size_t)chars + 1 - strlen(PART_SUFFIX));
@@ -219,19 +225,19 @@ static bool copy_path(CopyPath *p, const char *id)
     return true;
 }
 
-/* In large pieces: each is one request to the card. */
+/* In large pieces: each is one request to the card. Returns how much it took. */
 static uint64_t write_pieces(int fd, const uint8_t *data, uint64_t size)
 {
-    uint64_t done = 0;
-    while (done < size) {
-        const uint64_t left = size - done;
-        const ssize_t put = write(fd, data + done, left < SAVE_PIECE ? left : SAVE_PIECE);
-        if (put <= 0) {
-            break;
+    uint64_t left = size;
+    ssize_t put = 1;
+    while (left && put > 0) {
+        put = write(fd, data, left < SAVE_PIECE ? left : SAVE_PIECE);
+        if (put > 0) {
+            data += put;
+            left -= (uint64_t)put;
         }
-        done += (uint64_t)put;
     }
-    return done;
+    return size - left;
 }
 
 /* 0, or the errno of what failed first. The final name is given last, so a file
@@ -394,38 +400,37 @@ static void log_module(const O2nRoModule *m, const O2nRoLoadInfo *info, uint64_t
     O2N_INFO("mapped %-8s at 0x%lx (patch area at 0x%lx)", m->name, LU(m->base), LU(m->start));
 }
 
+/* arg: the module and its size, its zeroed memory and the size of that. */
 static uint32_t load(O2nIpcRoReq *q)
 {
-    const uint64_t nro = q->arg[0], nro_size = q->arg[1], bss = q->arg[2], bss_size = q->arg[3];
-    O2nRoLoadInfo info;
+    O2nRoLoadInfo did = {0};
     char why[200] = "";
-    memset(&info, 0, sizeof(info));
     const u64 begun = armGetSystemTick();
-    const uint32_t rc = o2n_ro_map(&g_ro, &k_system, nro, nro_size, bss, bss_size, &q->out, &info,
-                                   why, sizeof(why));
+    const uint32_t rc = o2n_ro_map(&g_ro, &k_system, q->arg[0], q->arg[1], q->arg[2], q->arg[3],
+                                   &q->out, &did, why, sizeof(why));
     const uint64_t ms = ms_since(begun);
     if (rc) {
         O2N_ERR("ldr:ro: loading the module at 0x%lx (0x%lx bytes, bss 0x%lx bytes at 0x%lx) "
                 "failed after %lu ms: %s -> 0x%x",
-                LU(nro), LU(nro_size), LU(bss_size), LU(bss), LU(ms), why, rc);
+                LU(q->arg[0]), LU(q->arg[1]), LU(q->arg[3]), LU(q->arg[2]), LU(ms), why, rc);
         return rc;
     }
-    const O2nRoModule *m = &g_ro.mod[info.slot];
+    const O2nRoModule *const m = g_ro.mod + did.slot;
     name_module(m); /* the module's code runs as soon as the game has its answer */
-    log_module(m, &info, ms);
+    log_module(m, &did, ms);
     return 0;
 }
 
 static uint32_t unload(uint64_t base)
 {
-    uint64_t start = 0, end = 0;
     char why[160] = "";
     int slot;
     /* Read now: the entry is empty once the module is gone. */
+    struct { uint64_t start, end; } was = {0, 0};
     for (const O2nRoModule *m = g_ro.mod; m < g_ro.mod + O2N_RO_MAX_NRO; m++) {
         if (m->base == base) {
-            start = m->start;
-            end = end_of(m);
+            was.start = m->start;
+            was.end = end_of(m);
         }
     }
     const uint32_t rc = o2n_ro_unmap(&g_ro, &k_system, base, &slot, why, sizeof(why));
@@ -433,7 +438,7 @@ static uint32_t unload(uint64_t base)
         O2N_ERR("ldr:ro: unloading the module at 0x%lx: %s -> 0x%x", LU(base), why, rc);
         return rc;
     }
-    forget_names(start, end);
+    forget_names(was.start, was.end);
     O2N_INFO("ldr:ro: the module at 0x%lx is unloaded; the game has its buffers back", LU(base));
     return 0;
 }
@@ -478,30 +483,22 @@ static uint32_t serve(void *ctx)
 
 /* --- what every module gets, told once before the game runs ----------------------- */
 
-void o2n_ro_setup(const O2nRewriteOptions *opt)
+void o2n_ro_setup(const O2nRoPlan *plan)
 {
-    memset(&g_ro, 0, sizeof(g_ro));
-    g_ro.opt = *opt;
-    g_ro.hooks = g_o2n_gfx_hooks;
+    /* Nothing is loaded or registered, whatever ran before. */
+    memset(g_ro.nrr, 0, sizeof(g_ro.nrr));
+    memset(g_ro.mod, 0, sizeof(g_ro.mod));
+    g_ro.nids = 0;
+
+    g_ro.opt = *plan->opt;
     g_ro.hook_count = g_o2n_gfx_hook_count;
+    g_ro.patches = plan->patches.at;
+    g_ro.patch_count = plan->patches.n;
+    g_ro.text = plan->text;
+    g_ro.text_ctx = NULL;
+    g_ro.game_log = plan->game_log.at;
+    g_ro.game_log_count = plan->game_log.n;
+    g_ro.probe = plan->probes.at;
+    g_ro.probe_count = plan->probes.n;
     o2n_ipc_set_ro(serve, o2n_gfx_run, ANSWER_WITHIN_MS);
-}
-
-void o2n_ro_set_patches(const O2nPatch *patches, uint32_t count, O2nPatchTextFn text, void *ctx)
-{
-    g_ro.patches = patches;
-    g_ro.patch_count = count;
-    g_ro.text = text;
-    g_ro.text_ctx = ctx;
-}
-
-void o2n_ro_set_entries(const O2nPatch *game_log, uint32_t game_log_count, const O2nPatch *probe,
-                        uint32_t probe_count)
-{
-    g_ro.game_log = game_log;
-    g_ro.game_log_count = game_log_count;
-    g_ro.game_log_target = (uint64_t)(uintptr_t)o2n_game_log_entry;
-    g_ro.probe = probe;
-    g_ro.probe_count = probe_count;
-    g_ro.probe_target = (uint64_t)(uintptr_t)o2n_probe_entry;
 }

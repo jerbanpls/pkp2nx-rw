@@ -20,11 +20,11 @@ static bool docked(void)
    origin deko3d flips the window vertically, that part included. */
 static void output_follow(NvnWinHost *w, bool first)
 {
-    if (w->img_w == SC_WIDTH && w->img_h == SC_HEIGHT) {
+    if (w->img_w == O2N_OUTPUT_WIDTH && w->img_h == O2N_OUTPUT_HEIGHT) {
         return; /* no room for another size */
     }
     const bool big = docked();
-    const uint32_t width = big ? w->img_w : SC_WIDTH, height = big ? w->img_h : SC_HEIGHT;
+    const uint32_t width = big ? w->img_w : O2N_OUTPUT_WIDTH, height = big ? w->img_h : O2N_OUTPUT_HEIGHT;
     if (first || w->width != width || w->height != height) {
         static uint32_t told;
         dkSwapchainSetCrop(w->sc, 0, 0, (int32_t)width, (int32_t)height);
@@ -119,7 +119,7 @@ static DkSwapchain win_swapchain(NvnWinHost *w, void *nwin, const DkImage *const
 /* The swapchain of window slot: 0, or k_fail. */
 static uint32_t win_init(uint32_t slot)
 {
-    if (make_device(g_nvn.origin, g_nvn.depth)) {
+    if (!device_ready()) {
         return k_fail;
     }
     NvnWinHost *const w = &g_nvn.wins[slot - 1];
@@ -129,15 +129,15 @@ static uint32_t win_init(uint32_t slot)
         return k_fail;
     }
     const bool full = g_o2n_gfx.docked_output != 720;
-    w->img_w = full ? O2N_OUTPUT_DOCKED_WIDTH : SC_WIDTH;
-    w->img_h = full ? O2N_OUTPUT_DOCKED_HEIGHT : SC_HEIGHT;
+    w->img_w = full ? O2N_OUTPUT_DOCKED_WIDTH : O2N_OUTPUT_WIDTH;
+    w->img_h = full ? O2N_OUTPUT_DOCKED_HEIGHT : O2N_OUTPUT_HEIGHT;
 
     /* The game's own number of window textures, 2 or 3, unless
        gpu_swapchain_images names another. The memory has room for the game's
        number as well, for when the system refuses the other one. */
     const uint32_t asked = w->ntex <= 2 ? 2 : 3;
     const DkImage *list[NVN_SC_IMAGES_MAX];
-    w->nimg = g_sc_images ? g_sc_images : asked;
+    w->nimg = swapchain_images(asked);
     if (!win_images_make(w, w->nimg > asked ? w->nimg : asked, list)) {
         O2N_ERR("NVN: there is no memory for the swapchain's images");
         return k_fail;
@@ -153,8 +153,8 @@ static uint32_t win_init(uint32_t slot)
     /* Nothing is shown yet. */
     memset(w->shown_crop, 0, sizeof(w->shown_crop));
     w->shown_interval = w->interval;
-    w->width = SC_WIDTH;
-    w->height = SC_HEIGHT;
+    w->width = O2N_OUTPUT_WIDTH;
+    w->height = O2N_OUTPUT_HEIGHT;
     O2N_INFO("NVN: window %u has a swapchain of %u images of %ux%u (the docked output's size) for "
              "the game's %d texture(s), at interval %d",
              slot, w->nimg, w->img_w, w->img_h, w->ntex, w->interval);
@@ -208,13 +208,11 @@ static bool g_probe_armed, g_probe_grid_armed, g_probe_failed;
 static uint32_t g_probe_tslot, g_probe_format;
 static uint64_t g_probe_present;
 
-static bool pass_frame(uint64_t after_present);
-
 /* The first presents, one a second in, then one about every 10 s; and those
    of the frames with pass summaries. */
 static bool probe_due(uint64_t n)
 {
-    return n <= 3 || n == 60 || n % 600 == 0 || pass_frame(n - 1);
+    return n <= 3 || n == 60 || n % 600 == 0 || diag_plan(n - 1).summary;
 }
 
 /* The first three bytes of a texel, added up: R, G and B of RGBA8. */
@@ -375,7 +373,7 @@ static void probe_record(NvnQueueHost *q, const DkImageView *screen, uint32_t w,
  * with them, from which the CPU makes a 24-bit BMP. When: present 600 gives
  * file 1; 301, 1201 and 2401 presents after the first image registration give
  * 2, 3 and 4 (the frame capture and the readback use the same frames); files
- * from 5 on come with the periodic diagnostic frames (diag_index). The log
+ * from 5 on come with the periodic diagnostic frames (diag_plan). The log
  * says which cuts were made, and what crop the window has. */
 #define SHOT_PANES 3u
 #define SHOT_PANE 360u
@@ -423,10 +421,9 @@ static int shot_due(uint64_t n)
     if (g_o2n_gfx.diagnostics && n == 600) {
         return 0;
     }
-    if (!g_o2n_gfx.diagnostics || !g_pass_first || n < g_pass_first) {
+    switch (diag_since(n)) {
+    case -1:
         return -1;
-    }
-    switch (n - g_pass_first) {
     case 301:
         return 1;
     case 1201:
@@ -434,7 +431,7 @@ static int shot_due(uint64_t n)
     case 2401:
         return 3;
     default: {
-        const uint32_t k = diag_index(n - 1);
+        const uint32_t k = diag_plan(n - 1).periodic;
         return k ? 3 + (int)k : -1;
     }
     }
@@ -497,7 +494,7 @@ static void shot_write(void)
     char *const path = g_shot_df.path;
     g_shot_cpu = dkMemBlockGetCpuAddr(g_shot.mem);
     g_shot.armed = false;
-    o2n_snprintf(path, sizeof(g_shot_df.path), "%s/screen-%u.bmp", o2n_log_dir(), g_shot.file + 1);
+    o2n_log_path(path, sizeof(g_shot_df.path), "screen-%u.bmp", g_shot.file + 1);
     if (!o2n_diagfile_post(&g_shot_df)) {
         O2N_ERR("NVN: screen dump: no %s this time, as too many diagnostic files wait to be "
                 "written", path);

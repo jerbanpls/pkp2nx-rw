@@ -112,8 +112,9 @@ void executeRemoval(const std::string& rootDir, const std::string& folder, const
     auto progress = std::make_shared<ProgressCtx>();
     brls::async([progress, dlg, rootDir, folder, title, plan, onDone]() {
         char err[O2N_PATH_MAX + 64] = {};
-        bool ok = o2n_remove_run(rootDir.c_str(), folder.c_str(), title.c_str(), plan.get(),
-                                 onRemoveProgress, progress.get(), err, sizeof(err)) == 0;
+        const O2nRemoveGame target = { rootDir.c_str(), folder.c_str(), title.c_str() };
+        bool ok = o2n_remove_run(&target, plan.get(), onRemoveProgress, progress.get(), err,
+                                 sizeof(err)) == 0;
         progress->done.store(true); // before the dialog closes
         std::string errMsg(err);
         brls::sync([dlg, ok, errMsg, onDone]() {
@@ -144,8 +145,8 @@ class RemovePage : public Page
         for (unsigned part = 0; part < O2N_RM_PARTS; ++part)
         {
             char err[256] = {};
-            if (o2n_remove_plan(rootDir.c_str(), folderName.c_str(), titleName.c_str(),
-                                O2N_RM_BIT(part), partPlan.get(), err, sizeof(err)) != 0)
+            const O2nRemoveGame target = removeTarget();
+            if (o2n_remove_plan(&target, O2N_RM_BIT(part), partPlan.get(), err, sizeof(err)) != 0)
             {
                 content->addView(text(err, 19.0f));
                 return;
@@ -191,6 +192,12 @@ class RemovePage : public Page
     uint32_t selectedBits = 0;
     std::deque<Setting> rows;
 
+    // Points into this page's own strings.
+    O2nRemoveGame removeTarget() const
+    {
+        return { rootDir.c_str(), folderName.c_str(), titleName.c_str() };
+    }
+
     void onRemoveClicked()
     {
         if (selectedBits == 0)
@@ -210,8 +217,8 @@ class RemovePage : public Page
                 [this]() {
                     auto plan = std::make_shared<O2nRemovePlan>();
                     char err[O2N_PATH_MAX + 64] = {};
-                    if (o2n_remove_plan(rootDir.c_str(), folderName.c_str(), titleName.c_str(),
-                                        selectedBits, plan.get(), err, sizeof(err)) != 0)
+                    const O2nRemoveGame target = removeTarget();
+                    if (o2n_remove_plan(&target, selectedBits, plan.get(), err, sizeof(err)) != 0)
                     {
                         alert("Couldn't remove", err);
                         return;
@@ -244,8 +251,8 @@ void startUninstall(int index)
 
     auto plan           = std::make_shared<O2nRemovePlan>();
     char err[O2N_PATH_MAX + 64] = {};
-    if (o2n_remove_plan(rootDir.c_str(), folder.c_str(), title.c_str(), O2N_RM_BIT(O2N_RM_GAME),
-                        plan.get(), err, sizeof(err)) != 0)
+    const O2nRemoveGame target = { rootDir.c_str(), folder.c_str(), title.c_str() };
+    if (o2n_remove_plan(&target, O2N_RM_BIT(O2N_RM_GAME), plan.get(), err, sizeof(err)) != 0)
     {
         alert("Couldn't uninstall", err);
         return;

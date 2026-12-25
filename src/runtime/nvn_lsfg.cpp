@@ -170,7 +170,7 @@ void write_status_now()
     o2n_lsfg_status_fill(&st, g.st_state, g.st_reason, build, attempt, g.cache_key, g.runs,
                          g.generated_frames, g.st_partial);
     char path[512];
-    std::snprintf(path, sizeof(path), "%s/" O2N_LSFG_STATUS_FILE, o2n_log_dir());
+    o2n_log_path(path, sizeof(path), "%s", O2N_LSFG_STATUS_FILE);
     if (!o2n_lsfg_status_write(path, &st)) {
         O2N_ERR("NVN: frame gen: cannot write %s", path);
     }

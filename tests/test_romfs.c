@@ -142,10 +142,10 @@ static void parts(void)
     CHECK(!o2n_romfs_parts_base("abc"));
     CHECK(o2n_romfs_part_index("0")==0 && o2n_romfs_part_index("63")==63);
     CHECK(o2n_romfs_part_index("01")==-1 && o2n_romfs_part_index("64")==-1);
-    uint64_t sizes[] = {3,5}, at, left;
-    uint32_t part;
-    CHECK(o2n_romfs_part_at(sizes,2,3,&part,&at,&left) && part==1 && !at && left==5);
-    CHECK(!o2n_romfs_part_at(sizes,2,8,&part,&at,&left));
+    uint64_t sizes[] = {3,5};
+    O2nRomfsPartSpot at;
+    CHECK(o2n_romfs_part_at(sizes,2,3,&at) && at.part==1 && !at.offset && at.left==5);
+    CHECK(!o2n_romfs_part_at(sizes,2,8,&at));
     uint8_t data[80] = O2N_ROMFS_PACK_MAGIC;
     data[8]=2; data[12]=1; data[16]=data[24]=data[40]=4;
     data[50]=1; data[52]='a'; data[72]=1; data[74]=1; data[76]='b';

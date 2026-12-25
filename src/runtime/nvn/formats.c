@@ -105,7 +105,7 @@ static TexLie tex_lie(const NvnTex *t, uint32_t image)
     if (!image || t->target > NVN_TARGET_BUFFER) {
         return LIE_UNKNOWN;
     }
-    if (t->target == NVN_TARGET_BUFFER) {
+    if (t->target == NVN_TARGET_BUFFER) { /* whatever its flags say */
         return LIE_ROW;
     }
     if (t->flags & (NVN_TEX_LINEAR | NVN_TEX_LINEAR_RENDER_TARGET)) {

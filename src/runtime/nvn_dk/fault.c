@@ -214,7 +214,7 @@ static bool addr_in_pool(uint64_t addr, Text *out)
 }
 
 /* What was there and is gone: a finalized texture's storage, or a range
-   o2n_nvn_gone_note was told of (the newest first). */
+   o2n_nvn_space_note was told of (the newest first). */
 static bool addr_was_there(uint64_t addr, Text *out)
 {
     static const char gone[] = "no texture or pool block now; ";
@@ -229,34 +229,28 @@ static bool addr_was_there(uint64_t addr, Text *out)
             return true;
         }
     }
-    const uint32_t noted = g_gone_n;
-    for (uint32_t back = 1; back <= noted && back <= GONE_N; back++) {
-        const uint32_t i = (noted - back) % GONE_N;
-        const uint64_t at = g_gone[i].gpu, size = g_gone[i].size;
-        const uint32_t slot = g_gone[i].slot;
-        if (!in_span(addr, at, size)) {
-            continue;
-        }
-        const unsigned long off = UL(addr - at), ago = UL(submits_all() - g_gone[i].submits);
-        if (slot == GONE_ANY) {
-            text_add(out,
-                     "%sthe runtime had a deko3d block of its own there (+0x%lx of 0x%lx), which "
-                     "it destroyed %lu submits before",
-                     gone, off, UL(size), ago);
-        } else if (slot) {
-            text_add(out,
-                     "%spool %u had a GPU block there (+0x%lx of 0x%lx), which went away with it "
-                     "%lu submits before",
-                     gone, slot, off, UL(size), ago);
-        } else {
-            text_add(out,
-                     "%sthe runtime had an image mapping there (+0x%lx of 0x%lx), which it removed "
-                     "%lu submits before",
-                     gone, off, UL(size), ago);
-        }
-        return true;
+    const SpaceNote *const r = gone_find(addr);
+    if (!r) {
+        return false;
     }
-    return false;
+    const unsigned long off = UL(addr - r->gpu), ago = UL(o2n_nvn_submits_all() - r->submits);
+    if (r->kind == O2N_SPACE_XIMG_GONE) {
+        text_add(out,
+                 "%sthe runtime had an image mapping there (+0x%lx of 0x%lx), which it removed "
+                 "%lu submits before",
+                 gone, off, UL(r->size), ago);
+    } else if (r->slot) {
+        text_add(out,
+                 "%spool %u had a GPU block there (+0x%lx of 0x%lx), which went away with it "
+                 "%lu submits before",
+                 gone, r->slot, off, UL(r->size), ago);
+    } else {
+        text_add(out,
+                 "%sthe runtime had a deko3d block of its own there (+0x%lx of 0x%lx), which "
+                 "it destroyed %lu submits before",
+                 gone, off, UL(r->size), ago);
+    }
+    return true;
 }
 
 /* Never mapped: what lies nearest. A level that texture_size left out is
@@ -521,7 +515,7 @@ static void page_fault_log(const char *who, const NvError *e)
     }
     /* What happened around the page. The depth targets bound lately may be
        older than what the recorder still holds. */
-    img_near_log(addr);
+    images_near_log(addr);
     space_log(addr);
     o2n_nvn_kind_log(addr);
     depth_seen_log();
@@ -638,13 +632,14 @@ static void list_table_log(uint32_t qi, const QueueRing *r, bool in_submit)
 {
     for (uint32_t back = 1; back <= 16 && back <= r->seq; back++) {
         const uint32_t s = r->seq - back, i = s % PROG_N;
-        const uint64_t first = s ? r->list_rec[(s - 1) % PROG_N] + 1 : 1;
+        const volatile ProgSlot *const reports = r->reports.cpu;
+        const uint64_t first = s ? r->lists[(s - 1) % PROG_N].last_rec + 1 : 1;
         const int passed = list_passed(r, s);
         O2N_ERR("NVN: queue %u: in list %u are the records %lu-%lu: %s (its report slot %s, "
                 "timestamp 0x%lx)%s",
-                qi + 1, s, UL(first), UL(r->list_rec[i]),
+                qi + 1, s, UL(first), UL(r->lists[i].last_rec),
                 passed == 1 ? "the GPU passed it" : passed == 0 ? "not passed" : "not known",
-                r->prog_ok[i] ? "armed" : "not armed", UL(r->prog_cpu ? r->prog_cpu[i].ts : 0),
+                r->lists[i].reports ? "armed" : "not armed", UL(reports ? reports[i].ts : 0),
                 in_submit && back == 1 ? " (not sent yet)" : "");
     }
 }

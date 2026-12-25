@@ -74,13 +74,11 @@ static uint32_t shifted_time(int64_t *out) {
 
 /* nn::streamplay */
 uint64_t o2n_s2_stpl_memory_size(int type, int mode, int n) {
-    (void)type; (void)mode; (void)n;
     S2_ONCE("nn::streamplay::GetRequiredMemorySize: one page (no Switch 1 service keeps state)");
     return 0x1000ull;
 }
 
 uint32_t o2n_s2_stpl_initialize(int type, int mode, void *work, size_t size) {
-    (void)type; (void)mode; (void)work; (void)size;
     S2_ONCE("nn::streamplay::Initialize: no GameShare on a Switch 1; ready, no session, no guest");
     return 0u;
 }
@@ -90,12 +88,10 @@ void o2n_s2_stpl_finalize(void) {
 }
 
 void o2n_s2_stpl_create_displays(int n) {
-    (void)n;
     S2_ONCE("nn::streamplay::CreateIndividualDisplays: no guest, no guest display");
 }
 
 void *o2n_s2_stpl_native_window(int guest) {
-    (void)guest;
     S2_ONCE("nn::streamplay::GetNativeWindowHandle: no guest window (NULL)");
     return NULL;
 }
@@ -106,22 +102,18 @@ void o2n_s2_stpl_connection_state(uint32_t *state) {
 }
 
 void o2n_s2_stpl_set_styles(uint32_t styles) {
-    (void)styles;
     S2_ONCE("nn::streamplay::SetSupportedGuestNpadStyleSet: no guest to apply it to");
 }
 
 void o2n_s2_stpl_set_hold(uint32_t hold) {
-    (void)hold;
     S2_ONCE("nn::streamplay::SetGuestNpadJoyHoldType: no guest to apply it to");
 }
 
 void o2n_s2_stpl_set_features(uint32_t features) {
-    (void)features;
     S2_ONCE("nn::streamplay::SetSupportedHidFeatureSet: no guest to apply it to");
 }
 
 uint32_t o2n_s2_stpl_open_matchmake(void *session, const void *config) {
-    (void)session; (void)config;
     S2_ONCE("nn::streamplay::OpenSessionWithMatchmakeSupport: no guest can join on a Switch 1; answered as the matchmaking ending with no guest (0x3d1f)");
     return STPL_RC_NO_GUEST;
 }
@@ -131,13 +123,11 @@ void o2n_s2_stpl_close_session(void) {
 }
 
 uint32_t o2n_s2_stpl_pad_styles(const void *id) {
-    (void)id;
     S2_ONCE("nn::streamplay::GetGuestPadStyleSet: no guest pad (0)");
     return 0u;
 }
 
 int o2n_s2_stpl_pad_states(void *out, int n, const void *id) {
-    (void)out; (void)n; (void)id;
     S2_ONCE("nn::streamplay::GetGuestPadStates: no guest pad (0 states)");
     return 0;
 }
@@ -149,7 +139,6 @@ uint32_t o2n_s2_stpl_guest_hold(void) {
 
 /* nn::hid Jcms / Nmouse */
 void o2n_s2_jcms_initialize(void *work, size_t size) {
-    (void)work; (void)size;
     S2_ONCE("nn::hid::InitializeJcms: no Joy-Con 2 mouse sensor on a Switch 1");
 }
 
@@ -165,18 +154,15 @@ uint32_t o2n_s2_jcms_handle(const uint32_t *id, const uint32_t *type) {
 }
 
 void o2n_s2_jcms_start(const uint32_t *handle) {
-    (void)handle;
     S2_ONCE("nn::hid::StartJcms: no sensor to start");
 }
 
 void o2n_s2_jcms_state(void *out, const uint32_t *handle) {
-    (void)handle;
     S2_ONCE("nn::hid::GetJcmsState: cleared (no sensor connected)");
     if (out) o2n_memset(out, 0, 32u);
 }
 
 int o2n_s2_jcms_states(void *out, int n, const uint32_t *handle) {
-    (void)handle;
     S2_ONCE("nn::hid::GetJcmsStates: one cleared state (no sensor connected)");
     if (!out || n < 1) return 0;
     o2n_memset(out, 0, 32u);
@@ -184,12 +170,10 @@ int o2n_s2_jcms_states(void *out, int n, const uint32_t *handle) {
 }
 
 void o2n_s2_jcms_stop(const uint32_t *handle) {
-    (void)handle;
     S2_ONCE("nn::hid::StopJcms: no sensor to stop");
 }
 
 void o2n_s2_nmouse_initialize(void *work, size_t size, int w, int h) {
-    (void)work; (void)size; (void)w; (void)h;
     S2_ONCE("nn::hid::InitializeNmouse: no Joy-Con 2 mouse pointer on a Switch 1");
 }
 
@@ -198,7 +182,6 @@ void o2n_s2_nmouse_finalize(void) {
 }
 
 void o2n_s2_nmouse_sources(uint32_t types) {
-    (void)types;
     S2_ONCE("nn::hid::SetMergedNmouseSourceTypes: no device");
 }
 
@@ -209,27 +192,23 @@ bool o2n_s2_nmouse_merged(uint64_t *out) {
 }
 
 int o2n_s2_nmouse_handles(void *out, int n, uint32_t id) {
-    (void)out; (void)n; (void)id;
     S2_ONCE("nn::hid::GetNmouseHandles: none");
     return 0;
 }
 
 bool o2n_s2_nmouse_types(uint32_t *out, uint64_t handle) {
-    (void)handle;
     S2_ONCE("nn::hid::GetNmouseTypeSet: none");
     if (out) *out = 0u;
     return true;
 }
 
 bool o2n_s2_nmouse_states(int *count, void *out, int n, uint64_t handle) {
-    (void)out; (void)n; (void)handle;
     S2_ONCE("nn::hid::GetNmouseStates: none");
     if (count) *count = 0;
     return true;
 }
 
 void o2n_s2_nmouse_config(const void *config) {
-    (void)config;
     S2_ONCE("nn::hid::SetNmouseButtonConfigJoy*Jcms: no sensor to configure");
 }
 
@@ -247,32 +226,43 @@ bool o2n_s2_nifm_is_cmd5(const uint32_t *thunk) {
     return has_sz && has_cmd;
 }
 
+/* An object of the SDK: its method table comes first. */
+typedef struct {
+    const uint64_t *method;
+} SdkObject;
+
+/* Command 5 through the SDK's own method for it; the profile it gives is the older
+   one, which the SDK can make the newer of. */
+static uint32_t old_profile(SdkObject *service, void *out) {
+    typedef uint32_t (*Command5)(SdkObject *, void *);
+    typedef void (*Convert)(void *, const void *);
+    const uint64_t method = service->method[NIFM_SLOT_CMD5];
+    if (!o2n_s2_nifm_is_cmd5((const uint32_t *)(uintptr_t)method)) {
+        S2_ONCE("nn::nifm::GetCurrentNetworkProfile: the proxy's slot 7 is not command 5; answered with an error (Switch 1 nifm has no command 101)");
+        return O2N_IPC_RC_UNKNOWN_COMMAND;
+    }
+    S2_ONCE("nn::nifm::GetCurrentNetworkProfile: sent as Switch 1 IGeneralService command 5 (0x17c-byte profile) and converted by the SDK");
+    uint64_t older[(NIFM_V1_SIZE + 7u) / 8u];
+    o2n_memset(older, 0, sizeof(older)); /* the method need not fill all of it */
+    const uint32_t rc = ((Command5)(uintptr_t)method)(service, older);
+    if (rc == 0u)
+        ((Convert)(uintptr_t)g_nifm.convert_v1)(out, older);
+    return rc;
+}
+
+/* The game asks with command 101, which this console's nifm lacks. */
 uint32_t o2n_s2_nifm_current_profile(void *out) {
+    typedef uint32_t (*GetService)(SdkObject **);
+    typedef void (*Release)(SdkObject *);
     if (!g_nifm.general_service || !g_nifm.convert_v1) {
         S2_ONCE("nn::nifm::GetCurrentNetworkProfile: the SDK's general service or profile converter was not found; answered with an error (Switch 1 nifm has no command 101)");
         return O2N_IPC_RC_UNKNOWN_COMMAND;
     }
-    void *gs = NULL;
-    uint32_t (*get_gs)(void **) = (uint32_t (*)(void **))(uintptr_t)g_nifm.general_service;
-    uint32_t rc = get_gs(&gs);
-    if (rc == 0u && gs) {
-        void *const *vt = *(void *const *const *)gs;
-        if (!o2n_s2_nifm_is_cmd5((const uint32_t *)vt[NIFM_SLOT_CMD5])) {
-            S2_ONCE("nn::nifm::GetCurrentNetworkProfile: the proxy's slot 7 is not command 5; answered with an error (Switch 1 nifm has no command 101)");
-            rc = O2N_IPC_RC_UNKNOWN_COMMAND;
-        } else {
-            S2_ONCE("nn::nifm::GetCurrentNetworkProfile: sent as Switch 1 IGeneralService command 5 (0x17c-byte profile) and converted by the SDK");
-            uint64_t buf[(NIFM_V1_SIZE + 7u) / 8u];
-            o2n_memset(buf, 0, sizeof(buf));
-            uint32_t (*cmd5)(void *, void *) = (uint32_t (*)(void *, void *))vt[NIFM_SLOT_CMD5];
-            rc = cmd5(gs, buf);
-            if (rc == 0u) {
-                void (*conv)(void *, const void *) = (void (*)(void *, const void *))(uintptr_t)g_nifm.convert_v1;
-                conv(out, buf);
-            }
-        }
-        void (*rel)(void *) = (void (*)(void *))vt[NIFM_SLOT_RELEASE];
-        rel(gs);
+    SdkObject *service = NULL;
+    uint32_t rc = ((GetService)(uintptr_t)g_nifm.general_service)(&service);
+    if (rc == 0u && service) {
+        rc = old_profile(service, out);
+        ((Release)(uintptr_t)service->method[NIFM_SLOT_RELEASE])(service);
     }
     return rc;
 }
@@ -327,13 +317,11 @@ uint32_t o2n_s2_nifm_address(uint32_t *out) {
 }
 
 uint32_t o2n_s2_ntc_result(void *task) {
-    (void)task;
     S2_ONCE("nn::time network clock check: succeeded (online events)");
     return 0u;
 }
 
 uint32_t o2n_s2_bcat_result(const void *progress) {
-    (void)progress;
     S2_ONCE("nn::bcat delivery cache sync: synced, the cache stays empty (online events)");
     return 0u;
 }

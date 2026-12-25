@@ -361,8 +361,7 @@ static void window_sync(NvnSyncHost *sync, uint32_t present)
     __atomic_store_n(&sync->present_at, present, __ATOMIC_RELAXED);
     __atomic_store_n(&sync->state, 3, __ATOMIC_RELEASE);
     /* What this thread posts from now on waits for that present too (post). */
-    __atomic_store_n(&g_acq_need, present, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_acq_tls, tls_self(), __ATOMIC_RELEASE);
+    taken_note(present);
 }
 
 /* The game gets a window texture without a wait: the replay copies it to a
@@ -400,10 +399,11 @@ static void interval_log(int now, int was)
     }
     char text[200] = "none";
     size_t len = 0;
-    uint32_t last = g_ctl_n, n = last < 8 ? last : 8;
+    uint32_t last = g_window_wait.pairs, n = last < 8 ? last : 8;
     for (uint32_t i = 1; i <= n && len < sizeof(text); i++) {
-        uint64_t work = armTicksToNs(g_ctl_t[(last - i) % 8]) / 100000u; /* 0.1 ms */
-        uint64_t wait = armTicksToNs(g_ctl_w[(last - i) % 8]) / 100000u;
+        __auto_type pair = &g_window_wait.last[(last - i) % 8];
+        uint64_t work = armTicksToNs(pair->between) / 100000u; /* 0.1 ms */
+        uint64_t wait = armTicksToNs(pair->took) / 100000u;
         len += (size_t)o2n_snprintf(text + len, sizeof(text) - len, "%s%lu.%lu/%lu.%lu",
                                     i > 1 ? " " : "", (unsigned long)(work / 10),
                                     (unsigned long)(work % 10), (unsigned long)(wait / 10),

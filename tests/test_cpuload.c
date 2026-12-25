@@ -26,7 +26,7 @@ int main(int argc, char **argv)
             o2n_cpu_begin(&table);
             for (unsigned tid=1; tid<=80; ++tid) {
                 uint64_t delta=o2n_cpu_delta(&table,tid,p*tid);
-                o2n_top_add(top,4,&have,tid,delta,o2n_fw_kind(tid));
+                o2n_top_add(top,4,&have,(O2nTopItem){tid,delta,o2n_fw_kind(tid)});
                 sum+=delta;
             }
         }
@@ -50,7 +50,7 @@ int main(int argc, char **argv)
     CHECK(o2n_cpu_delta(&table,3,19)==10 && !o2n_cpu_delta(&table,4,2));
     o2n_cpu_begin(&table);
     CHECK(o2n_cpu_delta(&table,300,12)==12 && o2n_cpu_delta(&table,3,25)==6);
-    for (int i=0;i<8;++i) o2n_top_add(top,4,&have,i,i/2,i+10);
+    for (int i=0;i<8;++i) o2n_top_add(top,4,&have,(O2nTopItem){i,i/2,i+10});
     CHECK(have==4 && top[0].id==6 && top[1].id==7 && top[2].value==2 && top[3].extra==15);
     if (failures) return 1;
     puts("CPULOAD_PASS");

@@ -52,9 +52,21 @@ typedef enum {
     O2N_CMD_RUNTIME
 } O2nCmdClass;
 
-/* ---- questions about an interface ---- */
-const char *o2n_iface_name(O2nIface k);
-bool o2n_iface_local(O2nIface k);
-O2nCmdClass o2n_iface_classify(O2nIface k, uint32_t cmd);
-O2nIface o2n_iface_child(O2nIface k, uint32_t cmd); /* what a command opens */
-O2nIface o2n_iface_root(const char *service); /* from a service's name */
+/* one interface */
+typedef struct {
+    const char *name;                /* "?": not one of them */
+    const char *service;             /* the one it is the root of; NULL: none */
+    const struct O2nIfaceSpan *spans; /* its commands (iface.c) */
+    uint16_t n_spans;
+    bool local;                      /* exists only in the runtime */
+} O2nIfaceDesc;
+
+/* one of its commands */
+typedef struct {
+    O2nCmdClass whose;
+    O2nIface opens;                  /* the object it returns; O2N_IF_NONE: none known */
+} O2nIfaceCmd;
+
+const O2nIfaceDesc *o2n_iface(O2nIface k); /* never NULL */
+O2nIfaceCmd o2n_iface_cmd(O2nIface k, uint32_t cmd);
+O2nIface o2n_iface_root(const char *service); /* by the service's whole name */

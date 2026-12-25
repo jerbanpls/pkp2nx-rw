@@ -182,8 +182,8 @@ void ipc_fs_reply(const O2nIpcCall *c, uint32_t kernel_rc, const O2nIpcMsg *resp
            the ID before, whose close may not have been seen. */
         const uint32_t id = o2n_rd32(resp->payload);
         size_drop(c->handle, id);
-        if (o2n_iface_child(c->iface, c->sent_as >= 0 ? (uint32_t)c->sent_as : c->req.cmd) ==
-            O2N_IF_NONE) {
+        const uint32_t cmd = c->sent_as >= 0 ? (uint32_t)c->sent_as : c->req.cmd;
+        if (o2n_iface_cmd(c->iface, cmd).opens == O2N_IF_NONE) {
             ipc_obj_drop(c->handle, id);
         }
     } else if (c->fs_get_size && resp->payload_size >= 8) {

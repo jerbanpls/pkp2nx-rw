@@ -7,21 +7,35 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "o2n/config.h"
 
 /* ---- Start ---- */
 
+/* A line of text without an end mark. */
+typedef void (*O2nLogPrint)(const char *text, size_t len);
+
 /* What the launcher lends the runtime: its text screen, until the game draws. */
 typedef struct {
-    void (*print)(const char *text, size_t len);
+    O2nLogPrint print;
     void (*release_display)(void); /* called once, when the game takes the screen */
 } O2nBootHooks;
 
+typedef struct {
+    const O2nConfig *cfg;
+    const O2nGameInfo *gi;
+    const char *game;   /* its folder's name */
+    O2nBootHooks hooks; /* each may be NULL */
+} O2nBootJob;
+
 /* Both answer 0, or not 0 with the reason in err. */
 int o2n_selftest(char *err, size_t errsz);
-int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
-             const O2nBootHooks *hooks, char *err, size_t errsz);
+int o2n_boot(const O2nBootJob *job, char *err, size_t errsz);
+
+/* The launcher's main thread, and what crash.c calls when that one crashed. */
+extern uint64_t g_o2n_launcher_tid;
+void o2n_on_launcher_crash(void);
 
 /* Where the boot and the memory reclaim are right now: text for a hang report. */
 extern const char *volatile g_o2n_step, *volatile g_o2n_reclaim_step;
@@ -29,13 +43,18 @@ extern volatile uint32_t g_o2n_reclaim_low;
 
 /* ---- Log files ---- */
 
-/* The folder of this run's logs: the game's own once set_dir named the game. */
-void o2n_log_set_dir(const char *game);
-const char *o2n_log_dir(void);
+/* The path of a file in the folder of this run's logs; its name is given like
+   printf's. Returns the length as snprintf does. */
+int o2n_log_path(char *out, size_t size, const char *name, ...)
+    __attribute__((format(printf, 3, 4)));
 
-/* One file at a time; pump writes what was logged since the last call. */
-bool o2n_logfile_open(const char *file);
-void o2n_logfile_set_mirror(void (*print)(const char *text, size_t len));
+/* From here on the logs go to the folder of this game (NULL or "": as before).
+   to_file: also starts a new last.log there; false if it cannot be made. */
+bool o2n_log_begin(const char *game, bool to_file);
+
+/* Each line goes to print, too; NULL: no more. */
+void o2n_logfile_set_mirror(O2nLogPrint print);
+/* Writes what was logged since the last call. Any thread may call it. */
 void o2n_logfile_pump(void);
 void o2n_logfile_close(void);
 

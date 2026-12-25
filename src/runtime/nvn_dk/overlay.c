@@ -8,18 +8,18 @@
  * rates, memory, the end of the log. It is drawn by the CPU with libnx's
  * console font, into two buffers in turn, and copied by the GPU onto the
  * swapchain image once the game's picture is there. If no present comes for
- * OVL_STALL_NS, o2n_nvn_idle presents the old picture once more from the
+ * OVL_STALL_NS, o2n_nvn_show_stall presents the old picture once more from the
  * service thread, now with a banner that says the game has stalled. */
 #define OVL_LINES 8u
 #define OVL_LOG_LINES (OVL_LINES - 3u) /* below the status, rates and memory lines */
-#define OVL_W SC_WIDTH
+#define OVL_W O2N_OUTPUT_WIDTH
 #define OVL_H (O2N_GLYPH_H * OVL_LINES)
 #define OVL_COLS (OVL_W / O2N_GLYPH_W)
 #define OVL_SLOT ((OVL_W * 4u * OVL_H + 0xfffu) & ~0xfffu) /* bytes of a buffer */
 #define OVL_STALL_NS 1000000000ull
 #define OVL_RATE_NS 1000000000ull
 #define OVL_REDRAW_NS 250000000ull
-_Static_assert(OVL_H <= SC_HEIGHT && OVL_W <= SC_WIDTH, "overlay size");
+_Static_assert(OVL_H <= O2N_OUTPUT_HEIGHT && OVL_W <= O2N_OUTPUT_WIDTH, "overlay size");
 /* A 0xRRGGBB colour as an opaque RGBA8 texel. */
 #define OVL_RGB(c) (0xff000000u | ((c) & 0xffu) << 16 | ((c) & 0xff00u) | ((c) >> 16 & 0xffu))
 #define INK_WHITE OVL_RGB(0xFFFFFF)
@@ -114,10 +114,7 @@ static void ovl_rates(uint64_t now, uint64_t presents)
     }
     g_ovl.at = at;
     g_ovl.rt_heap = (uint64_t)mallinfo().uordblks;
-    g_ovl.rt_arena = 0;
-    if (__atomic_load_n(&g_arena_up, __ATOMIC_ACQUIRE)) {
-        g_ovl.rt_arena = __atomic_load_n(&g_arena.in_use, __ATOMIC_RELAXED);
-    }
+    g_ovl.rt_arena = arena_in_use();
 }
 
 static uint64_t ovl_free(void)
@@ -148,7 +145,8 @@ static void ovl_line(uint32_t *px, uint32_t row, const char *text, uint32_t ink,
     cells[OVL_COLS] = 0;
     memcpy(cells, text, o2n_strnlen(text, OVL_COLS));
     const uint32_t y = row * O2N_GLYPH_H;
-    o2n_draw_text(px, OVL_W, OVL_W, OVL_H, 0, y, cells, &g_ovl.font, ink, paper);
+    const O2nCanvas strip = {px, OVL_W, OVL_W, OVL_H};
+    o2n_draw_text(&strip, 0, y, cells, &g_ovl.font, ink, paper);
 }
 
 static void ovl_render(uint32_t *px, const NvnWinHost *w, uint64_t stall_ms, uint64_t now)
@@ -181,7 +179,7 @@ static void ovl_render(uint32_t *px, const NvnWinHost *w, uint64_t stall_ms, uin
                  LU(g_ovl.mem_used >> 20), LU(g_ovl.mem_total >> 20), LU(left >> 20),
                  LU(g_ovl.mem_low_free >> 20), LU(g_ovl.rt_heap >> 20), LU(g_ovl.rt_arena >> 20));
     /* Warns when free memory falls below what the GPU maps leave the game. */
-    ovl_line(px, row++, t, left < GPU_MAP_HEADROOM ? INK_ALARM : INK_TEXT, PAPER);
+    ovl_line(px, row++, t, left < map_headroom() ? INK_ALARM : INK_TEXT, PAPER);
     char recent[OVL_LOG_LINES][OVL_COLS + 1];
     const size_t n = o2n_log_recent(&recent[0][0], sizeof(recent[0]), OVL_LOG_LINES);
     for (size_t i = 0; row < OVL_LINES; i++) {
@@ -284,7 +282,7 @@ static void ovl_record(NvnQueueHost *q, const DkImageView *screen, const NvnWinH
 #define BIS_SLOT ((BIS_W * 4u * BIS_H + 0xfffu) & ~0xfffu) /* bytes of a label */
 #define BIS_BIT 32u
 #define BIS_BITS 5u
-_Static_assert(BIS_W <= SC_WIDTH && BIS_H <= SC_HEIGHT && BIS_BITS * BIS_BIT <= BIS_W,
+_Static_assert(BIS_W <= O2N_OUTPUT_WIDTH && BIS_H <= O2N_OUTPUT_HEIGHT && BIS_BITS * BIS_BIT <= BIS_W,
                "bisect label");
 
 static struct {
@@ -298,7 +296,8 @@ static void bisect_label(uint32_t *px, uint32_t phase)
     static uint32_t text[O2N_GLYPH_H][W];
     char t[BIS_COLS + 1];
     o2n_snprintf(t, sizeof(t), "P %-4u", phase);
-    o2n_draw_text(&text[0][0], W, W, O2N_GLYPH_H, 0, 0, t, &g_ovl.font, INK_WHITE, INK_BLACK);
+    const O2nCanvas label = {&text[0][0], W, W, O2N_GLYPH_H};
+    o2n_draw_text(&label, 0, 0, t, &g_ovl.font, INK_WHITE, INK_BLACK);
     for (uint32_t y = 0; y < BIS_H; y++) {
         for (uint32_t x = 0; x < BIS_W; x++) {
             if (y < BIS_TEXT_H) {
@@ -600,14 +599,14 @@ static int image_take(NvnQueueHost *q, NvnWinHost *w)
         (void)o2n_nvn_serve_early();
     }
     const int img = dkQueueAcquireImage(q->q, w->sc);
-    queue_sent(q->q);
+    queue_got_work(q);
     return img;
 }
 
 static void image_present(NvnQueueHost *q, NvnWinHost *w, int img)
 {
     dkQueuePresentImage(q->q, w->sc, img);
-    queue_sent(q->q);
+    queue_got_work(q);
 }
 
 /* The frame gen diag line's counts and times over its 600 frames. */

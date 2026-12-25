@@ -428,7 +428,7 @@ static void service_main(void *arg)
            busy, or that would hide a stall. */
         const bool look = step() || sleep_long(bell, overlay);
         if (look && overlay) {
-            o2n_nvn_idle();
+            o2n_nvn_show_stall();
         }
     }
 }
