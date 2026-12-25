@@ -120,7 +120,7 @@ configure_uam() {
     said=$(meson setup --buildtype=release ${options[@]+"${options[@]}"} \
         "$uam_source/$uam_build" "$uam_source" 2>&1) || {
         echo "$said" >&2
-        fail "meson could not set up uam's build"
+        fail "meson could not prepare external/uam-src/$uam_build"
     }
 }
 
@@ -144,11 +144,11 @@ build_uam() {
         say "uam already built at $uam"
         return
     fi
-    need git "to fetch uam"
+    need git "to get uam's source"
     for program in meson ninja c++ bison flex; do
         need "$program" "to build uam"
     done
-    python3 -c 'import mako' 2>/dev/null || fail "Python's mako module is required to build uam"
+    python3 -c 'import mako' 2>/dev/null || fail "Python's mako is required (to build uam)"
     get_uam_source "$stamp"
     configure_uam
     # Compilers write the time into a program. With the commit's time in its
