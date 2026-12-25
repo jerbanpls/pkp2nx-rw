@@ -6,9 +6,10 @@
 #include <stdint.h>
 
 /* Text in a 32-bit pixel buffer. */
-#define O2N_GLYPH_W 16u
+#define O2N_GLYPH_W 16u /* pixels of a letter, all of one size */
 #define O2N_GLYPH_H 16u
 
+/* A font: O2N_GLYPH_H rows for each letter, the highest bit of a row is its left pixel. */
 typedef struct {
     const uint16_t *glyphs;          /* a row of bits per line */
     uint32_t first;                  /* first character */
