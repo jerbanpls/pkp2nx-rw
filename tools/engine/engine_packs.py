@@ -7,6 +7,7 @@ import sys
 
 import engine_copied as record
 import engine_core as core
+import engine_profiles as profiles
 import engine_work as work
 
 PACK_CHECK_NAME = "pack-check.json"  # in the work folder: the check of a pack chosen by hand
@@ -26,7 +27,7 @@ def read_tools_stamp(build_dir):
     tools = core.read_json(os.path.join(build_dir, "tools.json"))
     if not isinstance(tools, dict):
         return None, None
-    return tools.get("uam") or None, tools.get("uam_id") or None
+    return tools.get("uam"), tools.get("uam_id") or None
 
 
 def keep_built_uam(folder, build_dir):
@@ -54,7 +55,7 @@ def uam_changed(folder, built):
         return False
     try:
         reaches = core.shbuild_mod().uam_reaches(uam, old, old_id)
-    except Exception:  # a broken checkout: no advice rather than no state
+    except Exception:  # not to be told: the pack stays as it is
         return False
     return bool(reaches)
 
@@ -64,7 +65,7 @@ def _pack_files(pack):
     home = os.path.dirname(os.path.abspath(pack))
     found = []
     for name in sorted(os.listdir(home)):
-        if name.startswith("shaders.") and name.endswith(".pack"):
+        if name.endswith(".pack"):
             info = os.stat(os.path.join(home, name))
             found.append([name, info.st_size, info.st_mtime_ns])
     return found
@@ -104,10 +105,10 @@ def chosen_pack_advice(folder, pack):
         old, old_id = builder.read_uam_record(pack)
         if old:
             if os.path.isfile(uam) and builder.uam_reaches(uam, old, old_id):
-                return "The shader compiler changed since this pack was built: build it again."
+                return "Built with an older shader compiler, whose shaders differ: build it again."
             return None
         count = _old_shaders(folder, pack)
-    except Exception:  # an unreadable pack or a broken checkout: no advice
+    except Exception:  # only advice, which must not stop the state command
         return None
     if not count:
         return None
@@ -117,7 +118,7 @@ def chosen_pack_advice(folder, pack):
 
 def pack_state(info, folder):
     """(good, what to show, shaders that failed) for the game's shader pack."""
-    pack = os.path.expanduser(info["local"].get("shader_pack") or "")
+    pack = profiles.local_path(info, "shader_pack")
     if not pack:
         return False, "Not built yet.", 0
     if not os.path.isfile(pack):

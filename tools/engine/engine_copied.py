@@ -17,8 +17,8 @@ import engine_work as work
 
 COPIED_NAME = "copied.json"
 # Each part and its name for the player, in the order shown.
-COPY_TITLES = {"title": "Title (NSP)", "code": "Game code", "ini": "Game patches (game.ini)",
-               "pack": "Shader pack", "movies": "Movie pack", "romfs": "Game data"}
+COPY_TITLES = {"title": "Title (NSP)", "code": "Game code", "ini": "Game profile",
+               "romfs": "Game data", "pack": "Shader pack", "movies": "Movie pack"}
 COPY_PARTS = tuple(COPY_TITLES)
 CARD_ID_NAME = "card-id"  # in the app's folder on the card: which card the record is for
 _KEEP = object()
@@ -168,7 +168,7 @@ def _romfs_now(folder, sd, exefs, romfs):
 
 
 def _pack_now(info, sd):
-    pack = os.path.expanduser(info["local"].get("shader_pack") or "")
+    pack = profiles.local_path(info, "shader_pack")
     if not (pack and os.path.isfile(pack)):
         return None
     pack_abs = os.path.abspath(pack)
@@ -186,7 +186,7 @@ def _pack_now(info, sd):
 
 
 def _movies_now(info):
-    movies = os.path.expanduser(info["local"].get("movie_pack") or "")
+    movies = profiles.local_path(info, "movie_pack")
     if movies and os.path.isfile(movies):
         return [os.path.abspath(movies), work.file_stamp(movies)]
     return None
@@ -196,7 +196,7 @@ def copy_now(info, folder):
     """{part: stamp as a push would copy it now, None: nothing to copy}"""
     sd = core.sdftp()
     exefs, romfs, _modules = profiles.dump_paths(info)
-    # A dump of another update is not sent: the console would refuse it.
+    # A dump of another update is not copied: for the record it is not there.
     have_dump = bool(info["local"].get("exefs")) and os.path.isdir(exefs) and \
         not profiles.dump_wrong(info)
     now = {
@@ -352,7 +352,7 @@ def on_console(folder, part, info=None):
 def movies_kept_on_console(info, folder):
     """The chosen movie pack's file is gone from this PC, but the console has
     the copy made before."""
-    pack = os.path.expanduser((info.get("local") or {}).get("movie_pack") or "")
+    pack = profiles.local_path(info, "movie_pack")
     if not pack or os.path.isfile(pack):
         return False
     return on_console(folder, "movies", info)

@@ -331,6 +331,7 @@ def place_stamp(info):
 
 
 def old_stamp(stamp):
+    """Whether it is of place_stamp's kind: only that one names the folder."""
     return isinstance(stamp, dict) and "exefs" in stamp
 
 

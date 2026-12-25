@@ -35,7 +35,7 @@ def profile_dir(folder):
     if os.path.isfile(os.path.join(place, "profile.ini")):
         return place
     raise core.Failure("no_profile", "games/%s has no profile.ini" % folder,
-                       "Pick a game from the list, or make a profile (docs/profile.md)")
+                       "Choose one of the games in the list.")
 
 
 def read_keys(d):
@@ -56,6 +56,11 @@ def read_keys(d):
 
 def nsp_path(info):
     return core.profile_mod().nsp_path(core.REPO, info["name"], info["folder"])
+
+
+def local_path(info, key):
+    """A path of the game's local.ini, with ~ read; "" when none is chosen."""
+    return os.path.expanduser((info.get("local") or {}).get(key) or "")
 
 
 def movie_pack_made(pack):
@@ -208,22 +213,22 @@ def version_name(v, info=None):
 
 def made_for(info):
     """The versions the profile is made for, in a message."""
-    return " or ".join(version_name(v, info) for v in info["versions"]) or "another version"
+    return core.listing(version_name(v, info) for v in info["versions"]) or "another version"
 
 
 def dump_paths(info):
     """(exefs, romfs, modules) of the chosen dump."""
-    exefs = os.path.abspath(os.path.expanduser(info["local"].get("exefs") or ""))
+    exefs = local_path(info, "exefs")
     beside = os.path.dirname(exefs.rstrip("/\\"))
     return (exefs, *(os.path.join(beside, name) for name in ("romfs", "modules")))
 
 
 def dump_check(info):
     """(good, what to show) for the game's chosen dump."""
-    exefs = os.path.expanduser(info["local"].get("exefs") or "")
+    exefs = local_path(info, "exefs")
     if exefs:
         return exefs_check(info, exefs)
-    return False, "Not chosen yet: your dump's folder, with base and updates in it."
+    return False, "No dump chosen yet."
 
 
 def _is_a_file(path):
@@ -302,7 +307,7 @@ def dump_wrong(info, exefs=None, version=None):
     """The message for a dump of another update than the profile's module_id
     lines name, else None."""
     if exefs is None:
-        exefs = os.path.expanduser(info["local"].get("exefs") or "")
+        exefs = local_path(info, "exefs")
     if not (exefs and os.path.isdir(exefs)):
         return None
     pm = core.profile_mod()
@@ -317,6 +322,7 @@ def dump_wrong(info, exefs=None, version=None):
 
 
 def refuse_wrong_dump(info):
+    """Stops a command that would build or copy from a dump of another update."""
     wrong = dump_wrong(info)
     if wrong:
         raise core.Failure("wrong_update", wrong, "Choose a dump of that update.")

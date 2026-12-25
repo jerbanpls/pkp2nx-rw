@@ -145,6 +145,7 @@ def script(name, file):
 
 
 def profile_mod():
+    """The reader of the profiles, the same one that the scripts use."""
     return script("o2n_profile", "o2n_profile.py")
 
 
