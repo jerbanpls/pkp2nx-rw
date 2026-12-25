@@ -212,7 +212,7 @@ static void pass_present(uint64_t n)
    vertex and fragment stages and some vertices. Once the GPU has made the
    copies they go to hl-snap.bin: an HlsHead, the HlsSnaps, the HlsDraws, the
    pictures. The first three are the file's own layout. */
-#define HLS_MAX 5u
+#define HLS_MAX 8u
 #define HLS_LIMIT (12u << 20) /* bytes of the pictures, on the runtime's heap */
 #define HLS_UBO 256u    /* bytes kept of a uniform buffer, */
 #define HLS_VERTS 16u   /* vertices of a draw, */

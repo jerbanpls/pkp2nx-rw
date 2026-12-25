@@ -247,7 +247,7 @@ typedef struct {
     uint32_t dispatches;
     uint32_t clears;
     uint32_t copies;
-    uint32_t nimg, img_id[4]; /* images its dispatches had bound */
+    uint32_t nimg, img_id[4]; /* images the dispatches had */
     uint32_t ntin, tin_id[4]; /* textures they and its first draw had */
 } PassSum;
 static struct {
@@ -261,7 +261,7 @@ static struct {
    viewport, is copied to memory, and logged once the GPU is past that. For a
    pass of one or two draws also of the textures and images it used. 4 by 4
    are enough to tell black, one colour and a picture apart. */
-#define RB_GRID 4u
+#define RB_GRID 4u    /* texels across and down */
 #define RB_STRIDE 16u /* bytes for a texel, as many as the largest has */
 #define RB_MAX 192u   /* targets of a frame */
 #define RB_NONE 0xEE  /* what the memory is filled with: the copy did not write there */
@@ -269,7 +269,7 @@ typedef struct {
     uint8_t texel[RB_GRID * RB_GRID][RB_STRIDE];
 } RbGrid;
 _Static_assert(RB_MAX * sizeof(RbGrid) % DK_MEMBLOCK_ALIGNMENT == 0, "a memory block");
-enum { RB_TARGET, RB_DEPTH, RB_IMAGE, RB_INPUT };
+enum { RB_TARGET, RB_DEPTH, RB_IMAGE, RB_INPUT }; /* RbEnt.kind, also in the file */
 
 /* A target that was read, as it is in the file too. */
 typedef struct {
@@ -288,7 +288,7 @@ _Static_assert(sizeof(RbEnt) == 16 * sizeof(uint32_t), "rb-<k>.bin");
 /* Enough of a crop to see a pattern. A frame of 50 passes has about 2.3 MiB
    of them. */
 #define RB_CROP_W 128u
-#define RB_CROP_H 64u
+#define RB_CROP_H 96u
 #define RB_CROP_SIZE (3u << 20)
 
 enum { RB_IDLE, RB_RECORDS /* the frame is replayed */, RB_ON_GPU };
@@ -616,7 +616,7 @@ static void rb_log(const RbEnt *e, const volatile uint8_t *grid)
         any = grid[i] != RB_NONE;
     }
     if (!any) {
-        O2N_INFO("NVN rb q%u pass %u %s tex %u (level %u layer %u, %ux%u fmt 0x%x): not "
+        O2N_INFO("NVN rb q%u p%u %s: tex %u L%u/%u (%ux%u fmt 0x%x): no texel was "
                  "copied",
                  e->q, e->pass, rb_kind(e->kind), e->tex, e->level, e->layer, e->w, e->h, e->fmt);
         return;
@@ -648,8 +648,8 @@ static void rb_log(const RbEnt *e, const volatile uint8_t *grid)
             cap_text_add(&s, "%02x", value[k][j]);
         }
     }
-    O2N_INFO("NVN rb q%u pass %u %s tex %u (level %u layer %u, %ux%u fmt 0x%x, in %ux%u): "
-             "%u B/texel; %u of %u zero; %s%u distinct: %s %s %s",
+    O2N_INFO("NVN rb q%u p%u %s: tex %u L%u/%u (%ux%u fmt 0x%x), %ux%u of it seen, %u byte(s) a "
+             "texel: %u of %u are 0; %s%u different value(s), first %s %s %s",
              e->q, e->pass, rb_kind(e->kind), e->tex, e->level, e->layer, e->w, e->h, e->fmt,
              e->sw, e->sh, bpp, zero, RB_GRID * RB_GRID, over ? "over " : "", nvalue, hex[0],
              hex[1], hex[2]);
