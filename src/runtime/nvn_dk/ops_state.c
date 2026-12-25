@@ -120,41 +120,41 @@ static void depth_bias_send(DkCmdBuf cb, const uint32_t words[3])
 
 /* The state a frame not shown has held back, each value once, as its record
    would have sent it. Called before a record that may use the state and at
-   the submit's end. A mask of o2n/held.h is 0 when its kind is not held. */
+   the submit's end. */
 static __attribute__((noinline)) void held_send(NvnQueueHost *q)
 {
     DkCmdBuf cb = q->cb;
     O2nHeld *const h = &q->rs.held;
     uint32_t sent = 0;
-    for (uint32_t m = h->vbuf; m; m &= m - 1, sent++) {
+    for (uint32_t m = o2n_held_slots(h, O2N_HELD_VBUF); m; m &= m - 1, sent++) {
         const uint32_t s = (uint32_t)__builtin_ctz(m);
         vbuf_send(cb, s, h->vbuf_addr[s], h->vbuf_size[s]);
     }
-    if (h->held & O2N_HELD_VATTRIB) {
+    if (h->waiting & O2N_HELD_VATTRIB) {
         attribs_send(&q->rs, cb, h->attrib, h->nattrib);
         sent++;
     }
-    for (uint32_t m = h->blend; m; m &= m - 1, sent++) {
+    for (uint32_t m = o2n_held_slots(h, O2N_HELD_BLEND); m; m &= m - 1, sent++) {
         const uint32_t t = (uint32_t)__builtin_ctz(m);
         blend_send(cb, t, h->blend_word[t]);
     }
-    if (h->held & O2N_HELD_CHMASK) {
+    if (h->waiting & O2N_HELD_CHMASK) {
         chmask_send(cb, h->chmask);
         sent++;
     }
-    for (uint32_t m = h->stencil; m; m &= m - 1, sent++) {
+    for (uint32_t m = o2n_held_slots(h, O2N_HELD_STENCIL); m; m &= m - 1, sent++) {
         stencil_send(cb, &q->rs, (uint32_t)__builtin_ctz(m));
     }
-    if (h->held & O2N_HELD_DEPTH_BIAS) {
+    if (h->waiting & O2N_HELD_DEPTH_BIAS) {
         depth_bias_send(cb, h->depth_bias);
         sent++;
     }
-    for (uint32_t m = h->scissor; m; m &= m - 1, sent++) {
+    for (uint32_t m = o2n_held_slots(h, O2N_HELD_SCISSOR); m; m &= m - 1, sent++) {
         const uint32_t slot = (uint32_t)__builtin_ctz(m), *const v = h->scissor_rect[slot];
         const DkScissor area = {.x = v[0], .y = v[1], .width = v[2], .height = v[3]};
         dkCmdBufSetScissors(cb, slot, &area, 1);
     }
-    o2n_held_sent(h);
+    h->waiting = 0;
     g_un_recs.sent += sent;
 }
 
@@ -348,7 +348,7 @@ static inline __attribute__((always_inline)) bool rec_left_out(NvnQueueHost *q, 
         dd_gated(q, rec.op, out);
     }
     g_pg.dropped_records += out;
-    if (!out && rs->held.held) {
+    if (!out && rs->held.waiting) {
         const uint32_t kind = unshown_kind(rec);
         if (kind == NS_WORK || kind == NS_DRAW) {
             held_send(q);
@@ -593,7 +593,7 @@ static inline __attribute__((always_inline)) void op_scissors(NvnQueueHost *q, c
     }
     const uint32_t(*const words)[4] = (const void *)areas; /* as held.h has them */
     if (!held_back(rs->unshown && o2n_held_scissors(&rs->held, first, words, n))) {
-        if (rs->unshown && rs->held.held) {
+        if (rs->unshown && rs->held.waiting) {
             held_send(q); /* past the slots that can be held: in the game's order */
         }
         dkCmdBufSetScissors(q->cb, first, areas, n);

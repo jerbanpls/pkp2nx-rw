@@ -450,7 +450,7 @@ static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint3
     for (const uint64_t *h = handles, *const end = handles + n; h < end; h++) {
         submit_list(q, *h);
     }
-    if (q->rs.held.held) { /* the next submit may be of a shown frame */
+    if (q->rs.held.waiting) { /* the next submit may be of a shown frame */
         held_send(q);
     }
     submit_end(q, split, armGetSystemTick() - start, q->records - before);
