@@ -28,7 +28,7 @@ def connect_from_env():
     env = os.environ.get
     host = env("O2N_FTP_HOST") or env("O2N_DEVICE_IP")
     if not host:
-        raise CardError("set O2N_FTP_HOST (in .env) to the console's address, or use "
+        raise CardError("no address of a console: put it in .env as O2N_FTP_HOST, or copy with "
                         "--via usb")
     port = int(env("O2N_FTP_PORT", "5000"))
     link = FTP()

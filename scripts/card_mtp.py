@@ -45,7 +45,7 @@ def gio(*args, check=True):
     try:
         done = subprocess.run(["gio", *args], capture_output=True, text=True)
     except OSError as e:
-        raise CardError("gio: %s (install glib2 and gvfs-mtp for USB)" % e)
+        raise CardError("USB copies need the program gio, which does not start (%s)" % e) from e
     if check and done.returncode:
         raise CardError("gio %s: %s" % (" ".join(args), complaint(done)))
     return done
@@ -95,13 +95,13 @@ def mtp_card():
             if name.strip() and device + name.strip() not in storages:
                 storages.append(device + name.strip())
     if not storages:
-        raise CardError("no console found over USB: is the console's USB file transfer app "
-                        "running and the cable in?")
+        raise CardError("no console found over USB. Connect it, and open the USB file transfer "
+                        "(MTP) app on it")
     found = pick_storage(storages, lambda uri: works("info", uri))
     if not found:
         raise CardError("no SD card with switch/pkp2nx, and not exactly one with a switch "
-                        "folder, among the %d USB (MTP) storages found. On a new card, make the "
-                        "folder switch on its SD card, or copy once over FTP." % len(storages))
+                        "folder. Found: %s. Unplug the other devices, or name the card with "
+                        "--via mtp://..." % ", ".join(storages))
     return found
 
 
@@ -138,7 +138,7 @@ class GioWay(WholeFileWay):
         done = gio("info", "-a", "standard::size,standard::type", self.at(path), check=False)
         if done.returncode == 0 and self.FOLDER not in done.stdout:
             for line in done.stdout.splitlines():
-                if "standard::size:" in line:
+                if line.strip().startswith("standard::size:"):
                     return int(line.rsplit(":", 1)[1])
         return None
 
@@ -168,7 +168,7 @@ class GioWay(WholeFileWay):
         if base == 0 and size == os.path.getsize(local):
             self.upload(local, part)
             return
-        self.room(size, "a part of %s" % os.path.basename(local))
+        self.room(size, "a part of %s" % posixpath.basename(part))
         with work_folder("o2n-part-", self.tmpdir) as tmp:
             piece = os.path.join(tmp, "part")
             cut_out(local, base, size, piece)
@@ -178,7 +178,7 @@ class GioWay(WholeFileWay):
         done = gio("copy", local, self.own(part), check=False)
         if done.returncode:
             self.remove(part)
-            raise CardError("gio copy to %s failed (%s); run again (finished files are "
+            raise CardError("%s did not get to the card: %s (run it again; finished files are "
                             "skipped)" % (part, complaint(done)))
 
     def rename(self, src, dst):
