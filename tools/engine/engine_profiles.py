@@ -213,13 +213,15 @@ def version_name(v, info=None):
 
 def made_for(info):
     """The versions the profile is made for, in a message."""
-    return core.listing(version_name(v, info) for v in info["versions"]) or "another version"
+    names = [version_name(v, info) for v in info["versions"]]
+    return core.listing(names, "or") or "another version"
 
 
 def dump_paths(info):
-    """(exefs, romfs, modules) of the chosen dump."""
-    exefs = local_path(info, "exefs")
-    beside = os.path.dirname(exefs.rstrip("/\\"))
+    """(exefs, romfs, modules) of the chosen dump, as absolute paths. With none
+    chosen they are in the current folder: ask for local.ini's exefs first."""
+    exefs = os.path.abspath(local_path(info, "exefs"))
+    beside = os.path.dirname(exefs)
     return (exefs, *(os.path.join(beside, name) for name in ("romfs", "modules")))
 
 
@@ -228,7 +230,8 @@ def dump_check(info):
     exefs = local_path(info, "exefs")
     if exefs:
         return exefs_check(info, exefs)
-    return False, "No dump chosen yet."
+    return False, ("No dump chosen yet. Choose its folder, the one with the base game and the "
+                   "updates in it.")
 
 
 def _is_a_file(path):

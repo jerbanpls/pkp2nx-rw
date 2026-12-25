@@ -27,7 +27,7 @@ def read_tools_stamp(build_dir):
     tools = core.read_json(os.path.join(build_dir, "tools.json"))
     if not isinstance(tools, dict):
         return None, None
-    return tools.get("uam"), tools.get("uam_id") or None
+    return tools.get("uam") or None, tools.get("uam_id") or None
 
 
 def keep_built_uam(folder, build_dir):
@@ -65,7 +65,7 @@ def _pack_files(pack):
     home = os.path.dirname(os.path.abspath(pack))
     found = []
     for name in sorted(os.listdir(home)):
-        if name.endswith(".pack"):
+        if name.startswith("shaders.") and name.endswith(".pack"):
             info = os.stat(os.path.join(home, name))
             found.append([name, info.st_size, info.st_mtime_ns])
     return found

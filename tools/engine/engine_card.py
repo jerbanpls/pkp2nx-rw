@@ -15,8 +15,9 @@ import engine_tools as tools
 PUSH = {name: "cmd_push_" + name
         for name in ("game", "ini", "nsp", "fix", "movies", "romfs", "pack", "code")}
 # The parts each one records as copied. The pack's record holds the fix pack
-# with it, so fix alone records nothing.
-PUSH_RECORDS = {"game": record.COPY_PARTS, "nsp": ("title",), "ini": ("ini",), "fix": (),
+# with it, so fix alone records nothing. The game data is a push of its own.
+PUSH_RECORDS = {"game": tuple(part for part in record.COPY_PARTS if part != "romfs"),
+                "nsp": ("title",), "ini": ("ini",), "fix": (),
                 "romfs": ("romfs",), "movies": ("movies",),
                 "pack": ("pack",), "code": ("code",)}
 # push changed: (part, the push that sends it), in the order sent.

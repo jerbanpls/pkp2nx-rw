@@ -170,7 +170,7 @@ def cmd_shaders(args):
         raise core.Failure("no_modules", "This game loads code at run time, and some of its "
                            "shaders are in that code.",
                            "Fetch the modules first (the step above).")
-    if not (os.environ.get("O2N_SHEXTRACT") or os.environ.get("O2N_SHBUILD")):
+    if not os.environ.get("O2N_SHBUILD"):  # a stand-in needs none of them
         doctor.require(BUILD_NEEDS, "Get what is missing under Setup, then build again.")
     home = work.job_dir(folder)
     os.makedirs(home, exist_ok=True)
@@ -370,7 +370,8 @@ def cmd_job_run(args):
         log = os.path.join(home, work.JOB_LOG)
         work.write_job(folder, id=run_id, kind="shaders", state="running", pid=os.getpid(),
                        started=time.time(), ended=None,
-                       log_from=_log_end(log), step=None, error=None, fix=None, failed=0, skipped=0)
+                       log_from=_log_end(log), step="start", error="", fix=None, failed=None,
+                       skipped=0, pack="")
         core.emit("log", level="info", text="work folder: %s bytes free" % work.free_bytes(home))
         info = profiles.game_info(folder)
         if os.environ.get(JOB_DUMP_ENV):

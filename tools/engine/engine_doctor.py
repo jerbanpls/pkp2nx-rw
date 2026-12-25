@@ -240,7 +240,7 @@ def cmd_build_nsp(args):
     # On the disk before a copy: WSL may stop as soon as the app closes.
     getattr(os, "sync", lambda: None)()
     core.progress("nsp", 1, 1, "steps", "Packed")
-    return {"nsp": nsp}
+    return {"nsp": nsp, "size": os.path.getsize(nsp)}
 
 
 # --- build-app ----------------------------------------------------------------------

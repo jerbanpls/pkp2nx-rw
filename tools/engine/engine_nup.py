@@ -27,6 +27,8 @@ NUP_FIX = {
     "no_code": "Choose a NUP that holds the whole game or update.",
     "no_romfs": "Choose a NUP that also holds the base game.",
     "other_game": "Choose a NUP of this game.",
+    "several_programs": "Extract it by hand: tools/host/o2n_nup.py with --title-id says which "
+                        "program (docs/usage.md).",
 }
 _PROGRESS = re.compile(r"o2n_nup: progress (\d+) (\d+)$")
 _ERROR = re.compile(r"o2n_nup: error: (\w+): (.*)")
@@ -46,7 +48,7 @@ def nup_tool(argv, progress=None, need_zstd=True):
     if python is None:
         raise core.Failure("no_zstd", "Reading a NUP needs Python's zstd module.",
                            "Under Setup, press Set it up for the shader extractor's Python: it "
-                           "brings the module.")
+                           "brings the module. Python 3.14 or newer has it already.")
     tool = os.environ.get("O2N_NUP") or \
         os.path.join(core.OWN_REPO, "tools", "host", "o2n_nup.py")
     program = core.Running(core.python_argv(python, "-u", tool, *argv, "--json"))
