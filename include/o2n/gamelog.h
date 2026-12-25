@@ -29,6 +29,8 @@ uint32_t o2n_game_log_count(void);
 #define O2N_PROBE_SHOWN 4u   /* hits of a probe written out in full */
 #define O2N_PROBE_VALUES 64u /* different values remembered for each probe */
 
+/* What hook_asm.s has for a probe: the entry that the hooks jump to, and what it calls.
+   The function may change regs, which the game goes on with. */
 void o2n_probe_entry(void);
 void o2n_probe_frame(uint32_t slot, uint64_t *regs);
 
