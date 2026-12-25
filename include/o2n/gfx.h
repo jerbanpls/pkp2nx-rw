@@ -169,11 +169,11 @@ uint32_t o2n_nvn_movie_signal(void *sync);
 
 /* ---- NVN: memory held by the GPU ---- */
 
-/* fn is called for each range */
+typedef void O2nSpanFn(void *ctx, uint64_t addr, uint64_t size); /* called for each range */
 /* every memory pool */
-void o2n_nvn_pool_spans(void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx);
+void o2n_nvn_pool_spans(O2nSpanFn *fn, void *ctx);
 /* what compression must not touch */
-void o2n_nvn_gpu_spans(void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx);
+void o2n_nvn_gpu_spans(O2nSpanFn *fn, void *ctx);
 /* the same for one range */
 typedef enum {
     O2N_GPU_NO_POOL,   /* none of it is pool memory */
