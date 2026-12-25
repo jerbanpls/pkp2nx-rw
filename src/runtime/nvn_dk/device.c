@@ -469,7 +469,7 @@ static void make_cs_ring(void)
     memset(dkMemBlockGetCpuAddr(g_c0_ring), 0, C0_RING_SIZE);
 }
 
-static void stall_queue_make(void);
+static void own_queues(bool device_up);
 
 /* A queue takes its scratch per warp times these numbers of the GPU; deko3d
    reads the same ones when it makes the device. */
@@ -522,7 +522,7 @@ static uint32_t make_device(uint32_t origin, uint32_t depth)
     make_support();
     make_cs_ring();
     make_dummies();
-    stall_queue_make();
+    own_queues(true);
     /* What a later call asks for again. */
     g_nvn.depth = depth;
     g_nvn.origin = origin;

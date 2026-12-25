@@ -278,7 +278,7 @@ static void mk_handles_log(const struct MkSlot *m)
         const uint32_t h = t->h[i], id = h & 0xFFFFFu;
         const bool in_pool = m->pool && id < m->npool;
         const uint32_t *d =
-            in_pool ? (const uint32_t *)gpu_cpu_any(m->pool + id * 32ull, 32) : NULL;
+            in_pool ? gpu_cpu_any(m->pool + id * 32ull, 32) : NULL;
         if (d) {
             char why[64];
             snprintf(why, sizeof(why), "(%s handle 0x%08x)", kind, h);

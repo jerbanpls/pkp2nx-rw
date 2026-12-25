@@ -28,7 +28,7 @@ enum {
     /* A long frame's line of profile probes begins this many frames earlier. */
     FP_PROBE_BACK = FP_LAG / 2,
     FP_WINDOW = 600,
-    FP_PARTIAL_MIN = 60, /* o2n_nvn_window_flush: fewer frames are not summed up */
+    FP_PARTIAL_MIN = 60, /* o2n_nvn_left_foreground: fewer frames are not summed up */
     FP_HITCH_MS = 100,
     FP_HITCH_LINES = 16, /* long frames told in a window */
     FP_CONTROL_EVERY = 16,

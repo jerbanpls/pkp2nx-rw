@@ -4,7 +4,12 @@
 
 /* --- maps of the game's memory for the GPU ------------------------------------------ */
 
-static void gpu_pend_set(uint64_t addr, uint64_t size);
+/* Addresses from lo up to hi, which is not in it. */
+typedef struct {
+    uint64_t lo, hi;
+} MemSpan;
+
+static void gpu_pend_set(MemSpan block);
 static bool g_gpu_pools_on;       /* zram_pools: o2n_nvn_gpu_spans */
 static uint32_t g_gpu_map_waited; /* maps that had to wait for memory */
 /* gpu_map_quick (o2n/gpumap.h): the maps it made at once, and those the
@@ -166,7 +171,8 @@ static uint32_t gpu_commit_back(uint32_t slot, uint64_t addr, uint64_t size, uin
 static uint32_t gpu_commit_lazy(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_t size,
                                 bool quick_ok)
 {
-    gpu_pend_set(addr, size); /* before a chunk's state is read (o2n_nvn_gpu_held) */
+    /* Before a chunk's state is read (o2n_nvn_gpu_hold). */
+    gpu_pend_set((MemSpan){addr, addr + size});
     GpuMap m = {.addr = addr, .size = size, .keep = GPU_MAP_HEADROOM};
     m.need = o2n_commit_unmapped(&g_o2n_commit, addr, size);
     if (!m.need) {

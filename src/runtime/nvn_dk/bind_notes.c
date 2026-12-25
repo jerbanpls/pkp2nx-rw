@@ -208,11 +208,11 @@ static void read_log_tex(const ReadLog *l, const NvnBind *b)
     const uint32_t h = (uint32_t)tex_handle(l->rs, l->ns, b->slot), id = h & 0xFFFFFu;
     const uint32_t *d = NULL;
     if (pool[0] && id < pool[1]) {
-        d = (const uint32_t *)gpu_cpu_any(pool[0] + id * 32ull, 32);
+        d = gpu_cpu_any(pool[0] + id * 32ull, 32);
     }
     O2N_INFO("NVN: %s:   stage %u shader %016lx texture binding %u: handle 0x%08x, "
              "descriptor %u: image at 0x%lx, %ux%u%s",
-             l->tag, l->s->dk_stage, LU(l->s->key), b->binding, h, id, d ? LU(tic_addr(d)) : 0ul,
+             l->tag, l->s->dk_stage, LU(l->s->key), b->binding, h, id, d ? LU(tex_header(d).addr) : 0ul,
              d ? (d[4] & 0xFFFFu) + 1 : 0, d ? (d[5] & 0xFFFFu) + 1 : 0,
              d ? "" : " (descriptor not readable)");
 }
@@ -361,7 +361,7 @@ static SELDOM const char *tic_fault(const NvnReplayState *rs, uint32_t id)
         return "is past the bound pool";
     }
     const uint32_t *const d = tic_words(rs, id);
-    if (!d || tic_addr(d)) {
+    if (!d || tex_header(d).addr) {
         return NULL;
     }
     uint32_t any = 0;

@@ -144,7 +144,8 @@ bool o2n_nvn_request_ready(void);
 bool o2n_nvn_serve_early(void);
 void o2n_nvn_ts_serve(void);          /* sync time reports wanted */
 void o2n_nvn_show_stall(void);        /* the last picture again, if the game stalls */
-uint32_t o2n_nvn_window_flush(void *ctx); /* the game left the foreground */
+/* the game left the foreground: a last summary; not 0: it was not made in time */
+uint32_t o2n_nvn_left_foreground(uint32_t wait_ms);
 
 /* ---- NVN: start and lookup ---- */
 
@@ -167,13 +168,18 @@ uint32_t o2n_nvn_movie_signal(void *sync);
 
 /* ---- NVN: memory held by the GPU ---- */
 
-/* fn is called for each range; held: the range must be left alone, *pool: it
-   lies in pool memory either way. */
+/* fn is called for each range */
 /* every memory pool */
 void o2n_nvn_pool_spans(void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx);
 /* what compression must not touch */
 void o2n_nvn_gpu_spans(void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx);
-bool o2n_nvn_gpu_held(uint64_t addr, uint64_t size, bool *pool);
+/* the same for one range */
+typedef enum {
+    O2N_GPU_NO_POOL,   /* none of it is pool memory */
+    O2N_GPU_POOL_FREE, /* some is, but nothing the GPU reads */
+    O2N_GPU_HOLDS,     /* it must be left alone */
+} O2nGpuHold;
+O2nGpuHold o2n_nvn_gpu_hold(uint64_t addr, uint64_t size);
 /* count pools as held by the GPU, or not */
 void o2n_nvn_gpu_pools_on(bool on);
 
@@ -190,7 +196,7 @@ void o2n_nvn_gpu_brief(char *out, size_t n);
 void o2n_nvn_channel_brief(char *out, size_t n);
 /* hangs: stall count (every 500 ms), probe, report, and waiting for it */
 uint32_t o2n_nvn_gpu_stall_ticks(void);
-void o2n_nvn_stall_probe(void);
+void o2n_nvn_stall_probe(void *arg); /* a thread's main function */
 void o2n_nvn_hang_report(void);
 void o2n_nvn_fault_report_wait(uint32_t ms);
 

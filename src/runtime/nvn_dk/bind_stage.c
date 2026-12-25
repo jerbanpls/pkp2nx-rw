@@ -347,7 +347,7 @@ static SELDOM void raw_note(const NvnReplayState *rs, const NvnShader *s, uint32
         const uint64_t *buf = slot < 16 ? rs->bound.ssbo[ns][slot] : NULL;
         if (buf && buf[0] && buf[1] >= 8) {
             n = (uint32_t)((buf[1] < (512u << 10) ? buf[1] : (512u << 10)) / 8);
-            list = (const uint64_t *)gpu_cpu_any(buf[0], (uint64_t)n * 8);
+            list = gpu_cpu_any(buf[0], (uint64_t)n * 8);
         }
     }
     uint32_t used = 0, missing = 0;

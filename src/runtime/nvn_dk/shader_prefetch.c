@@ -487,8 +487,7 @@ static void note_loaded(uint64_t key, const PackPart *part)
 static FILE *g_img_file;
 static uint32_t g_img_notes; /* IMG_NOTES_MAX: no more */
 
-static const uint8_t *gpu_cpu_any(uint64_t gpu, uint64_t n);
-static uint64_t tic_addr(const uint32_t *w);
+static const void *gpu_cpu_any(uint64_t gpu, uint64_t n);
 static void tic_log(uint32_t qi, uint32_t id, const uint32_t *w, const char *why);
 
 /* That file for one more line, NULL if it takes none. */
@@ -643,14 +642,13 @@ static void note_pitch(const NvnReplayState *rs, NvnShader *s, uint32_t binding,
     if (!w) {
         return;
     }
-    const uint64_t addr = tic_addr(w);
-    const int pool = addr ? note_pool(addr) : 0;
+    const TexHeader x = tex_header(w);
+    const int pool = x.addr ? note_pool(x.addr) : 0;
     if (pool > 0) {
         note_uncached((uint32_t)pool, s->key, "a texture of shader %016lx binding %u", LU(s->key),
                       binding);
     }
-    const uint32_t kind = (w[2] >> 21) & 7u;
-    if (kind == 1 || kind == 2) { /* pitch, with a colour key or without */
+    if (x.kind == 1 || x.kind == 2) { /* pitch, with a colour key or without */
         s->pitch_noted |= bit;
         FILE *f = img_log();
         if (f) {

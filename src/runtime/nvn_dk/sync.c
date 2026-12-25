@@ -599,9 +599,6 @@ static uint32_t sync_poll(const NvnCall *c, uint64_t ns)
 
 /* --- device reset, after the boot self-test ---------------------------------------- */
 
-/* On the device too, but made in parts that come later. */
-static void stall_queue_fini(void), texel_fini(void);
-
 /* The game has something open that lives on the device. */
 static bool device_in_use(void)
 {
@@ -697,8 +694,7 @@ static void device_drop(void)
     bisect_fini();
     ovl_fini();
     device_loading_drop();
-    stall_queue_fini();
-    texel_fini();
+    own_queues(false);
     o2n_up_fini();
     device_diag_drop();
 

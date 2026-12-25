@@ -165,7 +165,7 @@ static void focus_changed(int focus)
     if (focus != FOCUS_BACKGROUND || !o2n_gfx_service_handle() || o2n_gfx_busy(&op)) {
         return;
     }
-    const uint32_t rc = o2n_gfx_run(o2n_nvn_window_flush, NULL, 20000);
+    const uint32_t rc = o2n_nvn_left_foreground(20000);
     if (rc) {
         O2N_INFO("frame pacing: no summary of the last frames (0x%x)", rc);
     }
