@@ -590,5 +590,5 @@ int o2n_boot(const O2nBootJob *job, char *err, size_t errsz)
 void o2n_on_launcher_crash(void)
 {
     o2n_summary_write("The runtime itself crashed, not the game; see last.log.");
-    o2n_logfile_pump();
+    o2n_logfile_close(); /* with what is still in memory: nothing runs after this */
 }

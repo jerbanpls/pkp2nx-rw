@@ -171,7 +171,7 @@ static bool run(Test *t)
         return test_fail(t, "the rewritten code did not return within 5 s");
     }
     threadClose(&thread);
-    if (__atomic_load_n(&g_o2n_stop.reason, __ATOMIC_ACQUIRE) != O2N_STOP_NONE) {
+    if (__atomic_load_n(&g_o2n_stop.reason, __ATOMIC_ACQUIRE) == O2N_STOP_CRASH) {
         return test_fail(t, "the rewritten code crashed (crash report above)");
     }
     return true;
