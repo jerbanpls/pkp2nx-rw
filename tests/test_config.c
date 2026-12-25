@@ -337,10 +337,10 @@ static void receipt(void)
     O2nReceipt r;
     const char good[]="# made up\nfile = My Game.nsp\r\nsize = 5000000000\n"
         "sha256 = 00112233445566778899aabbccddeeff00112233445566778899AABBCCDDEEFF\n"
-        "title_id = 0100289584648000\nversion = PKP1.4\nlater = x\n";
+        "title_id = 0100000000abc000\nversion = PKP1.4\nlater = x\n";
     put("r.ini",good);
     CHECK(o2n_receipt_load(&r,"r.ini") && !strcmp(r.file,"My Game.nsp") && r.size==5000000000u);
-    CHECK(r.sha256[1]==0x11 && r.sha256[31]==0xff && r.title_id==0x0100289584648000u && !strcmp(r.version,"PKP1.4"));
+    CHECK(r.sha256[1]==0x11 && r.sha256[31]==0xff && r.title_id==0x0100000000abc000u && !strcmp(r.version,"PKP1.4"));
     CHECK(!o2n_receipt_load(&r,"none.ini"));
     /* each needed line gone, or not readable */
     const char *const keys[]={"file","size","sha","title_id"};
