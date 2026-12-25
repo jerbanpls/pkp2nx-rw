@@ -18,8 +18,10 @@
 /* ---- limits ---- */
 
 /* How long a call may take before the service thread counts as stuck. */
-#define O2N_GFX_OPEN_TIMEOUT_MS 10000u /* the layer, or the vsync event */
-#define O2N_GFX_SHOW_TIMEOUT_MS 10000u /* a solid color, on top of its fade */
+#define O2N_GFX_OPEN_TIMEOUT_MS 5000u /* the layer, or the vsync event */
+#define O2N_GFX_SHOW_TIMEOUT_MS 5000u /* a solid color, on top of its fade */
+/* Memory pools of the game at once. */
+#define O2N_NVN_MAX_POOLS 8192u
 /* Stubs in hook_asm.s: NVN functions the game can ask for and not get. */
 #define O2N_NVN_STUBS 1024u
 #define O2N_NVN_STUB_BYTES 8u /* two instructions */

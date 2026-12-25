@@ -279,8 +279,8 @@ static void *hk_nvn_bootstrap_loader(const char *name) {
     FIRST_CALL(H_NVN_BOOTSTRAP);
     O2N_INFO("nvnBootstrapLoader: the game asks for %s", name ? name : "a function without a name");
     show_black("nvnBootstrapLoader");
-    if (!name)
-        return NULL;
+    if (!name || name[0] != 'n' || name[1] != 'v' || name[2] != 'n')
+        return NULL; /* not NVN's: no stub either, whose call would end the game */
     if (is_loader(name))
         return (void *)hk_nvn_get_proc_address;
     return nvn_proc(name);
@@ -588,8 +588,8 @@ static const O2nHookDef k_hooks[] = {
     {O2N_S2_GIFT_FILE_READ, FN(o2n_s2_gift_file_read)},
     {O2N_S2_GIFT_FILE_SIZE, FN(o2n_s2_gift_file_size)},
 
-    NONE("_ZN2nn5codec25MakeDecodeImagePreferenceEttNS0_24VideoDecoderOutputFormatENS0_9CodecModeE"),
-    NONE("_ZN2nn5codec25MakeEncodeImagePreferenceEttNS0_11InputFormatENS0_9CodecModeE"),
+    NONE("_ZN2nn5codec5video10InitializeEv"),
+    NONE("_ZN2nn5codec5video8FinalizeEv"),
     {"_ZN2nn5codec31CalculateDecoderImagePoolBufferEPmS1_RKNS0_27VideoDecoderImagePreferenceEj", MISSING},
     {"_ZN2nn5codec31CalculateEncoderImagePoolBufferEPmS1_RKNS0_27VideoEncoderImagePreferenceEj", MISSING},
     NONE("_ZN2nn5codec24FinalizeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeE"),
