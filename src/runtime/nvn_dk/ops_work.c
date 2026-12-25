@@ -362,13 +362,10 @@ static void copy_blocks(NvnQueueHost *q, const RecCopyT2T *r, CopySide *src, Cop
         dr->width = sr->width = sr->width < dr->width ? sr->width : dr->width;
         dr->height = sr->height = sr->height < dr->height ? sr->height : dr->height;
     }
-    if (!g_copy_blocks_seen) {
-        O2N_INFO("NVN: block-compressed textures are copied in blocks (first copy: %ux%u of them, "
-                 "texels a block %ux%u -> %ux%u, from %u,%u to %u,%u)",
-                 sr->width, sr->height, src->bw, src->bh, dst->bw, dst->bh, sr->x, sr->y, dr->x,
-                 dr->y);
-        g_copy_blocks_seen = true;
-    }
+    ONCE_INFO("NVN: block-compressed textures are copied in blocks (first copy: %ux%u of them, "
+              "texels a block %ux%u -> %ux%u, from %u,%u to %u,%u)",
+              sr->width, sr->height, src->bw, src->bh, dst->bw, dst->bh, sr->x, sr->y, dr->x,
+              dr->y);
     wlog_tex(q, W_COPY, &r->dst, &r->dr);
     copy_image(q, src, dst, copy_flags(r->flags));
 }
