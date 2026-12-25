@@ -12,7 +12,7 @@
 
 /* a set of parts is a bit mask */
 #define O2N_RM_BIT(part) (1u << (part))
-#define O2N_RM_TARGET_MAX 160
+#define O2N_RM_TARGET_MAX 256u /* files and folders of one plan */
 
 /* the parts */
 enum {
@@ -24,8 +24,8 @@ enum {
     O2N_RM_LOGS,
     O2N_RM_SETTINGS,
     O2N_RM_TITLE,
-    O2N_RM_PARTS,                    /* how many */
-    O2N_RM_GAME = O2N_RM_PARTS
+    O2N_RM_PARTS,               /* so many */
+    O2N_RM_GAME = O2N_RM_PARTS  /* the whole game: its title and its folder */
 };
 
 /* whose files: the folder on the card with games/ and install/, the game's in games/, and its title's name */
@@ -36,13 +36,13 @@ typedef struct {
 } O2nRemoveGame;
 
 typedef struct {
-    char path[O2N_PATH_MAX];         /* to delete */
-    uint8_t part;                    /* O2N_RM_* */
+    char path[O2N_PATH_MAX];
+    uint8_t part;                    /* the first that it belongs to */
     bool dir;                        /* with all inside */
 } O2nRemoveTarget;
 
 typedef struct {
-    O2nRemoveTarget t[O2N_RM_TARGET_MAX];
+    O2nRemoveTarget t[O2N_RM_TARGET_MAX]; /* in the order they go */
     uint32_t count;
     bool full;                       /* there was more */
 } O2nRemovePlan;
@@ -51,7 +51,9 @@ typedef struct {
 typedef void (*O2nRemoveProgress)(void *ctx, uint32_t removed);
 
 /* ---- names ---- */
+/* what a part is called; "" for a number that is none */
 const char *o2n_remove_title(unsigned part);
+/* a game's name as its title's file has it: only letters that a file name may have, or else the folder's */
 void o2n_title_file_name(const char *name, const char *folder, char *out, size_t size);
 /* ---- the guard: nothing outside the game's own places ---- */
 bool o2n_remove_folder_ok(const char *folder);
