@@ -31,14 +31,14 @@ enum { O2N_NVN_OUT_OF_COMMAND_MEMORY, O2N_NVN_OUT_OF_CONTROL_MEMORY };
 
 /* sizes, in bytes unless said */
 #define O2N_NVN_CMD_MIN_DEFAULT  512u         /* the least the callback is asked for */
-#define O2N_NVN_REMEMBER_MAX     (256u << 10) /* the most, by the last recording's size */
+#define O2N_NVN_REMEMBER_MAX     (1u << 20)   /* the most, by the last recording's size */
 #define O2N_NVN_REC_MAX          0x10000u     /* a record with its head */
 #define O2N_NVN_WALK_AHEAD       256u         /* how far a walk prefetches */
-#define O2N_NVN_WALK_MAX_ENTRIES (1u << 20)   /* entries; a longer list is a loop */
+#define O2N_NVN_WALK_MAX_ENTRIES (4u << 20)   /* entries; a longer list is a loop */
 
 /* blocks of our own for when the game gives no memory */
 #define O2N_NVN_SPILL_BLOCK 1024u /* bytes of one, its head included */
-#define O2N_NVN_SPILL_MAX   4096u /* blocks a command buffer can hold */
+#define O2N_NVN_SPILL_MAX   256u  /* blocks a command buffer can hold */
 
 /* ---- types ---- */
 
