@@ -11,13 +11,12 @@
 
 /* ---- files ---- */
 
-#define O2N_PACK_NAME     "shaders.pack"      /* the pack, */
-#define O2N_PACK_PART_FMT "shaders.%u.pack"   /* or its parts */
-#define O2N_PACK_PARTS    8                   /* at most */
-#define O2N_PACK_FIX_NAME "shaders.fix.pack"  /* replacements */
+#define O2N_PACK_NAME     "shaders.pack"
+#define O2N_PACK_PART_FMT "shaders.%u.pack" /* parts from 1 on, of a pack too large for a file */
+#define O2N_PACK_FIX_NAME "shaders.fix.pack" /* searched before the pack, the same inside */
 #define O2N_PACK_MAGIC    "O2NSHPK1"
-#define O2N_PACK_MAX      (1u << 20)          /* shaders in a pack */
-#define O2N_DKSH_MAGIC    0x48534B44u         /* "DKSH" */
+#define O2N_PACK_PARTS    8         /* files at most, without the fix pack */
+#define O2N_PACK_MAX      (1u << 20) /* shaders in a file; more means that it is damaged */
 
 /* The pack starts with this, the index follows, sorted by key. */
 typedef struct {
@@ -25,17 +24,17 @@ typedef struct {
     uint32_t count;             /* shaders */
     uint32_t gfx_scratch;       /* scratch per warp of graphics stages */
 } O2nPackHeader;
-_Static_assert(sizeof(O2nPackHeader) == 16, "pack header");
+_Static_assert(sizeof(O2nPackHeader) == 16, "the head of a pack");
 
 /* set in gfx_scratch when the pack states it */
-#define O2N_PACK_SCRATCH_SET 0x80000000u
+#define O2N_PACK_SCRATCH_SET (1u << 31)
 
 typedef struct {
     uint64_t key;               /* of the game's shader */
     uint32_t off;               /* the entry, from the file's start */
     uint32_t size;
 } O2nPackIndex;
-_Static_assert(sizeof(O2nPackIndex) == 16, "pack index");
+_Static_assert(sizeof(O2nPackIndex) == 16, "an index entry of a pack");
 
 /* An entry: these counts, then the bindings, then the shader. */
 typedef struct {
@@ -49,43 +48,45 @@ typedef struct {
     uint8_t reserved;
     uint8_t bind[];             /* the lists */
 } O2nPackEntry;
-_Static_assert(sizeof(O2nPackEntry) == 8, "pack entry");
+_Static_assert(sizeof(O2nPackEntry) == 8, "the head of a shader in a pack");
 
-#define O2N_PACK_GS_PASSTHROUGH 0x01u
+/* O2nPackEntry.flags: a geometry shader that hands its primitives on */
+#define O2N_PACK_GS_PASSTHROUGH 1u
 
 /* ---- binding codes ---- */
 
 /* marks in a texture or storage buffer binding */
-#define O2N_PACK_TEX_FROM_IMAGE 0x80u /* the texture is an image's */
-#define O2N_PACK_SBUF_FROM_UBO  0x40u /* address from a uniform buffer */
+#define O2N_PACK_TEX_FROM_IMAGE 0x80u /* a texture: the game's image slot in the low bits */
+#define O2N_PACK_SBUF_FROM_UBO  0x40u /* storage: the game's uniform slot in the low bits */
 
-/* storage buffer bindings of special meaning */
+/* storage buffer bindings of special meaning; 0xFF stays unbound */
+/* the translator's own, for global memory: the table of pools, its log, two windows */
 #define O2N_PACK_SBUF_POOLS     0x80u
 #define O2N_PACK_SBUF_POOL_LOG  0x81u
-#define O2N_PACK_SBUF_RAW       0x82u /* windows on raw GPU memory */
+#define O2N_PACK_SBUF_RAW       0x82u
 #define O2N_PACK_SBUF_RAW2      0x83u
 
 /* constant banks the game does not bind itself */
-#define O2N_PACK_CBUF_OWN  1u   /* the shader's constants */
-#define O2N_PACK_CBUF_C2   2u   /* bank 2 */
-#define O2N_PACK_CBUF_GAME 3u   /* the game's own */
-#define O2N_PACK_CBUF_PUSH 24u  /* pushed values */
+#define O2N_PACK_CBUF_OWN  1u  /* the shader's constants */
+#define O2N_PACK_CBUF_C2   2u  /* texture handles, see below */
+#define O2N_PACK_CBUF_GAME 3u  /* from here on the game's 16 uniform buffers */
+#define O2N_PACK_CBUF_PUSH 24u /* NVN2's push constants */
 
 /* ---- bank 2 ---- */
 
 /* offsets of the handle words in it */
-#define O2N_PACK_C2_TEX       0x20u  /* textures */
+#define O2N_PACK_C2_TEX       0x20u  /* textures, 8 bytes a slot like the others */
 #define O2N_PACK_C2_IMG       0x120u /* images */
-#define O2N_PACK_C2_SEPTEX    0x168u /* textures without sampler */
-#define O2N_PACK_C2_SEPSAMP   0x568u /* samplers on their own */
-#define O2N_PACK_C2_END       0x968u
-#define O2N_PACK_C2_SEP_SLOTS 128u   /* of each of the last two */
+#define O2N_PACK_C2_SEPTEX    0x168u /* separate textures, */
+#define O2N_PACK_C2_SEPSAMP   0x568u /* and samplers: */
+#define O2N_PACK_C2_SEP_SLOTS 128u   /* so many of each */
+#define O2N_PACK_C2_END       (O2N_PACK_C2_SEPSAMP + 8u * O2N_PACK_C2_SEP_SLOTS)
 
 /* where the sampler of a handle comes from */
-#define O2N_PACK_C2_ALONE    0u /* the texture word has it */
-#define O2N_PACK_C2_SAMPLER  1u /* a sampler word */
-#define O2N_PACK_C2_SAMP_ID  2u /* a sampler number */
-#define O2N_PACK_C2_SAMP_IMM 3u /* a number in the code */
+#define O2N_PACK_C2_ALONE    0u /* it is in the texture word */
+#define O2N_PACK_C2_SAMPLER  1u /* another word, ORed in */
+#define O2N_PACK_C2_SAMP_ID  2u /* another word, the sampler's number */
+#define O2N_PACK_C2_SAMP_IMM 3u /* the number is in samp */
 
 typedef struct {
     uint8_t binding;            /* deko3d texture binding */
@@ -93,14 +94,15 @@ typedef struct {
     uint16_t tex;               /* offset of the texture word */
     uint16_t samp;              /* of the sampler word, or a number */
 } O2nPackC2Tex;
-_Static_assert(sizeof(O2nPackC2Tex) == 6, "pack bank 2 texture");
+_Static_assert(sizeof(O2nPackC2Tex) == 6, "a bank 2 texture of a pack");
 
 /* ---- corrections of storage buffer slots ---- */
 
+/* A file beside a pack from before storage buffers had the game's slots: a pack's
+   header with a magic of its own, then the entries, sorted by key. */
 #define O2N_SBUF_NAME  "shaders.sbuf"
 #define O2N_SBUF_MAGIC "O2NSBUF1"
-#define O2N_SBUF_MAX   16384u   /* entries */
-#define O2N_SBUF_NONE  0xFFu    /* no slot */
+#define O2N_SBUF_MAX   (1u << 14)
 
 typedef struct {
     uint64_t key;               /* the shader */
@@ -108,16 +110,18 @@ typedef struct {
     uint8_t reserved[7];
     uint8_t pairs[16][2];       /* slot in the pack, and the right one */
 } O2nSbufEntry;
-_Static_assert(sizeof(O2nSbufEntry) == 48, "storage slot correction");
+_Static_assert(sizeof(O2nSbufEntry) == 48, "an entry of the slot table");
 
 /* ---- the compiled shader ---- */
 
 /* the head of a DKSH file */
+#define O2N_DKSH_MAGIC 0x48534B44u /* "DKSH" */
 typedef struct {
     uint32_t magic;             /* O2N_DKSH_MAGIC */
-    uint32_t header_size;
-    uint32_t control_size;
+    uint32_t header_size;       /* of this */
+    uint32_t control_size;      /* the part before the code, this included */
     uint32_t code_size;
-    uint32_t programs_offset;
-    uint32_t program_count;
+    uint32_t programs_offset;   /* of the program records, in the control part */
+    uint32_t program_count;     /* 1 in a pack */
 } O2nDkshHeader;
+_Static_assert(sizeof(O2nDkshHeader) == 24, "the head of a DKSH file");

@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 /* A set of address ranges with a tag each, read without a lock while one writer changes it. */
-#define O2N_SPANSET_CAP 4096u
+enum { O2N_SPANSET_CAP = 4096 }; /* ranges it has room for */
 
 typedef struct {
     uint64_t lo;                     /* first address */
@@ -21,7 +21,7 @@ typedef struct {
     uint32_t n;                      /* ranges */
     uint32_t lost;                   /* refused when full */
     uint32_t pad;
-    O2nSpan e[O2N_SPANSET_CAP];
+    O2nSpan e[O2N_SPANSET_CAP];      /* by address, none over another */
 } O2nSpanSet;
 
 /* ---- writer ---- */

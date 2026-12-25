@@ -7,10 +7,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* Bytes of free memory. There is work only below O2N_RPACE_BELOW, */
 #define O2N_RPACE_BELOW (512ull << 20)
-#define O2N_RPACE_LIGHT (384ull << 20)
-#define O2N_RPACE_SHORT (256ull << 20)
-#define O2N_RPACE_LOW (128ull << 20)
+#define O2N_RPACE_LIGHT (384ull << 20) /* gentle from here up */
+#define O2N_RPACE_SHORT (256ull << 20) /* memory is short below this, */
+#define O2N_RPACE_LOW   (128ull << 20) /* and low below this */
 
 /* Work done in rounds, with a sleep after each. */
 typedef struct {
@@ -30,7 +31,7 @@ typedef struct {
 
 /* How the supervisor works, by the memory left: enough, short, low. */
 static inline O2nRpace o2n_rpace(uint64_t left, uint32_t probing, uint64_t last_got) {
-    const uint64_t ms = 1000000ull;
+    const uint64_t ms = 1000000u; /* in ns */
     if (left < O2N_RPACE_LOW) {
         const O2nRpace low = {
             .short_laps = true, .ignore_hold = true,

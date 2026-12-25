@@ -9,7 +9,7 @@
 
 #include "o2n/pgate.h"
 
-/* shares of the frame budget, and frames in a row */
+/* the controller, for one thread */
 typedef struct {
     uint32_t rw, rh;                 /* largest size */
     uint32_t sw, sh;                 /* step */
@@ -27,7 +27,8 @@ typedef struct {
 
 /* 0 steps, and so off, if there is nothing between the two sizes */
 void o2n_live_init(O2nLiveSize *l, O2nLiveDim largest, O2nLiveDim floor, O2nLiveDim step);
-uint64_t o2n_live_size(const O2nLiveSize *l); /* current size, packed */
+/* the size to render with now: width in the low half, height in the high one */
+uint64_t o2n_live_size(const O2nLiveSize *l);
 /* note a frame's GPU time; true when the size changed */
 bool o2n_live_note(O2nLiveSize *l, uint64_t ns, uint64_t budget_ns,
                    uint64_t of, uint64_t hold);
