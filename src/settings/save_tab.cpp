@@ -20,6 +20,8 @@
 #include "../save_editor/tables.hpp"
 #include "../save_editor/tables_build.hpp"
 
+using namespace brls::literals;
+
 namespace o2n::ui
 {
 
@@ -94,6 +96,10 @@ class EditorPage : public Page
         : st(std::make_shared<EditorState>()), backup(std::move(backup)), closed(std::move(closed))
     {
         st->gameDir = std::move(gameDir);
+        registerAction("hints/back"_i18n, brls::BUTTON_B, [this](brls::View*) {
+            goBack();
+            return true;
+        }, false, false, brls::SOUND_BACK);
         start();
     }
     ~EditorPage() override
@@ -109,6 +115,7 @@ class EditorPage : public Page
     const std::string backup;
     const std::function<void()> closed;
     bool parking = false;
+    bool inList = false; // a page below the first one
     int listPage = 0;
     bool partialMode = false;
 
@@ -144,6 +151,7 @@ class EditorPage : public Page
             parking = false;
         }
         st->page++;
+        inList = false;
         content->clearViews();
         content->addView(section(title));
     }
@@ -265,11 +273,35 @@ class EditorPage : public Page
         });
     }
 
+    // Says so when a backup is being saved.
+    bool saving() const
+    {
+        if (!st->session || !st->busy) {
+            return false;
+        }
+        toast("Wait until saving is done.");
+        return true;
+    }
+
+    // B: one page back. The changes are only in this page, so it asks before it closes with some.
+    void goBack()
+    {
+        if (saving()) {
+            return;
+        }
+        if (inList) {
+            later([this] { showEditors(); });
+        } else if (st->session && !st->session->pending().empty()) {
+            confirm("Leave without saving? Your changes are lost.", "Leave", [this] { dismiss(); });
+        } else {
+            dismiss();
+        }
+    }
+
     // Runs an edit; a refusal shows its plain message.
     void edit(const std::function<void(o2n::save::EditSession&)>& fn)
     {
-        if (st->busy) {
-            toast("Wait until saving is done.");
+        if (saving()) {
             return;
         }
         try {
@@ -555,6 +587,7 @@ class EditorPage : public Page
 
     void backRow()
     {
+        inList = true;
         auto* b = row();
         auto* back = button("Back", ButtonKind::Plain, [this] { later([this] { showEditors(); }); });
         back->setWidth(200);
