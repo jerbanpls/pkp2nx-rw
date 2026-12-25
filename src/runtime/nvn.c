@@ -47,12 +47,13 @@
 #include "o2n/rpace.h"
 #include "o2n/util.h"
 
-/* Every object the runtime keeps for the game's NVN, by slot; what the memory
-   pools hold, for the log; and how many runs of virtual pools are mapped
-   (nvn_vpool.c counts, nvnMemoryPoolFinalize reads). */
-NvnState g_nvn;
+/* Counts that both sides share: what the memory pools hold, for the log, and
+   how many runs of virtual pools are mapped (nvn_vpool.c counts,
+   nvnMemoryPoolFinalize reads). */
 NvnCensus g_nvn_census[NVN_CENSUS_POOLS];
 uint32_t g_nvn_vp_runs;
+/* Every object the runtime keeps for the game's NVN, by slot. */
+NvnState g_nvn;
 
 /* A full barrier for the data of all CPU cores. */
 static inline void all_cores_see(void)

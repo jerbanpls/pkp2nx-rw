@@ -342,7 +342,7 @@ static int32_t dlss_input(int32_t side, int32_t divisor)
 
 static void nvnDlssNetworkBuilderSetDefaults(NvnDlssBuilder *b)
 {
-    o2n_memset(b, 0, sizeof(*b));
+    *b = (NvnDlssBuilder){0};
 }
 
 static void nvnDlssNetworkBuilderSetOutputResolution(NvnDlssBuilder *b, int across, int down)

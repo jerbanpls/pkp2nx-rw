@@ -262,24 +262,22 @@ typedef struct {
 
 /* The descriptor for that. *view is what o2n_nvn_view made of t for it, and is
    used up. */
-static DkImageDescriptor desc_make(const NvnTex *t, const SeenAs *as, DkImageView *view)
+static void desc_make(DkImageDescriptor *d, const NvnTex *t, const SeenAs *as, DkImageView *view)
 {
     const NvnTexHost *const h = nvn_tex_host(t->slot);
-    DkImageDescriptor d;
     if (as->view) {
         view_inside(view, as->view, t->slot);
     }
     if (h && as->skip < h->levels) {
         view_skip(view, as->skip);
     }
-    dkImageDescriptorInitialize(&d, view, as->image, false);
-    if (desc_fix_size(t, (uint32_t)view->format, &d)) {
+    dkImageDescriptorInitialize(d, view, as->image, false);
+    if (desc_fix_size(t, (uint32_t)view->format, d)) {
         const bool own = !as->view || !(as->view->set & NVN_VIEW_FORMAT);
         ONCE("NVN: texture %u (format 0x%x) is %s of format 0x%x to the shaders, whose blocks "
              "have another size; the descriptor counts that format's texels",
              t->slot, t->format, as->image ? "an image" : "a texture", own ? 0 : as->view->format);
     }
-    return d;
 }
 
 /* The descriptor in the game's memory at `at`, for all that is known of it from
@@ -294,12 +292,13 @@ static bool desc_replace(uint8_t *at, const NvnRegEntry *e, const NvnTex *t, uin
     if (!o2n_nvn_view(t->slot, as.view, &view)) {
         return false;
     }
-    DkImageDescriptor d = desc_make(t, &as, &view);
+    DkImageDescriptor d;
+    desc_make(&d, t, &as, &view);
     if (o2n_memcmp(at, &d, sizeof(d)) || !o2n_nvn_view(t->slot, as.view, &view)) {
         return false;
     }
     as.skip = skip;
-    d = desc_make(t, &as, &view);
+    desc_make(&d, t, &as, &view);
     o2n_memcpy(at, &d, sizeof(d));
     return true;
 }
@@ -371,7 +370,7 @@ static bool register_as(uint8_t *at, NvnRegEntry *e, const NvnTex *t, SeenAs *as
     o2n_spin_lock(&g_shown_tex.lock);
     if (shown) {
         as->skip = h && !as->image ? __atomic_load_n(&h->skip, __ATOMIC_ACQUIRE) : 0;
-        made = desc_make(t, as, shown);
+        desc_make(&made, t, as, shown);
         from = &made;
     }
     if (from) {

@@ -383,16 +383,14 @@ static bool nvnMemoryPoolMapVirtual(NvnPool *p, int n, const NvnMapRequest *req)
 static bool nvnEventInitialize(NvnEvent *e, const NvnEventBuilder *from)
 {
     FIRST_CALL();
-    *e = (NvnEvent){0};
     const NvnPool *const p = from ? from->pool : NULL;
     if (!p || p->magic != NVN_POOL_MAGIC || !p->mem || from->off < 0 ||
         (uint64_t)from->off + sizeof(uint32_t) > p->size) {
         ONCE("NVN: an event needs a word in an initialized pool and got none; it does nothing");
+        *e = (NvnEvent){0};
         return false;
     }
-    e->pool = p;
-    e->off = from->off;
-    e->magic = NVN_EVENT_MAGIC;
+    *e = (NvnEvent){.magic = NVN_EVENT_MAGIC, .pool = p, .off = from->off};
     return true;
 }
 
