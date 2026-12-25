@@ -281,8 +281,14 @@ static void dd_tex_add(uint32_t slot)
                    .last = now};
 }
 
-static uint32_t texels(uint32_t slot, bool read, const NvnView *view, const NvnCopyRegion *rg,
-                       const void *src, void *dst, uint64_t raw_src, uint64_t raw_len, void *raw);
+static uint32_t call_texels(NvnCall *c);
+
+/* Reads region r of a texture into buf, as the game does with NC_TEXELS. */
+static bool dd_read(uint32_t slot, const NvnCopyRegion *r, uint8_t *buf)
+{
+    NvnCall c = {.op = NC_TEXELS, .a = {0, slot, 1}, .p = {NULL, r}, .out = {buf}};
+    return !call_texels(&c);
+}
 
 /* The entry of a texture. */
 typedef struct {
@@ -327,7 +333,7 @@ static bool dd_texture(const DdTex *t, uint8_t *buf, uint64_t *left)
         const uint64_t all = (t->h + hd.bh - 1) / hd.bh, blocks = cap < all ? cap : all;
         const uint64_t rows = blocks * hd.bh < t->h ? blocks * hd.bh : t->h;
         const NvnCopyRegion r = {0, 0, 0, (int32_t)t->w, (int32_t)rows, 1};
-        if (blocks && texels(t->slot, true, NULL, &r, NULL, buf, 0, 0, NULL) == 0) {
+        if (blocks && dd_read(t->slot, &r, buf)) {
             hd.rows = (uint32_t)rows;
             total = blocks * row;
             *left -= total;
