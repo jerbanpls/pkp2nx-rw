@@ -12,8 +12,9 @@ the way there is.
 
 What the card can do, and the safe order of a copy: Card in card_core.py. This
 module holds what all ways share for one run: PKP2NX's folder on this card
-(ROOT) and the rule that nothing is written outside it.
+(ROOT) and the rule that nothing is written outside it but what may_change names.
 """
+import contextlib
 import os
 import posixpath
 import subprocess  # noqa: F401 (the tests replace subprocess.run through this module)
@@ -32,7 +33,7 @@ from card_winmtp import win_mtp_helper  # noqa: F401 (tools/engine)
 ROOT = ROOT_NEW   # set by use_root when a card is opened
 ROOT_USERS = []   # functions that get ROOT too, for modules with a copy of it
 
-_rescue_goes = ContextVar("rescue_goes", default=False)  # see put_rescue
+_also = ContextVar("also", default=())  # see may_change
 
 
 def pick_root(exists):
@@ -57,23 +58,29 @@ def owned(path):
     """The path in its plain form when it may be written, else CardError."""
     # Plain first: with a ".." left in it a path could climb out of the root.
     place = posixpath.normpath(path)
-    outside = (RESCUE_DIR, RESCUE_APP, RESCUE_APP + ".part") if _rescue_goes.get() else ()
-    if place == ROOT or place.startswith(ROOT + "/") or place in outside:
+    if place == ROOT or place.startswith(ROOT + "/") or place in _also.get():
         return place
     raise CardError("refusing to write outside %s: %s" % (ROOT, place))
+
+
+@contextlib.contextmanager
+def may_change(*paths):
+    """Meanwhile exactly these paths outside of PKP2NX's folder may change, too."""
+    before = _also.set(paths)
+    try:
+        yield
+    finally:
+        _also.reset(before)
 
 
 def put_rescue(card, local):
     """Copies the Rescue app, which has a folder of its own on the card so
     that it works when PKP2NX's folder does not. The one copy that may write
     there."""
-    before = _rescue_goes.set(True)
-    try:
+    with may_change(RESCUE_DIR, RESCUE_APP, RESCUE_APP + ".part"):
         card.put(local, RESCUE_APP, full=True)
         if not card.same(local, 0, os.path.getsize(local), RESCUE_APP, True):
             raise CardError("Rescue failed final verification")
-    finally:
-        _rescue_goes.reset(before)
 
 
 class _Here:

@@ -16,6 +16,7 @@ std::string capital(const std::string& s);
 std::string sentence(const std::string& s);
 std::string tidy(const std::string& text);
 std::string consoleSize(double bytes);
+std::string decimalBytes(double bytes); // as progress is told in: 8.25 GB
 
 // ---- What a task says about itself ----
 

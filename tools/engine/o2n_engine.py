@@ -39,6 +39,8 @@ This computer:
   remove-local <folder> <parts> [--dry-run]
                               nsp, pack, work, movies
   saves-here <dir>            the save backups in <dir>, without the card
+  save-delete-here <dir> <name>
+                              delete one of these (1.15)
   lsfg-preview <dll|cache> <path>, send-logs <folder>, new-game (gone)
 
 The card:
@@ -59,6 +61,10 @@ The card:
   save-get <dir> [<card path> ...]
                               copy these to <dir>, or all it does not have
   save-put <dir> <file.zip>   copy one to the card's saves folder
+  save-delete <dir> <card path> [<name in dir>]
+                              delete one from the card, and its copy (1.15)
+  save-ask <dir> [no]         have the settings app make a backup when it is
+                              opened next, or not after all (1.15)
   remove <folder> <parts> [--dry-run]
                               romfs code pack fix movies logs settings title,
                               or all
@@ -159,6 +165,7 @@ COMMANDS = {
     "job-stop": engine_shaders.cmd_job_stop,
     "remove-local": engine_remove.cmd_remove_local,
     "saves-here": engine_saves.cmd_saves_here,
+    "save-delete-here": engine_saves.cmd_save_delete_here,
 }
 CARD_COMMANDS = {
     "card": engine_card.cmd_card,
@@ -171,6 +178,8 @@ CARD_COMMANDS = {
     "saves": engine_saves.cmd_saves,
     "save-get": engine_saves.cmd_save_get,
     "save-put": engine_saves.cmd_save_put,
+    "save-delete": engine_saves.cmd_save_delete,
+    "save-ask": engine_saves.cmd_save_ask,
     "lsfg-install": engine_lsfg.cmd_lsfg_install,
     "lsfg-status": engine_lsfg.cmd_lsfg_status,
 }

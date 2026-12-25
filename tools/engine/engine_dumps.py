@@ -149,13 +149,21 @@ def _refusal(info, root, candidates):
                             "Set version in the game's profile.ini.")
     if not candidates:
         return core.Failure("no_dump", "%s holds no dump." % root,
-                            "Choose the folder with base and updates in it.")
+                            "Choose the folder with your .nup file, or with base and updates in it.")
     fitting = [c for c in candidates if not info["versions"] or c["version"] is None or
                c["version"] in info["versions"]]
     if fitting:
         return core.Failure("bad_dump", fitting[-1]["detail"])
     return core.Failure("no_version", "%s holds %s; the profile is made for %s." % (
         root, held, wanted_for), "Choose a dump of %s, or extract it from a NUP." % wanted_for)
+
+
+def _nups_in(folder):
+    """The NUPs right in a folder, the newest first."""
+    found = [e for e in os.scandir(folder)
+             if e.name.lower().endswith(".nup") and not e.name.startswith(".") and e.is_file()]
+    return [{"path": e.path, "bytes": e.stat().st_size}
+            for e in sorted(found, key=lambda e: (-e.stat().st_mtime, e.name))]
 
 
 def cmd_dump_root(args):
@@ -170,6 +178,9 @@ def cmd_dump_root(args):
                            "then try again." % path)
     root, candidates, named = scan_dump(info, path)
     chosen = _pick(info, candidates, named)
+    packed = [] if chosen or candidates else _nups_in(path)
+    if packed:  # for the app to offer unpacking (1.15)
+        return {"packed": packed}
     if chosen is None:
         raise _refusal(info, root, candidates)
     cmd_set_local([folder, "exefs=" + chosen["exefs"]])

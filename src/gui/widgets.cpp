@@ -14,7 +14,19 @@ using namespace o2n::gui;
 namespace
 {
 
-std::string decimalBytes(double bytes)
+bool isHomeBoundaryBefore(char c)
+{
+    return c == ' ' || c == '\n' || c == '(';
+}
+
+bool isHomeBoundaryAfter(char c)
+{
+    return c == '/' || c == '\\';
+}
+
+} // namespace
+
+std::string gui::decimalBytes(double bytes)
 {
     char buf[64];
     if (bytes >= 1e9)
@@ -30,18 +42,6 @@ std::string decimalBytes(double bytes)
     }
     return buf;
 }
-
-bool isHomeBoundaryBefore(char c)
-{
-    return c == ' ' || c == '\n' || c == '(';
-}
-
-bool isHomeBoundaryAfter(char c)
-{
-    return c == '/' || c == '\\';
-}
-
-} // namespace
 
 std::string gui::consoleSize(double bytes)
 {

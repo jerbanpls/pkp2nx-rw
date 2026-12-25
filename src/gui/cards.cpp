@@ -77,7 +77,7 @@ Button::Look QuietButton::look(bool over) const
 
 TileProgress::TileProgress(const ui::Surface& on) : surface(on)
 {
-    setHeight(8.0f + gap::s + LINE_HEIGHT);
+    setHeight(8.0f + gap::s + WORD_LINES * LINE_HEIGHT);
     setShrink(0.0f);
 }
 
@@ -113,8 +113,11 @@ void TileProgress::paint(NVGcontext* vg, const Area& at)
     }
     Pen pen(vg, Face::Regular, size::body);
     pen.ink(surface.soft);
-    nvgIntersectScissor(vg, at.x, at.y, at.w, at.h);
-    pen.write(at.x, at.y + 8.0f + gap::s + LINE_HEIGHT / 2.0f, words);
+    NVGtextRow rows[WORD_LINES];
+    const int count = nvgTextBreakLines(vg, words.c_str(), nullptr, at.w, rows, WORD_LINES);
+    for (int i = 0; i < count; ++i)
+        nvgText(vg, at.x, at.y + 8.0f + gap::s + (static_cast<float>(i) + 0.5f) * LINE_HEIGHT, rows[i].start,
+                rows[i].end);
 }
 
 StepCircle::StepCircle(int n, State s) : number(n), state(s)

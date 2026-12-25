@@ -249,6 +249,30 @@ Now copyNow(const GameState& g)
                 otherWay());
 }
 
+// The chosen folder has the dump as one file, a NUP: it is unpacked first.
+Now packedNow(const std::string& folder, const std::vector<json::Value>& nups, const Deed& choose)
+{
+    if (nups.size() > 1)
+        return next("Which file is your dump?",
+                    "The folder has " + std::to_string(nups.size()) + " .nup files. Choose the one to unpack.",
+                    {"Choose the file", [folder, start = nups[0]["path"].str()]
+                     {
+                         pick(Pick::File, "Your dump's .nup file", start,
+                              [folder](const std::string& nup)
+                              {
+                                  if (!nup.empty())
+                                      extractNup(folder, nup, "");
+                              },
+                              {"NUP file", "*.nup"});
+                     }},
+                    {"Another folder", choose.act});
+    const std::string nup = nups[0]["path"].str();
+    return next("Unpack your dump",
+                lastName(nup) + " has your dump in it. PKP2NX unpacks it next to that file. That takes about " +
+                    decimalBytes(nups[0]["bytes"].num()) + " more, and a few minutes.",
+                {"Unpack", [folder, nup] { extractNup(folder, nup, ""); }}, {"Another folder", choose.act});
+}
+
 Now dumpNow(const GameState& g)
 {
     const std::string folder = g.folder;
@@ -264,10 +288,17 @@ Now dumpNow(const GameState& g)
                           pick(Pick::Folder, "Your dump's folder", now, [folder](const std::string& path)
                                { picked(folder, dumpFolders() ? "dump-root" : "exefs", path); });
                       }};
+    if (failed(nup) && nup.finished > check.finished)
+        return wrong("Unpacking stopped", errorText(nup),
+                     {"Try again", [folder, last = lastNup(folder)] { extractNup(folder, last.nup, last.parent); }},
+                     details(folder));
+    if (const auto& packed = check.result["packed"].list(); check.ok && !packed.empty())
+        return packedNow(folder, packed, choose);
     if (failed(check))
         return wrong("This dump can't be used", errorText(check), choose, details(folder));
     return next("Add your " + g.name() + " dump",
-                "PKP2NX works from your own copy of the game. Choose the folder with the files you dumped.", choose,
+                "PKP2NX works from your own copy of the game. Choose the folder with your .nup file, or with a dump "
+                "that is unpacked already.", choose,
                 details(folder));
 }
 

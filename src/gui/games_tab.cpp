@@ -996,6 +996,11 @@ class DumpStep : public EngineStep
                                     : which(g, exefs) + " from your dump's folder.";
             l.folder = root.empty() ? dirName(exefs) : root;
         }
+        const auto& packed = run.task.result["packed"].list();
+        if (!l.done && !run.busy && run.task.ok && !packed.empty()) {
+            l.detail = "That folder has " + lastName(packed[0]["path"].str()) +
+                       ", a dump that is still packed. Press Extract a NUP and choose it.";
+        }
         if (nups) {
             lookAtNup(run, free, l);
         }

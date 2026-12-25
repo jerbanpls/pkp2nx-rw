@@ -157,6 +157,65 @@ class Saves(unittest.TestCase):
                              "bad_backup")
         self.assertEqual(sorted(os.listdir(self.app)), before)
 
+    def test_deletes_only_the_one_that_is_named(self):
+        self.run_engine("save-get", self.pc)
+        here = self.run_engine("save-delete-here", self.pc, MORNING)["here"]
+        self.assertEqual([r["name"] for r in here], [EVENING])
+        self.assertEqual((self.jksv / MORNING).read_bytes(), self.morning)
+        data = self.run_engine("save-delete", self.pc, "/JKSV/Pokopia/" + MORNING)
+        self.assertEqual([r["name"] for r in data["card"]], [EVENING])
+        self.assertFalse((self.jksv / MORNING).exists())
+        data = self.run_engine("save-delete", self.pc, "/switch/pkp2nx/saves/" + EVENING, EVENING)
+        self.assertEqual((data["card"], data["here"], self.on_pc()), ([], [], {}))
+        self.assertTrue((self.sd / "JKSV/Another game/2026-01-01.zip").exists())
+
+    def test_deletes_nothing_that_is_not_in_the_list(self):
+        self.run_engine("save-get", self.pc)
+        (self.tmp / "pc/other.zip").write_bytes(b"x")
+        for path in ("/JKSV/Another game/2026-01-01.zip", "/switch/pkp2nx/saves/none.zip",
+                     "/switch/pkp2nx/saves/../games", "/switch/pkp2nx/saves"):
+            self.assertEqual(self.run_engine("save-delete", self.pc, path, expect=False)["code"], "gone")
+        for name in ("../other.zip", "none.zip", ""):
+            self.assertEqual(self.run_engine("save-delete-here", self.pc, name, expect=False)["code"],
+                             "gone")
+        self.assertTrue((self.tmp / "pc/other.zip").exists())
+        self.assertEqual(self.on_pc(), {EVENING: self.evening, MORNING: self.morning})
+        self.assertTrue((self.sd / "JKSV/Another game/2026-01-01.zip").exists())
+
+    def test_keeps_the_backup_an_unfinished_restore_needs(self):
+        self.run_engine("save-get", self.pc)
+        path = "/switch/pkp2nx/saves/" + EVENING
+        for note in ("restore-unfinished.txt", "restore-unfinished.txt.new"):
+            (self.app / note).write_text("0 0 0\nAnn\nsdmc:%s\nend\n" % path)
+            error = self.run_engine("save-delete", self.pc, path, EVENING, expect=False)
+            self.assertEqual(error["code"], "in_use")
+            (self.app / note).unlink()
+        self.assertEqual((self.app / EVENING).read_bytes(), self.evening)
+        self.assertIn(EVENING, self.on_pc())
+
+    def test_deletes_and_asks_over_a_broken_connection(self):
+        self.run_engine("save-get", self.pc)
+        with FtpCard(str(self.sd)) as self.server:
+            self.assertTrue(self.run_engine("save-ask", self.pc)["asked"])
+            self.server.hang_up = {"DELE"}
+            error = self.run_engine("save-delete", self.pc, "/switch/pkp2nx/saves/" + EVENING, EVENING,
+                                    expect=False)
+            self.assertEqual(error["code"], "lost")
+            self.assertIn(EVENING, self.on_pc())  # the copy here goes only after the card's
+            self.server.hang_up = set()
+            self.run_engine("save-delete", self.pc, "/switch/pkp2nx/saves/" + EVENING, EVENING)
+        self.assertEqual(self.on_pc(), {MORNING: self.morning})
+        self.assertFalse((self.app / EVENING).exists())
+
+    def test_asks_for_a_backup_and_takes_it_back(self):
+        self.assertFalse(self.run_engine("saves", self.pc)["asked"])
+        for _ in range(2):
+            self.assertTrue(self.run_engine("save-ask", self.pc)["asked"])
+        self.assertTrue((self.app / "backup-wanted.txt").exists())
+        for _ in range(2):
+            self.assertFalse(self.run_engine("save-ask", self.pc, "no")["asked"])
+        self.assertEqual([p.name for p in self.app.iterdir()], [EVENING])
+
     def test_what_is_here_needs_no_card(self):
         shutil.rmtree(self.sd)
         backup(self.pc / MORNING, 2)

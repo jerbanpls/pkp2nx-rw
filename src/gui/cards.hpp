@@ -50,7 +50,7 @@ class QuietButton : public Button
     const NVGcolor ink;
 };
 
-// How far work is: a bar over the whole width, and a line under it.
+// How far work is: a bar over the whole width, and the words under it.
 class TileProgress : public Drawn
 {
   public:
@@ -61,6 +61,8 @@ class TileProgress : public Drawn
     void paint(NVGcontext* vg, const Area& at) override;
 
   private:
+    static constexpr int WORD_LINES = 2; // in a small window one is too short
+
     const ui::Surface surface;
     float share = -1;
     std::string words;

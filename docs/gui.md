@@ -42,10 +42,16 @@ Only one PKP2NX can be open at a time, so that two never write the same files.
 
 ### Saves
 
-Copies the backup files of your save between the Switch and this PC, and never
-deletes one. It finds those made in the PKP2NX app on the Switch and those made
-with JKSV. Each copy is checked before it counts. Making a backup of the save in
-use, and putting one back, happens in the PKP2NX app on the Switch.
+Copies the backup files of your save between the Switch and this PC. It finds
+those made in the PKP2NX app on the Switch and those made with JKSV. Each copy is
+checked before it counts, and no copy replaces another backup.
+
+- **Make a backup** backs up the save in use. Only the Switch can read that save,
+  so this leaves a request on the card: the next time you open PKP2NX on the
+  Switch, it asks once and makes the backup. Then copy it here.
+- **Delete** removes one backup, after a question: from this PC, from the Switch,
+  or from both. A deleted backup cannot be brought back.
+- Putting a backup back happens in the PKP2NX app on the Switch.
 
 With **Copy new backups here before each copy to the Switch** (normally off) that
 is done first each time. If it fails, nothing is copied to the Switch.

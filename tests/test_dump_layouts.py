@@ -187,6 +187,17 @@ class Nups(Case):
         self.assertEqual(r["versions"], [V201, V300])
         self.assertEqual(prof.local_version(self.profile), V300)
 
+    def test_a_folder_with_only_a_nup_is_offered_for_unpacking(self):
+        folder = os.path.join(self.tmp, "downloads")
+        put(os.path.join(folder, "Pokopia.NUP"), b"made-up")
+        put(os.path.join(folder, "._Pokopia.nup"), b"a Mac's note")
+        put(os.path.join(folder, "readme.txt"), b"x")
+        self.assertEqual(self.pick(folder), {"packed": [{"path": os.path.join(folder, "Pokopia.NUP"), "bytes": 7}]})
+        os.remove(os.path.join(folder, "Pokopia.NUP"))
+        with self.assertRaises(eng.Failure) as refused:
+            self.pick(folder)
+        self.assertEqual(refused.exception.code, "no_dump")
+
     def test_none_of_them(self):
         with self.assertRaises(eng.Failure) as e:
             self.nup({0: OTHER, 327680: OTHER})

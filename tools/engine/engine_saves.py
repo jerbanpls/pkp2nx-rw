@@ -4,10 +4,11 @@
 computer.
 
 On the card they are in the saves folder of PKP2NX, where the settings app
-writes and restores them, and in JKSV's folders for the game. JKSV's are only
-read. Nothing here deletes a backup or writes over one: a name that is taken by
-another backup gets a number. The save itself is only in the console, so only
-the settings app there can back it up or put one back."""
+writes and restores them, and in JKSV's folders for the game. No copy writes
+over a backup: a name that is taken by another one gets a number. Only
+save-delete and save-delete-here delete one, the one that is named. The save
+itself is only in the console, so only the settings app there can back it up or
+put one back; save-ask leaves it a request on the card."""
 import contextlib
 import errno
 import hashlib
@@ -24,6 +25,10 @@ JKSV = "/JKSV"
 GAME = "pokopia"  # the game whose saves these are, as JKSV names its folder
 NEEDED = ("G00/CMNDAT.BIN", "S00/SYDAT.BIN")
 _WHEN = re.compile(r"(\d{4})-(\d\d)-(\d\d)[ _](\d\d)-(\d\d)(?:-(\d\d))?")
+# In the saves folder, both known to the settings app: a request for a backup, and
+# the note of a restore that is not finished yet.
+ASKED = "backup-wanted.txt"
+RESTORING = ("restore-unfinished.txt", "restore-unfinished.txt.new")
 _SPARE = 64 << 20  # room left on a full drive
 FULL = (errno.ENOSPC, errno.EDQUOT)
 
@@ -158,7 +163,8 @@ def _listed(sd, card, folder):
     known = {(row["name"], row["bytes"]) for row in there}
     for row in here:
         row["on_card"] = (row["name"], row["bytes"]) in known
-    return {"dir": folder, "card": there, "here": here}
+    asked = card.size("%s/saves/%s" % (sd.ROOT, ASKED)) is not None
+    return {"dir": folder, "card": there, "here": here, "asked": asked}
 
 
 def cmd_saves(args, via):
@@ -242,3 +248,75 @@ def cmd_save_put(args, via):
         return {**_listed(sd, card, folder), "sent": engine_card.posixpath_base(target)}
 
     return _with_card(via, send)
+
+
+# --- deleting, and asking for one ---------------------------------------------------------------
+
+def _delete_here(folder, name):
+    path = os.path.join(folder, name)
+    if not usable(name) or not os.path.isfile(path):
+        raise core.Failure("gone", "That backup is not on this PC any more.", "Read the list again.")
+    try:
+        os.remove(path)
+    except OSError as e:
+        raise core.Failure("not_deleted", "%s could not be deleted (%s)." % (name, e.strerror),
+                           "Close other programs that use the file, then try again.")
+
+
+def _restores_it(sd, card, path):
+    """Whether a restore that was cut off still needs this backup."""
+    for note in RESTORING:
+        text = card.read("%s/saves/%s" % (sd.ROOT, note)) or b""
+        if any(line.endswith(path.encode()) for line in text.splitlines()):
+            return True
+    return False
+
+
+def cmd_save_delete_here(args):
+    core.usage(args, 2, "usage: save-delete-here <folder> <name>")
+    folder, name = args
+    _delete_here(folder, name)
+    return {"dir": folder, "here": _local(folder), "deleted": name}
+
+
+def cmd_save_delete(args, via):
+    """Deletes one backup from the card, and with a third argument the copy of
+    that name here, too. The one here goes last: if the card fails, it stays."""
+    if len(args) not in (2, 3):
+        raise core.Failure("usage", "usage: save-delete <folder> <card path> [<name here>]")
+    folder, path = args[:2]
+
+    def delete(sd, card):
+        if path not in [row["path"] for row in _on_card(sd, card)]:
+            raise core.Failure("gone", "That backup is not on the console any more.",
+                               "Read the list again.")
+        if _restores_it(sd, card, path):
+            raise core.Failure("in_use", "A restore that was cut off still needs this backup.",
+                               "Open Saves in PKP2NX on the Switch and finish it first.")
+        with sd.o2n_card.may_change(path):  # it can be in JKSV's folder
+            card.steady(lambda: card.remove(path))
+        if card.exists(path):
+            raise core.Failure("not_deleted", "The console did not delete the backup.",
+                               "Close other apps that use the card, then try again.")
+        for name in args[2:]:
+            _delete_here(folder, name)
+        return {**_listed(sd, card, folder), "deleted": engine_card.posixpath_base(path)}
+
+    return _with_card(via, delete)
+
+
+def cmd_save_ask(args, via):
+    """Asks the settings app for a backup of the save in use: it makes one when
+    it is opened next. "no" takes the request back."""
+    if len(args) not in (1, 2) or args[1:] not in ([], ["no"]):
+        raise core.Failure("usage", "usage: save-ask <folder> [no]")
+
+    def ask(sd, card):
+        note = "%s/saves/%s" % (sd.ROOT, ASKED)
+        if args[1:]:
+            card.steady(lambda: card.remove(note))
+        else:
+            card.put_bytes(b"The PC app asks for a backup of the save.\n", note)
+        return _listed(sd, card, args[0])
+
+    return _with_card(via, ask)

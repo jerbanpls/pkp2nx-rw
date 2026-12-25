@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <ctime>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -150,10 +151,15 @@ class SavesTab : public brls::Box
         desk::add(first, desk::caption("If that fails, the copy does not start, so nothing on the Switch changes."),
                   desk::gap::s);
 
-        desk::add(column,
-                  desk::caption("Making a backup of the save in use, and putting one back, happens in the PKP2NX app "
-                                "on your Switch. This page only copies the backup files, and never deletes one."),
-                  desk::gap::l);
+        auto* fresh = desk::add(column, desk::panel(), desk::gap::l);
+        fresh->addView(desk::heading("Back up your save now"));
+        sayAsk = desk::add(fresh, desk::body(""), desk::gap::s);
+        ask    = desk::add(fresh, desk::button("Make a backup", desk::Kind::Secondary, [] { askForSave(true); }),
+                           desk::gap::m);
+        unask  = desk::add(fresh, desk::button("Never mind", desk::Kind::Secondary, [] { askForSave(false); }),
+                           desk::gap::m);
+        for (auto* one : {ask, unask})
+            one->setAlignSelf(brls::AlignSelf::FLEX_START);
     }
 
     void refresh()
@@ -167,6 +173,15 @@ class SavesTab : public brls::Box
         fetch->setEnabled(free);
         look->setEnabled(free);
         before->setEnabled(offered);
+        const bool asked = t.result["asked"].truthy();
+        sayAsk->setText(asked ? "Now close the game and open PKP2NX on your Switch. It makes the backup there. "
+                                "Then come back here and copy it to this PC."
+                              : "Only your Switch can read the save in use. This leaves it a request: the next time "
+                                "you open PKP2NX there, it makes the backup.");
+        ask->setEnabled(free && savesManaged());
+        unask->setEnabled(free);
+        showIf(ask, !asked);
+        showIf(unask, asked);
         showIf(fetch, !t.running);
         showIf(look, !t.running);
         showIf(halt, t.running);
@@ -189,6 +204,10 @@ class SavesTab : public brls::Box
         const auto count = [](size_t n) { return std::to_string(n) + (n == 1 ? " backup" : " backups"); };
         if (t.ok && !t.running && !t.result["sent"].isNull())
             return "Sent. Restore it in the PKP2NX app on your Switch, under Saves.";
+        const Task& here = task("saves-here");
+        if (const Task& last = here.finished > t.finished ? here : t;
+            last.ok && !t.running && !last.result["deleted"].isNull())
+            return "Deleted.";
         if (t.ok && !t.running && t.result.has("copied"))
         {
             const size_t got = t.result["copied"].size(), bad = t.result["damaged"].size();
@@ -263,7 +282,48 @@ class SavesTab : public brls::Box
             go->setEnabled(free);
             card->addView(go);
         }
+        if (savesManaged())
+        {
+            auto* remove = new desk::QuietButton("Delete", on, [b] { askToDelete(b); });
+            // One that is only here needs no console.
+            remove->setEnabled(free || (b.here && !running("saves") && !running("saves-here")));
+            card->addView(remove);
+        }
         return card;
+    }
+
+    static void askToDelete(const Backup& b)
+    {
+        const std::string which = dayAndTime(b.time) + "\n" + b.name + "\n\n";
+        if (b.cardPath.empty() || !b.here)
+        {
+            const bool only = cardRead();
+            return desk::confirm(b.here ? "Delete this backup from this PC?" : "Delete this backup from your Switch?",
+                                 which + (only ? "It's the only copy. You can't get it back."
+                                               : "You can't get it back."),
+                                 "Delete",
+                                 [b]
+                                 {
+                                     if (b.here)
+                                         deleteSaveHere(b.name);
+                                     else
+                                         deleteSaveOnCard(b.cardPath);
+                                 },
+                                 desk::Care::Destroys);
+        }
+        const auto where = std::make_shared<int>(0);
+        desk::Dialog question{"Delete this backup from where?", which + "What you delete you can't get back.",
+                              "Delete",
+                              [b, where]
+                              {
+                                  if (*where == 0)
+                                      deleteSaveHere(b.name);
+                                  else
+                                      deleteSaveOnCard(b.cardPath, *where == 2 ? b.name : "");
+                              }};
+        question.look    = desk::Kind::Danger;
+        question.content = new desk::Segmented({"This PC", "Switch", "Both"}, 0, [where](int i) { *where = i; });
+        question.open();
     }
 
     TaskListener listener;
@@ -273,6 +333,9 @@ class SavesTab : public brls::Box
     desk::QuietButton* look  = nullptr;
     desk::QuietButton* halt  = nullptr;
     desk::Button* connect    = nullptr;
+    desk::Button* ask        = nullptr;
+    desk::Button* unask      = nullptr;
+    desk::Text* sayAsk       = nullptr;
     desk::Check* before      = nullptr;
     Problem* problem         = nullptr;
     brls::Box* list          = nullptr;
