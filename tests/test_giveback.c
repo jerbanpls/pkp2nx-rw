@@ -32,7 +32,7 @@ static int zero(const void *p,size_t n)
 }
 static bool plain(uint64_t a,uint64_t n) { return true; }
 static uint32_t protect(uint64_t a,uint64_t n,bool rw) { writable=rw; return 0; }
-static uint64_t hash(const void *p,size_t n) { return (uintptr_t)p+n; }
+static uint64_t hash(uint64_t a,uint64_t n) { return a+n; }
 
 int main(int argc, char **argv)
 {
@@ -65,24 +65,24 @@ int main(int argc, char **argv)
     fail=0;
     CHECK(o2n_gb_reclaim(&g,B,C,&reclaim)==O2N_RECLAIM_DONE && g.reclaimed==C);
     CHECK(o2n_gb_reclaim(&g,B,C,&reclaim)==O2N_RECLAIM_BUSY);
-    O2nGbKeep k={.bits=kept,.reused=reused,.lost=lost};
-    CHECK(o2n_gb_keep(&k,&g,B,19*C,hash)==18*C && k.n==2 && k.bytes==18*C);
-    CHECK(k.e[0].size==16*C && o2n_gb_kept_check(&k,&g,B+C,1)==C);
+    O2nGbKeep k={.of=&g,.hash=hash,.bits=kept,.reused=reused,.lost=lost};
+    CHECK(o2n_gb_keep(&k,B,19*C)==18*C && k.n==2 && k.bytes==18*C);
+    CHECK(k.e[0].size==16*C && o2n_gb_kept_check(&k,B+C,1)==C);
     uint64_t missing;
-    CHECK(o2n_gb_keep_made_over(&k,&g,B+C,1,&missing)==C && !missing);
-    CHECK(o2n_gb_kept_reused(&k,&g,B+C,1));
+    CHECK(o2n_gb_keep_made_over(&k,B+C,1,&missing)==C && !missing);
+    CHECK(o2n_gb_kept_reused(&k,B+C,1));
     k.e[1].hash++;
-    CHECK(o2n_gb_reclaim_kept(&k,&g,k.e+1,&reclaim,hash)==O2N_RECLAIM_NOT_ZERO);
-    CHECK(o2n_gb_reclaim_kept(&k,&g,k.e,&reclaim,hash)==O2N_RECLAIM_DONE);
-    o2n_gb_keep_remove(&k,&g,0);
-    CHECK(k.n==1 && k.bytes==2*C && o2n_gb_is_lost(&k,&g,B+C));
-    CHECK(!o2n_gb_keep_made_over(&k,&g,B+C,1,&missing) && missing==C);
-    o2n_gb_keep_forget(&k,&g,B,C*2);
-    CHECK(!o2n_gb_kept_reused(&k,&g,B+C,1) && !o2n_gb_is_lost(&k,&g,B+C));
+    CHECK(o2n_gb_reclaim_kept(&k,&g,k.e+1,&reclaim)==O2N_RECLAIM_NOT_ZERO);
+    CHECK(o2n_gb_reclaim_kept(&k,&g,k.e,&reclaim)==O2N_RECLAIM_DONE);
+    o2n_gb_keep_remove(&k,0);
+    CHECK(k.n==1 && k.bytes==2*C && o2n_gb_is_lost(&k,B+C));
+    CHECK(!o2n_gb_keep_made_over(&k,B+C,1,&missing) && missing==C);
+    o2n_gb_keep_forget(&k,B,C*2);
+    CHECK(!o2n_gb_kept_reused(&k,B+C,1) && !o2n_gb_is_lost(&k,B+C));
     uint64_t words[4]={1,2,3,4};
-    uint64_t h=o2n_gb_hash(words,sizeof words);
+    uint64_t h=o2n_gb_hash((uint64_t)(uintptr_t)words,sizeof words);
     words[2]++;
-    CHECK(o2n_gb_hash(words,sizeof words)!=h);
+    CHECK(o2n_gb_hash((uint64_t)(uintptr_t)words,sizeof words)!=h);
     if (failures) return 1;
     puts("GIVEBACK_PASS");
 }
