@@ -53,7 +53,6 @@ typedef struct {
     uint32_t list; /* that list's number */
     bool in_use;   /* the GPU may still read it */
     bool fenced;   /* `fence` was signalled in that list */
-    bool reported; /* the list has a progress report */
 } RingSlice;
 
 /* All rings: slices handed to deko3d, and ticks waited for one the GPU still
@@ -220,7 +219,7 @@ static inline RingSlice *list_slice(QueueRing *r, uint32_t i)
 /* Waits until the GPU is past the last list that used s. */
 static void slice_wait(NvnQueueHost *q, const QueueRing *r, RingSlice *s)
 {
-    if (s->reported && list_passed(r, s->list) == LIST_PASSED) {
+    if (list_passed(r, s->list) == LIST_PASSED) {
         g_passed_told.by_report++;
         return;
     }

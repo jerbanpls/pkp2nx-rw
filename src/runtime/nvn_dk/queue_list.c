@@ -364,7 +364,7 @@ static DkCmdList list_end(NvnQueueHost *q, QueueRing *r, DkFence **last)
     *last = NULL;
     if (fenced) {
         *last = &list_slice(r, fenced - 1)->fence;
-        ts_list_ends(q, *last, number, reports);
+        ts_list_ends(q, *last, number);
     }
     if (reports) {
         dkCmdBufReportCounter(q->cb, DkCounter_Timestamp,
@@ -373,7 +373,6 @@ static DkCmdList list_end(NvnQueueHost *q, QueueRing *r, DkFence **last)
     for (uint32_t i = 0; i < r->ntouched; i++) {
         RingSlice *const s = list_slice(r, i);
         s->list = number;
-        s->reported = reports;
         if (i >= fenced) { /* the report took it: there is no fence behind it */
             s->in_use = true;
             s->fenced = false;
