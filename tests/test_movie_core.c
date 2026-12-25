@@ -163,6 +163,43 @@ static void events(void)
     CHECK(l.n == O2N_MV_LATER_MAX / 2);
 }
 
+static bool is(const O2nMvFormat *f, int w, int h)
+{
+    const O2nMvSize s = o2n_mv_size(f);
+    return s.w == w && s.h == h;
+}
+
+static void size(void)
+{
+    O2nMvFormat f = {0};
+    const O2nMvSize none = {0, 0}, small = {640, 360}, large = {1280, 720};
+    CHECK(is(&f, 1920, 1080) && o2n_mv_size_open(&f));
+    o2n_mv_size_configure(&f, small);
+    CHECK(is(&f, 640, 360) && !o2n_mv_size_open(&f)); /* no key frame is asked */
+    CHECK(o2n_mv_size_settle(&f) && !o2n_mv_size_settle(&f));
+    o2n_mv_size_configure(&f, large);
+    CHECK(is(&f, 640, 360)); /* the client's textures are made */
+
+    /* Stop and Start again: the same movie, and nothing is told. */
+    f.stopped = true;
+    CHECK(!o2n_mv_size_open(&f) && !o2n_mv_size_settle(&f) && is(&f, 640, 360));
+    /* With a Configure between them it is the next movie. */
+    o2n_mv_size_configure(&f, large);
+    CHECK(is(&f, 1280, 720) && o2n_mv_size_settle(&f));
+    f.stopped = true;
+    o2n_mv_size_configure(&f, none);
+    CHECK(o2n_mv_size_open(&f) && is(&f, 1280, 720));
+    CHECK(o2n_mv_size_offer(&f, small) && o2n_mv_size_settle(&f) && is(&f, 640, 360));
+
+    /* After a Reset the key frame counts; without one, what there was. */
+    f.stopped = false;
+    o2n_mv_size_anew(&f);
+    CHECK(o2n_mv_size_open(&f) && o2n_mv_size_offer(&f, large));
+    CHECK(o2n_mv_size_settle(&f) && is(&f, 1280, 720));
+    o2n_mv_size_anew(&f);
+    CHECK(o2n_mv_size_settle(&f) && is(&f, 1280, 720));
+}
+
 int main(void)
 {
     packets_and_pictures();
@@ -170,6 +207,7 @@ int main(void)
     shown(true);
     input_in_use_again();
     events();
+    size();
     if (failures) return 1;
     puts("MOVIE_CORE_PASS");
 }

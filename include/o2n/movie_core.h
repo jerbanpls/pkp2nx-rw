@@ -115,6 +115,28 @@ O2nMvPicture o2n_mv_get_output(O2nMvCore *c);
 void o2n_mv_shown(O2nMvCore *c, int32_t i); /* its picture was put into a texture */
 bool o2n_mv_release(O2nMvCore *c, int32_t i);
 
+/* ---- the pictures' size ---- */
+
+typedef struct {
+    int w, h;
+} O2nMvSize;
+
+/* All zero for a new decoder. While the size is not settled, it comes from
+   Configure, or else from the movie's first key frame. */
+typedef struct {
+    O2nMvSize size; /* 0: not known */
+    bool settled;   /* the client was told it, and makes its textures from that */
+    bool old;       /* it is of the movie before, and stands only if no other comes */
+    bool stopped;   /* since the last Start: a Configure now is for another movie */
+} O2nMvFormat;
+
+O2nMvSize o2n_mv_size(const O2nMvFormat *f);      /* 1920 x 1080 while it is not known */
+bool o2n_mv_size_open(const O2nMvFormat *f);      /* a key frame may say it */
+bool o2n_mv_size_offer(O2nMvFormat *f, O2nMvSize s); /* true: taken */
+void o2n_mv_size_configure(O2nMvFormat *f, O2nMvSize s); /* s: 0 if it was not told */
+void o2n_mv_size_anew(O2nMvFormat *f); /* the next movie's is told anew */
+bool o2n_mv_size_settle(O2nMvFormat *f); /* true: the client has to be told now */
+
 /* ---- events for later ---- */
 
 typedef struct {

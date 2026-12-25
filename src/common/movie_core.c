@@ -237,6 +237,51 @@ void o2n_mv_shown(O2nMvCore *c, int32_t i)
     }
 }
 
+/* --- the pictures' size ------------------------------------------------------ */
+
+O2nMvSize o2n_mv_size(const O2nMvFormat *f)
+{
+    return f->size.w > 0 && f->size.h > 0 ? f->size : (O2nMvSize){1920, 1080};
+}
+
+bool o2n_mv_size_open(const O2nMvFormat *f)
+{
+    return !f->settled && (f->old || !f->size.w);
+}
+
+bool o2n_mv_size_offer(O2nMvFormat *f, O2nMvSize s)
+{
+    const bool taken = !f->settled && s.w > 0 && s.h > 0;
+    if (taken) {
+        f->size = s;
+        f->old = false;
+    }
+    return taken;
+}
+
+void o2n_mv_size_configure(O2nMvFormat *f, O2nMvSize s)
+{
+    if (f->stopped) {
+        o2n_mv_size_anew(f);
+    }
+    o2n_mv_size_offer(f, s);
+}
+
+void o2n_mv_size_anew(O2nMvFormat *f)
+{
+    f->settled = false;
+    f->old = true;
+}
+
+bool o2n_mv_size_settle(O2nMvFormat *f)
+{
+    const bool open = !f->settled;
+    f->size = o2n_mv_size(f);
+    f->settled = true;
+    f->old = false;
+    return open;
+}
+
 /* --- events for later ------------------------------------------------------------ */
 
 static void later_cut(O2nMvLaters *l, int32_t at)

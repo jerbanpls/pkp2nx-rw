@@ -28,10 +28,6 @@ enum {
     MV_REQ_FREE       /* and all memory: the client is gone */
 };
 
-typedef struct {
-    int w, h;
-} MvSize;
-
 typedef struct O2nMovieDec {
     O2nSpin lk;        /* for core, picture size, in[] and the key; see mv_enter */
     uint32_t key, gen; /* key: its place + 1, and gen above it; 0: not in use */
@@ -43,10 +39,7 @@ typedef struct O2nMovieDec {
         void *was[4]; /* and what was there when it told us */
     } events;
 
-    /* The pictures' size: 0 until known. It is settled once the client was told
-       it, for it makes its textures and buffers from that. */
-    MvSize size;
-    bool settled;
+    O2nMvFormat format; /* the pictures' size */
 
     /* Which buffer is whose, and their memory: `in` for packets, `pic` for the
        pictures (NV12). Who has a buffer may use its memory without the lock. */
@@ -109,9 +102,8 @@ void o2n_movie_tell(O2nMovieDec *d, O2nMvNews news, uint64_t due);
 bool o2n_movie_room(VpxRoom *r, size_t need);
 bool o2n_movie_start(void); /* movie_vpx.c: the worker */
 
-/* Until the size is known: 1920 x 1080. */
-static inline MvSize mv_size(const O2nMovieDec *d) {
-    return (MvSize){d->size.w > 0 ? d->size.w : 1920, d->size.h > 0 ? d->size.h : 1080};
+static inline O2nMvSize mv_size(const O2nMovieDec *d) {
+    return o2n_mv_size(&d->format);
 }
 
 /* --- for the log ----------------------------------------------------------- */
