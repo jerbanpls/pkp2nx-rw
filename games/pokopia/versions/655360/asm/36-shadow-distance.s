@@ -13,8 +13,9 @@
 //! option = shadist:game off Shadow distance: Game's choice
 //! option = shadist:3q off Shadow distance: 3/4
 //! option = shadist:half on Shadow distance: 1/2
-//! note = shadist:3q Things far away have no shadow
-//! note = shadist:half Only things nearby have a shadow
+//! note = shadist:game Shadows as far as in the game. No effect while Shadows is Off
+//! note = shadist:3q Things far away have no shadow. Speed: little change. Needs Shadows
+//! note = shadist:half Only things nearby have a shadow, a sharper one. Speed: little change. Needs Shadows
 //! patch = @shadist:3q main+0x213fc00 0x2d3e07a1 b:{three_quarters_first} first setup
 //! patch = @shadist:3q main+0x213fc3c 0xbd4dc663 b:{three_quarters_first_last} first setup, last split
 //! patch = @shadist:3q main+0x213ff50 0x1e204004 b:{three_quarters_second} second setup

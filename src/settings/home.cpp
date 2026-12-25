@@ -65,6 +65,15 @@ class RunSettings
         return !full ? Way::Custom : cfg.dynamic ? Way::Steady : Way::Sharp;
     }
 
+    // What is set, for a player who chose none of the two ways.
+    std::string own() const
+    {
+        if (!offered())
+            return "every picture setting";
+        const std::string size = o2n_row_value(info, &RENDER, o2n_row_state(info, &cfg, &RENDER).chosen).s;
+        return size + (cfg.fps_limit ? ", up to " + std::to_string(cfg.fps_limit) + " fps" : ", no FPS limit");
+    }
+
     // False when it could not be written.
     bool choose(Way to)
     {
@@ -106,8 +115,8 @@ const char* aboutWay(Way way)
 {
     switch (way)
     {
-        case Way::Steady: return "Aims for 30 fps. The picture gets softer in busy places.";
-        case Way::Sharp:  return "Stays at the highest resolution. Busy places can slow down.";
+        case Way::Steady: return "Aims for 30 fps at 1280x720. In busy places the picture gets softer to keep the speed.";
+        case Way::Sharp:  return "Always 1280x720. Busy places slow down, to about half the speed.";
         default:          return "Choose every picture setting yourself.";
     }
 }
@@ -132,7 +141,7 @@ brls::View* o2n::ui::makeHome(const Game& game, const Opener& open, Place from)
     picture->addView(spaced(next ? 4.0f : 8.0f, wrapped(std::string(nameOf(run.way())) + ": " +
                                           (run.way() == Way::Steady  ? "softer in busy places"
                                            : run.way() == Way::Sharp ? "highest resolution"
-                                                                     : "your own settings"),
+                                                                     : run.own()),
                                       next ? 18.0f : 21.0f, on.soft)));
     brls::Box* big = picture;
     if (next)

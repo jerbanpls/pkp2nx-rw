@@ -463,7 +463,7 @@ static void test_prune(void) {
 static void test_render_rows(void) {
     build_graphics_games();
     fresh_cfg();
-    char b[100];
+    char b[O2N_ROW_TEXT_MAX];
     // which games have the Graphics rows, and the dynamic ones
     CHECK(!graphics_rows(&GA) && graphics_rows(&GB) && graphics_rows(&GC));
     CHECK(!dynamic_rows(&GA) && !dynamic_rows(&GB));
@@ -503,10 +503,12 @@ static void test_render_rows(void) {
     // notes, one per step the player can be on
     fresh_cfg();
     render_note(&GC, &C, b, sizeof b);
-    STR_IS(b, "Lower: lighter, blurrier");
+    STR_IS(b, "How many pixels the 3D world is drawn with. Lower is faster and blurrier; text stays sharp. "
+              "Speed: the biggest effect of all settings");
     render_set(&GC, &C, 3);
     render_note(&GC, &C, b, sizeof b);
-    STR_IS(b, "Text gets stretched too");
+    STR_IS(b, "How many pixels the game is drawn with, text too: with Upscaling at None everything gets "
+              "blurrier. Speed: the biggest effect of all settings");
     // the floor: sizes below the largest, choice c is size c + 1
     fresh_cfg();
     INT_IS(floor_choices(&GC), 5);
@@ -591,19 +593,20 @@ static void test_render_inactive(void) {
     C.dynamic = false;
     CHECK(floor_inactive(&GC, &C));
     // the note texts of those states
-    char b[100];
+    char b[O2N_ROW_TEXT_MAX];
     fresh_cfg();
     dynamic_note(&GC, &C, b, sizeof b);
-    STR_IS(b, "Down to 640x360 to hold 30 fps");
+    STR_IS(b, "In busy places the 3D world is drawn smaller, down to 640x360, to stay near 30 fps");
     floor_note(&GC, &C, b, sizeof b);
-    STR_IS(b, "");
+    STR_IS(b, "How far Dynamic resolution may go down. Lower holds the speed better and looks blurrier "
+              "in busy places");
     C.dynamic = false;
     floor_note(&GC, &C, b, sizeof b);
-    STR_IS(b, "Dynamic resolution is off");
+    STR_IS(b, "No effect: Dynamic resolution is off");
     C.dynamic = true;
     C.fps_limit = 0;
     dynamic_note(&GC, &C, b, sizeof b);
-    STR_IS(b, "Needs an FPS limit");
+    STR_IS(b, "No effect: it needs an FPS limit");
 }
 
 // Every note and flag over a grid of settings, for each kind of game. The
@@ -630,7 +633,7 @@ static void grid_game(const char *name, const O2nGameInfo *gi) {
     uint32_t ns = sizes_into(gi, sz);
     uint32_t nu = upscale_choices(gi);
     uint32_t nf = floor_choices(gi);
-    char b[200];
+    char b[O2N_ROW_TEXT_MAX];
     grid_line("game", name);
     grid_num("rows", graphics_rows(gi));
     grid_num("dynrows", dynamic_rows(gi));
@@ -666,7 +669,7 @@ static void grid_game(const char *name, const O2nGameInfo *gi) {
 }
 
 #ifndef GRID_DIGEST
-#define GRID_DIGEST 16190843996070854489ull  // of the grid, first implementation
+#define GRID_DIGEST 17907855500859022411ull  // of the grid with the texts of PKP1.4
 #endif
 
 // Texts that the grid does not ask for.
@@ -708,7 +711,7 @@ static void test_grid(void) {
 // ---------------------------------------------------------------- texture, fps, retry
 
 static void test_texture(void) {
-    char b[100];
+    char b[O2N_ROW_TEXT_MAX];
     INT_IS(texture_choices(), O2N_TEXTURE_CHOICES);
     texture_value(0, b, sizeof b);
     STR_IS(b, "Full");
@@ -722,14 +725,14 @@ static void test_texture(void) {
         CHECK(C.texture_size == o2n_texture_size(i + 1) && (C.chosen & O2N_CHOSE_TEXTURE_SIZE));
         INT_IS(texture_choice(&C), i + 1);
         texture_note(&C, b, sizeof b);
-        STR_IS(b, "Less memory, blurrier textures");
+        STR_IS(b, "Larger textures are cut to this size after loading. Lower frees memory and looks blurrier");
     }
     fresh_cfg();
     texture_set(&C, 0);
     CHECK(C.texture_size == 0 && (C.chosen & O2N_CHOSE_TEXTURE_SIZE));
     INT_IS(texture_choice(&C), 0);
     texture_note(&C, b, sizeof b);
-    STR_IS(b, "");
+    STR_IS(b, "Textures keep the size they were loaded with. Uses the most memory");
     // a size between the steps takes the largest step not above it; below all, the smallest
     static const struct { uint32_t size, choice; } kSizes[] = {
         {0, 0}, {100, 5}, {128, 5}, {129, 5}, {256, 4}, {300, 4}, {512, 3}, {1000, 3},
@@ -797,12 +800,13 @@ static void test_fps_choices(void) {
     // the note under the FPS row
     fresh_cfg();
     C.fps_limit = 30;
-    STR_IS(fps_note(&GC, &C), "Dynamic resolution aims for this");
+    STR_IS(fps_note(&GC, &C), "The most frames a second the game shows, and what Dynamic resolution aims for. It never "
+           "makes the game faster");
     C.fps_limit = 0;
-    STR_IS(fps_note(&GC, &C), "Dynamic resolution needs a limit");
-    STR_IS(fps_note(NULL, &C), "");
-    STR_IS(fps_note(&two, &C), "");
-    STR_IS(fps_note(&GA, &C), "");
+    STR_IS(fps_note(&GC, &C), "The speed goes up and down, the battery drains faster, and Dynamic resolution has no effect");
+    STR_IS(fps_note(NULL, &C), "The speed goes up and down, and the battery drains faster");
+    STR_IS(fps_note(&two, &C), "The speed goes up and down, and the battery drains faster");
+    STR_IS(fps_note(&GA, &C), "The speed goes up and down, and the battery drains faster");
 }
 
 static void test_retry(void) {

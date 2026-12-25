@@ -219,11 +219,11 @@ class GameTab : public Page
         {
             case GamePart::Picture:
                 addGraphics();
+                addGameOptions();
                 break;
             case GamePart::Extras:
                 addEvents();
                 addExtras();
-                addGameOptions();
                 addMemoryAndCpu();
                 addExperimental();
                 break;
@@ -397,12 +397,15 @@ class GameTab : public Page
 
     void addGraphics()
     {
-        add({section("Graphics")});
+        add({section("Graphics"),
+             card({note("Speed notes come from our own tests on a Switch Lite, in a busy town without an FPS "
+                        "limit. Yours can differ.",
+                        17.0f)})});
         const O2nRow render{O2N_ROW_RENDER}, floor{O2N_ROW_FLOOR};
         const bool sized = info && o2n_row_state(info, &cfg, &render).shown;
         if (sized)
         {
-            addRow("Render resolution", render);
+            addRow("3D resolution", render);
             addRow("Upscaling", {O2N_ROW_UPSCALING});
         }
         addRow("FPS limit", {O2N_ROW_FPS});
@@ -415,7 +418,7 @@ class GameTab : public Page
                 remarksOf(dynamic));
             addRow("Lowest resolution", floor);
         }
-        addRow("Texture size", {O2N_ROW_TEXTURE});
+        addRow("Largest texture size", {O2N_ROW_TEXTURE});
         for (const O2nRow& row : options)
             if (row.swaps)
                 addOption(row);
@@ -440,7 +443,7 @@ class GameTab : public Page
                   remarksOf(row));
     }
 
-    // Those that swap shaders stand under Graphics.
+    // Those that swap shaders stand under Graphics already.
     void addGameOptions()
     {
         bool titled = false;
@@ -449,7 +452,7 @@ class GameTab : public Page
             if (row.swaps)
                 continue;
             if (!std::exchange(titled, true))
-                add({section("Game options")});
+                add({section("More picture and speed")});
             addOption(row);
         }
     }
@@ -463,14 +466,13 @@ class GameTab : public Page
                 cfg.ram_compression = on;
                 cfg.chosen |= O2N_CHOSE_RAM_COMPRESSION;
             },
-            always("Does: when memory runs short, packs away memory the game is not using, "
-                   "with short pauses. Does not: add memory, or change anything while memory "
-                   "is not short"));
+            always("When memory runs short, packs memory the game is not using, with short pauses. Turn it on "
+                   "if the game closes in large towns with big textures. Does nothing while memory is free"));
 
         // What the settings call them, in the order of the words.
         static constexpr uint32_t CORE[] = {0, 2, 1};
         addChoice(
-            "4th CPU core", {"Off", "Runtime", "Runtime + game"},
+            "4th CPU core", {"Off", "PKP2NX only", "PKP2NX and the game"},
             [this] {
                 const auto* at = std::find(std::begin(CORE), std::end(CORE), cfg.fourth_core);
                 return at == std::end(CORE) ? 0u : static_cast<uint32_t>(at - CORE);
@@ -479,9 +481,8 @@ class GameTab : public Page
                 cfg.fourth_core = CORE[chosen];
                 cfg.chosen |= O2N_CHOSE_FOURTH_CORE;
             },
-            always("Does: lets part of the game use the console's 4th CPU core, which a Switch 1 "
-                   "game normally cannot. Runtime: the graphics helper only. Runtime + game: also "
-                   "game threads that ask for it. Does not: change clock speeds"));
+            always("A Switch 1 game normally uses three of the console's four cores. PKP2NX only: our graphics "
+                   "work runs on the fourth, so the game has the others to itself. Clock speeds stay the same"));
     }
 
     void addEvents()
@@ -495,8 +496,8 @@ class GameTab : public Page
                 cfg.online_events = on;
                 cfg.chosen |= O2N_CHOSE_ONLINE_EVENTS;
             },
-            always("The game sees a network and a checked clock; needed for online events and "
-                   "self-hosted Cloud Islands"));
+            always("Tells the game that it is online and its clock is right, so events with a date open. "
+                   "Also needed for your own Cloud Islands. It sends nothing by itself"));
         if (info->event_count > 0)
             addEventDate();
     }
@@ -531,21 +532,23 @@ class GameTab : public Page
             [this, days](uint32_t chosen) { cfg.clock_date = days[chosen]; },
             [this] {
                 if (cfg.clock_date == 0)
-                    return Remark{"The console's own date and time"};
-                return Remark{"The game's clock starts at noon on " +
-                              formatYyyymmdd(cfg.clock_date) + " and runs on from there"};
+                    return Remark{"The game uses the console's date and time"};
+                return Remark{"Each time the game starts, its clock begins on " +
+                              formatYyyymmdd(cfg.clock_date) +
+                              " (noon, world time) and runs on. The console's own clock stays as it is"};
             });
     }
 
     void addExtras()
     {
         add({section("Extras")});
-        addSwitch("Status overlay", &O2nConfig::overlay, always("FPS, memory and log on screen"));
+        addSwitch("Status overlay", &O2nConfig::overlay, always("A strip at the bottom with frames a second and memory. Log lines show too when Log "
+                         "detail is on"));
         addSwitch("Video recording", &O2nConfig::video_capture,
-                  always("Hold Capture to record. Uses 96 MiB"));
+                  always("Hold the Capture button to save the last seconds of play. Takes 96 MB of memory from "
+                         "the game the whole time, so leave it off if memory is short"));
         addSwitch("Console language", &O2nConfig::system_language,
-                  always("Experimental: start the game in the console's language (Korean, "
-                         "Chinese)"));
+                  always("Starts the game in the language your console is set to, if the game has it"));
         // in the order of O2N_LOADING_*
         addChoice(
             "Loading screen", {"Light", "Dark", "Ditto", "Off"},
@@ -556,8 +559,8 @@ class GameTab : public Page
                     return Remark{"The game's own loading screen, longer. Your Switch saves it the "
                                   "first time you load a world, and shows it from the next start "
                                   "on. Until then: Light"};
-                return Remark{"A picture while the game starts, in place of the black screen. Off: "
-                              "the game's own"};
+                return Remark{"A picture while the game starts, in place of the black screen. The start "
+                              "takes as long as before"};
             });
     }
 
@@ -568,34 +571,68 @@ class GameTab : public Page
                         "glitches, slower gameplay or crashes.",
                         17.0f)})});
         addSwitch("Read ahead", &O2nConfig::romfs_read_ahead,
-                  always("Does: serves small game file reads from a 256 KiB buffer while loading. "
-                         "Does not: make loading faster in our tests so far"));
-        addSwitch("Prepare small GPU pools early", &O2nConfig::gpu_pool_premap,
-                  always("Does: sets up small graphics memory pools before the game asks. Does "
-                         "not: change the picture. Uses a little more memory"));
+                  always("Reads game files in larger pieces. Speed: no gain in our tests so far"));
+        addSwitch("Prepare graphics memory early", &O2nConfig::gpu_pool_premap,
+                  always("Sets up small blocks of graphics memory before they are first used. Uses a little more "
+                         "memory. Speed: no gain in our tests so far"));
         addSwitch("Extra memory (8 GB consoles)", &O2nConfig::extra_memory,
-                  always("Only for a Switch that was fitted with 8 GB. Does: lets the game use the "
-                         "added memory, until the system refuses more. Does not: change anything on "
-                         "a normal Switch"));
-        addSwitch("Frame generation (LSFG, experimental)", &O2nConfig::frame_gen,
-                  always("Adds intermediate frames at the 30 fps limit. May cause input lag, "
-                         "glitches or instability. Requires shaders prepared on your PC from your "
-                         "own Lossless.dll."));
+                  always("Only for a Switch that was fitted with 8 GB: lets the game use the added memory. We "
+                         "could not test it. On a normal Switch it does nothing"));
+        addSwitch("Frame generation (LSFG)", &O2nConfig::frame_gen,
+                  always("Shows one computed picture between two real ones, which looks smoother. The game itself "
+                         "does not run faster, and buttons react a little later. Needs FPS limit at 30 and files "
+                         "you make on a PC from your own Lossless.dll"));
         add({note("LSFG status: " + buildLsfgStatus(game, cfg.frame_gen))});
     }
 
     void addTroubleshooting()
     {
-        add({section("Troubleshooting (for bug reports; slows the game)")});
+        add({section("Troubleshooting (only for bug reports)"),
+             card({note("None of these makes the game better, and most slow it down. Leave them off to play.",
+                        17.0f)})});
+        addLogDetail();
         addSwitch("Diagnostics", &O2nConfig::diagnostics,
-                  always("Does: writes start-up tests, GPU timings and dumps to the log. Does not: "
-                         "help unless you are sending a log. Heavy, pauses at dumps"));
-        addSwitch("Per-draw GPU timing", &O2nConfig::draw_timing,
-                  always("Times each draw in 1 of 150 frames (those run slower)"));
+                  logged([this] { return cfg.diagnostics; },
+                         "Writes start-up tests, graphics timings and memory details to the log. Slows the game "
+                         "and stops it for moments"));
+        addSwitch("Time every draw", &O2nConfig::draw_timing,
+                  logged([this] { return cfg.draw_timing; },
+                         "Times each step of drawing in 1 of 150 frames; those frames take longer"));
         addSwitch("Glitch capture", &O2nConfig::draw_dump_sticks,
-                  always("Press both sticks at a glitch to save those frames. Once per start; "
-                         "picture freezes a few seconds"));
+                  always("When you see a glitch, click both sticks in at once: the next two frames are saved to "
+                         "the SD card. Once per start; the picture stops for a few seconds"));
+        addTrace("System call log", &O2nConfig::svc_trace,
+                 "First: the first few of each request to the console. All: every one, which is slow");
+        addTrace("Service call log", &O2nConfig::ipc_trace,
+                 "First: each kind of request once, and failures. All: every one, which is slow and needs Log "
+                 "detail at Debug");
+        addChoice(
+            "Start mode", {"Self-test only", "Load only", "Normal"},
+            [this] { return static_cast<uint32_t>(cfg.boot_stop); },
+            [this](uint32_t chosen) { cfg.boot_stop = static_cast<O2nBootStop>(chosen); },
+            [this] {
+                if (cfg.boot_stop == O2N_STOP_RUN)
+                    return Remark{"The game starts as usual"};
+                return Remark{"The game does not start: PKP2NX checks itself, writes the result and closes. Set "
+                              "it back to Normal to play",
+                              true};
+            });
 
+        addRow("Close on repeated errors", {O2N_ROW_RETRY});
+    }
+
+    // For a setting that only writes to the log: `on` tells whether it is turned on.
+    Remarks logged(std::function<bool()> on, const std::string& words)
+    {
+        return [this, on, words] {
+            if (cfg.log_level < O2N_LOG_INFO && !testingOn(game.dir))
+                return Remark{words + ". Needs Log detail at Normal or more", on()};
+            return Remark{words};
+        };
+    }
+
+    void addLogDetail()
+    {
         // Off is -1 in the settings.
         addChoice(
             "Log detail", {"Off", "Errors only", "Normal", "Debug", "Everything"},
@@ -606,20 +643,13 @@ class GameTab : public Page
                 // on (o2n_mods_want_log).
                 const bool forced = cfg.log_level < O2N_LOG_INFO && testingOn(game.dir);
                 return Remark{forced ? "Normal while Testing features is on in the game"
-                                     : "Off writes no logs"};
+                                     : cfg.log_level < 0
+                                         ? "Nothing is written but a short summary of the last run"
+                                         : "How much goes into the log. Choose Normal before you send one"};
             });
-        addTrace("System call log", &O2nConfig::svc_trace);
-        addTrace("Service call log", &O2nConfig::ipc_trace);
-        addChoice(
-            "Start mode", {"Self-test only", "Load only", "Normal"},
-            [this] { return static_cast<uint32_t>(cfg.boot_stop); },
-            [this](uint32_t chosen) { cfg.boot_stop = static_cast<O2nBootStop>(chosen); },
-            always(""));
-
-        addRow("Stop on repeated errors", {O2N_ROW_RETRY});
     }
 
-    void addTrace(const std::string& title, O2nTraceMode O2nConfig::*mode)
+    void addTrace(const std::string& title, O2nTraceMode O2nConfig::*mode, const std::string& words)
     {
         const auto word = [](uint32_t i) {
             return capitalizeFirst(o2n_setting_word(O2N_WORDS_TRACE, static_cast<int>(i)));
@@ -628,7 +658,7 @@ class GameTab : public Page
             title, wordsFor(O2N_TRACE_ALL + 1, word),
             [this, mode] { return static_cast<uint32_t>(cfg.*mode); },
             [this, mode](uint32_t chosen) { cfg.*mode = static_cast<O2nTraceMode>(chosen); },
-            always("First: each call once + failures. All: every call (slow)"));
+            logged([this, mode] { return cfg.*mode != O2N_TRACE_OFF; }, words));
     }
 
     void addReset()
@@ -638,7 +668,9 @@ class GameTab : public Page
                     [this] { reset(); });
         };
         add({section("Reset"),
-             card({note("Every setting above back to its default", 17.0f),
+             card({note("Puts every setting of this app back to its default, on all pages, and lines you typed into "
+                        "settings.ini yourself. Saves and the settings inside the game stay as they are",
+                        17.0f),
                    spaced(14.0f, row({button("Reset to defaults", ButtonKind::Plain, ask,
                                              240.0f)}))})});
     }
@@ -651,6 +683,7 @@ class GameTab : public Page
             alert("Couldn't reset", "Could not delete " + file + ".");
             return;
         }
+        readable = true;
         showAll();
         toast("All settings are back to their defaults");
     }

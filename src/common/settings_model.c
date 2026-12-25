@@ -200,10 +200,13 @@ static bool full_size(O2nSize s) {
 }
 
 static void render_note(const O2nGameInfo *gi, const O2nConfig *cfg, O2nText *out) {
+    // Without an upscaler the menus are drawn at this size too.
     const O2nScene ch = o2n_scene(gi, cfg);
-    const char *s = "Text gets stretched too";
-    if (ch.on && full_size(ch.picture)) s = full_size(ch.scene) ? "Lower: lighter, blurrier" : "3D only, text stays sharp";
-    put(out, s);
+    put(out, ch.on && full_size(ch.picture)
+                 ? "How many pixels the 3D world is drawn with. Lower is faster and blurrier; text stays sharp. "
+                   "Speed: the biggest effect of all settings"
+                 : "How many pixels the game is drawn with, text too: with Upscaling at None everything gets "
+                   "blurrier. Speed: the biggest effect of all settings");
 }
 
 // The members of the upscale group, in game.ini order.
@@ -272,19 +275,18 @@ static void upscale_note(const O2nGameInfo *gi, const O2nConfig *cfg, O2nText *o
     const char *s;
     if (member >= 0) {
         const char *own_note = gi->option[member].note;
-        if (gi->upscale_always && ch.on) s = own_note[0] ? own_note : "Upscales the 3D";
-        else if (full && !ch.dynamic) s = "No effect at 1280x720";
-        else s = own_note[0] ? own_note : "3D only, text stays sharp";
+        if (full && !ch.dynamic && !gi->upscale_always) s = "No effect at 1280x720";
+        else s = own_note[0] ? own_note : "Enlarges the 3D world to 1280x720. Text stays sharp";
     } else if (own) {
-        if (!full) s = "Plain stretch, text too";
-        else if (ch.dynamic) s = "Drops get a plain stretch";
-        else s = gi->upscale_always ? "Plain stretch" : "No effect at 1280x720";
+        if (!full) s = "Everything is stretched to 1280x720, text too: the blurriest picture";
+        else if (ch.dynamic) s = "When Dynamic resolution lowers the picture, it is only stretched, which looks blurry";
+        else s = gi->upscale_always ? "The picture is only stretched" : "No effect at 1280x720";
     } else {
         uint32_t mode = o2n_smoothing(gi, cfg).picture;
-        if (full) s = mode == O2N_UP_NONE && gi->upscale_always && !ch.dynamic ? "Plain stretch" : "No effect at 1280x720";
-        else if (mode == O2N_UP_SHARP) s = "Lighter than FSR 1";
-        else if (mode == O2N_UP_FSR1) s = "Sharpest, heaviest";
-        else s = "Plain stretch, text too";
+        if (full) s = mode == O2N_UP_NONE && gi->upscale_always && !ch.dynamic ? "The picture is only stretched" : "No effect at 1280x720";
+        else if (mode == O2N_UP_SHARP) s = "Clearer than a plain stretch, less work than FSR 1";
+        else if (mode == O2N_UP_FSR1) s = "The clearest picture and the most work";
+        else s = "Everything is stretched to 1280x720, text too: the blurriest picture";
     }
     put(out, s);
 }
@@ -310,20 +312,21 @@ static bool at_lowest(const O2nGameInfo *gi, const O2nConfig *cfg) {
 // What it does, or what keeps it from doing it.
 static void dynamic_note(const O2nGameInfo *gi, const O2nConfig *cfg, O2nText *out) {
     const O2nScene ch = o2n_scene(gi, cfg);
-    const char *s = "Lowers 3D resolution to hold the FPS limit";
-    if (cfg->dynamic && cfg->fps_limit == 0) s = "Needs an FPS limit";
-    else if (cfg->dynamic && at_lowest(gi, cfg)) s = "Render resolution is already the lowest";
+    const char *s = "Draws the 3D world smaller in busy places and at full size again after, to stay near the "
+                    "FPS limit. Speed: helps where the game slows down";
+    if (cfg->dynamic && cfg->fps_limit == 0) s = "No effect: it needs an FPS limit";
+    else if (cfg->dynamic && at_lowest(gi, cfg)) s = "No effect: 3D resolution is already the lowest";
     else if (cfg->dynamic) s = NULL;
 
     if (s) {
         put(out, s);
     } else if (ch.dynamic) {
-        o2n_snprintf(out->s, sizeof out->s, "Down to %ux%u to hold %u fps", (unsigned)ch.floor.w,
+        o2n_snprintf(out->s, sizeof out->s, "In busy places the 3D world is drawn smaller, down to %ux%u, to stay near %u fps", (unsigned)ch.floor.w,
                      (unsigned)ch.floor.h, (unsigned)cfg->fps_limit);
     } else {
         O2nText size;
         size_text(gi, render_chosen(gi, cfg), &size);
-        o2n_snprintf(out->s, sizeof out->s, "Lowest resolution must be below %s", size.s);
+        o2n_snprintf(out->s, sizeof out->s, "No effect: Lowest resolution must be below %s", size.s);
     }
 }
 
@@ -349,11 +352,12 @@ static void floor_choose(const O2nGameInfo *gi, O2nConfig *cfg, uint32_t choice)
 
 static void floor_note(const O2nGameInfo *gi, const O2nConfig *cfg, O2nText *out) {
     const O2nScene ch = o2n_scene(gi, cfg);
-    const char *s = "";
-    if (!cfg->dynamic) s = "Dynamic resolution is off";
-    else if (cfg->fps_limit == 0) s = "Dynamic resolution needs an FPS limit";
-    else if (at_lowest(gi, cfg)) s = "Render resolution is already the lowest";
-    else if (!ch.dynamic) s = "Must be below the render resolution";
+    const char *s = "How far Dynamic resolution may go down. Lower holds the speed better and looks blurrier "
+                    "in busy places";
+    if (!cfg->dynamic) s = "No effect: Dynamic resolution is off";
+    else if (cfg->fps_limit == 0) s = "No effect: Dynamic resolution needs an FPS limit";
+    else if (at_lowest(gi, cfg)) s = "No effect: 3D resolution is already the lowest";
+    else if (!ch.dynamic) s = "No effect: it must be below 3D resolution";
     put(out, s);
 }
 
@@ -375,8 +379,13 @@ static void texture_value(uint32_t choice, O2nText *out) {
 // ------------------------------------------------------------------ fps limit
 
 static const char *fps_note(const O2nGameInfo *gi, const O2nConfig *cfg) {
-    if (!gi || !dynamic_rows(gi)) return "";
-    return cfg->fps_limit ? "Dynamic resolution aims for this" : "Dynamic resolution needs a limit";
+    const bool dynamic = gi && dynamic_rows(gi);
+    if (cfg->fps_limit)
+        return dynamic ? "The most frames a second the game shows, and what Dynamic resolution aims for. It never "
+                         "makes the game faster"
+                       : "The most frames a second the game shows. It never makes the game faster";
+    return dynamic ? "The speed goes up and down, the battery drains faster, and Dynamic resolution has no effect"
+                   : "The speed goes up and down, and the battery drains faster";
 }
 
 // The kmax of a game's way of showing 60 / k frames a second, or -1 for none.
@@ -479,7 +488,9 @@ O2nRowState o2n_row_state(const O2nGameInfo *gi, const O2nConfig *cfg, const O2n
     case O2N_ROW_TEXTURE:
         st.choices = O2N_TEXTURE_CHOICES;
         st.chosen = texture_chosen(cfg);
-        put(&st.note, cfg->texture_size ? "Less memory, blurrier textures" : "");
+        put(&st.note, cfg->texture_size
+                          ? "Larger textures are cut to this size after loading. Lower frees memory and looks blurrier"
+                          : "Textures keep the size they were loaded with. Uses the most memory");
         break;
     case O2N_ROW_FPS:
         st.choices = fps_choices(gi);
@@ -489,7 +500,9 @@ O2nRowState o2n_row_state(const O2nGameInfo *gi, const O2nConfig *cfg, const O2n
     case O2N_ROW_RETRY:
         st.choices = kRetryChoices;
         st.chosen = retry_chosen(cfg->retry_stop);
-        put(&st.note, cfg->retry_stop ? "Ends the game after this many failures in a row" : "");
+        put(&st.note, cfg->retry_stop ? "Closes the game after this many failures of one request in a row. "
+                                        "Play since your last save is lost"
+                                      : "A request that always fails does not close the game");
         break;
     }
     return st;
