@@ -756,7 +756,7 @@ typedef struct NvnReplayState {
         uint8_t mode;
         uint64_t addr;
     } cond;
-    struct { /* the render pass, in frames that are not shown (unshown_drops) */
+    struct { /* the render pass, in frames that are not shown (unshown_leaves_out) */
         uint8_t drop;
         uint32_t gen;
         uint64_t key;

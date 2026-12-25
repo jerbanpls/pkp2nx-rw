@@ -65,7 +65,7 @@ static void fp_gate_log(void)
                   UL(grown(&dropped_last, g_pg.dropped_records)));
     memset(g_pg.groups, 0, sizeof(g_pg.groups));
     /* In two lines: a log line holds O2N_LOG_LINE_MAX. */
-#define PART(p) UL(g_un_ran[p]), UL(g_un_dropped[p])
+#define PART(p) UL(g_un_work[p].ran), UL(g_un_work[p].left_out)
     O2N_INFO_LONG("frame pacing: present gate: work of frames not shown, run / left out: passes "
                   "%lu / %lu, dispatches %lu / %lu, clears of textures %lu / %lu and of buffers "
                   "%lu / %lu, resolves %lu / %lu",
@@ -77,28 +77,26 @@ static void fp_gate_log(void)
                          : "all that not each of the last 30 shown frames did";
     O2N_INFO("frame pacing: present gate: what runs is %s (%lu kept draws). So far %lu frames had "
              "to wait for one the game shows itself, and %lu were shown for the gate alone",
-             rule, UL(g_un_ran[UN_DRAW]), UL(gate.waited), UL(gate.forced));
-    const uint64_t recs = grown(&recs_last, g_rp[1].recs), full = grown(&full_last, g_un_full);
+             rule, UL(g_un_work[UN_DRAW].ran), UL(gate.waited), UL(gate.forced));
+    const uint64_t recs = grown(&recs_last, g_rp[1].recs), full = grown(&full_last, g_un_recs.full);
     const uint64_t quick = recs > full ? recs - full : 0;
     O2N_INFO("frame pacing: present gate: of the %lu records of frames not shown %lu only passed "
              "by (state, bindings and draws left out); %lu state records were held back, and %lu "
              "of the values in them sent later",
-             UL(recs), UL(quick), UL(grown(&held_last, g_held_recs)),
-             UL(grown(&sent_last, g_held_sent)));
+             UL(recs), UL(quick), UL(grown(&held_last, g_un_recs.held)),
+             UL(grown(&sent_last, g_un_recs.sent)));
     /* These two tables are never set back: a line once there was one. */
-    const uint64_t too_many = g_un_new_full, lost = g_un_evicted;
+    const uint64_t too_many = g_un_new.past, lost = g_shown_did.lost;
     if (too_many) {
         O2N_INFO("frame pacing: present gate: a group of frames not shown had more than %u new "
                  "keys %lu times so far, and those past that were new only once",
-                 UNSHOWN_NEW_KEYS, UL(too_many));
+                 UN_NEW_KEYS, UL(too_many));
     }
     if (lost) {
         O2N_INFO("frame pacing: present gate: the table of what shown frames did was full, and "
                  "lost %lu keys since the start", UL(lost));
     }
-    for (uint32_t part = 0; part < UN_KINDS; part++) {
-        g_un_ran[part] = g_un_dropped[part] = 0;
-    }
+    memset(g_un_work, 0, sizeof(g_un_work));
 }
 
 /* Presents by swap interval, and the game's own frame steps. */
@@ -107,11 +105,11 @@ static void fp_steps_log(void)
     enum { INTERVALS = 5 }; /* 0 to 3 refreshes, and more */
     static uint64_t interval_last[INTERVALS], changes_last;
     uint64_t by_interval[INTERVALS];
-    (void)all_grown(interval_last, g_sc_int_n, by_interval, INTERVALS);
+    (void)all_grown(interval_last, g_sc_intervals.by, by_interval, INTERVALS);
     O2N_INFO("frame pacing: presents shown for 1 refresh: %lu, for 2: %lu, for 3: %lu, for 4 or "
              "more: %lu; the interval changed %lu times",
              UL(by_interval[1]), UL(by_interval[2]), UL(by_interval[3]), UL(by_interval[4]),
-             UL(grown(&changes_last, g_sc_int_changes)));
+             UL(grown(&changes_last, g_sc_intervals.changes)));
     if (!nvn_steps_on()) {
         return;
     }

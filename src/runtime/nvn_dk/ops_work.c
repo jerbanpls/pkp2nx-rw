@@ -23,18 +23,17 @@ static inline void op_pool(NvnQueueHost *q, uint32_t op, const RecPool *r)
 /* gpu_skip left this draw out: the first ones are described. */
 static __attribute__((noinline)) void draw_skipped(NvnQueueHost *q, uint32_t op, const void *pl)
 {
-    const RecDrawIdx *x = pl;
-    if (g_skip_logged < 8) {
+    const RecDrawIdx *const x = pl; /* what both kinds of draws have, as in op_draw */
+    if (g_skip_logged < 8 && op == OP_DRAW_IDX) {
         g_skip_logged++;
-        if (op == OP_DRAW_IDX) {
-            skip_log_idx(q, x, "gpu_skip");
-        } else {
-            const RecDraw *r = pl;
-            O2N_INFO("NVN: gpu_skip: queue %u, a draw of %u instances (from %u) with %u vertices "
-                     "(from %u)",
-                     queue_index(q) + 1, r->instances, r->base_instance, r->count, r->first);
-            skip_log_stages(q, "gpu_skip");
-        }
+        skip_log_idx(q, x, "gpu_skip");
+    } else if (g_skip_logged < 8) {
+        const RecDraw *const r = pl;
+        g_skip_logged++;
+        O2N_INFO("NVN: gpu_skip: queue %u, a draw of %u instances (from %u) with %u vertices "
+                 "(from %u)",
+                 queue_index(q) + 1, r->instances, r->base_instance, r->count, r->first);
+        skip_log_stages(q, "gpu_skip");
     }
     skip_big(q, x->count, x->instances);
 }
@@ -62,9 +61,8 @@ static inline void op_draw(NvnQueueHost *q, uint32_t op, const void *pl)
         skip_log_idx(q, x, "own constants");
     }
     mk_counts(x->count, x->instances);
-    SceneStretch ss;
     const bool stretch = (g_o2n_gfx.scene_upscale || g_o2n_gfx.scene_fxaa) &&
-                         scene_stretch_begin(q, x->count, x->instances, &ss);
+                         scene_stretch_begin(q, x->count, x->instances);
     if (indexed) {
         dkCmdBufBindIdxBuffer(q->cb, (DkIdxFormat)x->type, x->ib);
         note_buffer(x->ib, USED_AS_INDEX);
@@ -79,7 +77,7 @@ static inline void op_draw(NvnQueueHost *q, uint32_t op, const void *pl)
     }
     scene_draw_note(&q->rs.view.port[0]);
     if (stretch) {
-        scene_stretch_end(q, &ss);
+        scene_stretch_end(q);
     }
     if (g_hls.state == HLS_TAKING) {
         hls_after_draw(q, op, pl);
@@ -92,49 +90,90 @@ static inline void op_draw_indirect(NvnQueueHost *q, bool indexed, const RecDraw
     (void)draw_indirect_at(q, indexed, r);
 }
 
-/* The compute shader of the bound program for a dispatch of these groups
-   (NULL: indirect). False: the dispatch does not run (no program that is
-   ready, or left out by the bisect or gpu_skip), and that is counted. */
-static bool dispatch_shader(NvnQueueHost *q, const uint32_t *groups, NvnShader **out)
+/* What became of a dispatch: it counts as a draw, or as skipped (it cannot
+   run), or as nothing here (it is left out on purpose, or counted already). */
+typedef enum { DISPATCH_RUNS, DISPATCH_SKIPPED, DISPATCH_LEFT_OUT } Dispatch;
+
+/* The compute shader of the bound program, *cs, for a dispatch of these
+   groups (NULL: indirect). A program without one has NULL and runs. */
+static Dispatch dispatch_shader(NvnQueueHost *q, const uint32_t *groups, NvnShader **cs)
 {
-    const NvnProgHost *p = nvn_prog_host(q->rs.prog.compute);
-    const bool loaded = p && p->state == 1;
-    if (!loaded) {
-        q->skipped_draws++;
-        return false;
+    const NvnProgHost *const p = nvn_prog_host(q->rs.prog.compute);
+    *cs = NULL;
+    if (!p || p->state != 1) {
+        return DISPATCH_SKIPPED;
     }
-    NvnShader *cs = NULL;
-    for (uint32_t i = p->n; i-- && !cs;) {
-        cs = p->sh[i]->dk_stage == DkStage_Compute ? p->sh[i] : NULL;
+    for (NvnShader *const *s = p->sh, *const *const end = s + p->n; s < end; s++) {
+        *cs = (*s)->dk_stage == DkStage_Compute ? *s : *cs;
     }
-    *out = cs;
-    if (!cs) {
-        return true;
-    }
-    if (g_bisect_phase && bisect_shader(cs)) {
+    if (*cs && g_bisect_phase && bisect_shader(*cs)) {
         g_bisect_left_out++;
-        return false;
+        return DISPATCH_LEFT_OUT;
     }
-    if (g_skip_n && skip_shader(cs)) {
-        if (g_skip_left_out++ == 0) {
+    if (*cs && g_skip_n && skip_shader(*cs)) {
+        if (++g_skip_left_out == 1) {
             O2N_INFO("NVN: gpu_skip: here the first dispatch goes missing, for a shader in the "
                      "list");
         }
-        skip_log_dispatch(q, cs, groups);
-        return false;
+        skip_log_dispatch(q, *cs, groups);
+        return DISPATCH_LEFT_OUT;
     }
-    return true;
+    return DISPATCH_RUNS;
 }
 
-/* The compute bindings for a dispatch: sent again when something changed,
-   another queue took the slots, or the shader reads its group counts. */
+/* The compute bindings for a dispatch. They are sent when something changed,
+   another queue took the slots, or the shader reads its group counts and
+   those are others; if not, the slots are in use for longer. */
 static void dispatch_bind(NvnQueueHost *q, const NvnShader *cs, const uint32_t *groups)
 {
-    const uint32_t qi = (uint32_t)(q - g_nvn.queues);
-    const bool counts = c0_want_groups(cs, groups);
-    if (counts || q->rs.dirty & NVN_DIRTY_COMPUTE || !cs_bound_use(qi)) {
+    const bool due = c0_want_groups(cs, groups) || (q->rs.dirty & NVN_DIRTY_COMPUTE);
+    if (due || !cs_bound_use(queue_index(q))) {
         bind_compute(q);
     }
+}
+
+/* The dispatch itself: of these groups, or (NULL) of those at GPU address
+   args. The order against earlier compute work is the caller's. */
+static void dispatch_send(NvnQueueHost *q, uint64_t key, const uint32_t *groups, uint64_t args)
+{
+    mk_mark(q, true);
+    if (!groups) {
+        mk_indirect(q, args);
+    }
+    const DkGpuAddr end = oq_start(q, key);
+    if (groups) {
+        dkCmdBufDispatchCompute(q->cb, groups[0], groups[1], groups[2]);
+    } else {
+        dkCmdBufDispatchComputeIndirect(q->cb, args);
+    }
+    oq_end(q, end);
+    q->draws++;
+    compute_open(q, key);
+}
+
+static Dispatch dispatch_direct(NvnQueueHost *q, const uint32_t groups[3])
+{
+    NvnShader *cs;
+    const Dispatch d = dispatch_shader(q, groups, &cs);
+    if (d != DISPATCH_RUNS) {
+        return d;
+    }
+    dispatch_bind(q, cs, groups);
+    if (q->rs.sbuf_missing & NVN_DIRTY_COMPUTE) {
+        sbuf_skip(q, "dispatch");
+        return DISPATCH_LEFT_OUT;
+    }
+    if (cs && cs->scratch > q->scratch) {
+        oq_big();
+        const bool ran = big_dispatch(q, cs, groups);
+        q->draws += ran;
+        return ran ? DISPATCH_RUNS : DISPATCH_SKIPPED;
+    }
+    const uint64_t key = cs ? cs->key : 0;
+    compute_before_dispatch(q, key);
+    fp_dispatch(q, key, groups);
+    dispatch_send(q, key, groups, 0);
+    return DISPATCH_RUNS;
 }
 
 static __attribute__((noinline)) void op_dispatch(NvnQueueHost *q, const RecWords *r)
@@ -143,64 +182,37 @@ static __attribute__((noinline)) void op_dispatch(NvnQueueHost *q, const RecWord
     if (!g[0] || !g[1] || !g[2]) {
         return; /* no work; whether the GPU takes a job with a zero grid size is not known */
     }
-    NvnShader *cs;
-    if (!dispatch_shader(q, g, &cs)) {
-        return;
-    }
-    dispatch_bind(q, cs, g);
-    if (q->rs.sbuf_missing & 2) {
-        sbuf_skip(q, "dispatch");
-        return;
-    }
-    if (cs && cs->scratch > q->scratch) {
-        oq_big();
-        if (big_dispatch(q, cs, g)) {
-            q->draws++;
-        } else {
-            q->skipped_draws++;
-        }
-        return;
-    }
-    const uint64_t key = cs ? cs->key : 0;
-    compute_before_dispatch(q, key);
-    fp_dispatch(q, key, g);
-    mk_mark(q, true);
-    const DkGpuAddr end = oq_start(q, key);
-    dkCmdBufDispatchCompute(q->cb, g[0], g[1], g[2]);
-    oq_end(q, end);
-    q->draws++;
-    compute_open(q, key);
+    q->skipped_draws += dispatch_direct(q, g) == DISPATCH_SKIPPED;
 }
 
-static __attribute__((noinline)) void op_dispatch_indirect(NvnQueueHost *q, const RecBuffer *r)
+static Dispatch dispatch_indirect(NvnQueueHost *q, uint64_t args)
 {
-    if (!r->addr || (r->addr & 3)) {
-        q->skipped_draws++;
-        return;
+    if (!args || (args & 3)) {
+        return DISPATCH_SKIPPED;
     }
     NvnShader *cs;
-    if (!dispatch_shader(q, NULL, &cs)) {
-        return;
+    const Dispatch d = dispatch_shader(q, NULL, &cs);
+    if (d != DISPATCH_RUNS) {
+        return d;
     }
     if (cs && cs->scratch > q->scratch) {
         /* The big-scratch queue wants the grid size, and it is in GPU memory. */
         ONCE("NVN: an indirect dispatch is not run: its shader's scratch is above the 0x%x per "
              "warp of the queue",
              q->scratch);
-        q->skipped_draws++;
-        return;
+        return DISPATCH_SKIPPED;
     }
     dispatch_bind(q, cs, NULL);
     const uint64_t key = cs ? cs->key : 0;
     compute_before_dispatch(q, key);
-    c0_copy_groups(q->cb, cs, r->addr);
-    mk_mark(q, true);
-    mk_indirect(q, r->addr);
-    const DkGpuAddr end = oq_start(q, key);
-    dkCmdBufDispatchComputeIndirect(q->cb, r->addr);
-    oq_end(q, end);
-    q->draws++;
-    compute_open(q, key);
+    c0_copy_groups(q->cb, cs, args);
+    dispatch_send(q, key, NULL, args);
+    return DISPATCH_RUNS;
+}
+
+static __attribute__((noinline)) void op_dispatch_indirect(NvnQueueHost *q, const RecBuffer *r)
+{
+    q->skipped_draws += dispatch_indirect(q, r->addr) == DISPATCH_SKIPPED;
 }
 
 /* The host sync a fence or wait record names, or NULL. */
@@ -217,8 +229,10 @@ static inline void op_fence(NvnQueueHost *q, const RecWords *r)
         return;
     }
     if (g_pools_through_l2) {
-        /* deko3d writes the L2 back at the next submit only, so with cached
-           pools the work before the sync is waited for and written back. */
+        /* The game reads its GPU-uncached pools once the sync has passed, but
+           they are in the GPU's L2 here, which deko3d writes back at the next
+           submit only: so the work before the sync is waited for and written
+           back now. */
         dkCmdBufBarrier(q->cb, DkBarrier_Full, DkInvalidateFlags_L2Cache);
     }
     compute_wait(q);
@@ -296,7 +310,7 @@ static bool copy_texels(NvnQueueHost *q, const LinearCopy *c)
 /* True: an image was copied. */
 static __attribute__((noinline)) bool linear_copy(NvnQueueHost *q, const LinearCopy *c)
 {
-    fp_copy(q);
+    fp_copy(q); /* also if nothing comes of the copy */
     if (copy_texels(q, c)) {
         return false;
     }
@@ -453,12 +467,11 @@ static inline void op_patch_size(NvnQueueHost *q, const RecWords *r)
 
 static inline void op_poly_offset(NvnQueueHost *q, const RecWords *r)
 {
-    if (q->rs.unshown) {
+    if (held_back(q->rs.unshown)) {
         o2n_held_depth_bias(&q->rs.held, r->words);
-        g_held_recs++;
-        return;
+    } else {
+        depth_bias_send(q->cb, r->words);
     }
-    depth_bias_send(q->cb, r->words);
 }
 
 /* Stencil value mask (0), reference (1) or write mask of the faces named;
@@ -470,17 +483,16 @@ static inline void op_stencil(NvnQueueHost *q, const RecWords *r)
     uint8_t *field = what == 0   ? rs->depth.stencil_mask
                      : what == 1 ? rs->depth.stencil_ref
                                  : rs->depth.stencil_vmask;
-    for (uint32_t f = 0; f < 2; f++) {
-        if (faces >> f & 1) {
-            field[f] = (uint8_t)r->words[2];
-            if (!rs->unshown) {
-                stencil_send(q->cb, rs, f);
-            }
+    const bool hold = held_back(rs->unshown);
+    for (uint32_t left = faces & 3; left; left &= left - 1) {
+        const uint32_t face = (uint32_t)__builtin_ctz(left);
+        field[face] = (uint8_t)r->words[2];
+        if (!hold) {
+            stencil_send(q->cb, rs, face);
         }
     }
-    if (rs->unshown) {
+    if (hold) {
         o2n_held_stencil(&rs->held, faces);
-        g_held_recs++;
     }
 }
 
@@ -601,12 +613,11 @@ static inline void op_color(DkCmdBuf cb, const RecWords *w)
 static inline void op_vattrib(NvnQueueHost *q, const RecWords *w)
 {
     NvnReplayState *rs = &q->rs;
-    if (!rs->unshown) {
-        vattrib_bind(rs, q->cb, w->words, w->n);
-        return;
+    if (held_back(rs->unshown)) {
+        o2n_held_vattrib(&rs->held, w->words, w->n); /* until a draw is done after all */
+    } else {
+        attribs_send(rs, q->cb, w->words, w->n);
     }
-    o2n_held_vattrib(&rs->held, w->words, w->n); /* until a draw is done after all */
-    g_held_recs++;
 }
 
 static void op_report_value(NvnQueueHost *q, const RecBuffer *r)

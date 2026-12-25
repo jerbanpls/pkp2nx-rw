@@ -19,47 +19,57 @@ static bool draw_indirect_at(NvnQueueHost *q, bool indexed, const RecDrawIndirec
     return true;
 }
 
+/* A word the GPU has written by now, for the CPU. Everything recorded so far
+   is sent and waited for, and a new list begins. False: the CPU cannot see
+   the word. */
+static bool gpu_word_wait(NvnQueueHost *q, uint64_t gpu, uint32_t *word)
+{
+    ring_submit(q);
+    dkQueueWaitIdle(q->q);
+    ring_begin(q);
+    const uint8_t *const at = cpu_view(gpu, sizeof(*word));
+    if (!at) {
+        return false;
+    }
+    armDCacheFlush((void *)(uintptr_t)at, sizeof(*word)); /* the pool may be CPU-cached */
+    memcpy(word, at, sizeof(*word));
+    return true;
+}
+
 /* nvnCommandBufferMultiDraw*IndirectCount. The number of draws is in GPU
-   memory and deko3d wants it from the CPU, so everything recorded so far is
-   sent and waited for, and the count read. */
-static void multi_draw_count(NvnQueueHost *q, const RecMultiDraw *r)
+   memory, and deko3d wants it from the CPU. */
+static void op_multi_draw(NvnQueueHost *q, const RecMultiDraw *r)
 {
     ONCE("NVN: MultiDraw*IndirectCount makes its queue wait for the GPU each time, as the CPU has "
          "to read the number of draws");
-    ring_submit(q); /* with all that was recorded before */
-    dkQueueWaitIdle(q->q);
-    ring_begin(q);
-    uint32_t count;
-    const void *const at = cpu_view(r->count, sizeof(count));
-    if (!at) {
+    uint32_t left;
+    if (!gpu_word_wait(q, r->count, &left)) {
         ONCE("NVN: MultiDraw*IndirectCount draws nothing: the CPU cannot see the buffer with the "
              "count");
         return;
     }
-    armDCacheFlush((void *)(uintptr_t)at, sizeof(count)); /* the pool may be CPU-cached */
-    memcpy(&count, at, sizeof(count));
+    left = left < r->max ? left : r->max;
     const bool indexed = r->type != UINT32_MAX;
     const uint32_t packed = (indexed ? 5 : 4) * sizeof(uint32_t); /* a draw's arguments */
-    const uint32_t step = r->stride ? r->stride : packed;
     RecDrawIndirect one = {r->prim, r->type, r->ib, r->indirect};
-    for (uint32_t left = count < r->max ? count : r->max;
-         left && draw_indirect_at(q, indexed, &one); left--) {
-        one.indirect += step;
+    /* A draw that is refused ends it: the others would be as well. */
+    while (left-- && draw_indirect_at(q, indexed, &one)) {
+        one.indirect += r->stride ? r->stride : packed;
     }
 }
 
-/* The last event each queue waited for [0] and signalled [1]: the watchdog's
-   report names the word a stuck queue may be waiting on. */
+/* The newest event record of each kind a queue has replayed. The watchdog's
+   thread reads them: a stuck queue may be waiting for the word named here. */
 typedef struct {
-    uint64_t gpu; /* the event's word */
-    uint64_t rec; /* the record's number */
-    uint32_t value;
-    uint32_t mode;
-} EvSeen;
-static EvSeen g_ev_seen[NVN_MAX_QUEUES][2];
+    uint64_t gpu, record; /* gpu 0: there was none */
+    uint32_t value, mode;
+} EventNote;
+static struct {
+    EventNote wait, signal;
+} g_events[NVN_MAX_QUEUES];
 
 /* NVN events are GPU semaphores on the event's word. */
-static void event_op(NvnQueueHost *q, const RecEvent *r)
+static void op_event(NvnQueueHost *q, const RecEvent *r)
 {
     DkVariable word;
     if (!event_word(r->gpu, &word)) {
@@ -68,14 +78,18 @@ static void event_op(NvnQueueHost *q, const RecEvent *r)
              LU(r->gpu));
         return;
     }
-    g_ev_seen[queue_index(q)][!r->wait] = (EvSeen){r->gpu, q->records, r->value, r->mode};
+    const EventNote note = {r->gpu, q->records, r->value, r->mode};
+    const uint32_t qi = queue_index(q);
     if (r->wait) {
         /* NVNeventWaitMode: 0 equal, 1 greater or equal with wrap. */
-        q->ev_wait |= 1;
-        dkCmdBufWaitVariable(q->cb, &word,
-                             r->mode ? DkVarCompareOp_Sequential : DkVarCompareOp_Equal, r->value);
+        const DkVarCompareOp until =
+            note.mode ? DkVarCompareOp_Sequential : DkVarCompareOp_Equal;
+        g_events[qi].wait = note;
+        q->ev_wait |= 1; /* ring_submit moves it on with the list */
+        dkCmdBufWaitVariable(q->cb, &word, until, note.value);
         return;
     }
+    g_events[qi].signal = note;
     /* By NVNeventSignalLocation: top, vertex pipe, bottom. */
     static const uint8_t k_place[] = {DkPipelinePos_Top, DkPipelinePos_Rasterizer,
                                       DkPipelinePos_Bottom};
@@ -83,7 +97,7 @@ static void event_op(NvnQueueHost *q, const RecEvent *r)
         compute_wait(q); /* open compute work ends first */
     }
     /* NVNeventSignalMode: 0 write, 1 add. */
-    dkCmdBufSignalVariable(q->cb, &word, r->mode ? DkVarOp_Add : DkVarOp_Set, r->value,
+    dkCmdBufSignalVariable(q->cb, &word, note.mode ? DkVarOp_Add : DkVarOp_Set, note.value,
                            (DkPipelinePos)k_place[r->loc < 2 ? r->loc : 2]);
 }
 
@@ -140,6 +154,15 @@ static void state_cond(NvnQueueHost *q, const RecWords *r)
     o2nCmdBufSetRenderCondition(q->cb, rs->cond.addr, rs->cond.mode);
 }
 
+/* The four sources of a viewport swizzle, a byte each. */
+static DkViewportSwizzle swizzle_axes(uint32_t word)
+{
+    uint8_t from[4];
+    memcpy(from, &word, sizeof(from));
+    return (DkViewportSwizzle){(DkSwizzle)from[0], (DkSwizzle)from[1], (DkSwizzle)from[2],
+                               (DkSwizzle)from[3]};
+}
+
 /* words: the first viewport, how many, then one word each with the source of
    x, y, z and w in its bytes. A record that does not fit does nothing. */
 static void state_swizzles(NvnQueueHost *q, const RecWords *r)
@@ -152,15 +175,12 @@ static void state_swizzles(NvnQueueHost *q, const RecWords *r)
     if (first >= VIEWPORTS || n > VIEWPORTS - first || n > r->n - 3) {
         return;
     }
-    DkViewportSwizzle to[VIEWPORTS];
-    for (uint32_t i = 0; i < n; i++) {
-        const uint32_t of = r->words[3 + i] & 0x07070707u;
-#define AXIS(k) ((DkSwizzle)(of >> 8 * (k) & 7))
-        to[i] = (DkViewportSwizzle){AXIS(0), AXIS(1), AXIS(2), AXIS(3)};
-#undef AXIS
-        q->rs.view.swizzle[first + i] = of;
+    DkViewportSwizzle all[VIEWPORTS];
+    for (uint32_t v = first, end = first + n; v < end; v++) {
+        q->rs.view.swizzle[v] = r->words[3 + v - first] & 0x07070707u; /* 3 bits a source */
+        all[v] = swizzle_axes(q->rs.view.swizzle[v]);
     }
-    dkCmdBufSetViewportSwizzles(q->cb, first, to, n);
+    dkCmdBufSetViewportSwizzles(q->cb, first, &all[first], n);
 }
 
 /* Two offsets of five bits in one register. deko3d checks that in its debug
@@ -172,6 +192,22 @@ static void state_subpixel(DkCmdBuf cb, uint32_t x, uint32_t y)
         ONCE("NVN: SetSubpixelPrecisionBias(%u, %u) asks for more than 31 bits and gets 31", x, y);
     }
     dkCmdBufSetSubpixelPrecisionBias(cb, x < MOST ? x : MOST, y < MOST ? y : MOST);
+}
+
+/* The enables of what a command buffer does, which the replay itself looks
+   at (rec_gate), and the condition for its draws. */
+static void state_enable(NvnQueueHost *q, const RecWords *r, uint32_t kind, bool on)
+{
+    if (kind == ST_RENDER_COND) {
+        state_cond(q, r);
+    } else if (kind == ST_COMPUTE_ENABLE) {
+        q->rs.compute_off = !on;
+    } else if (kind == ST_COPY_ENABLE) {
+        q->rs.copy_off = !on;
+    } else {
+        q->rs.render_off = !on;
+        cond_end(q);
+    }
 }
 
 /* A state record: words[0] is its kind (ST_*), the values follow. */
@@ -189,15 +225,8 @@ static void state_op(NvnQueueHost *q, const RecWords *r)
     const uint32_t v = r->n > 1 ? r->words[1] : 0;
     NvnReplayState *const rs = &q->rs;
     switch (kind) {
-    /* What the replay itself looks at. */
-    case ST_COMPUTE_ENABLE: rs->compute_off = !v; break;
-    case ST_COPY_ENABLE:    rs->copy_off = !v; break;
-    case ST_RENDER_ENABLE:
-        rs->render_off = !v;
-        cond_end(q);
-        break;
-    case ST_RENDER_COND:
-        state_cond(q, r);
+    case ST_RENDER_ENABLE: case ST_COMPUTE_ENABLE: case ST_COPY_ENABLE: case ST_RENDER_COND:
+        state_enable(q, r, kind, v != 0);
         break;
     /* What goes out with the polygon state. */
     case ST_DEPTH_CLAMP:
@@ -239,7 +268,7 @@ static void state_op(NvnQueueHost *q, const RecWords *r)
 
 /* Frames the present gate does not show (o2n/pgate.h O2nRepeat) can leave
    out work that the next shown frame does again. Without present_gate_keep
-   that is whatever each of the last UNSHOWN_EVERY shown frames did: passes
+   that is whatever each of the last UN_STREAK shown frames did: passes
    (the draws, clears and occlusion counts with the same render targets and
    origin of viewport 0), dispatches (told apart by the shader alone, as a
    grid that follows the scene's size would count from 0 at every resize),
@@ -249,41 +278,72 @@ static void state_op(NvnQueueHost *q, const RecWords *r)
    by frame parity and the gate falls in step with it, shown frames never
    repeat a pass and the others draw it; the present gate summary's counts
    tell. */
-#define UNSHOWN_EVERY 30u
-#define UNSHOWN_WARM 300u /* shown frames before keep mode names dropped work */
-static O2nRepeat g_rep;      /* what shown frames did: passes, dispatches, clears, resolves */
-static O2nRepeat g_rep_rt;   /* present_gate_keep: the targets they drew into (pass.rt_key) */
-static uint32_t g_shown_gen; /* the shown frames so far */
+enum {
+    /* Shown frames in a row that did the work, before it may be left out:
+       half a second at 60 a second. */
+    UN_STREAK = 30,
+    /* Shown frames before present_gate_keep names work it leaves out. Until
+       then all of it is new, and the lines would go to a loading screen. */
+    UN_SETTLED = 300,
+    /* Work is new if none of so many frames did it (work_is_new), */
+    UN_NEW_SPAN = 8,
+    /* and a group of frames not shown can have so many keys of it. */
+    UN_NEW_KEYS = 64,
+    /* Lines about what those frames do, at most, of each UN_TOLD_*. */
+    UN_LINES = 32,
+};
 
-/* The parts of the frames not shown, as the present gate summary counts
-   them; a pass counts when its targets are bound. UN_DRAW is the draws of
-   kept shaders, UN_KINDS a record that always runs. */
-enum { UN_PASS, UN_CS, UN_CLEAR, UN_RESOLVE, UN_BUF, UN_DRAW, UN_KINDS };
-static uint64_t g_un_ran[UN_KINDS], g_un_dropped[UN_KINDS], g_un_evicted;
+/* What shown frames did, by the number of the frame: passes, dispatches,
+   clears and resolves; and with present_gate_keep the targets alone they drew
+   into (pass.rt_key). */
+static struct {
+    O2nRepeat work, targets;
+    uint64_t lost; /* records whose key pushed out one still needed, since the start */
+} g_shown_did;
 
-/* Lines about what those frames do, at most UNSHOWN_NOTES of each kind and
-   each thing once. */
-#define UNSHOWN_NOTES 32
-#define UNSHOWN_NEW 8u /* frames that new work was in none of (unshown_new) */
-typedef struct {
-    uint64_t key[UNSHOWN_NOTES];
-    uint32_t n;
-} UnNotes;
-static UnNotes g_un_cs, g_un_clears, g_un_passes, g_un_news;
+/* The parts of a frame that is not shown, and what became of their work since
+   the last present gate summary. A pass counts when it is decided. */
+enum {
+    UN_PASS,    /* draws, clears and occlusion counts of the same targets and origin */
+    UN_CS,      /* a dispatch */
+    UN_CLEAR,   /* of a texture */
+    UN_RESOLVE,
+    UN_BUF,     /* a clear of a buffer */
+    UN_DRAW,    /* a draw of a kept shader */
+    UN_PARTS,   /* also: a record that always runs, which is not counted */
+};
+static struct {
+    uint64_t ran, left_out;
+} g_un_work[UN_PARTS];
 
-/* Is key's line due? Then it is taken as written. */
-static bool un_note_due(UnNotes *l, uint64_t key)
+static inline bool un_count(uint32_t part, bool leave_out)
 {
-    for (uint32_t i = 0; i < l->n; i++) {
-        if (l->key[i] == key) {
-            return false;
-        }
+    *(leave_out ? &g_un_work[part].left_out : &g_un_work[part].ran) += 1;
+    return leave_out;
+}
+
+/* What there is a line about already, each thing once. */
+enum { UN_TOLD_CS, UN_TOLD_CLEAR, UN_TOLD_PASS, UN_TOLD_NEW, UN_TOLDS };
+static struct {
+    uint64_t key[UN_LINES];
+    uint32_t n;
+} g_un_told[UN_TOLDS];
+
+/* The number a line about key would have; 0: it is told, or there is no more
+   room. */
+static uint32_t un_line_due(uint32_t about, uint64_t key)
+{
+    uint64_t *const told = g_un_told[about].key;
+    const uint32_t n = g_un_told[about].n;
+    uint32_t at = 0;
+    while (at < n && told[at] != key) {
+        at++;
     }
-    if (l->n == UNSHOWN_NOTES) {
-        return false;
+    if (at < n || n == UN_LINES) {
+        return 0;
     }
-    l->key[l->n++] = key;
-    return true;
+    told[n] = key;
+    return g_un_told[about].n = n + 1;
 }
 
 /* The texture a pass is named by: colour target 0, else the depth target. */
@@ -292,37 +352,39 @@ static uint32_t pass_tex(const RecRenderTargets *r)
     return r->ncolor && r->color[0].tex ? r->color[0].tex : r->depth.tex;
 }
 
-static void unshown_note_cs(uint64_t key)
+/* A compute shader that present_gate_keep does not have, or without a list
+   one that runs since the last shown frame did not have it. */
+static void un_tell_cs(uint64_t shader)
 {
-    const bool due = un_note_due(&g_un_cs, key);
-    if (!due) {
-        return;
-    }
-    if (g_nvn_gate.nkeep) {
+    const uint32_t line = un_line_due(UN_TOLD_CS, shader);
+    if (line && g_nvn_gate.nkeep) {
         O2N_INFO("NVN: present gate: compute shader %016lx is not in present_gate_keep, so frames "
                  "not shown leave it out (line %u of at most %u)",
-                 (unsigned long)key, g_un_cs.n, UNSHOWN_NOTES);
-    } else {
+                 LU(shader), line, UN_LINES);
+    } else if (line) {
         O2N_INFO("NVN: present gate: compute shader %016lx was not in the last frame shown, so it "
                  "runs in those that are not (line %u of at most %u)",
-                 (unsigned long)key, g_un_cs.n, UNSHOWN_NOTES);
+                 LU(shader), line, UN_LINES);
     }
 }
 
-static void unshown_note_clear(uint32_t slot, bool ran)
+/* The clear of a texture that the last shown frame did not clear. */
+static void un_tell_clear(const RecClearTex *r, bool leave_out)
 {
-    if (!un_note_due(&g_un_clears, slot)) {
+    const uint32_t slot = r->dst.tex, line = un_line_due(UN_TOLD_CLEAR, slot);
+    if (!line) {
         return;
     }
     const TexNow t = tex_now(slot);
     O2N_INFO("NVN: present gate: frames not shown %s clears of texture %u (%ux%u, NVN format "
              "0x%x), which the last frame shown did not have (line %u of at most %u)",
-             ran ? "run" : "leave out", slot, t.w, t.h, t.format, g_un_clears.n, UNSHOWN_NOTES);
+             leave_out ? "leave out" : "run", slot, t.w, t.h, t.format, line, UN_LINES);
 }
 
-static void unshown_note_pass(const NvnReplayState *rs, bool ran)
+static void un_tell_pass(const NvnReplayState *rs, bool leave_out)
 {
-    if (!un_note_due(&g_un_passes, rs->pass.key)) {
+    const uint32_t line = un_line_due(UN_TOLD_PASS, rs->pass.key);
+    if (!line) {
         return;
     }
     const uint32_t slot = pass_tex(&rs->rt.last);
@@ -331,78 +393,85 @@ static void unshown_note_pass(const NvnReplayState *rs, bool ran)
     O2N_INFO("NVN: present gate: frames not shown %s the draws into texture %u (%ux%u, NVN format "
              "0x%x, %u colour target(s)) with the viewport %d,%d %dx%d, which the last shown frame "
              "did not have (line %u of at most %u)",
-             ran ? "run" : "leave out", slot, t.w, t.h, t.format, rs->rt.last.ncolor, (int)v->x,
-             (int)v->y, (int)v->width, (int)v->height, g_un_passes.n, UNSHOWN_NOTES);
+             leave_out ? "leave out" : "run", slot, t.w, t.h, t.format, rs->rt.last.ncolor,
+             (int)v->x, (int)v->y, (int)v->width, (int)v->height, line, UN_LINES);
 }
 
-/* New work that ran (unshown_new). One line for a texture, not for each layer
-   or level: a load can draw a great many. */
-static void unshown_note_new(uint32_t slot, bool clear, const NvnReplayState *rs)
+/* New work that ran (work_is_new): a clear, or draws into the targets of rs.
+   One line for a texture, not for each layer or level: a load can draw a
+   great many. */
+static void un_tell_new(const NvnReplayState *rs, const RecClearTex *clear)
 {
-    if (g_shown_gen < UNSHOWN_WARM || !un_note_due(&g_un_news, (uint64_t)slot << 1 | clear)) {
+    const uint32_t slot = clear ? clear->dst.tex : pass_tex(&rs->rt.last);
+    const uint64_t key = (uint64_t)slot << 1 | (clear != NULL);
+    const uint32_t line = g_shown_gen < UN_SETTLED ? 0 : un_line_due(UN_TOLD_NEW, key);
+    if (!line) {
         return;
     }
     const TexNow t = tex_now(slot);
     O2N_INFO("NVN: present gate: a frame that is not shown does work which the last %u frames did "
              "not: %s texture %u (%ux%u, NVN format 0x%x)%s, shown frame %u (line %u, %u is the "
              "limit)",
-             UNSHOWN_NEW, clear ? "a clear of" : "draws into", slot, t.w, t.h, t.format,
-             !clear && rs->rt.last.ncolor > 1 ? " and more colour targets" : "", g_shown_gen,
-             g_un_news.n, UNSHOWN_NOTES);
+             UN_NEW_SPAN, clear ? "a clear of" : "draws into", slot, t.w, t.h, t.format,
+             !clear && rs->rt.last.ncolor > 1 ? " and more colour targets" : "", g_shown_gen, line,
+             UN_LINES);
 }
 
-/* A target in a key: its texture and where the view starts. */
-static uint64_t target_key(const RecTarget *t, uint64_t h)
+/* The keys work is known by. Each continues the one it is given, so that a
+   list of targets is one key; a start of its own keeps each kind of work
+   apart. A target: its texture's slot, as the game keeps those, and where the
+   view starts. */
+static uint64_t key_target(uint64_t key, const RecTarget *t)
 {
-    const uint32_t at[3] = {t->tex, (t->view.set & NVN_VIEW_LEVELS) ? t->view.base_level : 0u,
-                            (t->view.set & NVN_VIEW_LAYERS) ? t->view.min_layer : 0u};
-    return o2n_repeat_hash(at, sizeof(at), h);
-}
-
-/* Viewport 0 or the targets changed: another pass, not decided yet. */
-static void pass_key_update(NvnReplayState *rs)
-{
-    const float origin[2] = {rs->view.port[0].x, rs->view.port[0].y};
-    rs->pass.gen = 0;
-    rs->pass.key = o2n_repeat_hash(origin, sizeof(origin), rs->pass.rt_key);
-}
-
-static void pass_targets(NvnReplayState *rs, const RecRenderTargets *r)
-{
-    uint64_t key = target_key(&r->depth, r->ncolor);
-    for (uint32_t i = 0; i < 8 && i < r->ncolor; i++) {
-        key = target_key(&r->color[i], key);
+    struct {
+        uint32_t tex, level, layer;
+    } start = {.tex = t->tex};
+    if (t->view.set & NVN_VIEW_LEVELS) {
+        start.level = t->view.base_level;
     }
-    rs->pass.rt_key = key;
-    pass_key_update(rs);
+    if (t->view.set & NVN_VIEW_LAYERS) {
+        start.layer = t->view.min_layer;
+    }
+    return o2n_repeat_hash(&start, sizeof(start), key);
+}
+
+/* Another pass begins, not decided yet: the game bound targets, or (NULL) it
+   moved viewport 0. The viewport's size is not in the key, as it may follow
+   a resolution controller; the cells of an atlas differ by their origin. */
+static void pass_changed(NvnReplayState *rs, const RecRenderTargets *bound)
+{
+    if (bound) {
+        uint64_t key = key_target(bound->ncolor, &bound->depth);
+        for (uint32_t i = 0; i < 8 && i < bound->ncolor; i++) {
+            key = key_target(key, &bound->color[i]);
+        }
+        rs->pass.rt_key = key;
+    }
+    const DkViewport *const v = &rs->view.port[0];
+    const float origin[2] = {v->x, v->y};
+    rs->pass.key = o2n_repeat_hash(origin, sizeof(origin), rs->pass.rt_key);
+    rs->pass.gen = 0;
 }
 
 /* The key of the compute shader a dispatch would run, 0 without one. */
-static uint64_t cs_key(const NvnReplayState *rs)
+static uint64_t dispatch_key(const NvnReplayState *rs)
 {
-    const NvnProgHost *p = nvn_prog_host(rs->prog.compute);
-    if (!p || p->state != 1) {
-        return 0;
-    }
-    uint32_t i = 0;
-    while (i < p->n && p->sh[i]->dk_stage != DkStage_Compute) {
-        i++;
-    }
-    return i < p->n ? p->sh[i]->key : 0;
+    const NvnShader *const cs = prog_stage_shader(rs->prog.compute, DkStage_Compute);
+    return cs ? cs->key : 0;
 }
 
 /* Which part of a frame (UN_*) a record is. Of the counters only occlusion
    counts go with their pass; timestamps and the others always run. */
-static uint32_t un_part(uint32_t op, const void *pl)
+static uint32_t un_part(CapRec rec)
 {
-    switch (op) {
+    switch (rec.op) {
     case OP_CLEAR_COLOR: case OP_CLEAR_DS:
     case OP_DRAW: case OP_DRAW_IDX:
     case OP_DRAW_INDIRECT: case OP_DRAW_IDX_INDIRECT: case OP_MULTI_DRAW_COUNT:
         return UN_PASS;
     case OP_COUNTER: {
-        const RecBuffer *c = pl;
-        return c->slot == 1 || c->stage == 0 || c->stage == 16 ? UN_KINDS : UN_PASS;
+        const RecBuffer *const c = rec.pl;
+        return c->slot == 1 || c->stage == 0 || c->stage == 16 ? UN_PARTS : UN_PASS;
     }
     case OP_DISPATCH:
     case OP_DISPATCH_INDIRECT:
@@ -414,47 +483,50 @@ static uint32_t un_part(uint32_t op, const void *pl)
     case OP_CLEAR_BUF:
         return UN_BUF;
     default:
-        return UN_KINDS;
+        return UN_PARTS;
     }
 }
 
-/* The key in g_rep of a dispatch, texture clear or resolve. */
+/* The key of a dispatch, texture clear or resolve. */
 static uint64_t part_key(const NvnReplayState *rs, uint32_t part, const void *pl)
 {
-    if (part == UN_CLEAR) {
-        return target_key(&((const RecClearTex *)pl)->dst, 0x54);
+    switch (part) {
+    case UN_CLEAR:
+        return key_target(0x54, &((const RecClearTex *)pl)->dst);
+    case UN_RESOLVE:
+        return key_target(key_target(0x52, &((const RecResolve *)pl)->src),
+                          &((const RecResolve *)pl)->dst);
+    default: {
+        const uint64_t shader = dispatch_key(rs);
+        return o2n_repeat_hash(&shader, sizeof(shader), 0x43);
     }
-    if (part == UN_RESOLVE) {
-        const RecResolve *r = pl;
-        return target_key(&r->dst, target_key(&r->src, 0x52));
     }
-    const uint64_t shader = cs_key(rs);
-    return o2n_repeat_hash(&shader, sizeof(shader), 0x43);
+}
+
+/* Notes a pass of shown frame no, once. True: a key still needed is lost. */
+static bool shown_pass(NvnReplayState *rs, uint32_t no)
+{
+    if (rs->pass.gen == no) {
+        return false;
+    }
+    rs->pass.gen = no;
+    const bool lost = o2n_repeat_seen(&g_shown_did.work, rs->pass.key, no);
+    return (g_nvn_gate.nkeep && o2n_repeat_seen(&g_shown_did.targets, rs->pass.rt_key, no)) ||
+           lost;
 }
 
 /* A record of a shown frame, with the present gate on: what it does is
-   remembered, a pass at its first record. */
-static void unshown_mark(NvnReplayState *rs, uint32_t op, const void *pl)
+   remembered under the number the frame gets at its present. */
+static void shown_note(NvnReplayState *rs, CapRec rec)
 {
-    const uint32_t gen = g_shown_gen + 1;
-    const uint32_t part = un_part(op, pl);
-    bool evicted = false;
-    if (part == UN_PASS) {
-        if (rs->pass.gen == gen) {
-            return;
-        }
-        rs->pass.gen = gen;
-        evicted = o2n_repeat_seen(&g_rep, rs->pass.key, gen);
-        if (g_nvn_gate.nkeep && o2n_repeat_seen(&g_rep_rt, rs->pass.rt_key, gen)) {
-            evicted = true;
-        }
-    } else if (part == UN_CS || part == UN_CLEAR || part == UN_RESOLVE) {
-        evicted = o2n_repeat_seen(&g_rep, part_key(rs, part, pl), gen);
-    }
-    if (!evicted) {
+    const uint32_t no = g_shown_gen + 1, part = un_part(rec);
+    if (part == UN_BUF || part == UN_PARTS) {
         return;
     }
-    if (!g_un_evicted++) {
+    const bool lost =
+        part == UN_PASS ? shown_pass(rs, no)
+                        : o2n_repeat_seen(&g_shown_did.work, part_key(rs, part, rec.pl), no);
+    if (lost && !g_shown_did.lost++) {
         O2N_INFO("NVN: present gate: the %u keys of work that shown frames repeat fill their "
                  "table, and one of the last shown frame had to go: frames not shown may now run "
                  "work they could leave out (the present gate summary counts this)",
@@ -463,7 +535,7 @@ static void unshown_mark(NvnReplayState *rs, uint32_t op, const void *pl)
 }
 
 /* New work, which frames not shown run even with present_gate_keep: a pass or
-   texture clear that was in none of the last UNSHOWN_NEW shown frames, nor in
+   texture clear that was in none of the last UN_NEW_SPAN shown frames, nor in
    the frames not shown before each of them. Some textures are drawn once and
    then read for a while; left out, old memory would be on the screen. What
    comes in every frame, or in every frame not shown, is new once only.
@@ -472,40 +544,41 @@ static void unshown_mark(NvnReplayState *rs, uint32_t op, const void *pl)
    textures never count as new: the game takes them in turn, so theirs would
    as well. Neither does compute, which present_gate_keep decides alone: it
    may read targets that a frame not shown has not made. */
-#define UNSHOWN_NEW_KEYS 64u
-static O2nRepeat g_rep_un; /* what frames not shown did, by the shown frame after them */
-/* The new keys of this group of frames not shown: they stay new to its end,
-   as a pass may be drawn at several viewports. */
 static struct {
-    uint64_t key[UNSHOWN_NEW_KEYS];
-    uint32_t n, gen;
+    O2nRepeat did; /* what frames not shown did, by the shown frame after them */
+    /* The new keys of this group of frames not shown: they stay new to its
+       end, as a pass may be drawn at several viewports. */
+    uint32_t group, n;
+    uint64_t key[UN_NEW_KEYS];
+    uint64_t past; /* new keys a group had no room for, since the start */
 } g_un_new;
-static uint64_t g_un_new_full; /* new keys past UNSHOWN_NEW_KEYS in a group */
 
 /* Is key new work? shown is the table shown frames mark it in. The key counts
    as done by this group from here on. */
-static bool unshown_new(const O2nRepeat *shown, uint64_t key)
+static bool work_is_new(const O2nRepeat *shown, uint64_t key)
 {
-    const uint32_t gen = g_shown_gen + 1;
-    if (g_un_new.gen != gen) {
-        g_un_new.gen = gen;
+    const uint32_t group = g_shown_gen + 1;
+    if (g_un_new.group != group) {
+        g_un_new.group = group;
         g_un_new.n = 0;
     }
-    for (uint32_t i = 0; i < g_un_new.n; i++) {
-        if (g_un_new.key[i] == key) {
-            return true;
-        }
+    const uint64_t *k = g_un_new.key, *const end = k + g_un_new.n;
+    while (k < end && *k != key) {
+        k++;
     }
-    const bool in_shown = o2n_repeat_age(shown, key, g_shown_gen) <= UNSHOWN_NEW;
-    const bool in_unshown = !in_shown && o2n_repeat_age(&g_rep_un, key, gen) <= UNSHOWN_NEW;
-    (void)o2n_repeat_seen(&g_rep_un, key, gen);
-    if (in_shown || in_unshown) {
+    if (k < end) {
+        return true;
+    }
+    const bool known = o2n_repeat_age(shown, key, g_shown_gen) <= UN_NEW_SPAN ||
+                       o2n_repeat_age(&g_un_new.did, key, group) <= UN_NEW_SPAN;
+    (void)o2n_repeat_seen(&g_un_new.did, key, group);
+    if (known) {
         return false;
     }
-    if (g_un_new.n < UNSHOWN_NEW_KEYS) {
-        g_un_new.key[g_un_new.n++] = key;
+    if (g_un_new.n == UN_NEW_KEYS) {
+        g_un_new.past++; /* new now, but known when it is asked for again */
     } else {
-        g_un_new_full++;
+        g_un_new.key[g_un_new.n++] = key;
     }
     return true;
 }
@@ -529,30 +602,26 @@ static bool key_kept(uint64_t key)
     return false;
 }
 
-/* Has slot's program a shader of present_gate_keep? Every draw of a frame not
-   shown asks, so the answer is kept with the program until it is loaded again
-   (pg_keep: 0 not asked, 1 yes, 2 no). */
-static bool prog_kept(uint32_t slot)
+/* Has the program bound at that stage a shader of present_gate_keep? Every
+   draw of a frame not shown asks, so the answer stays with the program until
+   it is loaded again (NvnProgHost.pg_keep: 0 not asked, 1 yes, 2 no). */
+static bool stage_kept(const NvnReplayState *rs, DkStage stage)
 {
-    enum { NOT_ASKED, KEPT, NOT_KEPT };
-    NvnProgHost *const p = nvn_prog_host(slot);
-    if (!p || p->state != 1) {
-        return false;
-    }
-    if (p->pg_keep == NOT_ASKED) {
-        uint32_t i = 0;
-        while (i < p->n && !(p->sh[i] && key_kept(p->sh[i]->key))) {
-            i++;
+    NvnProgHost *const p = nvn_prog_host(rs->prog.gfx[stage]);
+    const bool loaded = p && p->state == 1;
+    if (loaded && !p->pg_keep) {
+        bool kept = false;
+        for (uint32_t i = 0; i < p->n && !kept; i++) {
+            kept = p->sh[i] && key_kept(p->sh[i]->key);
         }
-        p->pg_keep = i < p->n ? KEPT : NOT_KEPT;
+        p->pg_keep = kept ? 1 : 2;
     }
-    return p->pg_keep == KEPT;
+    return loaded && p->pg_keep == 1;
 }
 
-/* The programs bound now: the vertex stage's, and then the pixel shader's. */
-static bool keep_draw(const NvnReplayState *rs)
+static bool draw_kept(const NvnReplayState *rs)
 {
-    return prog_kept(rs->prog.gfx[DkStage_Vertex]) || prog_kept(rs->prog.gfx[DkStage_Fragment]);
+    return stage_kept(rs, DkStage_Vertex) || stage_kept(rs, DkStage_Fragment);
 }
 
 /* rs->pass.gen of a pass decided in this group of frames not shown. */
@@ -569,17 +638,18 @@ static uint32_t pass_gen_unshown(void)
 static bool keep_pass_drops(const NvnReplayState *rs)
 {
     const bool window = pass_into_window(&rs->rt.last);
-    if (!window && unshown_new(&g_rep_rt, rs->pass.rt_key)) {
-        unshown_note_new(pass_tex(&rs->rt.last), false, rs);
+    if (!window && work_is_new(&g_shown_did.targets, rs->pass.rt_key)) {
+        un_tell_new(rs, NULL);
         return false;
     }
-    const bool alone = !window && !o2n_repeat_streak(&g_rep_rt, rs->pass.rt_key, g_shown_gen);
+    const bool alone =
+        !window && !o2n_repeat_streak(&g_shown_did.targets, rs->pass.rt_key, g_shown_gen);
     /* Work that the last shown frame did not do is named, run or not: it may
        be done once only, and then it is lost, as with a game's own frame
        skip. At the start all of it is new. */
-    if (g_shown_gen >= UNSHOWN_WARM &&
-        (alone || !o2n_repeat_streak(&g_rep, rs->pass.key, g_shown_gen))) {
-        unshown_note_pass(rs, alone);
+    if (g_shown_gen >= UN_SETTLED &&
+        (alone || !o2n_repeat_streak(&g_shown_did.work, rs->pass.key, g_shown_gen))) {
+        un_tell_pass(rs, !alone);
     }
     return !alone;
 }
@@ -590,102 +660,105 @@ static bool keep_pass_drops(const NvnReplayState *rs)
    once, in the frame that first shows it), blend shapes (made when a model's
    weights change). A kept draw's pass goes without its clears, so it should
    fill its target, like a movie frame converted from YUV planes. */
-static bool unshown_keep_drops(NvnReplayState *rs, uint32_t part, uint32_t op, const void *pl)
+static bool keep_leaves_out(NvnReplayState *rs, uint32_t part, CapRec rec)
 {
-    bool drop = true;
-    switch (part) {
-    case UN_CS: {
-        const uint64_t shader = cs_key(rs);
-        drop = !shader || !key_kept(shader);
-        if (drop) {
-            unshown_note_cs(shader);
-        }
-        break;
-    }
-    case UN_CLEAR: {
-        const uint64_t key = part_key(rs, UN_CLEAR, pl);
-        const uint32_t tex = ((const RecClearTex *)pl)->dst.tex;
-        drop = window_tex(tex) || !unshown_new(&g_rep, key);
-        if (!drop) {
-            unshown_note_new(tex, true, rs);
-        } else if (g_shown_gen >= UNSHOWN_WARM && !o2n_repeat_streak(&g_rep, key, g_shown_gen)) {
-            unshown_note_clear(tex, false);
-        }
-        break;
-    }
-    case UN_PASS:
-        if (op != OP_CLEAR_COLOR && op != OP_CLEAR_DS && op != OP_COUNTER && keep_draw(rs)) {
-            g_un_ran[UN_DRAW]++;
+    if (part == UN_CS) {
+        const uint64_t shader = dispatch_key(rs);
+        if (shader && key_kept(shader)) {
             return false;
+        }
+        un_tell_cs(shader);
+    } else if (part == UN_CLEAR) {
+        const RecClearTex *const r = rec.pl;
+        const uint64_t key = part_key(rs, part, r);
+        if (!window_tex(r->dst.tex) && work_is_new(&g_shown_did.work, key)) {
+            un_tell_new(rs, r);
+            return false;
+        }
+        if (g_shown_gen >= UN_SETTLED &&
+            !o2n_repeat_streak(&g_shown_did.work, key, g_shown_gen)) {
+            un_tell_clear(r, true);
+        }
+    } else if (part == UN_PASS) {
+        return keep_pass_drops(rs);
+    }
+    return true; /* resolves and buffer clears as well */
+}
+
+/* The same without a list: what each of the last UN_STREAK shown frames did
+   is left out. What the last one did not do is named. */
+static bool streak_leaves_out(NvnReplayState *rs, uint32_t part, CapRec rec)
+{
+    if (part == UN_BUF) {
+        return false;
+    }
+    const uint64_t key = part == UN_PASS ? rs->pass.key : part_key(rs, part, rec.pl);
+    const uint32_t streak = o2n_repeat_streak(&g_shown_did.work, key, g_shown_gen);
+    if (!streak) {
+        if (part == UN_PASS) {
+            un_tell_pass(rs, false);
+        } else if (part == UN_CLEAR) {
+            un_tell_clear(rec.pl, false);
+        } else if (part == UN_CS) {
+            un_tell_cs(dispatch_key(rs));
+        }
+    }
+    return streak >= UN_STREAK;
+}
+
+static inline bool op_draws(uint32_t op)
+{
+    return op != OP_CLEAR_COLOR && op != OP_CLEAR_DS && op != OP_COUNTER;
+}
+
+/* Does a frame not shown leave this record out? A pass is decided at its
+   first record, and that holds for the rest of it. */
+static bool unshown_leaves_out(NvnReplayState *rs, CapRec rec)
+{
+    const bool keep = g_nvn_gate.nkeep != 0;
+    const uint32_t part = un_part(rec);
+    if (part == UN_PARTS) {
+        return false;
+    }
+    if (part == UN_PASS) {
+        if (keep && op_draws(rec.op) && draw_kept(rs)) {
+            return un_count(UN_DRAW, false);
         }
         if (rs->pass.gen == pass_gen_unshown()) {
             return rs->pass.drop;
         }
         rs->pass.gen = pass_gen_unshown();
-        rs->pass.drop = drop = keep_pass_drops(rs);
-        break;
-    default: /* resolves and buffer clears */
-        break;
     }
-    (drop ? g_un_dropped : g_un_ran)[part]++;
-    return drop;
-}
-
-/* Does a frame not shown leave this record out? */
-static bool unshown_drops(NvnReplayState *rs, uint32_t op, const void *pl)
-{
-    const uint32_t part = un_part(op, pl);
-    if (part == UN_KINDS) {
-        return false;
-    }
-    if (g_nvn_gate.nkeep) {
-        return unshown_keep_drops(rs, part, op, pl);
-    }
-    if (part == UN_BUF) {
-        g_un_ran[UN_BUF]++;
-        return false;
-    }
-    if (part == UN_PASS && rs->pass.gen == pass_gen_unshown()) {
-        return rs->pass.drop;
-    }
-    const uint64_t key = part == UN_PASS ? rs->pass.key : part_key(rs, part, pl);
-    const uint32_t streak = o2n_repeat_streak(&g_rep, key, g_shown_gen);
-    const bool drop = streak >= UNSHOWN_EVERY;
-    (drop ? g_un_dropped : g_un_ran)[part]++;
+    const bool out = keep ? keep_leaves_out(rs, part, rec) : streak_leaves_out(rs, part, rec);
     if (part == UN_PASS) {
-        rs->pass.gen = pass_gen_unshown();
-        rs->pass.drop = drop;
+        rs->pass.drop = out;
     }
-    if (!streak) {
-        if (part == UN_PASS) {
-            unshown_note_pass(rs, true);
-        } else if (part == UN_CLEAR) {
-            unshown_note_clear(((const RecClearTex *)pl)->dst.tex, true);
-        } else if (part == UN_CS) {
-            unshown_note_cs(cs_key(rs));
-        }
-    }
-    return drop;
+    return un_count(part, out);
 }
 
 /* Early lists. With one list for a submit the GPU would have nothing to do
    while a frame is replayed, so the replay of a game's submit sends what it
-   has after SPLIT_FIRST_TICKS and then every SPLIT_NEXT_TICKS. A list may end
-   at any record: deko3d keeps no GPU state in a command buffer, and the GPU's
-   own carries over to the queue's next list. While frame pacing times the
-   submit, each list has its own end and start timestamps, or the GPU would
-   count as busy while it waits for the next one.
-     Once the GPU has done all the queue sent (ring_dry), what there is goes
-   after SPLIT_DRY_TICKS already; not at once, as each list is a call to the
-   GPU driver. */
-#define TICKS_OF_US(us) ((us) * 96u / 5u) /* the system tick has 19.2 MHz */
-#define SPLIT_DRY_TICKS TICKS_OF_US(300u)
-#define SPLIT_FIRST_TICKS TICKS_OF_US(500u)
-#define SPLIT_NEXT_TICKS TICKS_OF_US(1500u)
-static bool g_split_off;       /* gpu_list_split off */
-static bool g_replay_rare_off; /* gpu_replay_rare off */
-static bool g_dry_fence_off;   /* gpu_dry_fence off */
+   has after SPLIT_FIRST and then every SPLIT_NEXT. A list may end at any
+   record: deko3d keeps no GPU state in a command buffer, and the GPU's own
+   carries over to the queue's next list. While frame pacing times the submit,
+   each list has its own end and start timestamps, or the GPU would count as
+   busy while it waits for the next one.
+     Once the GPU has done all the queue sent (queue_dry), what there is goes
+   after SPLIT_DRY already; not at once, as each list is a call to the GPU
+   driver. In system ticks, 19.2 of them a microsecond. */
+enum {
+    SPLIT_DRY = 300 * 96 / 5,
+    SPLIT_FIRST = 500 * 96 / 5,
+    SPLIT_NEXT = 1500 * 96 / 5,
+};
 
-BOOT_SWITCH(o2n_nvn_set_list_split, g_split_off)
-BOOT_SWITCH(o2n_nvn_set_replay_rare, g_replay_rare_off)
-BOOT_SWITCH(o2n_nvn_set_dry_fence, g_dry_fence_off)
+/* What the ini file can turn off in the replay (o2n/config.h); set at boot. */
+static struct {
+    bool split;     /* gpu_list_split: early lists by time */
+    bool dry_fence; /* gpu_dry_fence: queue_dry looks at a fence */
+    bool shortcut;  /* gpu_replay_rare: rec_gate only for records that may need it */
+} g_replay_off;
+
+BOOT_SWITCH(o2n_nvn_set_list_split, g_replay_off.split)
+BOOT_SWITCH(o2n_nvn_set_dry_fence, g_replay_off.dry_fence)
+BOOT_SWITCH(o2n_nvn_set_replay_rare, g_replay_off.shortcut)

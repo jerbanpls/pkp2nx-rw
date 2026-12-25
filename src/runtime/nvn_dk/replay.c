@@ -8,7 +8,7 @@ static __attribute__((noinline)) void replay_seldom(NvnQueueHost *q, uint32_t op
 {
     switch (op) {
     case OP_EVENT:
-        event_op(q, pl);
+        op_event(q, pl);
         break;
     case OP_COUNTER:
         op_counter(q, pl);
@@ -19,7 +19,7 @@ static __attribute__((noinline)) void replay_seldom(NvnQueueHost *q, uint32_t op
 
     case OP_MULTI_DRAW_COUNT:
         q->rs.rt.written = 1; /* even if an error ends the draws */
-        multi_draw_count(q, pl);
+        op_multi_draw(q, pl);
         break;
     case OP_DRAW_INDIRECT:
         op_draw_indirect(q, false, pl);
@@ -68,7 +68,7 @@ static __attribute__((noinline)) void replay_seldom(NvnQueueHost *q, uint32_t op
     }
 }
 
-/* One record. Inlined into the walk's loop (replay_list), so its prologue is
+/* One record. Inlined into the walk's loop (list_walk), so its prologue is
    paid once a list. What runs often is inlined here in turn, the rest is out
    of line and keeps the loop and its frame small. */
 static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t op,
@@ -83,7 +83,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         op = head->op;
         size -= (uint32_t)sizeof(*head);
     }
-    if (!rec_begin(q, op, pl, size)) {
+    if (!rec_begin(q, (CapRec){pl, op, size})) {
         return;
     }
     NvnReplayState *const rs = &q->rs;
@@ -215,127 +215,130 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
    replaces those by loads that need not wait for each other, and the records
    then come from the CPU's cache (o2n_nvn_cmd_walk_win_inline). Where the
    command memory is cached that copy is only extra work. Which way wins
-   depends on the scene, so the replay measures. A trial of RW_TRIAL frames
-   plays each pair of frames once each way, the order in a pair picked by a
-   hash of its number (work a game does every other frame then favours
-   neither way). The faster way holds for RW_HOLD frames, or until the
-   records of RW_WATCH frames have more than doubled or halved against the
-   trial's: another scene. Service thread only. */
-#define REPLAY_WIN 8192u /* bytes copied at a time */
-/* In frames: */
-#define RW_WATCH 64u
-#define RW_TRIAL 128u
-#define RW_HOLD 2048u
-#define RW_WATCH_MIN 500u /* records a frame; with fewer both times no new trial */
-_Static_assert(REPLAY_WIN % 8 == 0, "a list walks through this window in words of 8 bytes");
-static uint8_t g_replay_win[REPLAY_WIN] __attribute__((aligned(64)));
-static bool g_replaying;
-enum { RW_IN_PLACE, RW_COPIED };
+   depends on the scene, so the replay measures: a trial plays each pair of
+   frames once each way, then the faster way holds. Service thread only. */
+enum {
+    READ_TRIAL = 128, /* frames of a trial: 64 pairs */
+    READ_HOLD = 2048, /* frames its answer holds, about half a minute at 60 a second */
+    READ_LOOK = 64,   /* frames of a hold between two looks at the scene */
+    READ_FEW = 500,   /* records a frame; below that the answer does not matter */
+    READ_WINDOW = 8192, /* bytes copied at a time; they stay in the L1 cache */
+};
+_Static_assert(READ_WINDOW % 8 == 0, "a list walks through this window in words of 8 bytes");
+enum { READ_IN_PLACE, READ_COPIED };
+
 static struct {
+    uint8_t way;    /* of this submit */
+    uint8_t best;   /* the last trial's winner */
+    bool holds;     /* no trial runs */
+    uint32_t left;  /* frames the trial or the hold still takes, never 0 between submits */
+    uint32_t frame; /* g_shown_gen at the last submit */
     struct {
-        uint64_t ticks, recs;
-    } way[2];               /* the running trial, by way */
-    uint8_t now, best;      /* this submit's way; the last trial's winner */
-    uint32_t frame;         /* g_shown_gen at the last submit */
-    uint32_t trial;         /* frames the trial still takes, 0 in a hold */
-    uint32_t hold;          /* frames the hold still takes */
-    uint32_t trials, copied_won, ended_early;
-    uint64_t trial_recs;    /* the last trial's records per RW_WATCH frames; 0: no trial yet */
-    uint64_t watch_recs;    /* the hold's records since they were last compared, */
-    uint32_t watch_frames;  /* and frames */
-} g_rw = {.best = RW_COPIED, .trial = RW_TRIAL};
+        uint64_t ticks, records;
+    } trial[2]; /* what the running one has measured, by way */
+    uint64_t usual; /* the last trial's records in READ_LOOK frames; 0: no answer yet */
+    struct {
+        uint32_t frames;
+        uint64_t records;
+    } since; /* the hold's last look */
+    uint32_t trials, copied_won, cut_short; /* for the log */
+} g_read = {.best = READ_COPIED, .left = READ_TRIAL};
+static _Alignas(64) uint8_t g_read_window[READ_WINDOW]; /* the copied stretch */
+static bool g_replaying;
 
 /* 19.2 MHz ticks for n records as ns a record. */
-static unsigned long rw_ns(uint64_t ticks, uint64_t n)
+static unsigned long read_ns(uint64_t ticks, uint64_t n)
 {
     return (unsigned long)(ticks * 625 / 12 / n);
 }
 
-/* The trial's last frame is over. */
-static void rw_trial_end(void)
+/* The trial's last frame is over: the hold begins. */
+static void read_trial_end(void)
 {
-    const uint64_t rc = g_rw.way[RW_COPIED].recs, tc = g_rw.way[RW_COPIED].ticks;
-    const uint64_t rp = g_rw.way[RW_IN_PLACE].recs, tp = g_rw.way[RW_IN_PLACE].ticks;
-    g_rw.hold = RW_TRIAL; /* one way had no submits: the next trial comes soon */
-    if (rc && rp) {
-        const bool copied = tc * rp <= tp * rc;
-        g_rw.best = copied ? RW_COPIED : RW_IN_PLACE;
-        g_rw.hold = RW_HOLD;
-        g_rw.trials++;
-        g_rw.copied_won += copied;
-        g_rw.trial_recs = (rc + rp) * RW_WATCH / RW_TRIAL;
-        if (g_rw.trials <= 4 || g_rw.trials % 16 == 0) {
-            O2N_INFO_LONG("NVN: replay reads, trial %u (%u frames each way, %lu records a frame): "
-                          "%lu ns a record if copied first, %lu ns in place. For up to %u frames: "
-                          "%s (%u of %u trials were for copying first; %u holds ended early, as "
-                          "the records a frame changed)",
-                          g_rw.trials, RW_TRIAL / 2, LU((rc + rp) / RW_TRIAL), rw_ns(tc, rc),
-                          rw_ns(tp, rp), RW_HOLD, copied ? "copied first" : "in place",
-                          g_rw.copied_won, g_rw.trials, g_rw.ended_early);
-        }
+    const uint64_t rc = g_read.trial[READ_COPIED].records, tc = g_read.trial[READ_COPIED].ticks;
+    const uint64_t rp = g_read.trial[READ_IN_PLACE].records;
+    const uint64_t tp = g_read.trial[READ_IN_PLACE].ticks;
+    memset(g_read.trial, 0, sizeof(g_read.trial));
+    memset(&g_read.since, 0, sizeof(g_read.since));
+    g_read.holds = true;
+    if (!rc || !rp) { /* one way had no submits: the next trial comes soon */
+        g_read.left = READ_TRIAL;
+        return;
     }
-    memset(g_rw.way, 0, sizeof(g_rw.way));
-    g_rw.watch_recs = 0;
-    g_rw.watch_frames = 0;
+    const bool copied = tc * rp <= tp * rc;
+    g_read.best = copied ? READ_COPIED : READ_IN_PLACE;
+    g_read.left = READ_HOLD;
+    g_read.usual = (rc + rp) * READ_LOOK / READ_TRIAL;
+    g_read.copied_won += copied;
+    const uint32_t nth = ++g_read.trials;
+    if (nth <= 4 || nth % 16 == 0) {
+        O2N_INFO_LONG("NVN: replay reads, trial %u (%u frames each way, %lu records a frame): "
+                      "%lu ns a record if copied first, %lu ns in place. For up to %u frames: "
+                      "%s (%u of %u trials were for copying first; %u holds ended early, as "
+                      "the records a frame changed)",
+                      nth, READ_TRIAL / 2, LU((rc + rp) / READ_TRIAL), read_ns(tc, rc),
+                      read_ns(tp, rp), READ_HOLD, copied ? "copied first" : "in place",
+                      g_read.copied_won, nth, g_read.cut_short);
+    }
 }
 
-/* One more frame of a hold: true when the scene has changed so much since
-   the trial that its answer may be another. */
-static bool rw_scene_changed(void)
+/* One more frame of a hold: true when the records a frame have more than
+   doubled or halved since the trial, so that its answer may be another. */
+static bool read_scene_changed(void)
 {
-    if (++g_rw.watch_frames < RW_WATCH) {
+    if (++g_read.since.frames != READ_LOOK) {
         return false;
     }
-    const uint64_t now = g_rw.watch_recs, then = g_rw.trial_recs;
-    g_rw.watch_recs = 0;
-    g_rw.watch_frames = 0;
+    const uint64_t now = g_read.since.records, then = g_read.usual;
+    memset(&g_read.since, 0, sizeof(g_read.since));
     const uint64_t most = now > then ? now : then;
-    if (!then || most < (uint64_t)RW_WATCH * RW_WATCH_MIN ||
-        (now <= 2 * then && then <= 2 * now)) {
+    const uint64_t least = now > then ? then : now;
+    if (!then || most < READ_LOOK * READ_FEW || most <= 2 * least) {
         return false;
     }
-    g_rw.ended_early++;
+    g_read.cut_short++;
     return true;
 }
 
-/* A submit begins: the way its lists are read. */
-static void rw_begin(void)
+/* The way of this frame in a trial. The order in a pair of frames is picked by
+   a hash of its number, so work a game does every other frame favours neither
+   way: a 32-bit mixer (lowbias32), its top bit. */
+static uint8_t read_trial_way(uint32_t frame)
 {
-    if (g_rw.frame != g_shown_gen) {
-        g_rw.frame = g_shown_gen;
-        if (g_rw.trial) {
-            if (--g_rw.trial == 0) {
-                rw_trial_end();
-            }
-        } else {
-            if (g_rw.hold) {
-                g_rw.hold--;
-            }
-            if (!g_rw.hold || rw_scene_changed()) {
-                g_rw.trial = RW_TRIAL;
-            }
-        }
-    }
-    if (!g_rw.trial) {
-        g_rw.now = g_rw.best;
-        return;
-    }
-    /* The pair's number through a 32-bit mixer (lowbias32), its top bit. */
-    uint32_t h = g_rw.frame >> 1;
+    uint32_t h = frame >> 1;
     h = (h ^ h >> 16) * 0x7feb352du;
     h = (h ^ h >> 15) * 0x846ca68bu;
-    g_rw.now = (uint8_t)((g_rw.frame & 1) ^ h >> 31);
+    return (uint8_t)((frame & 1) ^ h >> 31);
+}
+
+/* A submit begins: the way its lists are read. All submits of a frame are
+   read the same way. */
+static void read_begin(void)
+{
+    if (g_read.frame != g_shown_gen) {
+        g_read.frame = g_shown_gen;
+        const bool over = --g_read.left == 0;
+        if (!g_read.holds) {
+            if (over) {
+                read_trial_end();
+            }
+        } else if (over || read_scene_changed()) {
+            g_read.holds = false;
+            g_read.left = READ_TRIAL;
+        }
+    }
+    g_read.way = g_read.holds ? g_read.best : read_trial_way(g_read.frame);
 }
 
 /* A submit's replay took this long for this many records. */
-static void rw_end(uint64_t ticks, uint64_t recs)
+static void read_end(uint64_t ticks, uint64_t records)
 {
-    if (g_rw.trial) {
-        g_rw.way[g_rw.now].ticks += ticks;
-        g_rw.way[g_rw.now].recs += recs;
-    } else {
-        g_rw.watch_recs += recs;
+    if (g_read.holds) {
+        g_read.since.records += records;
+        return;
     }
+    g_read.trial[g_read.way].ticks += ticks;
+    g_read.trial[g_read.way].records += records;
 }
 
 /* The queue's render condition, if it has one now: set for a list, or ended. */
@@ -346,38 +349,33 @@ static inline void list_condition(NvnQueueHost *q, bool on)
     }
 }
 
-/* Replays one command list of the game. Its render condition ends with it:
-   what the runtime itself draws on the queue between lists (presenting)
-   always draws. */
-static __attribute__((noinline)) void replay_list(NvnQueueHost *q, uint64_t handle,
-                                                  O2nNvnWalk *w)
+/* Replays command list `handle` of the game on q; out of line, as it holds
+   the loop over the records. Its render condition ends with it: what the
+   runtime itself draws on the queue between lists (presenting) always draws. */
+static __attribute__((noinline)) O2nNvnWalk list_walk(NvnQueueHost *q, uint64_t handle)
 {
+    O2nNvnWalk walk = {.bad = 3, .bad_at = handle};
     list_condition(q, true);
-    if (!g_replaying) {
-        g_replaying = true;
-        o2n_nvn_cmd_walk_win_inline(handle, replay_rec, q,
-                                    g_rw.now == RW_COPIED ? g_replay_win : NULL, REPLAY_WIN,
-                                    &g_rec_delta, w);
-        g_replaying = false;
-    } else {
+    if (g_replaying) {
         /* Cannot happen: lists are replayed by submits alone, no record
            starts one, and a split serves only calls that replay nothing. A
            walk that allowed it would hold every record handler twice. */
         ONCE("NVN: queue %u: a list calls one from inside a replay, which is not followed",
-             (unsigned)(q - g_nvn.queues) + 1);
-        *w = (O2nNvnWalk){.bad = 3, .bad_at = handle};
+             queue_index(q) + 1);
+    } else {
+        g_replaying = true; /* an error in here ends the submit: service_guard_hit */
+        o2n_nvn_cmd_walk_win_inline(handle, replay_rec, q,
+                                    g_read.way == READ_COPIED ? g_read_window : NULL, READ_WINDOW,
+                                    &g_rec_delta, &walk);
+        g_replaying = false;
     }
     list_condition(q, false);
+    return walk;
 }
 
-/* From the reports below: GPU timestamps and the present. */
-static void fp_present(uint32_t qslot);
+/* From the reports below: GPU timestamps. */
 static void ds_submit(NvnQueueHost *q, bool begins);
 static bool fp_mark(NvnQueueHost *q, uint32_t kind, uint8_t from);
-/* For the present being run: the present gate group it ends (taken by nvn.c
-   nvnQueuePresentTexture when the game presents), or the refreshes a frame of
-   several steps is held for (frame_steps). */
-static uint32_t g_present_group, g_present_steps;
 
 /* What this submit's records are replayed with: nothing is taken as known of
    the state sent before it. */
@@ -402,8 +400,7 @@ static void submit_begin(NvnQueueHost *q, uint32_t flags)
 /* Replays command list `handle` on q. */
 static void submit_list(NvnQueueHost *q, uint64_t handle)
 {
-    O2nNvnWalk w;
-    replay_list(q, handle, &w);
+    const O2nNvnWalk w = list_walk(q, handle);
     if (!w.bad) {
         return;
     }
@@ -415,8 +412,28 @@ static void submit_list(NvnQueueHost *q, uint64_t handle)
             w.bad, LU(handle), w.records, LU(w.bad_at), LU(word));
 }
 
+/* A submit's lists are replayed, in `ticks`: its sums, what must be in the
+   last list, and that one goes to the GPU. */
+static void submit_end(NvnQueueHost *q, SubmitSplit *split, uint64_t ticks, uint64_t records)
+{
+    const bool unshown = q->rs.unshown != 0;
+    split->on = false;
+    read_end(ticks, records);
+    ReplaySum *const sum = &g_rp[unshown];
+    sum->n++;
+    sum->ticks += ticks;
+    sum->recs += records;
+    if (split->timed) {
+        (void)fp_mark(q, O2N_PT_SUBMIT_END, O2N_PT_FROM_SUBMIT);
+    }
+    ds_submit(q, false);
+    cs_submit_edge(); /* no clear stays armed for the next */
+    q->rs.unshown = 0; /* the submit's marks still say what it was */
+    ring_submit(q);
+}
+
 /* A game submit: its n command lists as deko3d commands on the queue, handed
-   to the GPU in one list or several (list_split). */
+   to the GPU in one list or several (list_early). */
 static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint32_t flags)
 {
     NvnQueueHost *const q = &g_nvn.queues[slot - 1];
@@ -426,33 +443,17 @@ static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint3
     submit_begin(q, flags);
     const bool timed = fp_mark(q, O2N_PT_SUBMIT_START, O2N_PT_FROM_SUBMIT);
     ds_submit(q, true);
-    rw_begin();
+    read_begin();
     const uint64_t before = q->records, start = armGetSystemTick();
     SubmitSplit *const split = &g_split[slot - 1];
-    split->t0 = start;
-    split->n = 0;
-    split->on = !g_split_off;
-    split->timed = timed;
+    *split = (SubmitSplit){.t0 = start, .on = !g_replay_off.split, .timed = timed};
     for (const uint64_t *h = handles, *const end = handles + n; h < end; h++) {
         submit_list(q, *h);
     }
-    if (q->rs.held.held) {
+    if (q->rs.held.held) { /* the next submit may be of a shown frame */
         held_send(q);
     }
-    split->on = false;
-    const uint64_t ticks = armGetSystemTick() - start, records = q->records - before;
-    rw_end(ticks, records);
-    ReplaySum *const sum = &g_rp[q->rs.unshown != 0];
-    sum->n++;
-    sum->ticks += ticks;
-    sum->recs += records;
-    if (split->timed) {
-        (void)fp_mark(q, O2N_PT_SUBMIT_END, O2N_PT_FROM_SUBMIT);
-    }
-    ds_submit(q, false);
-    cs_submit_edge();
-    q->rs.unshown = 0; /* the submit's marks still say what it was */
-    ring_submit(q);
+    submit_end(q, split, armGetSystemTick() - start, q->records - before);
     const uint64_t nth = q->submits;
     if (nth == 3 || !(nth & (nth - 1))) {
         O2N_INFO("NVN: queue %u has had %lu submit(s): %lu draws in %lu records, %lu more left out "

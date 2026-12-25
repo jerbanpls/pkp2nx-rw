@@ -56,15 +56,7 @@ static bool present_valid(const NvnCall *c)
 /* An NC_PRESENT call run now. */
 static uint32_t present_run(const NvnCall *c)
 {
-    g_present_group = NVN_PRESENT_HOLD(c->a[3]);
-    g_present_steps = NVN_PRESENT_STEPS(c->a[3]);
-    if (!present_valid(c)) {
-        return k_fail;
-    }
-    int32_t crop[4];
-    present_crop(c, crop);
-    return present((uint32_t)c->a[0], (uint32_t)c->a[1], (uint32_t)c->a[2], crop,
-                   (int32_t)(uint32_t)(c->a[2] >> 32));
+    return present_valid(c) ? present(c) : k_fail;
 }
 
 /* Sets present c aside if no image is free, or others wait already. False: it
@@ -228,12 +220,13 @@ static void pp_before(const NvnCall *c)
 static bool stall_turn(uint64_t *stalled_ns)
 {
     const uint64_t now = armGetSystemTick();
-    const uint64_t tried = g_ovl.last_stall > g_ovl.last_present ? g_ovl.last_stall : 0;
-    *stalled_ns = armTicksToNs(now - g_ovl.last_present);
+    const uint64_t tried =
+        g_last_present.repeat_at > g_last_present.at ? g_last_present.repeat_at : 0;
+    *stalled_ns = armTicksToNs(now - g_last_present.at);
     if (*stalled_ns < OVL_STALL_NS || (tried && armTicksToNs(now - tried) < OVL_STALL_NS)) {
         return false;
     }
-    g_ovl.last_stall = now;
+    g_last_present.repeat_at = now;
     return true;
 }
 
@@ -242,16 +235,15 @@ static bool stall_turn(uint64_t *stalled_ns)
    frame can take seconds); a GPU that stops is the watchdog's. */
 static bool stall_gpu_busy(const NvnWinHost *w, unsigned long ms)
 {
-    if (!g_ovl.fenced[g_ovl.cur] ||
-        dkFenceWait(&g_ovl.fence[g_ovl.cur], 0) == DkResult_Success) {
+    if (ovl_idle(g_ovl.cur)) {
         return false;
     }
-    if (!g_ovl.gpu_busy_logged) {
+    if (!g_last_present.gpu_busy_logged) {
         O2N_INFO("NVN: the game's last present (frame %lu) is still on the GPU after %lu ms, so "
                  "the screen cannot show the stall",
                  LU(w->presents), ms);
     }
-    g_ovl.gpu_busy_logged = true;
+    g_last_present.gpu_busy_logged = true;
     return true;
 }
 
@@ -260,12 +252,12 @@ static bool stall_gpu_busy(const NvnWinHost *w, unsigned long ms)
 void o2n_nvn_show_stall(void)
 {
     uint64_t stalled;
-    if (!g_o2n_gfx.overlay || g_ovl.failed || !g_ovl.have_last || g_pp.n ||
+    if (!g_o2n_gfx.overlay || g_ovl.failed || !g_last_present.w || g_pp.n ||
         !__atomic_load_n(&g_nvn.device_up, __ATOMIC_ACQUIRE) || !stall_turn(&stalled)) {
         return;
     }
-    NvnWinHost *const w = &g_nvn.wins[g_ovl.last_w - 1];
-    NvnQueueHost *const q = &g_nvn.queues[g_ovl.last_q - 1];
+    NvnWinHost *const w = &g_nvn.wins[g_last_present.w - 1];
+    NvnQueueHost *const q = &g_nvn.queues[g_last_present.q - 1];
     if (!w->sc || !q->q) {
         return;
     }
@@ -284,9 +276,9 @@ void o2n_nvn_show_stall(void)
         guard_log("the overlay's stall present");
         return;
     }
-    (void)present_frame(q, w, g_ovl.last_idx, ms, 0);
+    (void)present_frame(q, w, g_last_present.idx, ms, 0);
     GUARD_END(&guard);
-    const uint64_t n = ++g_ovl.stall_presents;
+    const uint64_t n = ++g_last_present.repeats;
     if (n <= 3 || !(n & (n - 1))) {
         O2N_INFO("NVN: for %lu ms the game has presented nothing after frame %lu: that picture is "
                  "shown once more, with the stall banner (time %lu)",
@@ -627,9 +619,7 @@ static void device_shaders_drop(void)
    from it (o2n_diagfile_busy): that memory is given up, not freed. */
 static void device_diag_drop(void)
 {
-    block_free(&g_probe);
-    block_free(&g_probe_grid);
-    g_probe_armed = g_probe_grid_armed = g_probe_failed = false;
+    probe_fini();
     rb_drop();
     hls_drop();
 }

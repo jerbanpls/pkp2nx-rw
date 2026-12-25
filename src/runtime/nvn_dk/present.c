@@ -563,7 +563,7 @@ static void fp_note_probes(uint32_t hits[O2N_PROBE_SLOTS])
 
 /* Notes in f, on the CPU, the present at tick `now` that ends it. now was read
    first, so all totals reach at least up to it. */
-static void fp_note_present(FpFrame *f, uint64_t now)
+static void fp_note_present(FpFrame *f, uint64_t now, uint32_t group, uint32_t steps)
 {
     f->no = g_now.frame;
     f->tick = now;
@@ -580,8 +580,8 @@ static void fp_note_present(FpFrame *f, uint64_t now)
     f->tb = g_target_barrier.on;
     f->cs = g_cs.option.on;
     f->l2 = g_barrier_l2.on;
-    f->group = g_present_group;
-    f->steps = g_present_steps;
+    f->group = group;
+    f->steps = steps;
 }
 
 /* The next frame begins: its place in the ring is emptied of the frame that
@@ -606,8 +606,9 @@ static void fp_next_frame(void)
     }
 }
 
-/* A present of the game's: its frame ends here. */
-static void fp_present(uint32_t qslot)
+/* A present of the game's: its frame ends here. group: the present gate's
+   frames that end with it, 0 for none. */
+static void fp_present(uint32_t qslot, uint32_t group, uint32_t steps)
 {
     scene_frame_end();
     if (!g_fp.marks.cpu && !fp_make(qslot)) {
@@ -623,7 +624,7 @@ static void fp_present(uint32_t qslot)
         g_fp.queue = q;
     }
     FpFrame *const ended = fp_frame(g_now.frame);
-    fp_note_present(ended, armGetSystemTick());
+    fp_note_present(ended, armGetSystemTick(), group, steps);
     ended->valid = true; /* it has all that fp_read wants */
     if (g_now.frame > FP_LAG) { /* the GPU is through with that one, as a rule */
         const uint64_t done = g_now.frame - FP_LAG;
@@ -722,7 +723,7 @@ static void health_syncs(void)
 static void health_dump(void)
 {
     static bool dumped;
-    const uint64_t last = dumped ? 0 : g_ovl.last_present;
+    const uint64_t last = dumped ? 0 : g_last_present.at;
     if (last && armTicksToNs(armGetSystemTick() - last) >= 10000000000ull) {
         dumped = true;
         stall_dump();
