@@ -17,6 +17,24 @@ function(o2n_precompile target)
         "$<$<COMPILE_LANGUAGE:CXX>:<fstream$<ANGLE-R>>")
 endfunction()
 
+# ccache, where there is one: what was compiled before is not compiled again, after a clean or in
+# another checkout too. A choice of your own (CMAKE_CXX_COMPILER_LAUNCHER) stays. It takes
+# precompiled headers only when told that __TIME__ and the like do not matter in them.
+find_program(O2N_CCACHE ccache)
+if(O2N_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
+    foreach(language C CXX)
+        set(CMAKE_${language}_COMPILER_LAUNCHER ${CMAKE_COMMAND} -E env
+            CCACHE_SLOPPINESS=pch_defines,time_macros "${O2N_CCACHE}")
+    endforeach()
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fpch-preprocess>)
+    endif()
+endif()
+
+# One program linked at a time: that takes memory, not cores.
+set_property(GLOBAL PROPERTY JOB_POOLS o2n_link=1)
+set(CMAKE_JOB_POOL_LINK o2n_link)
+
 # borealis, with our notification manager in the place of its own.
 macro(o2n_use_borealis)
     add_subdirectory("${BOREALIS_DIR}/library" borealis EXCLUDE_FROM_ALL)
