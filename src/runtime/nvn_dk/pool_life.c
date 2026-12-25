@@ -6,28 +6,60 @@
 
 static uint32_t pool_block(uint32_t slot, bool destroy);
 
-/* Frees all partial blocks of a pool. */
-static void ranges_destroy(NvnPoolHost *h)
+/* A slot's pool, in use or not; NULL for a number that is no slot. */
+static NvnPoolHost *pool_at(uint32_t slot)
 {
-    const uint32_t slot = (uint32_t)(h - g_nvn.pools) + 1;
-    for (NvnRange *r = h->part.list, *next; r; r = next) {
-        next = r->next;
-        o2n_nvn_ximg_destroy(r->ximg);
-        /* Right before the destroy, whose wrap then leaves it out. */
-        o2n_nvn_gone_note(slot, r->gpu, r->hi - r->lo);
-        dkMemBlockDestroy(r->mb);
-        g_nvn.pool_bytes -= r->hi - r->lo;
-        free(r);
-    }
+    return slot - 1u < NVN_MAX_POOLS ? &g_nvn.pools[slot - 1] : NULL;
+}
+
+/* Its state (NvnPoolHost.state). Other threads read the rest of h after it,
+   so what a state promises is written before. */
+static void pool_state_set(NvnPoolHost *h, uint32_t state)
+{
+    __atomic_store_n(&h->state, state, __ATOMIC_RELEASE);
+}
+
+/* A block of pool slot goes, with the runtime's image mappings of it. */
+static void gpu_block_drop(uint32_t slot, DkMemBlock mb, uint64_t gpu, uint64_t size,
+                           struct NvnXImg *images)
+{
+    o2n_nvn_ximg_destroy(images);
+    g_nvn.pool_bytes -= size;
+    o2n_nvn_gone_note(slot, gpu, size); /* right before, or the destroy's wrap notes it too */
+    dkMemBlockDestroy(mb);
+}
+
+/* All partial blocks of pool slot go. */
+static void range_drop_all(uint32_t slot, NvnPoolHost *h)
+{
+    NvnRange *r = h->part.list;
     h->part.list = NULL;
+    while (r) {
+        NvnRange *const next = r->next;
+        gpu_block_drop(slot, r->mb, r->gpu, r->hi - r->lo, r->ximg);
+        free(r);
+        r = next;
+    }
+    /* Game threads look into the table: out of the pool before it is freed. */
     free(__atomic_exchange_n(&h->part.win, NULL, __ATOMIC_RELEASE));
-    h->part.nwin = h->part.n = 0;
+    h->part.n = h->part.nwin = 0;
     h->part.bytes = h->part.win_bytes = 0;
 }
 
-/* Counts the changes to the GPU blocks: raw global memory's tables follow
-   them (raw_refresh). */
-static uint32_t g_raw_gen = 1;
+/* Counts the changes to the GPU blocks, for tables made from them: raw global
+   memory's (raw_refresh). Never 0 at first, as that is "not built yet" there.
+   Raised before the index changes. */
+static uint32_t g_gpu_blocks_gen = 1;
+
+static uint32_t gpu_blocks_gen(void)
+{
+    return __atomic_load_n(&g_gpu_blocks_gen, __ATOMIC_ACQUIRE);
+}
+
+static void gpu_blocks_change(void)
+{
+    __atomic_add_fetch(&g_gpu_blocks_gen, 1, __ATOMIC_RELEASE);
+}
 
 /* The mark of a block in that index that does not start on a page of its pool. */
 #define SPAN_OFF_NONE UINT32_MAX
@@ -38,19 +70,16 @@ static uint32_t g_raw_gen = 1;
    thread. */
 void o2n_nvn_gpu_span_add(uint32_t slot, uint64_t gpu, uint64_t size, uint64_t off)
 {
-    __atomic_add_fetch(&g_raw_gen, 1, __ATOMIC_RELEASE);
+    static bool full;
+    gpu_blocks_change();
     const uint64_t page = off >> 12;
     const bool fits = !(off & 0xFFF) && page < SPAN_OFF_NONE;
     if (!gpu || !size ||
         o2n_spanset_add(&g_nvn_gpu_spans, gpu, gpu + size, slot,
-                        fits ? (uint32_t)page : SPAN_OFF_NONE)) {
+                        fits ? (uint32_t)page : SPAN_OFF_NONE) ||
+        !first_time(&full)) {
         return;
     }
-    static bool full;
-    if (full) {
-        return;
-    }
-    full = true;
     O2N_INFO("NVN: the index of GPU memory blocks is full (%u; first left out: pool %u's at GPU "
              "0x%lx, 0x%lx bytes): buffer addresses in 2 MiB pieces that pools share are looked up "
              "by a walk over all pools",
@@ -60,83 +89,91 @@ void o2n_nvn_gpu_span_add(uint32_t slot, uint64_t gpu, uint64_t size, uint64_t o
 /* All blocks of pool slot leave the index. */
 void o2n_nvn_gpu_span_drop(uint32_t slot)
 {
-    __atomic_add_fetch(&g_raw_gen, 1, __ATOMIC_RELEASE);
-    (void)o2n_spanset_drop(&g_nvn_gpu_spans, slot);
+    gpu_blocks_change();
+    o2n_spanset_drop(&g_nvn_gpu_spans, slot);
 }
 
-/* Finalized textures whose images are kept, for commands the game recorded
-   before (o2n/texkeep.h). Service thread. */
-static O2nTexKeep g_tex_keep;
-
-/* tex_init looks for a free texture slot from this index on; all before it
-   are taken. From the start it would look at thousands under the lock.
-   Service thread. */
-static uint32_t g_tex_low;
+/* The slots of textures. Service thread. */
+static struct {
+    /* The first one that can be free: all before it are taken. A search from
+       the start would look at thousands under the lock. */
+    uint32_t low;
+    /* Finalized textures whose images stay, for commands the game recorded
+       before (o2n/texkeep.h). */
+    O2nTexKeep kept;
+} g_tex_slots;
 
 static void tex_free(uint32_t slot)
 {
     NvnTexHost *const h = nvn_tex_host(slot);
-    if (h) {
-        h->fini = h->ok = 0;
-        __atomic_store_n(&h->used, 0, __ATOMIC_RELEASE);
-        g_tex_low = slot - 1 < g_tex_low ? slot - 1 : g_tex_low;
+    if (!h) {
+        return;
+    }
+    h->fini = h->ok = 0;
+    __atomic_store_n(&h->used, 0, __ATOMIC_RELEASE); /* last: game threads look at it */
+    if (g_tex_slots.low >= slot) {
+        g_tex_slots.low = slot - 1;
     }
 }
 
 /* nvnTextureFinalize, in its place in the queue. A texture with an image is
-   kept until O2N_TEX_KEEP others were finalized after it. */
-static void tex_fini(uint32_t slot)
+   kept until O2N_TEX_KEEP others were finalized after it. False: there is no
+   such slot. */
+static bool tex_fini(uint32_t slot)
 {
     NvnTexHost *const h = nvn_tex_host(slot);
-    if (h && !h->fini) {
-        uint32_t gone = slot;
-        if (h->ok) {
-            h->fini = 1;
-            gone = o2n_tex_keep_add(&g_tex_keep, slot); /* 0: none yet */
-        }
-        tex_free(gone);
+    if (!h || h->fini) {
+        return h != NULL;
     }
+    h->fini = h->ok != 0;
+    tex_free(h->fini ? o2n_tex_keep_add(&g_tex_slots.kept, slot) : slot); /* 0: none yet */
+    return true;
 }
 
-/* For o2n_tex_keep_drop: frees a kept texture in pool *arg, whose memory
-   goes. */
-static bool tex_kept_in_pool(uint32_t slot, void *arg)
+/* For o2n_tex_keep_drop: a kept texture of pool *arg, whose memory goes, is
+   freed. */
+static bool tex_of_pool_free(uint32_t slot, void *arg)
 {
-    const uint32_t *pool = arg;
-    const NvnTexHost *h = nvn_tex_host(slot);
-    const bool in = h && h->pool == *pool;
-    if (in) {
-        tex_free(slot);
+    const NvnTexHost *const h = nvn_tex_host(slot);
+    if (!h || h->pool != *(const uint32_t *)arg) {
+        return false;
     }
-    return in;
+    tex_free(slot);
+    return true;
 }
 
-/* The GPU address of [off, off + size) of pool slot: in the block over the
-   whole pool, else in a partial one, made if needed. 0: not possible. A
-   shader code pool's address only names its shaders (nvn_priv.h
-   NVN_SHADER_POOL_GPU); with data it is one the GPU can read. */
-static uint64_t range_gpu(uint32_t slot, uint64_t off, uint64_t size, bool data)
+/* A part of a pool that a command or an address is for. */
+typedef struct {
+    uint32_t slot;
+    uint64_t off, size;
+} PoolPart;
+
+/* The part's GPU address: in the block over the whole pool, else in a partial
+   one, made if needed. 0: not possible. A shader code pool's address only
+   names its shaders (nvn_priv.h NVN_SHADER_POOL_GPU); with data it is one the
+   GPU can read. */
+static uint64_t pool_part_gpu(PoolPart p, bool data)
 {
-    if (slot - 1u >= NVN_MAX_POOLS) {
+    const NvnPoolHost *const h = pool_at(p.slot);
+    if (!h) {
         return 0;
     }
-    NvnPoolHost *h = &g_nvn.pools[slot - 1];
-    if (!h->state && (h->flags & (NVN_POOL_SHADER_CODE | NVN_POOL_VIRTUAL))) {
-        pool_block(slot, false); /* the name, or a virtual pool's address range */
+    const uint32_t code = h->flags & NVN_POOL_SHADER_CODE;
+    if (!h->state && (code || (h->flags & NVN_POOL_VIRTUAL))) {
+        pool_block(p.slot, false); /* the name, or a virtual pool's address range */
     }
-    early_settle(slot, true);
-    const bool named = data && (h->flags & NVN_POOL_SHADER_CODE);
-    if (h->state != 1 || named) {
-        const NvnRange *r = range_get(slot, off, size);
-        return r ? r->gpu + (off - r->lo) : 0;
+    early_settle(p.slot, true);
+    if (h->state != 1 || (data && code)) {
+        const NvnRange *r = range_get(p.slot, p.off, p.size);
+        return r ? r->gpu + (p.off - r->lo) : 0;
     }
-    if (off >= h->size) {
+    if (p.off >= h->size) {
         return 0;
     }
     if (h->virt.pool) {
-        (void)o2n_nvn_vpool_ensure(slot, off, size); /* runs that wait for a first use */
+        (void)o2n_nvn_vpool_ensure(p.slot, p.off, p.size); /* runs that wait for a first use */
     }
-    return h->gpu + off;
+    return h->gpu + p.off;
 }
 
 /* The stand-in: one zeroed block for all buffers whose memory could not be
@@ -145,45 +182,53 @@ static uint64_t range_gpu(uint32_t slot, uint64_t off, uint64_t size, bool data)
    zeros, or what another such buffer's commands wrote there; the CPU's
    writes never get to it. */
 #define STANDIN_SIZE (8u << 20) /* and no larger buffer */
-static DkMemBlock g_standin;
-static uint32_t g_standin_uses; /* buffers that got it */
-static bool g_standin_tried;
+static struct {
+    DkMemBlock mb;
+    bool tried;    /* once for a device */
+    uint32_t uses; /* buffers that got it */
+} g_standin;
 
-/* Its GPU address, 0 if there is no memory for it (tried once). */
-static uint64_t standin_block(void)
+/* All of it; address 0 if there is no memory for it. */
+static DkBufExtents standin_buf(void)
 {
-    if (!g_standin && !g_standin_tried) {
-        g_standin_tried = true;
+    if (first_time(&g_standin.tried)) {
         DkMemBlockMaker mk;
         dkMemBlockMakerDefaults(&mk, g_nvn.dev, STANDIN_SIZE);
         mk.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-        g_standin = memblock_create(&mk);
-        if (!g_standin) {
+        g_standin.mb = memblock_create(&mk);
+        if (g_standin.mb) {
+            memset(dkMemBlockGetCpuAddr(g_standin.mb), 0, STANDIN_SIZE);
+        } else {
             O2N_ERR("NVN: no memory for the block that stands in for buffers without any");
-            return 0;
         }
-        memset(dkMemBlockGetCpuAddr(g_standin), 0, STANDIN_SIZE);
     }
-    return g_standin ? dkMemBlockGetGpuAddr(g_standin) : 0;
+    return (DkBufExtents){g_standin.mb ? dkMemBlockGetGpuAddr(g_standin.mb) : 0, STANDIN_SIZE};
 }
 
-/* The address for a buffer at [off, off + size) of pool slot that got none. */
-static uint64_t standin_gpu(uint32_t slot, uint64_t off, uint64_t size)
+/* The device goes; the next one gets a new block when it needs it. */
+static void standin_drop(void)
 {
-    if (size > STANDIN_SIZE) {
+    block_free(&g_standin.mb);
+    g_standin.tried = false;
+}
+
+/* The address for a buffer in a part of a pool that got none. */
+static uint64_t standin_gpu(PoolPart p)
+{
+    if (p.size > STANDIN_SIZE) {
         ONCE("NVN: no GPU memory for a buffer of 0x%lx bytes, and the stand-in block is smaller: "
              "it gets the address 0",
-             LU(size));
+             LU(p.size));
         return 0;
     }
-    const uint64_t gpu = standin_block();
+    const uint64_t gpu = standin_buf().addr;
     if (gpu) {
-        const uint32_t n = ++g_standin_uses;
+        const uint32_t n = ++g_standin.uses;
         if (n <= 8 || !(n & (n - 1))) {
             O2N_ERR("NVN: a buffer is bound without memory that the GPU has, number %u (pool %u, "
                     "offset 0x%lx, 0x%lx bytes); it gets the block that all such share, and its "
                     "draw comes out wrong",
-                    n, slot, LU(off), LU(size));
+                    n, p.slot, LU(p.off), LU(p.size));
         }
     }
     return gpu;
@@ -191,13 +236,12 @@ static uint64_t standin_gpu(uint32_t slot, uint64_t off, uint64_t size)
 
 /* --- memory given back with its data ------------------------------------------- */
 
-/* Whether chunks at addr can be given back while they hold data, with *lazy
-   telling how: lazy memory (o2n_commit_drop), or the game's own with
-   own-memory reclaims (o2n_gb_drop). A touch brings either back as zeros. */
+/* drop_way for the service thread, which sets the tracker of the game's own
+   memory up if that was not tried yet. *lazy: it is lazy memory. */
 static bool can_drop(uint64_t addr, bool *lazy)
 {
     *lazy = o2n_commit_inside(&g_o2n_commit, addr);
-    return *lazy || (gb_ready() && gb_own_on() && addr - g_o2n_gb.base < g_o2n_gb.size);
+    return *lazy || (o2n_nvn_gb_ready() && drop_way(addr) == DROP_OWN);
 }
 
 /* Whether a partial block of the pool lies under any of [lo, hi) (CPU
@@ -267,18 +311,13 @@ static void code_chunk_drop(NvnPoolHost *h, uint64_t c, uint64_t chunk, bool laz
     if (c < cpu || c + chunk > cpu + h->size) {
         return; /* the pool has only a part of it */
     }
-    const bool out = lazy ? !o2n_commit_mapped(&g_o2n_commit, c) : o2n_gb_is_out(&g_o2n_gb, c);
     const uint64_t u = (c - cpu) / SEEN_UNIT, end = u + chunk / SEEN_UNIT;
-    if (out || under_range(h, c, c + chunk) || !seen_all(h->seen, u, end)) {
-        return;
-    }
-    const bool gone = lazy ? o2n_commit_drop(&g_o2n_commit, c, o2n_heap_unmap) == 0
-                           : o2n_gb_drop(&g_o2n_gb, c, chunk, &k_gb_ops) == chunk;
-    if (!gone) {
+    if (chunk_away(c, lazy) || under_range(h, c, c + chunk) || !seen_all(h->seen, u, end) ||
+        chunks_drop(c, chunk, lazy) != chunk) {
         return;
     }
     if (!lazy) {
-        __atomic_add_fetch(&g_code_drop, chunk, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&g_ended.code, chunk, __ATOMIC_RELAXED);
     }
     h->back.dropped += chunk;
     seen_put(h->seen, u, end, false); /* new code there needs a key again */
@@ -311,54 +350,48 @@ static void shader_seen(uint64_t addr, uint64_t size)
     }
     const uint64_t off = addr - (uint64_t)(uintptr_t)h->cpu;
     seen_put(h->seen, off / SEEN_UNIT, (off + size + SEEN_UNIT - 1) / SEEN_UNIT, true);
-    const uint64_t chunk = lazy ? 1ull << g_o2n_commit.shift : O2N_GB_CHUNK;
+    const uint64_t chunk = chunk_size(lazy);
     for (uint64_t c = addr & ~(chunk - 1); c < addr + size; c += chunk) {
         code_chunk_drop(h, c, chunk, lazy);
     }
 }
 
-/* --- levels textures leave out (texture_size, nvn.c tex_cut) ----------------
+/* --- texture_size: levels that textures leave out --------------------------------
  *
  * Nobody reads the levels a texture leaves out, so after its image is made
  * their whole chunks are given back, data and all. Service thread. */
-static uint64_t g_cut_tex, g_cut_bytes, g_cut_given;
-static uint32_t g_cut_refused, g_cut_over;
+
+/* For their status line (cut_log), relaxed atomics. */
+static struct {
+    uint64_t textures;       /* that are cut */
+    uint64_t bytes, given;   /* left out, and of that given back */
+    uint32_t refused, over;  /* uses of such a level; textures laid over some */
+} g_cut;
 
 /* Those levels are the lead bytes at off of the pool. */
 static void cut_drop(uint32_t slot, NvnPoolHost *h, uint64_t off, uint64_t lead)
 {
-    const uint64_t a = (uint64_t)(uintptr_t)h->cpu + off;
+    const uint64_t a = (uint64_t)(uintptr_t)h->cpu + off, end = off + lead;
     bool lazy;
     if (!lead || !can_drop(a, &lazy)) {
         return;
     }
-    const uint64_t chunk = lazy ? 1ull << g_o2n_commit.shift : O2N_GB_CHUNK;
-    const uint64_t hi = (a + lead) & ~(chunk - 1);
-    uint64_t given = 0;
-    for (uint64_t c = (a + chunk - 1) & ~(chunk - 1); c < hi;) {
+    /* Runs of whole chunks between the partial blocks. */
+    const uint64_t chunk = chunk_size(lazy), hi = (a + lead) & ~(chunk - 1);
+    uint64_t given = 0, run = (a + chunk - 1) & ~(chunk - 1);
+    for (uint64_t c = run; c < hi; c += chunk) {
         if (under_range(h, c, c + chunk)) {
-            c += chunk;
-        } else if (lazy) {
-            if (o2n_commit_mapped(&g_o2n_commit, c) &&
-                o2n_commit_drop(&g_o2n_commit, c, o2n_heap_unmap) == 0) {
-                given += chunk;
-            }
-            c += chunk;
-        } else {
-            /* A whole run of free chunks in one call. */
-            uint64_t end = c + chunk;
-            while (end < hi && !under_range(h, end, end + chunk)) {
-                end += chunk;
-            }
-            given += o2n_gb_drop(&g_o2n_gb, c, end - c, &k_gb_ops);
-            c = end;
+            given += c > run ? chunks_drop(run, c - run, lazy) : 0;
+            run = c + chunk;
         }
     }
-    const bool first = !h->back.cut_hi;
-    h->back.cut_lo = first || off < h->back.cut_lo ? off : h->back.cut_lo;
-    h->back.cut_hi = off + lead > h->back.cut_hi ? off + lead : h->back.cut_hi;
+    given += hi > run ? chunks_drop(run, hi - run, lazy) : 0;
+    if (!h->back.cut_hi || off < h->back.cut_lo) {
+        h->back.cut_lo = off;
+    }
+    h->back.cut_hi = end > h->back.cut_hi ? end : h->back.cut_hi;
     h->back.dropped += given;
-    __atomic_add_fetch(&g_cut_given, given, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_cut.given, given, __ATOMIC_RELAXED);
     static uint32_t told;
     if (given && told < 4) {
         told++;
@@ -370,61 +403,87 @@ static void cut_drop(uint32_t slot, NvnPoolHost *h, uint64_t off, uint64_t lead)
 
 /* --- the block over a whole pool ------------------------------------------------- */
 
+/* The end of a pool, in the four steps of pool_close. First its places in the
+   index, before anything else: other blocks can get its addresses next. Then
+   what shows its memory to the GPU in parts. */
+static void pool_close_parts(uint32_t slot, NvnPoolHost *h)
+{
+    o2n_nvn_gpu_span_drop(slot);
+    o2n_tex_keep_drop(&g_tex_slots.kept, tex_of_pool_free, &slot);
+    o2n_nvn_vpool_destroy(slot); /* a virtual pool's own mappings, or those that show this one */
+    range_drop_all(slot, h);
+}
+
+/* What is known of its shader code. */
+static void pool_close_code(NvnPoolHost *h)
+{
+    free(h->seen);
+    h->seen = NULL;
+    /* Last: a game thread may name the shaders of a pool here from now on. */
+    __atomic_store_n(&h->prekeyed, 0, __ATOMIC_RELEASE);
+}
+
+/* The block over all of it, which a virtual or shader code pool has not. */
+static void pool_close_whole(uint32_t slot, NvnPoolHost *h)
+{
+    if (h->mb && h->state == 1) {
+        gpu_block_drop(slot, h->mb, h->gpu, h->size, h->ximg);
+    }
+    h->ximg = NULL;
+    h->noimage = false;
+}
+
+/* The GPU sees none of its memory now. In this order: what the runtime notes
+   of the data is a hash of the bytes as the game left them. */
+static void pool_close_memory(uint32_t slot, NvnPoolHost *h)
+{
+    gb_pool_end(slot, h);
+    o2n_nvn_nocpu_pool_gone(slot);
+    fin_keep(h);
+}
+
 /* The pool is finalized: all the runtime has for it goes. */
 static void pool_close(uint32_t slot, NvnPoolHost *h)
 {
     early_settle(slot, false);
-    o2n_nvn_gpu_span_drop(slot); /* first: other blocks can get its addresses next */
-    (void)o2n_tex_keep_drop(&g_tex_keep, tex_kept_in_pool, &slot);
-    /* The virtual pool's mappings, then what the runtime made over it. */
-    o2n_nvn_vpool_destroy(slot);
-    ranges_destroy(h);
-    free(h->seen);
-    h->seen = NULL;
-    /* A game thread may name the shaders of a pool here again: after both. */
-    __atomic_store_n(&h->prekeyed, 0, __ATOMIC_RELEASE);
-    o2n_nvn_ximg_destroy(h->ximg);
-    h->noimage = false;
-    h->ximg = NULL;
-    if (h->mb && h->state == 1) {
-        g_nvn.pool_bytes -= h->size;
-        o2n_nvn_gone_note(slot, h->gpu, h->size);
-        dkMemBlockDestroy(h->mb);
-    }
-    if (__atomic_load_n(&h->back.at_start, __ATOMIC_ACQUIRE) != 0) {
-        gb_take_pool(slot);
-    }
-    /* In this order: the hash is of the bytes as the game left them. */
-    o2n_nvn_nocpu_pool_gone(slot);
-    fin_keep(slot);
+    pool_close_parts(slot, h);
+    pool_close_code(h);
+    pool_close_whole(slot, h);
+    pool_close_memory(slot, h);
     h->mb = NULL;
     h->gpu = 0;
-    __atomic_store_n(&h->state, 0, __ATOMIC_RELEASE);
+    pool_state_set(h, 0);
+}
+
+/* Pool slot has its GPU address, over all of it: other threads use it from
+   here on. */
+static void pool_open_done(uint32_t slot, NvnPoolHost *h, DkMemBlock mb, uint64_t gpu)
+{
+    h->mb = mb;
+    h->gpu = gpu;
+    o2n_nvn_gpu_span_add(slot, gpu, h->size, 0);
+    pool_state_set(h, 1);
 }
 
 /* Shader code never runs, so it needs no GPU memory, only an address to name
    shaders by. */
 static void pool_open_code(uint32_t slot, NvnPoolHost *h)
 {
-    h->mb = NULL;
-    h->gpu = NVN_SHADER_POOL_GPU(slot);
-    o2n_nvn_gpu_span_add(slot, h->gpu, h->size, 0);
+    pool_open_done(slot, h, NULL, NVN_SHADER_POOL_GPU(slot));
     O2N_INFO("NVN: memory pool %u is shader code, which never runs: it gets no GPU memory block, "
              "only the address 0x%lx, by which its shaders are named",
              slot, LU(h->gpu));
-    __atomic_store_n(&h->state, 1, __ATOMIC_RELEASE);
 }
 
-/* Makes the block over pool slot; state 2 keeps a failure. */
+/* Makes the block over pool slot. */
 static uint32_t pool_open(uint32_t slot, NvnPoolHost *h)
 {
     const uint64_t cpu = (uint64_t)(uintptr_t)h->cpu;
-    uint32_t rc = k_fail;
-    if (!cpu || !h->size || ((cpu | h->size) & 0xFFF) || h->size > 0xFFFFF000ull) {
+    if (!cpu || !h->size || ((cpu | h->size) & 0xFFF) || h->size > BLOCK_SIZE_MAX) {
         O2N_ERR("NVN: no deko3d block could be made for memory pool %u (0x%lx bytes at 0x%lx, "
                 "flags 0x%x)",
                 slot, LU(h->size), LU(cpu), h->flags);
-        goto failed;
+        return k_fail;
     }
     if (early_settle(slot, true)) {
         return 0;
@@ -432,9 +491,9 @@ static uint32_t pool_open(uint32_t slot, NvnPoolHost *h)
     /* Lazy memory has to be mapped, the GPU cannot fault it in. Only if all
        of it fits: a map that failed half way would leave the process with
        nothing. */
-    rc = gpu_commit(h, slot, cpu, h->size);
+    const uint32_t rc = gpu_commit(h, slot, cpu, h->size);
     if (rc) {
-        goto failed;
+        return rc;
     }
     const bool own = o2n_nvn_own_images();
     uint32_t flags;
@@ -444,8 +503,7 @@ static uint32_t pool_open(uint32_t slot, NvnPoolHost *h)
         O2N_ERR("NVN: memory pool %u: deko3d made no block for all of it, 0x%lx bytes at 0x%lx",
                 slot,
                 LU(h->size), LU(cpu));
-        rc = k_fail;
-        goto failed;
+        return k_fail;
     }
     if (h->noimage && !own) {
         O2N_ERR("NVN: the block over memory pool %u came without deko3d's mappings for images; the "
@@ -454,19 +512,16 @@ static uint32_t pool_open(uint32_t slot, NvnPoolHost *h)
     }
     pool_publish_block(slot, h, mb, flags);
     return 0;
-failed:
-    __atomic_store_n(&h->state, 2, __ATOMIC_RELEASE);
-    return rc;
 }
 
 /* Makes what stands for all of pool slot, if it has not been tried yet: 0 or
    an error result. destroy: takes everything of the pool down again. */
 static uint32_t pool_block(uint32_t slot, bool destroy)
 {
-    if (slot - 1u >= NVN_MAX_POOLS) {
+    NvnPoolHost *const h = pool_at(slot);
+    if (!h) {
         return k_fail;
     }
-    NvnPoolHost *h = &g_nvn.pools[slot - 1];
     if (destroy) {
         pool_close(slot, h);
         return 0;
@@ -478,22 +533,26 @@ static uint32_t pool_block(uint32_t slot, bool destroy)
         pool_open_code(slot, h);
         return 0;
     }
-    if (make_device(g_nvn.origin, g_nvn.depth) != 0) {
+    if (!device_ready()) {
         return k_fail;
     }
-    return h->flags & NVN_POOL_VIRTUAL ? o2n_nvn_vpool_reserve(slot) : pool_open(slot, h);
+    if (h->flags & NVN_POOL_VIRTUAL) {
+        return o2n_nvn_vpool_reserve(slot);
+    }
+    const uint32_t rc = pool_open(slot, h);
+    if (rc) {
+        pool_state_set(h, 2); /* for good: it is not tried again */
+    }
+    return rc;
 }
 
 /* mb is the block over the whole pool from now on. */
 static void pool_publish_block(uint32_t slot, NvnPoolHost *h, DkMemBlock mb, uint32_t flags)
 {
-    pool_attr_check(slot, h->cpu, h->size, flags);
+    pool_attr_check(slot, (uint64_t)(uintptr_t)h->cpu, h->size, flags);
     g_nvn.pool_bytes += h->size;
     g_nvn.pools_made++;
-    h->mb = mb;
-    h->gpu = dkMemBlockGetGpuAddr(mb);
-    o2n_nvn_gpu_span_add(slot, h->gpu, h->size, 0);
-    __atomic_store_n(&h->state, 1, __ATOMIC_RELEASE); /* last: other threads read h now */
+    pool_open_done(slot, h, mb, dkMemBlockGetGpuAddr(mb));
     O2N_INFO("NVN: memory pool %u is at GPU 0x%lx (0x%lx bytes, flags 0x%x); in all %lu MiB in "
              "memory blocks and %lu MiB of lazy memory mapped",
              slot, LU(h->gpu), LU(h->size), h->flags, LU(g_nvn.pool_bytes >> 20),
