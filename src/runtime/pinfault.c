@@ -231,7 +231,7 @@ uint32_t o2n_pinned_fault(const uint8_t *frame, uint32_t esr) {
     return 0u;
 }
 
-/* The stack that the exception entry calls C on; RAM compression may have made it. */
+/* The stack that the exception entry calls C on; the set-up of an aliased heap may have made it. */
 static bool entry_stack(void) {
     if (g_o2n_zstack_top == 0u) {
         uint8_t *stack = memalign(16u, O2N_ENTRY_STACK);

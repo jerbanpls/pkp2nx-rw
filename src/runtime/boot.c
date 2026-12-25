@@ -101,6 +101,7 @@ static void undo_boot(void)
         O2N_ERR("cleanup: SetHeapSize back to the launcher's own: 0x%x; the heap stays large", rc);
     }
     o2n_logfile_pump();
+    o2n_gate_reset(); /* last: until here it describes what was mapped */
 }
 
 /* --- mapped -------------------------------------------------------------------- */
@@ -123,6 +124,7 @@ static bool protect_code(void)
     }
     if (R_SUCCEEDED(rc)) {
         O2N_INFO("mapped %-8s at 0x%lx", "patches", LU(g_boot.dst + lay->patch_offset));
+        o2n_logfile_pump(); /* the next call can hang */
         rc = svcSetProcessMemoryPermission(g_boot.self, g_boot.dst + lay->patch_offset,
                                            lay->patch_size, Perm_Rx);
     }
@@ -254,6 +256,7 @@ static bool start_lazy_memory(const O2nGameInfo *gi)
         return false;
     }
     o2n_reclaim_own();
+    o2n_pin_start();
     return true;
 }
 
@@ -279,7 +282,6 @@ static void start_heap(void)
             o2n_zram_self_test();
         }
     }
-    o2n_pin_start(); /* after RAM compression, whose stack it can share */
 }
 
 /* --- entry ------------------------------------------------------------------------ */
@@ -324,6 +326,7 @@ static void test_graphics(void)
 static bool start_graphics(void (*release_display)(void))
 {
     o2n_logfile_pump(); /* the last lines that the boot console can show */
+    o2n_logfile_set_mirror(NULL);
     if (release_display) {
         release_display();
     }
@@ -371,6 +374,7 @@ static void last_calls(void)
 {
     g_o2n_fps.block = o2n_saltynx_find();
     boot_handheld_clocks();
+    o2n_nvn_clocks_open(); /* the GPU's clock for the log and the overlay */
     o2n_logfile_pump(); /* a step from here on may not come back */
 }
 
