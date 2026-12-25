@@ -42,8 +42,9 @@ void o2n_nvn_gpu_span_add(uint32_t slot, uint64_t gpu, uint64_t size, uint64_t o
     const uint64_t page = off >> 12;
     const bool fits = !(off & 0xFFF) && page < SPAN_OFF_NONE;
     if (!gpu || !size ||
-        o2n_spanset_add(&g_nvn_gpu_spans, gpu, gpu + size, slot,
-                        fits ? (uint32_t)page : SPAN_OFF_NONE)) {
+        o2n_spanset_add(&g_nvn_gpu_spans,
+                        (O2nSpan){.lo = gpu, .hi = gpu + size, .tag = slot,
+                                  .aux = fits ? (uint32_t)page : SPAN_OFF_NONE})) {
         return;
     }
     static bool full;
@@ -272,7 +273,7 @@ static void code_chunk_drop(NvnPoolHost *h, uint64_t c, uint64_t chunk, bool laz
     if (out || under_range(h, c, c + chunk) || !seen_all(h->seen, u, end)) {
         return;
     }
-    const bool gone = lazy ? o2n_commit_drop(&g_o2n_commit, c, o2n_heap_unmap) == 0
+    const bool gone = lazy ? o2n_commit_drop(&g_o2n_commit, c) == 0
                            : o2n_gb_drop(&g_o2n_gb, c, chunk, &k_gb_ops) == chunk;
     if (!gone) {
         return;
@@ -340,7 +341,7 @@ static void cut_drop(uint32_t slot, NvnPoolHost *h, uint64_t off, uint64_t lead)
             c += chunk;
         } else if (lazy) {
             if (o2n_commit_mapped(&g_o2n_commit, c) &&
-                o2n_commit_drop(&g_o2n_commit, c, o2n_heap_unmap) == 0) {
+                o2n_commit_drop(&g_o2n_commit, c) == 0) {
                 given += chunk;
             }
             c += chunk;

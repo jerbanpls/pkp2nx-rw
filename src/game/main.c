@@ -21,9 +21,9 @@
 #include "o2n/loader.h"  /* our own image */
 #include "o2n/config.h"  /* profile and settings */
 #include "o2n/boot.h"    /* o2n_boot */
+#include "o2n/crash.h"   /* which thread this is */
 
-/* the runtime's notes about the launching thread and our own code */
-extern uint64_t g_o2n_launcher_tid;
+/* the runtime's notes about our own code */
 extern uint64_t g_o2n_self_start;
 extern uint64_t g_o2n_self_end;
 
@@ -149,7 +149,7 @@ int main(int argc, char **argv)
 {
     (void)argc, (void)argv;
 
-    svcGetThreadId(&g_o2n_launcher_tid, CUR_THREAD_HANDLE);
+    o2n_launcher_thread_note();
     o2n_loader_launcher_image(&g_o2n_self_start, &g_o2n_self_end);
 
     /* moves the folder of an older version; no file may be open before */

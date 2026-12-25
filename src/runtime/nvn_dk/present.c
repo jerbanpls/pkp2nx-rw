@@ -382,10 +382,10 @@ static void fp_totals(uint64_t t[TOT_COUNT])
     t[TOT_FAULTS] = __atomic_load_n(&g_o2n_commit.faults, __ATOMIC_RELAXED);
     t[TOT_BLOCKS] = g_nvn_blocks_made;
     t[TOT_BLOCK_TICKS] = g_blk_ticks;
-    t[TOT_PAUSES] = o2n_reclaim_pauses();
-    t[TOT_PAUSE_NS] = o2n_reclaim_pause_ns();
-    t[TOT_URGENT] = o2n_reclaim_urgent_passes();
-    t[TOT_URGENT_WAITED] = o2n_reclaim_waited_passes();
+    t[TOT_PAUSES] = o2n_reclaim_count(O2N_RECLAIM_PAUSES);
+    t[TOT_PAUSE_NS] = o2n_reclaim_count(O2N_RECLAIM_PAUSE_NS);
+    t[TOT_URGENT] = o2n_reclaim_count(O2N_RECLAIM_URGENT);
+    t[TOT_URGENT_WAITED] = o2n_reclaim_count(O2N_RECLAIM_WAITED);
     o2n_zram_back_totals(&t[TOT_ZBACK], &t[TOT_ZBACK_NS]);
     t[TOT_RELIEF] = o2n_stall_relief_pauses();
     t[TOT_ACQUIRE] = g_acquire_ticks;

@@ -164,6 +164,8 @@ static bool gb_ready(void)
     }
     /* The bits the two trackers keep, a chunk each. */
     O2nGbKeep *const keep = &g_o2n_gb_keep;
+    keep->of = &g_o2n_gb;
+    keep->hash = o2n_gb_hash;
     keep->bits = g_gb_keep_bits;
     keep->lost = g_gb_lost_bits;
     keep->reused = g_gb_reused_bits;
@@ -325,7 +327,7 @@ uint64_t o2n_nvn_lost_zero(const uint8_t *p, uint64_t size)
     const uint64_t start = (uint64_t)(uintptr_t)p, end = start + size;
     uint64_t zero = 0;
     for (uint64_t c = gb_floor(start); c < end; c += O2N_GB_CHUNK) {
-        if (!o2n_gb_is_lost(&g_o2n_gb_keep, &g_o2n_gb, c)) {
+        if (!o2n_gb_is_lost(&g_o2n_gb_keep, c)) {
             continue;
         }
         const uint64_t lo = c < start ? start : c;
@@ -422,7 +424,7 @@ static uint64_t keep_range(uint64_t lo, uint64_t hi)
             break;
         }
         if (plain) {
-            noted += o2n_gb_keep(&g_o2n_gb_keep, &g_o2n_gb, lo, end - lo, o2n_gb_hash);
+            noted += o2n_gb_keep(&g_o2n_gb_keep, lo, end - lo);
         }
         lo = end;
     }
@@ -526,7 +528,7 @@ void o2n_nvn_drop_check(uint32_t slot, uint32_t flags, const void *mem, uint64_t
     }
     const uint64_t a = (uint64_t)(uintptr_t)mem;
     uint64_t lost = 0;
-    const uint64_t kept = o2n_gb_keep_made_over(&g_o2n_gb_keep, &g_o2n_gb, a, size, &lost);
+    const uint64_t kept = o2n_gb_keep_made_over(&g_o2n_gb_keep, a, size, &lost);
     if (lost && gb_count(&g_lost_hit_bytes, &g_lost_hits, lost) < 256) {
         O2N_ERR("NVN: memory pool %u (0x%lx bytes, flags 0x%x) reads zero in %lu KiB: a finalized "
                 "pool left data there, and a reclaim gave them back",
@@ -586,7 +588,7 @@ void o2n_nvn_gb_forget(uint64_t addr, uint64_t size)
         return;
     }
     (void)o2n_gb_forget(&g_o2n_gb, addr, size);
-    o2n_gb_keep_forget(&g_o2n_gb_keep, &g_o2n_gb, addr, size);
+    o2n_gb_keep_forget(&g_o2n_gb_keep, addr, size);
 }
 
 /* The lines about finalized pools in gb_status. */

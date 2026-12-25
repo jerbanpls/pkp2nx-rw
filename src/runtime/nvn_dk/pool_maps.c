@@ -58,8 +58,7 @@ static bool map_piece(GpuMap *m, uint64_t *at)
     if (to > end || to <= *at) {
         to = end;
     }
-    uint64_t failed = 0;
-    if (o2n_commit_try_range(&g_o2n_commit, *at, to - *at, &failed)) {
+    if (o2n_commit_try_range(&g_o2n_commit, *at, to - *at).rc) {
         return false;
     }
     *at = to;
@@ -215,9 +214,7 @@ static uint32_t gpu_commit_lazy(NvnPoolHost *h, uint32_t slot, uint64_t addr, ui
     if (quick) {
         /* Another thread can be faster. A try, since o2n_commit_range keeps
            its first failure for the crash report. */
-        uint64_t failed = 0;
-        const uint32_t rc = o2n_commit_try_range(&g_o2n_commit, addr, size, &failed);
-        if (rc && o2n_commit_rc_waits(rc)) {
+        if (o2n_commit_rc_waits(o2n_commit_try_range(&g_o2n_commit, addr, size).rc)) {
             __atomic_add_fetch(&g_map_quick_back, 1, __ATOMIC_RELAXED);
             return gpu_commit_lazy(h, slot, addr, size, false);
         }

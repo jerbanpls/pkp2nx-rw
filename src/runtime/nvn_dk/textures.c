@@ -44,7 +44,7 @@ static void discard_sweep(NvnPoolHost *h)
     for (uint64_t c = (cpu + chunk - 1) & ~(chunk - 1); c + chunk <= end; c += chunk) {
         const bool idle = o2n_commit_mapped(&g_o2n_commit, c) && !window_used(h, c - cpu) &&
                           !window_used(h, c - cpu + chunk - 1);
-        if (idle && o2n_commit_drop(&g_o2n_commit, c, o2n_heap_unmap) == 0) {
+        if (idle && o2n_commit_drop(&g_o2n_commit, c) == 0) {
             h->back.dropped += chunk;
         }
     }
