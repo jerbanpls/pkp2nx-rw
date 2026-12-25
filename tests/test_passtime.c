@@ -72,6 +72,11 @@ int main(int argc, char **argv)
     const O2nDrawKind one={a,2,3}, two={b,4,5};
     uint16_t x=o2n_dt_find(&d,&one,1), y=o2n_dt_find(&d,&two,2);
     CHECK(x!=y && x==o2n_dt_find(&d,&one,1));
+    /* the same pass and vertex shader with another pixel shader is another draw */
+    static O2nDrawTable other;
+    o2n_dt_init(&other);
+    const O2nDrawKind ps={a,2,9};
+    CHECK(o2n_dt_find(&other,&one,1)!=o2n_dt_find(&other,&ps,1));
     uint16_t ids[]={x,y,O2N_DT_NONE,y,O2N_DT_NONE,x,O2N_DT_NONE,y,O2N_DT_NONE},rank[4];
     bool start[]={true,false,false,true,false,true,false,true,false};
     CHECK(o2n_dt_charge(&d,&(O2nDrawStamps){9,ts,start,ids,counters}));

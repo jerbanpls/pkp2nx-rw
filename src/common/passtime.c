@@ -432,17 +432,19 @@ void o2n_dt_init(O2nDrawTable *table)
 
 uint16_t o2n_dt_find(O2nDrawTable *t, const O2nDrawKind *kind, uint64_t frame)
 {
-    O2nDrawEnt *spare = NULL;
-    for (O2nDrawEnt *e=t->e; e!=t->e+O2N_DT_ENTRIES; ++e) {
-        const bool same = e->used && e->kind.pass==kind->pass && e->kind.vs==kind->vs &&
-                          e->kind.ps==kind->ps;
-        if (same || (!spare && !e->used)) spare = e;
-        if (same) break;
+    unsigned spare = O2N_DT_NONE;
+    for (unsigned i=0; i<O2N_DT_ENTRIES; ++i) {
+        const O2nDrawEnt *e = t->e+i;
+        if (!e->used) {
+            if (spare == O2N_DT_NONE) spare = i;
+        } else if (e->kind.vs==kind->vs && e->kind.ps==kind->ps && e->kind.pass==kind->pass) {
+            t->e[i].last = frame;
+            return (uint16_t)i;
+        }
     }
-    if (!spare) return O2N_DT_NONE;
-    if (!spare->used) *spare = (O2nDrawEnt){.used=true,.kind=*kind};
-    spare->last = frame;
-    return (uint16_t)(spare-t->e);
+    if (spare != O2N_DT_NONE)
+        t->e[spare] = (O2nDrawEnt){.used=true,.kind=*kind,.last=frame};
+    return (uint16_t)spare;
 }
 
 /* The draw's entry for the stretch from one stamp to the next, or NULL. */
