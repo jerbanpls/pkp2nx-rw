@@ -23,8 +23,8 @@ class Value
 
     bool isNull() const;
     bool truthy() const; // in the sense of a script: not null, false, zero or empty
-    std::string str(const std::string& def = "") const;
-    double num(double def = 0.0) const;
+    std::string str(const std::string& def = {}) const; // def: for what is no text
+    double num() const; // 0 for what is no number
     const List& list() const;
     const Members& members() const;
 

@@ -171,7 +171,7 @@ class Reader
         char* end = nullptr;
         n         = std::strtod(all.c_str(), &end);
         if (all.empty() || *end)
-            return fail("bad number");
+            return fail("not a number");
         rest.remove_prefix(all.size());
         return true;
     }
@@ -279,10 +279,10 @@ std::string Value::str(const std::string& def) const
     return text ? *text : def;
 }
 
-double Value::num(double def) const
+double Value::num() const
 {
     const double* number = std::get_if<double>(&is);
-    return number ? *number : def;
+    return number ? *number : 0.0;
 }
 
 const Value::List& Value::list() const
