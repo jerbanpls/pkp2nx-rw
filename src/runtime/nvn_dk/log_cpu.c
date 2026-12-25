@@ -169,7 +169,7 @@ static void game_cpu_read(GameCpu *g)
             continue;
         }
         const uint64_t d = o2n_cpu_delta(&seen, id, total);
-        o2n_top_add(g_busiest.e, FP_BUSIEST, &g_busiest.n, id, d, threads[i]);
+        o2n_top_add(g_busiest.e, FP_BUSIEST, &g_busiest.n, (O2nTopItem){id, d, threads[i]});
         s32 ideal = 0;
         u64 mask = 0;
         if (!d) {

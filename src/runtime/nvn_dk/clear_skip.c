@@ -140,9 +140,9 @@ static bool cs_repeat(const NvnReplayState *rs, const uint32_t *values, uint32_t
     const RecRenderTargets used = cs_targets(&rs->rt.last);
     const bool had_one = g_cs.last.armed;
     const DkScissor *sc = &rs->view.scissor0;
+    const O2nClearArea area = {sc->x, sc->y, sc->width, sc->height};
     const bool same =
-        o2n_cs_clear(&g_cs.last, &used, sizeof(used), values, n * sizeof(*values), true, sc->x,
-                     sc->y, sc->width, sc->height);
+        o2n_cs_clear(&g_cs.last, &used, sizeof(used), values, n * sizeof(*values), area);
     g_cs.of_depth = values[0] == 2;
     g_cs.skipped += same;
     g_cs.disarmed[OP_COUNT + CS_BY_CLEAR] += had_one && !same;

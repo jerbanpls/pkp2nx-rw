@@ -32,9 +32,9 @@ static void ds_collect(uint64_t age)
     marks_copy(ts, &g_ds.marks, 0, g_ds.n, true);
     marks_copy(values[0], &g_ds.marks, 1 * DS_MARKS, g_ds.n, false);
     marks_copy(values[1], &g_ds.marks, 2 * DS_MARKS, g_ds.n, false);
-    uint64_t frame_busy; /* the table has the sum */
-    const bool read =
-        o2n_dt_charge(&g_ds.dt, ts, g_ds.ent, g_ds.start, g_ds.n, counters, &frame_busy);
+    const O2nDrawStamps stamps = {
+        .n = g_ds.n, .ts = ts, .start = g_ds.start, .draw = g_ds.ent, .ctr = counters};
+    const bool read = o2n_dt_charge(&g_ds.dt, &stamps);
     if (read || age > FP_RING) {
         g_ds.marks_read += read ? g_ds.n : 0;
         g_ds.dropped += !read;

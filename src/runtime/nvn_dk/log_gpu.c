@@ -664,7 +664,7 @@ static void fp_pass_log(uint64_t n)
     fp_clear_skip_log(n);
 
     const uint64_t read = w->with_frames[1];
-    uint8_t order[FP_PASS_LINES];
+    uint16_t order[FP_PASS_LINES];
     /* First one line for a pass that was drawn at several sizes. */
     o2n_pt_merge_sizes(&g_passes, fp_keep_after());
     const uint32_t lines = o2n_pt_order(&g_passes, order, FP_PASS_LINES);

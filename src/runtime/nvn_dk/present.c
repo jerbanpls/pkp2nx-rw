@@ -244,19 +244,28 @@ static void fp_read_marks(const FpFrame *b, FpGpu *g)
         marks_copy(values[c], &g_fp.marks, fp_marks_at(b->no, c + 1), n, false);
     }
     FpWindow *w = &g_fp.w;
-    g->read = o2n_pt_charge(&g_passes, ts, b->mark_kind, b->mark_set, n,
-                            counted ? counters : NULL, &g->busy, &g->end, &g->timed);
+    const O2nPassStamps stamps = {.n = n,
+                                  .ts = ts,
+                                  .kind = b->mark_kind,
+                                  .pass = b->mark_set,
+                                  .from = b->mark_from,
+                                  .ctr = counted ? counters : NULL};
+    O2nPassTime time;
+    g->read = o2n_pt_charge(&g_passes, &stamps, &time);
+    g->busy = time.busy;
+    g->end = time.end;
+    g->timed = time.submits;
     if (!g->read || !g->timed) {
         w->late++;
         g_fp.gap_r = 0;
         return;
     }
-    uint64_t split, split_un, submit;
-    o2n_pt_gaps(ts, b->mark_kind, b->mark_from, n, &split, &split_un, &submit, &g->first);
+    const O2nPassGaps gaps = o2n_pt_gaps(&stamps);
+    g->first = gaps.first;
     w->gap_n++;
-    w->gap_split += split;
-    w->gap_split_un += split_un;
-    w->gap_submit += submit;
+    w->gap_split += gaps.split;
+    w->gap_split_un += gaps.split_unshown;
+    w->gap_submit += gaps.late;
     if (g_fp.gap_r && g_fp.gap_r + 1 == b->no && g_fp.gap_end && g->first >= g_fp.gap_end) {
         w->edge_n++;
         w->gap_edge += g->first - g_fp.gap_end;

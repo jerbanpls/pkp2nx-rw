@@ -57,39 +57,35 @@ static bool has_swap(const O2nGameInfo *gi, uint32_t k) {
     return false;
 }
 
+static bool same_row(const O2nGameInfo *gi, uint32_t a, uint32_t b) {
+    return a == b || o2n_option_same_group(gi->option[a].name, gi->option[b].name);
+}
+
+// Option k takes its place in the row. The first member of a group that changes
+// nothing itself is no choice of its own, but what "none of them" stands for,
+// unless the group has no other member.
+static void row_take(const O2nGameInfo *gi, O2nOptionRow *row, uint32_t k, bool alone) {
+    if (row->group && !alone && !row->none_option && !has_own_changes(gi, k)) {
+        row->none_option = k + 1;
+        return;
+    }
+    row->member[row->count++] = k;
+    row->swaps |= has_swap(gi, k);
+}
+
+// A group's row stands where its first member does in the profile.
 uint32_t o2n_option_rows(const O2nGameInfo *gi, O2nOptionRow *rows, uint32_t cap) {
     uint32_t n = 0;
     for (uint32_t k = 0; k < gi->option_count && n < cap; ++k) {
-        const char *name = gi->option[k].name;
-        if (in_upscale_group(gi, name)) continue;
-        bool group = o2n_option_group_len(name) > 0;
-        // A group's row stands at its first member; later members are in it already.
-        bool repeat = false;
-        for (uint32_t j = 0; group && j < k && !repeat; ++j)
-            repeat = o2n_option_same_group(gi->option[j].name, name);
-        if (repeat) continue;
-        O2nOptionRow *r = rows + n;
-        ++n;
-        memset(r, 0, sizeof *r);
-        r->group = group;
-        r->none_member = -1;
-        if (!group) {
-            r->member[r->count++] = k;
-            r->swaps = has_swap(gi, k);
-            continue;
-        }
-        uint32_t size = 0;
+        if (in_upscale_group(gi, gi->option[k].name)) continue;
+        uint32_t first = 0, size = 0;
+        while (!same_row(gi, first, k)) ++first;
+        if (first < k) continue;
+        for (uint32_t j = k; j < gi->option_count; ++j) size += same_row(gi, j, k);
+        O2nOptionRow *row = &rows[n++];
+        *row = (O2nOptionRow){.group = o2n_option_group_len(gi->option[k].name) > 0};
         for (uint32_t j = k; j < gi->option_count; ++j)
-            size += o2n_option_same_group(gi->option[j].name, name);
-        for (uint32_t j = k; j < gi->option_count; ++j) {
-            if (!o2n_option_same_group(gi->option[j].name, name)) continue;
-            if (size > 1 && r->none_member < 0 && !has_own_changes(gi, j)) {
-                r->none_member = (int)j;
-                continue;
-            }
-            r->member[r->count++] = j;
-            if (has_swap(gi, j)) r->swaps = true;
-        }
+            if (same_row(gi, j, k)) row_take(gi, row, j, size == 1);
     }
     return n;
 }
@@ -99,10 +95,9 @@ uint32_t o2n_option_row_choices(const O2nOptionRow *row) {
 }
 
 int o2n_option_row_choice(const O2nGameInfo *gi, const O2nConfig *cfg, const O2nOptionRow *row) {
-    bool chosen;
-    if (!row->group) return o2n_option_on(gi, cfg, row->member[0], &chosen) ? 1 : 0;
+    if (!row->group) return o2n_option_on(gi, cfg, row->member[0]) ? 1 : 0;
     for (uint32_t i = 0; i < row->count; ++i)
-        if (o2n_option_on(gi, cfg, row->member[i], &chosen)) return (int)i + 1;
+        if (o2n_option_on(gi, cfg, row->member[i])) return (int)i + 1;
     return 0;
 }
 
@@ -111,76 +106,58 @@ bool o2n_option_row_set(const O2nGameInfo *gi, O2nConfig *cfg, const O2nOptionRo
     bool ok = true;
     for (uint32_t i = 0; i < row->count; ++i)
         ok &= o2n_config_set_option(cfg, gi->option[row->member[i]].name, choice == (int)i + 1);
-    if (row->none_member >= 0)
-        ok &= o2n_config_set_option(cfg, gi->option[row->none_member].name, choice == 0);
+    if (row->none_option)
+        ok &= o2n_config_set_option(cfg, gi->option[row->none_option - 1].name, choice == 0);
     return ok;
 }
 
+// The first n characters of s.
+static void put_part(char *out, size_t size, const char *s, size_t n) {
+    if (n < size) size = n + 1;
+    put(out, size, s);
+}
+
+// A group is called what stands before the ": " of its first member's label, or
+// before the ':' of its name.
 void o2n_option_row_title(const O2nGameInfo *gi, const O2nOptionRow *row, char *out, size_t outsz) {
-    const O2nOption *head = gi->option + row->member[0];
-    if (!row->group) {
-        put(out, outsz, head->label[0] ? head->label : head->name);
-        return;
-    }
-    const char *sep = label_split(head->label);
-    if (sep) {
-        size_t n = (size_t)(sep - head->label);
-        if (outsz) {
-            if (n > outsz - 1) n = outsz - 1;
-            memcpy(out, head->label, n);
-            out[n] = 0;
-        }
-        return;
-    }
-    size_t g = o2n_option_group_len(head->name);
-    if (outsz) {
-        if (g > outsz - 1) g = outsz - 1;
-        memcpy(out, head->name, g);
-        out[g] = 0;
-    }
+    const O2nOption *head = &gi->option[row->member[0]];
+    const char *value = label_split(head->label);
+    if (row->group && value) put_part(out, outsz, head->label, (size_t)(value - head->label));
+    else if (row->group) put_part(out, outsz, head->name, o2n_option_group_len(head->name));
+    else put(out, outsz, head->label[0] ? head->label : head->name);
 }
 
-// The option a choice stands for, or NULL (single option: its own; group: a member, the
-// none member for choice 0 and for a choice past the end).
-static const O2nOption *choice_option(const O2nGameInfo *gi, const O2nOptionRow *row, int choice) {
-    if (!row->group) return &gi->option[row->member[0]];
-    if (choice >= 1 && (uint32_t)choice <= row->count) return &gi->option[row->member[choice - 1]];
-    return row->none_member >= 0 ? &gi->option[row->none_member] : NULL;  // choice 0, or none such
+// The option that is on with a choice of a group, or NULL: a member, else the
+// one that stands for none of them.
+static const O2nOption *group_choice(const O2nGameInfo *gi, const O2nOptionRow *row, int choice) {
+    const uint32_t i = (uint32_t)choice - 1u;
+    if (i < row->count) return &gi->option[row->member[i]];
+    return row->none_option ? &gi->option[row->none_option - 1] : NULL;
 }
 
-void o2n_option_row_value(const O2nGameInfo *gi, const O2nConfig *cfg, const O2nOptionRow *row,
-                          int choice, char *out, size_t outsz) {
-    (void)cfg;
-    if (!row->group) {
-        put(out, outsz, choice ? "On" : "Off");
-        return;
-    }
-    const O2nOption *o = choice_option(gi, row, choice);
+void o2n_option_row_value(const O2nGameInfo *gi, const O2nOptionRow *row, int choice,
+                          char *out, size_t outsz) {
+    const O2nOption *o = row->group ? group_choice(gi, row, choice) : NULL;
     if (o) choice_text(o, out, outsz);
-    else put(out, outsz, "Default");
+    else if (row->group) put(out, outsz, "Default");
+    else put(out, outsz, choice ? "On" : "Off");
+}
+
+// The label of a group's member, unless it only says what title and value do.
+static const char *label_note(const O2nOption *o) {
+    char value[O2N_OPTION_LABEL_MAX];
+    if (label_split(o->label)) return "";
+    choice_text(o, value, sizeof value);
+    return strcmp(o->label, value) ? o->label : "";
 }
 
 void o2n_option_row_note(const O2nGameInfo *gi, const O2nConfig *cfg, const O2nOptionRow *row,
                          char *out, size_t outsz) {
-    const O2nOption *o = choice_option(gi, row, o2n_option_row_choice(gi, cfg, row));
-    if (!o) {
-        put(out, outsz, "");
-        return;
-    }
-    if (o->note[0]) {
-        put(out, outsz, o->note);
-        return;
-    }
-    if (!row->group) {
-        put(out, outsz, "");
-        return;
-    }
-    // The member's label, unless it only says what the title and value already do.
-    char title[O2N_OPTION_LABEL_MAX], value[O2N_OPTION_LABEL_MAX];
-    o2n_option_row_title(gi, row, title, sizeof title);
-    choice_text(o, value, sizeof value);
-    bool said = label_split(o->label) || strcmp(o->label, value) == 0;
-    put(out, outsz, said ? "" : o->label);
+    const O2nOption *o = &gi->option[row->member[0]];
+    if (row->group) o = group_choice(gi, row, o2n_option_row_choice(gi, cfg, row));
+    const char *note = o ? o->note : "";
+    if (o && !note[0] && row->group) note = label_note(o);
+    put(out, outsz, note);
 }
 
 void o2n_config_prune_options(O2nConfig *cfg, const O2nGameInfo *gi) {
@@ -349,23 +326,24 @@ static bool at_lowest(const O2nGameInfo *gi, const O2nConfig *cfg) {
     return o2n_render_choice(gi, cfg) + 1 >= sizes_of(gi, sz);
 }
 
+// What it does, or what keeps it from doing it.
 void o2n_dynamic_note(const O2nGameInfo *gi, const O2nConfig *cfg, char *out, size_t outsz) {
-    if (!outsz) return;
     O2nSceneChoice ch;
     o2n_scene_choice(gi, cfg, &ch);
-    if (!cfg->dynamic) {
-        put(out, outsz, "Lowers 3D resolution to hold the FPS limit");
-    } else if (cfg->fps_limit == 0) {
-        put(out, outsz, "Needs an FPS limit");
-    } else if (at_lowest(gi, cfg)) {
-        put(out, outsz, "Render resolution is already the lowest");
-    } else if (!ch.dyn) {
-        O2nSize sz[O2N_RENDER_SIZE_MAX];
-        sizes_of(gi, sz);
-        o2n_snprintf(out, outsz, "Lowest resolution must be below %ux%u", (unsigned)sz[o2n_render_choice(gi, cfg)].w,
-                     (unsigned)sz[o2n_render_choice(gi, cfg)].h);
-    } else {
-        o2n_snprintf(out, outsz, "Down to %ux%u to hold %u fps", (unsigned)ch.fw, (unsigned)ch.fh, (unsigned)cfg->fps_limit);
+    const char *s = "Lowers 3D resolution to hold the FPS limit";
+    if (cfg->dynamic && cfg->fps_limit == 0) s = "Needs an FPS limit";
+    else if (cfg->dynamic && at_lowest(gi, cfg)) s = "Render resolution is already the lowest";
+    else if (cfg->dynamic) s = NULL;
+
+    if (s) {
+        put(out, outsz, s);
+    } else if (outsz && ch.dyn) {
+        o2n_snprintf(out, outsz, "Down to %ux%u to hold %u fps", (unsigned)ch.fw, (unsigned)ch.fh,
+                     (unsigned)cfg->fps_limit);
+    } else if (outsz) {
+        char size[16];
+        o2n_size_text(gi, o2n_render_choice(gi, cfg), size, sizeof size);
+        o2n_snprintf(out, outsz, "Lowest resolution must be below %s", size);
     }
 }
 

@@ -24,39 +24,49 @@ uint32_t o2n_vmap_check(int64_t voff, uint64_t size, uint64_t vsize,
 
 const char *o2n_vmap_why(uint32_t rc)
 {
-    switch (rc) {
-    case O2N_VMAP_OK: return "ok";
-    case O2N_VMAP_RANGE: return "outside the virtual or the physical pool, or empty";
-    case O2N_VMAP_ALIGN: return "not whole 64 KiB pages (smaller pages are not mapped on the Switch 1 backend)";
-    default: return "unknown";
-    }
+    static const char *const reasons[]={
+        [O2N_VMAP_OK]="ok",
+        [O2N_VMAP_RANGE]="outside the virtual or the physical pool, or empty",
+        [O2N_VMAP_ALIGN]="not whole 64 KiB pages (smaller pages are not mapped on the Switch 1 backend)",
+    };
+    return rc<sizeof reasons/sizeof reasons[0] ? reasons[rc] : "unknown";
+}
+
+/* Bytes of the run in front of a place in the virtual pool: none to all of it. */
+static uint64_t bytes_before(const O2nVmapRun *r, uint64_t place)
+{
+    if (place<=r->voff) return 0;
+    return place-r->voff<r->size ? place-r->voff : r->size;
 }
 
 bool o2n_vmap_overlaps(const O2nVmapRun *r, uint64_t lo, uint64_t hi)
 {
-    return lo<hi && r->size && r->voff<hi &&
-           (lo<=r->voff || lo-r->voff<r->size);
+    return bytes_before(r,lo)<bytes_before(r,hi);
+}
+
+/* The run without its first bytes. */
+static O2nVmapRun behind(O2nVmapRun r, uint64_t bytes)
+{
+    r.voff+=bytes;
+    r.poff+=bytes;
+    r.size-=bytes;
+    return r;
 }
 
 uint32_t o2n_vmap_cut(const O2nVmapRun *r, uint64_t lo, uint64_t hi, O2nVmapRun out[2])
 {
-    O2nVmapRun original=*r;
-    if (!o2n_vmap_overlaps(&original,lo,hi)) {
-        *out=original;
-        return 1;
+    const O2nVmapRun whole=*r; /* out may be where r is */
+    const uint64_t front=bytes_before(r,lo), upto=bytes_before(r,hi);
+    uint32_t n=0;
+    if (front>=upto) { /* not met */
+        out[n++]=whole;
+        return n;
     }
-    unsigned n=0;
-    if (lo>original.voff) {
-        out[n]=original;
-        out[n++].size=lo-original.voff;
+    if (front) {
+        out[n]=whole;
+        out[n++].size=front;
     }
-    uint64_t skipped=hi-original.voff;
-    if (skipped<original.size) {
-        out[n]=original;
-        out[n].voff=hi;
-        out[n].poff+=skipped;
-        out[n++].size-=skipped;
-    }
+    if (upto<whole.size) out[n++]=behind(whole,upto);
     return n;
 }
 

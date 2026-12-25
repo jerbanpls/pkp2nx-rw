@@ -43,10 +43,11 @@ int main(int argc, char **argv)
     CHECK(!o2n_patch_branches(p,n,text,NULL,err,sizeof err) && p[1].new_word==0x940003fd);
     uint8_t image[24]={0};
     bool applied[2]={0};
+    const O2nPatchImage module={"main",image,8,16,8};
     image[16]=2;
-    CHECK(o2n_patch_apply(image,8,16,8,"main",p,n,applied,err,sizeof err)==-1 && !image[0]);
+    CHECK(o2n_patch_apply(&module,p,n,applied,err,sizeof err)==-1 && !image[0]);
     image[16]=0;
-    CHECK(o2n_patch_apply(image,8,16,8,"main",p,n,applied,err,sizeof err)==2);
+    CHECK(o2n_patch_apply(&module,p,n,applied,err,sizeof err)==2);
     CHECK(image[0]==1 && applied[0] && applied[1]);
     O2nCode code={0};
     CHECK(o2n_code_parse("cave+0x4 0x1 b:main+0x0",&code));
