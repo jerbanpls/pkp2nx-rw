@@ -27,6 +27,7 @@ from card_core import CardError  # noqa: E402
 from card_ftp import FtpWay, connect_from_env  # noqa: E402
 from ftp_fixture import FtpCard  # noqa: E402
 from o2n_card import LocalCard  # noqa: E402
+from sdftp_edit import SETTINGS_KEYS  # noqa: E402
 from sdftp_remove import rm_allowed  # noqa: E402
 
 HOME = "/switch/pkp2nx"
@@ -429,6 +430,11 @@ class Folder(Case):
         self.assertEqual(removed, [ini + ".new", ini, ini + ".part"])
         self.assertEqual(self.sdftp("--via", self.sd, "rm-game", self.profile, "settings", "--yes")[0], 0)
         self.assertEqual(list(self.sd.rglob("settings.ini*")), [])
+
+    def test_set_knows_every_setting_of_the_console(self):
+        table = re.search(r"k_settings\[\] = \{(.*?)\n\};", (REPO / "src/common/config.c").read_text(),
+                          re.DOTALL)
+        self.assertEqual(sorted(re.findall(r'SETTING\("(\w+)"', table[1])), sorted(SETTINGS_KEYS))
 
     def test_removing_a_game(self):
         self.assertEqual(self.sdftp("--via", self.sd, "push-romfs", self.profile)[0], 0)

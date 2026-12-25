@@ -10,8 +10,8 @@ from sdftp_common import die
 # What o2n_config_load reads (src/common/config.c), besides the option lines.
 SETTINGS_KEYS = """log_level svc_trace ipc_trace boot_stop retry_stop overlay video_capture
     system_language loading_screen render upscaling dynamic dynamic_floor texture_size
-    ram_compression romfs_read_ahead gpu_pool_premap frame_gen fourth_core online_events
-    clock_date docked_output fps_limit diagnostics draw_timing gpu_timing draw_dump_sticks""".split()
+    ram_compression extra_memory romfs_read_ahead gpu_pool_premap frame_gen fourth_core
+    online_events cloud_host cloud_time_port clock_date docked_output fps_limit diagnostics draw_timing gpu_timing draw_dump_sticks""".split()
 
 
 def edits_from(words, options):
