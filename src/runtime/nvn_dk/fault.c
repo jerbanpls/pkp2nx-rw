@@ -638,13 +638,14 @@ static void list_table_log(uint32_t qi, const QueueRing *r, bool in_submit)
 {
     for (uint32_t back = 1; back <= 16 && back <= r->seq; back++) {
         const uint32_t s = r->seq - back, i = s % PROG_N;
-        const uint64_t first = s ? r->list_rec[(s - 1) % PROG_N] + 1 : 1;
+        const volatile ProgSlot *const reports = r->reports.cpu;
+        const uint64_t first = s ? r->lists[(s - 1) % PROG_N].last_rec + 1 : 1;
         const int passed = list_passed(r, s);
         O2N_ERR("NVN: queue %u: in list %u are the records %lu-%lu: %s (its report slot %s, "
                 "timestamp 0x%lx)%s",
-                qi + 1, s, UL(first), UL(r->list_rec[i]),
+                qi + 1, s, UL(first), UL(r->lists[i].last_rec),
                 passed == 1 ? "the GPU passed it" : passed == 0 ? "not passed" : "not known",
-                r->prog_ok[i] ? "armed" : "not armed", UL(r->prog_cpu ? r->prog_cpu[i].ts : 0),
+                r->lists[i].reports ? "armed" : "not armed", UL(reports ? reports[i].ts : 0),
                 in_submit && back == 1 ? " (not sent yet)" : "");
     }
 }

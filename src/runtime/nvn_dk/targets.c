@@ -15,7 +15,7 @@ static void hl_start(const NvnQueueHost *q, uint32_t qi)
     if (g_cap_on) {
         return; /* the capture that runs logs them */
     }
-    cap_start(g_presents_seen + 1, CAP_ALPHA, CAP_HL_LINES);
+    cap_start(g_pres.seen + 1, CAP_ALPHA, CAP_HL_LINES);
     hl_dump(q, q->records > HL_BEFORE ? q->records - HL_BEFORE : 1, q->records - 1);
 }
 
@@ -298,12 +298,12 @@ typedef struct {
 static bool copy_slices(NvnQueueHost *q, const CopySide *src, const CopySide *dst, uint32_t bpb,
                         bool flip_z)
 {
-    QueueBlock *const stage = &g_rings[queue_index(q)].stg;
+    QueueBlock *const stage = &g_rings[queue_index(q)].side[SIDE_SLICES];
     const uint64_t bytes = (uint64_t)src->r.width * src->r.height * bpb;
     if (!bytes || !queue_block(stage, bytes, "a copy from slices of a 3D texture")) {
         return false;
     }
-    const DkCopyBuf buf = {.addr = dkMemBlockGetGpuAddr(stage->mem)}; /* strides 0: packed */
+    const DkCopyBuf buf = {.addr = dkMemBlockGetGpuAddr(stage->blocks[0])}; /* strides 0: packed */
     const uint32_t n = src->r.depth ? src->r.depth : 1;
     for (uint32_t i = 0; i < n; i++) {
         const uint32_t z = src->r.z + (flip_z ? n - 1 - i : i);
@@ -411,7 +411,7 @@ static bool slice_image(QueueBlock *b, uint32_t format, uint32_t flags, uint32_t
     if (!queue_block(b, dkImageLayoutGetSize(&layout), what)) {
         return false;
     }
-    dkImageInitialize(img, &layout, b->mem, 0);
+    dkImageInitialize(img, &layout, b->blocks[0], 0);
     dkImageViewDefaults(view, img);
     return true;
 }
@@ -446,11 +446,11 @@ static void blit_image(NvnQueueHost *q, const CopySide *src, const CopySide *dst
     ONCE_INFO("NVN: slices of 3D textures are blitted one by one through 2D images (first blit: "
               "%ux%ux%u at slice %u to %ux%ux%u at slice %u)",
               sr->width, sr->height, sr->depth, sr->z, dr->width, dr->height, dr->depth, dr->z);
-    QueueRing *ring = &g_rings[queue_index(q)];
+    QueueBlock *const side = g_rings[queue_index(q)].side;
     DkImage simg, dimg;
     DkImageView sflat, dflat;
-    if ((from_3d && !blit_slice_image(&ring->bsrc, src->t, src->v, sr, &simg, &sflat)) ||
-        (into_3d && !blit_slice_image(&ring->bdst, dst->t, dst->v, dr, &dimg, &dflat))) {
+    if ((from_3d && !blit_slice_image(&side[SIDE_BLIT_FROM], src->t, src->v, sr, &simg, &sflat)) ||
+        (into_3d && !blit_slice_image(&side[SIDE_BLIT_INTO], dst->t, dst->v, dr, &dimg, &dflat))) {
         ONCE("NVN: slices of a 3D texture are not blitted: the 2D images to do it with got no "
              "memory");
         return;
@@ -511,13 +511,14 @@ static void clear_view(NvnQueueHost *q, const DkImageView *v, const DkImageRect 
 }
 
 /* The queue's 2D image for slice clears, as large as want says. If that is
-   what clr_fill has, the block is large enough and stays. False (logged):
+   what clear_has says, the block is large enough and stays. False (logged):
    there is none. */
 static bool clear_image(QueueRing *r, const ClearFill *want, DkImage *img, DkImageView *flat)
 {
     uint32_t align = 0;
-    const bool made = slice_image(&r->clr, want->format, DkImageFlags_UsageRender, want->width,
-                                  want->height, "ClearTexture of 3D slices", img, flat, &align);
+    const bool made =
+        slice_image(&r->side[SIDE_CLEAR], want->format, DkImageFlags_UsageRender, want->width,
+                    want->height, "ClearTexture of 3D slices", img, flat, &align);
     if (align) {
         ONCE("NVN: slices of a 3D texture are not cleared: format %u needs an image that begins at "
              "a multiple of %u bytes",
@@ -535,7 +536,7 @@ static void clear_slices_count(uint32_t n)
     cleared += n;
     if (cleared >= 64 && (cleared ^ before) > (cleared & before)) {
         O2N_INFO("NVN: 3D textures: %u slices were cleared in %lu presents", cleared,
-                 LU(g_presents_seen));
+                 LU(g_pres.seen));
     }
 }
 
@@ -559,20 +560,22 @@ static void clear_slices(NvnQueueHost *q, const ClearPlan *p, uint32_t mask,
     clear_slices_count(box->depth);
     const bool masked = (mask & DkColorMask_RGBA) != DkColorMask_RGBA;
     /* Volumes are often cleared slice by slice: the colour may still be there. */
-    bool filled = !masked && r->clr_filled && !memcmp(&r->clr_fill, &want, sizeof(want));
+    bool filled = !masked && want.format &&
+                  !memcmp(&r->clear_has, &want, sizeof(want));
     if (g_ct_told < CT_TOLD) {
         O2N_INFO("NVN:   texture clear %u: slices %u+%u, %ux%u at %u,%u, by a 2D image at gpu "
                  "0x%lx%s%s",
                  g_ct_told, box->z, box->depth, box->width, box->height, box->x, box->y,
-                 LU(dkMemBlockGetGpuAddr(r->clr.mem)),
+                 LU(dkMemBlockGetGpuAddr(r->side[SIDE_CLEAR].blocks[0])),
                  masked ? ", with each slice read first (channels masked)" : "",
                  filled ? ", which still has this colour" : "");
     }
     uint32_t bw, bh;
     const uint32_t bytes = o2n_dk_format_block(p->format, &bw, &bh);
-    const CopySide image = {.v = &flat, .r = {0, 0, 0, want.width, want.height, 1}, .bw = 1, .bh = 1};
+    const CopySide image = {
+        .v = &flat, .r = {0, 0, 0, want.width, want.height, 1}, .bw = 1, .bh = 1};
     CopySide slice = {.v = &p->view, .r = slice_texels(box, 1, 1, box->z), .bw = 1, .bh = 1};
-    r->clr_filled = false;
+    r->clear_has.format = 0; /* until it is known */
     bool ok = true;
     for (const uint32_t end = box->z + box->depth; ok && slice.r.z < end; slice.r.z++) {
         if (!filled) {
@@ -596,8 +599,9 @@ static void clear_slices(NvnQueueHost *q, const ClearPlan *p, uint32_t mask,
         O2N_ERR("NVN: a ClearTexture of 3D slices is skipped for lack of staging memory");
         return;
     }
-    r->clr_fill = want;
-    r->clr_filled = filled;
+    if (filled) {
+        r->clear_has = want;
+    }
     /* Samplers must not see texture cache lines from before. */
     dkCmdBufBarrier(q->cb, DkBarrier_Full, DkInvalidateFlags_Image);
 }

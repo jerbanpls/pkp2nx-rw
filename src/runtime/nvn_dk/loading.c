@@ -433,7 +433,7 @@ static int present_acquire(NvnQueueHost *q, NvnWinHost *w, bool of_game)
     const uint64_t start = armGetSystemTick();
     const int img = image_take(q, w);
     const uint64_t waited = armGetSystemTick() - start;
-    g_acquire_ticks += waited;
+    g_pres.waited.image += waited;
     if (of_game) {
         __atomic_store_n(&g_o2n_gfx.acq_wait, waited, __ATOMIC_RELAXED);
         __atomic_add_fetch(&g_o2n_gfx.acq_seq, 1u, __ATOMIC_RELEASE);
@@ -476,7 +476,7 @@ static Shown present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_
     output_follow(w, false);
     int img = present_acquire(q, w, of_game);
 
-    const uint64_t waits = g_ringwait_ticks;
+    const uint64_t waits = g_ring_use.waited;
     ring_begin(q);
     const uint32_t tslot = idx < NVN_WINDOW_TEXTURES ? w->tex[idx] : 0;
     const NvnTexHost *const t = nvn_tex_host(tslot);
@@ -496,11 +496,11 @@ static Shown present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_
     }
     mk_present(q, 3);
     ring_submit(q);
-    g_pring_ticks += g_ringwait_ticks - waits; /* only what this present waited */
+    g_pres.waited.ring += g_ring_use.waited - waits; /* only what this present waited */
 
     const uint64_t start = armGetSystemTick();
     image_present(q, w, img);
-    g_qpresent_ticks += armGetSystemTick() - start;
+    g_pres.waited.show += armGetSystemTick() - start;
     return (Shown){tslot, image != NULL};
 }
 
@@ -555,7 +555,7 @@ static uint32_t present(uint32_t qslot, uint32_t wslot, uint32_t idx, const int3
     const Shown shown = present_frame(q, w, idx, 0, g_present_group);
     const uint64_t n = ++w->presents;
     g_shown_gen++;
-    g_sc_nimg = w->nimg;
+    g_pres.images = w->nimg;
     present_steps(qslot, n);
     const uint64_t now = armGetSystemTick();
     ovl_present_seen(qslot, wslot, idx, now);

@@ -287,9 +287,9 @@ typedef struct {
 static ReplaySplit replay_split(void)
 {
     ReplaySplit s = {
-        .ring = g_ringwait_ticks,
-        .handoff = g_handoff_ticks,
-        .handoffs = g_handoff_n,
+        .ring = g_ring_use.waited,
+        .handoff = g_handed_over.ticks,
+        .handoffs = g_handed_over.n,
         .block = g_blk_ticks,
         .blocks = g_nvn_blocks_made,
         .load = g_ld_ticks,
@@ -357,7 +357,7 @@ static void queue_fence(NvnQueueHost *q, DkFence *f)
 {
     l2_wait_list(q);
     dkQueueSignalFence(q->q, f, true);
-    queue_flush(q->q);
+    queue_flush(q);
 }
 
 /* Fences sync i on queue q, and tells the game threads. */
@@ -393,7 +393,7 @@ static uint32_t call_queue_wait(NvnCall *c)
     NvnSyncHost *const s = call_sync(c->a[1]);
     if (q && s && s->state == 1) { /* there is a fence in it */
         dkQueueWaitFence(q->q, &s->fence);
-        queue_sent(q->q);
+        queue_got_work(q);
     }
     return 0;
 }
@@ -431,7 +431,8 @@ static uint32_t call_finish(NvnCall *c)
     if (!q) {
         return 0;
     }
-    DkFence *const f = &g_rings[queue_index(q)].finish;
+    static DkFence finish[NVN_MAX_QUEUES]; /* the newest of each queue */
+    DkFence *const f = &finish[queue_index(q)];
     if (!c->a[1]) {
         queue_fence(q, f);
     }
@@ -579,7 +580,7 @@ static void call_order(const NvnCall *c)
     if (__atomic_load_n(&g_nvn_fa.pending, __ATOMIC_RELAXED) && !frame_ahead_free(c)) {
         frame_ahead_settle(c->op);
     }
-    if (g_serialize == 2 && g_serialize_sent) {
+    if (g_serial.mode == SERIAL_CALLS && g_serial.lists_sent) {
         /* gpu_serialize = calls: all but the calls that make up a frame. */
         const uint32_t frame = 1u << NC_SUBMIT | 1u << NC_QUEUE_FENCE | 1u << NC_QUEUE_WAIT |
                                1u << NC_QUEUE_FINISH | 1u << NC_SYNC_POLL | 1u << NC_PRESENT;

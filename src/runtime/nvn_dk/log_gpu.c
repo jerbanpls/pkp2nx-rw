@@ -320,13 +320,13 @@ static void fp_barrier_log(uint64_t n)
              "asked for it. In %lu of these %lu frames barriers that invalidate the texture or "
              "shader cache flushed it too (gpu_barrier_l2 %s)",
              TENTHS(w->l2 * 10 / n), TENTHS(w->l2_asked * 10 / n), UL(w->l2_frames), UL(n),
-             mode_name(g_barrier_l2_mode, O2N_BARRIER_L2_OFF, O2N_BARRIER_L2_ALTERNATE));
+             mode_name(g_barrier_l2.mode, O2N_BARRIER_L2_OFF, O2N_BARRIER_L2_ALTERNATE));
     const uint64_t added = grown(&g_tb_logged, g_tb_added);
     O2N_INFO("frame pacing: %lu.%lu barriers a frame were added, each where the game bound other "
              "render targets after drawing without a barrier; that was on in %lu of these %lu "
              "frames (gpu_target_barrier %s)",
              TENTHS(added * 10 / n), UL(w->tb_frames), UL(n),
-             mode_name(g_target_barrier_mode, O2N_TARGET_BARRIER_OFF,
+             mode_name(g_target_barrier.mode, O2N_TARGET_BARRIER_OFF,
                        O2N_TARGET_BARRIER_ALTERNATE));
 }
 
@@ -456,22 +456,22 @@ static void fp_clear_skip_log(uint64_t n)
     O2N_INFO("frame pacing: %lu.%lu clears a frame were left out, as they repeat one with the same "
              "targets, values and masks and at least their scissor, with no write in between; that "
              "was on in %lu of these %lu frames (gpu_clear_skip %s)",
-             TENTHS(g_cs_skipped * 10 / n), UL(g_fp.w.cs_frames), UL(n),
-             mode_name(g_clear_skip_mode, O2N_CLEAR_SKIP_OFF, O2N_CLEAR_SKIP_ALTERNATE));
+             TENTHS(g_cs.skipped * 10 / n), UL(g_fp.w.cs_frames), UL(n),
+             mode_name(g_cs.option.mode, O2N_CLEAR_SKIP_OFF, O2N_CLEAR_SKIP_ALTERNATE));
     char buf[256];
     Text t = text_in(buf, sizeof(buf));
     for (uint32_t k = 0; k < 5 && text_room(&t, 64); k++) {
         uint32_t best = 0;
-        for (uint32_t why = 1; why < CS_WHY_COUNT; why++) {
-            best = g_cs_disarm[why] > g_cs_disarm[best] ? why : best;
+        for (uint32_t why = 1; why < OP_COUNT + CS_REASONS; why++) {
+            best = g_cs.disarmed[why] > g_cs.disarmed[best] ? why : best;
         }
-        if (!g_cs_disarm[best]) {
+        if (!g_cs.disarmed[best]) {
             break;
         }
-        const char *name = best >= OP_COUNT ? k_cs_why[best - OP_COUNT] : k_op_name[best];
+        const char *name = best >= OP_COUNT ? k_cs_reason[best - OP_COUNT] : k_op_name[best];
         text_add(&t, "%s%s %lu.%lu", k ? ", " : " ", name ? name : "?",
-                 TENTHS((uint64_t)g_cs_disarm[best] * 10 / n));
-        g_cs_disarm[best] = 0;
+                 TENTHS((uint64_t)g_cs.disarmed[best] * 10 / n));
+        g_cs.disarmed[best] = 0;
     }
     O2N_INFO("frame pacing: what ended the frames with an armed clear:%s",
              t.len ? buf : " nothing");
@@ -589,20 +589,20 @@ static void fp_pass_log(uint64_t n)
                  UL(g_c0_groups_sent), UL(g_c0_groups_copied));
     }
     fp_cmdmem_log();
+    const uint64_t *const over = g_sum.compute.drawn_over;
     O2N_INFO_LONG("frame pacing: %lu.%lu draws a frame follow compute work that nothing waited for "
                   "(what the game put between: nothing %lu.%lu, just cache invalidations %lu.%lu, "
                   "a barrier for fragments or tiles %lu.%lu); its barriers waited for compute work "
                   "%lu.%lu times a frame; %lu.%lu dispatches a frame follow compute work that "
                   "nothing waited for",
-                  TENTHS((g_co_open[0] + g_co_open[1] + g_co_open[2]) * 10 / n),
-                  TENTHS(g_co_open[0] * 10 / n), TENTHS(g_co_open[1] * 10 / n),
-                  TENTHS(g_co_open[2] * 10 / n), TENTHS(g_co_waited * 10 / n),
-                  TENTHS(g_co_cs * 10 / n));
+                  TENTHS((over[0] + over[1] + over[2]) * 10 / n), TENTHS(over[0] * 10 / n),
+                  TENTHS(over[1] * 10 / n), TENTHS(over[2] * 10 / n),
+                  TENTHS(g_sum.compute.waited * 10 / n), TENTHS(g_sum.compute.overlaps * 10 / n));
     O2N_INFO("frame pacing: %lu.%lu calls a frame bind something for graphics",
-             TENTHS(g_bc_calls * 10 / n));
+             TENTHS(g_sum.bind_calls * 10 / n));
     O2N_INFO("frame pacing: vertex attributes and streams: %lu.%lu states a frame went out, and "
              "%lu.%lu a frame were the same as before and did not",
-             TENTHS(g_vs_sent * 10 / n), TENTHS(g_vs_repeats * 10 / n));
+             TENTHS(g_sum.vtx_sent * 10 / n), TENTHS(g_sum.vtx_repeats * 10 / n));
     fp_lock_spin_log(n);
     char hits[640];
     fp_probe_list(w->probe, w->probe_frames, hits, sizeof(hits));

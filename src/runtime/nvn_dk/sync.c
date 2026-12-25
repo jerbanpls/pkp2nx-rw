@@ -627,7 +627,7 @@ static uint32_t device_reset(void)
     if (device_in_use()) {
         return k_fail;
     }
-    g_ts_head = g_ts_tail = 0; /* reports not converted yet name the queues' fences */
+    ts_forget();
     for (uint32_t i = 0; i < NVN_MAX_POOLS; i++) {
         g_nvn.pools[i].state = 0;
     }

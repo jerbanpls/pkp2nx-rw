@@ -40,8 +40,8 @@ void o2n_nvn_gpu_brief(char *out, size_t n)
 {
     Text t = text_in(out, n);
     uint32_t s;
-    if (mk_passed(&s)) {
-        const struct MkSlot *m = &g_mk.w[s % MK_N];
+    const struct MkSlot *const m = mk_passed(&s);
+    if (m) {
         text_add(&t, "mark %u of %u passed (", s, g_mk.next);
         if (m->at) {
             text_add(&t, "present step %u); ", m->at);
@@ -171,9 +171,9 @@ static void hang_records(uint32_t qi)
     if (qi >= FR_QUEUES || passed == ~0u || passed + 1 >= r->seq || list_passed(r, passed + 1)) {
         return;
     }
-    const uint64_t done = r->list_rec[passed % PROG_N];
+    const uint64_t done = r->lists[passed % PROG_N].last_rec;
     o2n_logfile_pump();
-    fr_dump_range(qi, done + 1, r->list_rec[(passed + 1) % PROG_N],
+    fr_dump_range(qi, done + 1, r->lists[(passed + 1) % PROG_N].last_rec,
                   "the first list that the GPU did not finish", 4096u, false);
 }
 
@@ -195,7 +195,7 @@ void o2n_nvn_hang_report(void)
     }
     mk_report();
     uint32_t s;
-    const struct MkSlot *const m = mk_passed(&s) ? &g_mk.w[s % MK_N] : NULL;
+    const struct MkSlot *const m = mk_passed(&s);
     if (m && !m->at) {
         mark_records_dump(m);
     }
@@ -276,7 +276,7 @@ static void fault_seen(uint32_t qi, const NvnQueueHost *q, struct QueueFault *f)
     const uint64_t sent = f->last[1];
     /* From 2 back: the newest list is this submit's own, not sent yet. */
     const uint32_t back = back_to_passed(r, r->seq, 2, PROG_N), list = r->seq - back;
-    const uint64_t done = back ? r->list_rec[list % PROG_N] : 0;
+    const uint64_t done = back ? r->lists[list % PROG_N].last_rec : 0;
     if (back && done < sent) {
         const uint64_t end = sent - done > FR_FAULT_MAX ? done + FR_FAULT_MAX : sent;
         O2N_ERR("NVN: queue %u: list %u, up to record %lu, is the last the GPU reported as done, "
@@ -453,7 +453,7 @@ static NvnSyncHost *sync_answerable(const NvnCall *c)
    call in its turn. */
 static bool sync_wait_defer(const NvnCall *c)
 {
-    if (!c->a[1] || g_serialize ||
+    if (!c->a[1] || g_serial.mode ||
         g_nvn_post.tail == __atomic_load_n(&g_nvn_post.head, __ATOMIC_ACQUIRE)) {
         return false;
     }
@@ -664,7 +664,7 @@ bool o2n_nvn_serve_early(void)
         return sync_answerable(c) && sync_early(c, seq);
     case NC_TEX_INIT:
     case NC_RANGE:
-        if (g_serialize || (op == NC_TEX_INIT && tex_init_waits(c, seq))) {
+        if (g_serial.mode || (op == NC_TEX_INIT && tex_init_waits(c, seq))) {
             return false; /* in its turn */
         }
         (void)o2n_nvn_service(c);
