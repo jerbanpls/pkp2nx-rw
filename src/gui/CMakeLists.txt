@@ -93,7 +93,7 @@ add_executable(pkp2nx-gui
     # what they are made of
     desk.cpp widgets.cpp pick.cpp icon.cpp
     # the engine and what the app does itself
-    engine.cpp proc.cpp tasks.cpp json.cpp paths.cpp appupdate.cpp selfupdate.cpp
+    engine.cpp proc.cpp tasks.cpp game_state.cpp json.cpp paths.cpp appupdate.cpp selfupdate.cpp
     "${O2N_SETTINGS_SRC}/kit.cpp" "${O2N_SETTINGS_SRC}/drawings.cpp"
     "${O2N_SETTINGS_SRC}/script.cpp")
 add_dependencies(pkp2nx-gui o2n_gui_resources o2n_gui_fetch)
