@@ -93,19 +93,21 @@ class InstalledGameTest(unittest.TestCase):
                 for name in ("rtld", "main", "main.npdm"):
                     (exefs / name).write_bytes(bytes(64) + bytes.fromhex(self.MODULES[Path(sub).name]))
 
+            title = u.re.search(r"^title_id = 0x(\w+)$", (u.ROOT / "games/pokopia/profile.ini").read_text(),
+                                u.re.M)[1]
             self.assertEqual(say(), "||0")
             (game / "game.ini").write_text("name = No title\n")
             self.assertEqual(say(), "||0")
-            (game / "game.ini").write_text("title_id = 0x0100289584648000\n")
-            self.assertEqual(say(), "0100289584648000||0")
+            (game / "game.ini").write_text("title_id = 0x%s\n" % title)
+            self.assertEqual(say(), title + "||0")
             dump("base")
-            self.assertEqual(say(), "0100289584648000|%s|0" % self.MODULES["base"])
+            self.assertEqual(say(), title + "|%s|0" % self.MODULES["base"])
             (game / "base/romfs").mkdir()
-            self.assertEqual(say(), "0100289584648000|%s|1" % self.MODULES["base"])
+            self.assertEqual(say(), title + "|%s|1" % self.MODULES["base"])
             dump("updates/720896")
-            self.assertEqual(say(), "0100289584648000|%s|1" % self.MODULES["720896"])
+            self.assertEqual(say(), title + "|%s|1" % self.MODULES["720896"])
             (game / "updates/720896/exefs/main").write_bytes(b"short")
-            self.assertEqual(say(), "0100289584648000||1")
+            self.assertEqual(say(), title + "||1")
 
 
 class CompilerTest(unittest.TestCase):
