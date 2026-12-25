@@ -233,8 +233,8 @@ static LoweredScene stretch_source(const NvnReplayState *rs, const NvnShader *s,
             continue;
         }
         const NvnRegEntry *e = nvn_reg_find(false, (uint32_t)(handle & 0xFFFFFu));
-        const NvnTexHost *x = e ? nvn_tex_host(e->slot) : NULL;
-        if (!x || !x->ok || x->full_w != t->width || x->full_h != t->height) {
+        const NvnTexHost *const x = e ? nvn_tex_host(e->slot) : NULL;
+        if (!x || !x->full_w || x->full_w != t->width || x->full_h != t->height) {
             continue;
         }
         if (found.slot && (x->width != found.size.w || x->height != found.size.h)) {

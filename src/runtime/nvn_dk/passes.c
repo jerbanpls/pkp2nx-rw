@@ -130,7 +130,7 @@ static void cond_end(NvnQueueHost *q)
 {
     if (q->rs.cond.mode) {
         q->rs.cond.mode = 0;
-        o2nCmdBufSetRenderCondition(q->cb, 0, 1);
+        o2nCmdBufSetRenderCondition(q->cb, 0, 1); /* always draw */
     }
 }
 
@@ -211,7 +211,7 @@ static void state_enable(NvnQueueHost *q, const RecWords *r, uint32_t kind, bool
 }
 
 /* A state record: words[0] is its kind (ST_*), the values follow. */
-static void state_op(NvnQueueHost *q, const RecWords *r)
+static __attribute__((noinline)) void state_op(NvnQueueHost *q, const RecWords *r)
 {
     if (!r->n) {
         return;
