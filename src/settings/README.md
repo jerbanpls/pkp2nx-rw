@@ -28,6 +28,8 @@ AddressSanitizer).
 - `games.*`: which games there are, their paths, and what is running.
 - `game_tab.cpp`: the settings of one game in sections, with the Reset card
   (`o2n_config_reset`).
+- `langpack.*`: the Details line about a language pack; the runtime's own
+  `src/runtime/romfs_list.c` decides.
 - `saves_page.cpp`: the Saves page. `saves.*`, `saves_restore.cpp`: what it does, without
   borealis; how a restore stays safe is at the top of `saves_restore.cpp`. `save_tab.cpp`: the
   save editor on one backup.

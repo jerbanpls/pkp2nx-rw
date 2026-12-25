@@ -109,10 +109,12 @@ set(O2N_SAVE_EDITOR container jksv_zip save_fields stage tables_build tables ses
 list(TRANSFORM O2N_SAVE_EDITOR REPLACE "^(.+)$" "${O2N_ROOT}/src/save_editor/\\1.cpp")
 add_executable(o2n-settings
     main.cpp kit.cpp drawings.cpp tiles.cpp
-    games.cpp home.cpp install.cpp install_page.cpp game_tab.cpp console_tab.cpp remove_page.cpp # the pages
+    games.cpp home.cpp install.cpp install_page.cpp game_tab.cpp langpack.cpp console_tab.cpp remove_page.cpp # the pages
     saves_page.cpp saves.cpp saves_restore.cpp save_tab.cpp
     ${O2N_SAVE_EDITOR}
+    "${O2N_ROOT}/src/runtime/romfs_list.c" # what the runtime takes of a language pack
     script.cpp)
+target_include_directories(o2n-settings PRIVATE "${O2N_ROOT}/src/runtime")
 add_dependencies(o2n-settings o2n_settings_resources)
 target_compile_definitions(o2n-settings PRIVATE O2N_UI_VERSION="${O2N_VERSION}")
 target_compile_options(o2n-settings PRIVATE

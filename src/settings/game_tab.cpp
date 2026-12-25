@@ -5,10 +5,8 @@
 
 #include "games.hpp"
 #include "kit.hpp"
+#include "langpack.hpp"
 #include "screens.hpp"
-
-#include <dirent.h>
-#include <sys/stat.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -119,74 +117,6 @@ bool testingOn(const std::string& dir)
     return on;
 }
 
-// The language pack folder as the runtime will take it at the next start
-// (src/runtime/romfs_list.c, docs/language-packs.md): its files that the
-// game has, or why it is not used.
-std::string langpackLine(std::string dir, const std::string& romfs)
-{
-    struct stat st{};
-    if (stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
-        return "Language pack: none";
-    }
-    std::string sub = dir + "/romfs";
-    if (stat(sub.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
-        dir = sub;
-    }
-    int used = 0;
-    std::string refused;
-    std::vector<std::string> todo{""};
-    while (!todo.empty() && refused.empty()) {
-        std::string rel = todo.back();
-        todo.pop_back();
-        DIR* d = opendir((dir + (rel.empty() ? "" : "/" + rel)).c_str());
-        if (!d) {
-            continue;
-        }
-        while (dirent* e = readdir(d)) {
-            std::string name = e->d_name;
-            if (name == "." || name == "..") {
-                continue;
-            }
-            std::string r = rel.empty() ? name : rel + "/" + name;
-            struct stat ps{}, gs{};
-            if (stat((dir + "/" + r).c_str(), &ps) != 0) {
-                continue;
-            }
-            if (S_ISDIR(ps.st_mode)) {
-                todo.push_back(r);
-                continue;
-            }
-            if (romfs.empty() || stat((romfs + "/" + r).c_str(), &gs) != 0) {
-                continue; // a file the game does not have is not added
-            }
-            size_t n = name.size();
-            bool idx = n >= 4 && name[n - 4] == '.' && (name[n - 3] | 0x20) == 'i' &&
-                       (name[n - 2] | 0x20) == 'd' && (name[n - 1] | 0x20) == 'x';
-            if (ps.st_size <= 0) {
-                refused = r + " is empty";
-            } else if (idx && ps.st_size != gs.st_size) {
-                refused = "made for another game version (" + r + ")";
-            } else {
-                used++;
-            }
-        }
-        closedir(d);
-    }
-    if (!refused.empty()) {
-        return "Language pack: not used, " + refused;
-    }
-    if (used > 64) { // ROMFS_LANGPACK_FILES in src/runtime/romfs_list.h
-        return "Language pack: not used, more than 64 files";
-    }
-    if (used == 0) {
-        return "Language pack: not used, it has no file the game has (copy the contents of "
-               "the pack's romfs folder into " + std::string(O2N_LANGPACK_DIR) + ")";
-    }
-    return "Language pack: " + std::to_string(used) +
-           " files replace the game's at the next start (community pack, not tested by "
-           "PKP2NX)";
-}
-
 std::string buildDetailsText(const Game& game)
 {
     std::string out = "Folder: " + game.folder;
@@ -212,7 +142,7 @@ std::string buildDetailsText(const Game& game)
     }
 
     const std::string pack =
-        "\n" + langpackLine(game.dir + "/" + O2N_LANGPACK_DIR, dump.romfs);
+        "\n" + langpackLine(game.info.get(), game.dir + "/" + O2N_LANGPACK_DIR, dump.romfs);
     std::string npdmPath = std::string(dump.exefs) + "/main.npdm";
     auto bytes           = readBinaryPrefix(npdmPath, 0x4000);
     if (bytes.empty())
