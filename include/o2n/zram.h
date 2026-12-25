@@ -20,7 +20,7 @@ typedef enum {
 /* Once, when lazy memory is up; backoff: wanted, but it runs without if need be. */
 O2nZramMode o2n_zram_start(bool backoff);
 O2nZramMode o2n_zram_mode(void);
-void o2n_zram_self_test(void); /* before the game runs; a failure turns it off */
+void o2n_zram_self_test(void); /* at boot; if it fails, compression is off */
 
 /* ---- choosing chunks ---- */
 
@@ -53,7 +53,7 @@ void o2n_zram_drop_copy(O2nZramPick *pick);
 
 /* On probation: hidden from the game, with their memory, to see who wants them back. */
 void o2n_zram_probe(const O2nZramPick *picks, uint32_t n);
-uint32_t o2n_zram_probing(void);
+uint32_t o2n_zram_probing(void); /* how many are on it now */
 /* Those longest on it, for min_age_ns at least; how many there were. */
 uint32_t o2n_zram_cold(O2nZramPick *picks, uint32_t room, uint64_t min_age_ns);
 /* Such a one is read (false: it is wanted back), what was read packed, and the
@@ -72,7 +72,7 @@ void o2n_zram_reserve_tidy(void);
 /* A touch of a chunk that is not there, by its number: 0 it is back, 1 another
    thread is at it, else why not. The exception entry calls this. */
 uint32_t o2n_zram_fault(uint64_t idx);
-bool o2n_zram_in_store(uint64_t addr, uint64_t size); /* a part of the store? */
-void o2n_zram_back_totals(uint64_t *n, uint64_t *ns); /* how many came back, in what time */
+void o2n_zram_back_totals(uint64_t *n, uint64_t *ns); /* chunks brought back, time it took */
+bool o2n_zram_in_store(uint64_t addr, uint64_t size); /* whether a range touches the store */
 void o2n_zram_log_status(bool final);
-void o2n_zram_log_recent(uint64_t now); /* for a crash report: the last to come back */
+void o2n_zram_log_recent(uint64_t now); /* in a crash report: the last ones brought back */
