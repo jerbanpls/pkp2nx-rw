@@ -1,255 +1,214 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
+//
+// A script is a text file with one step a line; empty lines, lines that start with # and steps
+// that are not known are skipped.
+//
+//   wait MS             before the next step
+//   press BUTTON [N]    N times, 1 if not said
+//   shot NAME           a picture, NAME.ppm in O2N_UI_SHOTS (else in the current folder)
+//   focus               writes to the log what is selected
+//   quit
 
 #include "script.hpp"
 
-#ifdef O2N_UI_DESKTOP
+#ifndef O2N_UI_DESKTOP
 
+void o2n::ui::script::start() {}
+
+#else
+
+#include <algorithm>
 #include <borealis.hpp>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <glad/glad.h>
+#include <queue>
 #include <string>
+#include <utility>
 #include <vector>
 
-namespace o2n::ui::script
-{
 namespace
 {
 
 using Clock = std::chrono::steady_clock;
+using std::chrono::milliseconds;
+
+constexpr milliseconds AT_START(800);     // the first page has appeared
+constexpr milliseconds AFTER_PRESS(350);  // what it opened, too
+constexpr milliseconds BETWEEN_PRESSES(180);
 
 struct Step
 {
-    std::string cmd;
-    std::string arg;
+    std::string command;
+    std::string rest; // of the line
 };
 
-struct State
+std::queue<Step> g_steps;
+Clock::time_point g_next; // nothing happens before
+
+// The press that is going on: which button, and how often still.
+struct
 {
-    std::deque<Step> queue;
-    Clock::time_point nextAt{};
-    bool active = false;
-};
-
-State g_state;
+    std::string button;
+    int left = 0;
+} g_press;
 
 std::filesystem::path envPath(const char* name)
 {
 #ifdef _WIN32
-    std::wstring wname(name, name + std::strlen(name));
-    const wchar_t* val = _wgetenv(wname.c_str());
-    if (!val || !val[0])
-        return {};
-    return std::filesystem::path(val);
+    const std::wstring wide(name, name + std::strlen(name));
+    const wchar_t* value = _wgetenv(wide.c_str());
 #else
-    const char* val = std::getenv(name);
-    if (!val || !val[0])
-        return {};
-    return std::filesystem::path(val);
+    const char* value = std::getenv(name);
 #endif
+    return value ? std::filesystem::path(value) : std::filesystem::path();
 }
 
 Step parseLine(const std::string& line)
 {
-    Step st;
-    size_t i = 0;
-    while (i < line.size() && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r'))
-        ++i;
-    size_t start = i;
-    while (i < line.size() && line[i] != ' ' && line[i] != '\t' && line[i] != '\r')
-        ++i;
-    st.cmd = line.substr(start, i - start);
-    if (i < line.size() && line[i] == ' ')
-        ++i;
-    st.arg = line.substr(i);
-    return st;
+    const char* const blanks = " \t\r";
+    const size_t from        = line.find_first_not_of(blanks);
+    if (from == std::string::npos)
+        return {};
+    const size_t to = line.find_first_of(blanks, from);
+    if (to == std::string::npos)
+        return {line.substr(from), ""};
+    // One space parts them; any more belong to the rest, as in the name of a picture.
+    return {line.substr(from, to - from), line.substr(line[to] == ' ' ? to + 1 : to)};
 }
 
-bool lookupButton(const std::string& name, brls::ControllerButton& out)
+const std::pair<const char*, brls::ControllerButton> BUTTONS[] = {
+    {"a", brls::BUTTON_A},
+    {"b", brls::BUTTON_B},
+    {"x", brls::BUTTON_X},
+    {"y", brls::BUTTON_Y},
+    {"l", brls::BUTTON_LB},
+    {"r", brls::BUTTON_RB},
+    {"plus", brls::BUTTON_START},
+    {"minus", brls::BUTTON_BACK},
+    {"up", brls::BUTTON_NAV_UP},
+    {"down", brls::BUTTON_NAV_DOWN},
+    {"left", brls::BUTTON_NAV_LEFT},
+    {"right", brls::BUTTON_NAV_RIGHT},
+};
+
+// One press of the button in g_press.
+void pressOnce()
 {
-    if (name == "a")
-        out = brls::BUTTON_A;
-    else if (name == "b")
-        out = brls::BUTTON_B;
-    else if (name == "x")
-        out = brls::BUTTON_X;
-    else if (name == "y")
-        out = brls::BUTTON_Y;
-    else if (name == "l")
-        out = brls::BUTTON_LB;
-    else if (name == "r")
-        out = brls::BUTTON_RB;
-    else if (name == "plus")
-        out = brls::BUTTON_START;
-    else if (name == "minus")
-        out = brls::BUTTON_BACK;
-    else if (name == "up")
-        out = brls::BUTTON_NAV_UP;
-    else if (name == "down")
-        out = brls::BUTTON_NAV_DOWN;
-    else if (name == "left")
-        out = brls::BUTTON_NAV_LEFT;
-    else if (name == "right")
-        out = brls::BUTTON_NAV_RIGHT;
+    const brls::ControllerButton* button = nullptr;
+    for (const auto& [name, value] : BUTTONS)
+        if (g_press.button == name)
+            button = &value;
+
+    g_press.left--;
+    g_next = Clock::now() + (g_press.left > 0 ? BETWEEN_PRESSES : AFTER_PRESS);
+    if (button)
+        brls::Application::onControllerButtonPressed(*button, false);
     else
-        return false;
-    return true;
+        brls::Logger::error("script: no button {}", g_press.button);
 }
 
-void writeShot(const std::string& name)
+void press(const std::string& what)
 {
-    std::filesystem::path dir = envPath("O2N_UI_SHOTS");
-    if (dir.empty())
-        dir = ".";
-#ifdef _WIN32
-    std::filesystem::path file = dir / (std::filesystem::u8path(name) += ".ppm");
-#else
-    std::filesystem::path file = dir / (name + ".ppm");
-#endif
+    const size_t space = what.find(' ');
+    g_press.button     = what.substr(0, space);
+    g_press.left       = 1;
+    if (space != std::string::npos)
+        g_press.left = std::max(1, std::atoi(what.c_str() + space + 1));
+    pressOnce();
+}
 
-    GLint vp[4] = {};
-    glGetIntegerv(GL_VIEWPORT, vp);
-    int w = vp[2];
-    int h = vp[3];
-    if (w <= 0 || h <= 0)
+void wait(const std::string& ms)
+{
+    const double length = std::max(0.0, std::atof(ms.c_str()));
+    g_next              = Clock::now() + milliseconds(static_cast<long long>(length));
+}
+
+// The picture in the window, as a PPM file: no library is needed to write or to read it.
+void takeShot(const std::string& name)
+{
+#ifdef _WIN32
+    const std::filesystem::path file = std::filesystem::u8path(name + ".ppm");
+#else
+    const std::filesystem::path file = name + ".ppm";
+#endif
+    std::filesystem::path folder = envPath("O2N_UI_SHOTS");
+    if (folder.empty())
+        folder = ".";
+
+    GLint view[4] = {}; // x, y, width, height
+    glGetIntegerv(GL_VIEWPORT, view);
+    const GLint width = view[2], height = view[3];
+    if (width <= 0 || height <= 0)
         return;
 
-    std::vector<unsigned char> pixels(static_cast<size_t>(w) * static_cast<size_t>(h) * 3);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+    const size_t line = static_cast<size_t>(width) * 3;
+    std::vector<char> pixels(line * height);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1); // no filling: a width need not divide by 4
+    glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
 
-    std::ofstream out(file, std::ios::binary);
+    std::ofstream out(folder / file, std::ios::binary);
     if (!out)
         return;
-    out << "P6\n" << w << " " << h << "\n255\n";
-    size_t rowBytes = static_cast<size_t>(w) * 3;
-    for (int y = h - 1; y >= 0; --y)
-        out.write(reinterpret_cast<const char*>(pixels.data() + static_cast<size_t>(y) * rowBytes),
-                  static_cast<std::streamsize>(rowBytes));
-    brls::Logger::info("script: shot {}", file.string());
+    out << "P6\n" << width << " " << height << "\n255\n";
+    // OpenGL begins with the bottom line, a picture file with the top one
+    for (size_t above = pixels.size(); above > 0; above -= line)
+        out.write(&pixels[above - line], static_cast<std::streamsize>(line));
+    brls::Logger::info("script: shot {}", (folder / file).string());
 }
 
-void runStep(const Step& st)
+void sayFocus()
 {
-    auto now = Clock::now();
-    if (st.cmd == "wait")
-    {
-        double ms = std::atof(st.arg.c_str());
-        if (ms < 0.0)
-            ms = 0.0;
-        g_state.nextAt = now + std::chrono::milliseconds(static_cast<long long>(ms));
-    }
-    else if (st.cmd == "press")
-    {
-        std::string name;
-        int count = 1;
-        size_t sp = st.arg.find(' ');
-        if (sp == std::string::npos)
-        {
-            name = st.arg;
-        }
-        else
-        {
-            name  = st.arg.substr(0, sp);
-            count = std::atoi(st.arg.c_str() + sp + 1);
-            if (count < 1)
-                count = 1;
-        }
+    brls::View* const selected = brls::Application::getCurrentFocus();
+    std::string what           = selected ? selected->describe() : "(none)";
+    if (auto* cell = dynamic_cast<brls::DetailCell*>(selected))
+        what += " \"" + cell->title->getFullText() + "\" = \"" + cell->detail->getFullText() + "\"";
+    brls::Logger::info("script: focus {}", what);
+}
 
-        brls::ControllerButton btn = brls::BUTTON_A;
-        if (lookupButton(name, btn))
-            brls::Application::onControllerButtonPressed(btn, false);
-        else
-            brls::Logger::error("script: no button {}", name);
+const std::pair<const char*, void (*)(const std::string& rest)> COMMANDS[] = {
+    {"wait", wait},
+    {"press", press},
+    {"shot", takeShot},
+    {"focus", [](const std::string&) { sayFocus(); }},
+    {"quit", [](const std::string&) { brls::Application::quit(); }},
+};
 
-        if (count > 1)
-        {
-            g_state.queue.push_front({"press", name + " " + std::to_string(count - 1)});
-            g_state.nextAt = now + std::chrono::milliseconds(180);
-        }
-        else
-        {
-            g_state.nextAt = now + std::chrono::milliseconds(350);
-        }
-    }
-    else if (st.cmd == "shot")
-    {
-        writeShot(st.arg);
-    }
-    else if (st.cmd == "focus")
-    {
-        brls::View* v = brls::Application::getCurrentFocus();
-        if (!v)
-        {
-            brls::Logger::info("script: focus (none)");
-        }
-        else
-        {
-            std::string desc = v->describe();
-            if (auto* cell = dynamic_cast<brls::DetailCell*>(v))
-            {
-                desc += " \"" + cell->title->getFullText() + "\" = \"" +
-                        cell->detail->getFullText() + "\"";
-            }
-            brls::Logger::info("script: focus {}", desc);
-        }
-    }
-    else if (st.cmd == "quit")
-    {
-        brls::Application::quit();
-    }
+// In each turn of the main loop: at most one step or one press.
+void playOn()
+{
+    if (Clock::now() < g_next)
+        return;
+    if (g_press.left > 0)
+        return pressOnce();
+    if (g_steps.empty())
+        return;
+    const Step step = std::move(g_steps.front());
+    g_steps.pop();
+    for (const auto& [name, act] : COMMANDS)
+        if (step.command == name)
+            return act(step.rest);
 }
 
 } // namespace
 
-void start()
+void o2n::ui::script::start()
 {
-    std::filesystem::path scriptPath = envPath("O2N_UI_SCRIPT");
-    if (scriptPath.empty())
+    const std::filesystem::path script = envPath("O2N_UI_SCRIPT");
+    if (script.empty())
         return;
-
-    std::ifstream in(scriptPath);
-    if (!in)
+    std::ifstream file(script);
+    for (std::string line; std::getline(file, line);)
+        if (!line.empty() && line[0] != '#')
+            g_steps.push(parseLine(line));
+    if (g_steps.empty())
         return;
-
-    std::string line;
-    while (std::getline(in, line))
-    {
-        if (line.empty() || line[0] == '#')
-            continue;
-        g_state.queue.push_back(parseLine(line));
-    }
-    if (g_state.queue.empty())
-        return;
-
-    g_state.nextAt = Clock::now() + std::chrono::milliseconds(800);
-    g_state.active = true;
-
-    brls::Application::getRunLoopEvent()->subscribe([]() {
-        if (!g_state.active || g_state.queue.empty())
-            return;
-        if (Clock::now() < g_state.nextAt)
-            return;
-        Step st = std::move(g_state.queue.front());
-        g_state.queue.pop_front();
-        runStep(st);
-    });
+    g_next = Clock::now() + AT_START;
+    brls::Application::getRunLoopEvent()->subscribe(playOn);
 }
-
-} // namespace o2n::ui::script
-
-#else
-
-namespace o2n::ui::script
-{
-void start()
-{
-}
-} // namespace o2n::ui::script
 
 #endif
