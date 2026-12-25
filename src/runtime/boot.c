@@ -374,7 +374,7 @@ static void last_calls(void)
 {
     g_o2n_fps.block = o2n_saltynx_find();
     boot_handheld_clocks();
-    o2n_nvn_clocks_open(); /* the GPU's clock for the log and the overlay */
+    o2n_nvn_clocks_open(); /* for the frame pacing summaries */
     o2n_logfile_pump(); /* a step from here on may not come back */
 }
 
