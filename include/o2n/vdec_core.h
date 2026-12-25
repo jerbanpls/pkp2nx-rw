@@ -17,14 +17,14 @@
 #define O2N_VD_BUFS  32 /* output buffers a decoder can have registered */
 #define O2N_VD_FIFO  8  /* of them, how many can be acquirable at once: the SDK's limit */
 #define O2N_VD_PICS  4  /* pictures kept until a buffer is empty */
-#define O2N_VD_HOLD  16 /* packets and pictures under way; one more is refused */
-#define O2N_VD_READY 8  /* below this many the game is told to submit */
+#define O2N_VD_HOLD  12 /* packets and pictures under way; one more is refused */
+#define O2N_VD_READY 4  /* below this many the game is told to submit */
 #define O2N_VD_NO_PIC 0xffffu /* a buffer without a picture */
 
 /* ---- results, as the service numbers them ---- */
 
 enum {
-    O2N_VD_RC_BAD_ARG = 0xfa26f, /* 2111-2001; the game's player gives up */
+    O2N_VD_RC_BAD_ARG = 0xfa86f, /* 2111-2004; the game's player gives up */
     O2N_VD_RC_BUSY = 0x1c266f,   /* 2111-3603: the queue is full, submit again later */
     O2N_VD_RC_NONE = 0x1c286f    /* 2111-3604: no output yet, ask again later */
 };

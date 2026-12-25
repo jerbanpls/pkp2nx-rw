@@ -319,7 +319,7 @@ static uint32_t enter_to_submit(const VdType *type, uint64_t size, VdDec **enter
         if (!ask_worker(d, VD_REQ_GROW, (uint32_t)place, size)) {
             O2N_ERR("vdec: decoder %u: no memory for a packet of %lu bytes: refused",
                     vd_number(d), size);
-            return accepted(false);
+            return O2N_VD_RC_BUSY; /* there may be some at the next try */
         }
     }
     O2N_ERR("vdec: a packet of %lu bytes found no room after %u tries: refused", size,

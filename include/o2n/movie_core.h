@@ -10,7 +10,7 @@
 #include <stdint.h>
 
 #define O2N_MV_NIN  4 /* input buffers of a decoder */
-#define O2N_MV_NOUT 8 /* output buffers, at most */
+#define O2N_MV_NOUT 16 /* output buffers, at most */
 
 /* results the game gets */
 enum {
