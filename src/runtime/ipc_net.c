@@ -371,7 +371,10 @@ void ipc_net_reply(O2nIpcCall *c, const void *msg, size_t cap, const O2nIpcMsg *
    the home network needs no such token, only something that tells consoles
    apart. So the failed fetches report success, the token is an unsigned one
    whose "sub" is this console's own account ID (GetAccountId), and the
-   membership check says 1. */
+   membership check says 1.
+   Only with the home server's certificate on the card: without it the account
+   answers are the console's own, whatever they are. A profile with no account
+   linked has no such ID, and gets the console's answers, too. */
 #define CLOUD_LINES 4u
 
 static uint64_t g_account; /* 0: not asked yet */
@@ -417,17 +420,51 @@ static bool cloud_answer(void *msg, size_t cap, uint32_t *result, const uint32_t
     return ipc_answer_domain(msg, cap, 0, out, word ? 4 : 0, 0);
 }
 
+/* Asks for the account's ID on the game's own object, and keeps it; 0: there
+   is none. msg comes back as it was. */
+static uint64_t ask_account(const O2nIpcCall *c, void *msg, size_t cap)
+{
+    g_account = 0;
+    if (!c->by.send || cap < 0x60) {
+        return 0;
+    }
+    Saved game;
+    O2nIpcMsg r;
+    uint32_t rc;
+    save_msg(&game, msg, cap);
+    uint8_t *b = msg;
+    ipc_ask(b + 16, 0, 1, NULL); /* for its CMIF header, here at 32 */
+    o2n_memset(b, 0, 32);
+    o2n_wr32(b, c->req.type & 0xFu);
+    o2n_wr32(b + 4, 12); /* data words: 16 bytes of alignment and two headers */
+    b[16] = 1;           /* a command for the object, with the CMIF header */
+    b[18] = 16;
+    o2n_wr32(b + 20, c->req.object_id);
+    if (!send_ours(c, msg, cap, &r, &rc) && !rc && r.payload && r.payload_size >= 8) {
+        g_account = o2n_rd64(r.payload);
+    }
+    restore_msg(&game, msg);
+    return g_account;
+}
+
 static bool fix_manager(const O2nIpcCall *c, void *msg, size_t cap, const O2nIpcMsg *resp,
                         uint32_t *result)
 {
     static uint32_t lines;
     const uint32_t cmd = c->req.cmd, was = *result;
     if (cmd == 0 && was) { /* CheckAvailability */
+        if (!ask_account(c, msg, cap)) {
+            O2N_ERR("Cloud Islands: this console profile has no linked account, which the home "
+                    "server needs to tell players apart; the console's answer 0x%x stands "
+                    "(docs/cloud-islands.md)",
+                    was);
+            return false;
+        }
         O2N_INFO("Cloud Islands: network service account check 0x%x -> success", was);
         return cloud_answer(msg, cap, result, NULL);
     }
-    if (cmd == 1 && !was && resp->payload && resp->payload_size >= 8) { /* GetAccountId */
-        g_account = o2n_rd64(resp->payload);
+    if (cmd == 1) { /* GetAccountId */
+        g_account = !was && resp->payload && resp->payload_size >= 8 ? o2n_rd64(resp->payload) : 0;
     }
     if (cmd != 3 && cmd != 4) {
         return false;
@@ -493,7 +530,7 @@ bool ipc_cloud_fix(O2nIpcCall *c, void *msg, size_t cap, const O2nIpcMsg *resp, 
 {
     static uint32_t lines;
     const uint32_t cmd = c->req.cmd, was = *result, one = 1;
-    if (c->local || !ipc_is_command(c)) {
+    if (!g_ca || c->local || !ipc_is_command(c)) {
         return false;
     }
     switch (c->iface) {
@@ -514,7 +551,7 @@ bool ipc_cloud_fix(O2nIpcCall *c, void *msg, size_t cap, const O2nIpcMsg *resp, 
         }
         return false;
     case O2N_IF_SSL_ROOT:
-        return g_ca && (cmd == 2 || cmd == 3) && fix_certificates(c, msg, cap, result);
+        return (cmd == 2 || cmd == 3) && fix_certificates(c, msg, cap, result);
     default:
         return false;
     }

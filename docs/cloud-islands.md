@@ -43,7 +43,11 @@ To route only private Cloud Islands traffic to your own server on your LAN
    `sdmc:/switch/pkp2nx/cloud_ca.der`
 3. When `cloud_ca.der` is present, PKP2NX provides it to `ssl` contexts and uses
    your console's own account ID in an unsigned local token so different consoles
-   on your LAN remain distinct players on your private server.
+   on your LAN remain distinct players on your private server. Without the file,
+   the account answers your console gives the game are never changed.
+   The profile you play with must be linked to a Nintendo Account (System
+   Settings, Users): only a linked profile has an account ID. For any other,
+   PKP2NX leaves the console's answers as they are, and the log says so.
 4. For optional shared island time sync, set `cloud_host = 192.0.2.10` (your
    LAN server IP) and `cloud_time_port = 8080` in the game's `settings.ini`.
 
