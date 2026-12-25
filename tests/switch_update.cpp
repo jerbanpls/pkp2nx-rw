@@ -7,6 +7,7 @@ extern "C" {
 #include "o2n/sdroot.h"
 }
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -14,13 +15,18 @@ extern "C" {
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 namespace fs = std::filesystem;
 using namespace swupd;
 static bool corrupt, noSpace, blocked;
 static string sample;
-void swupd::get(const Source &, const string &name, size_t limit,
+static std::vector<Clock::duration> allowed; // the time left at each get
+static InstalledGame onCard{updateTitle, updateModule, true};
+InstalledGame swupd::installedGame(const Paths &) { return onCard; }
+void swupd::get(const Source &src, const string &name, size_t limit,
                 const Sink &sink) {
+  allowed.push_back(src.deadline - Clock::now());
   auto body = readFile(sample + "/" + name, limit);
   if (corrupt && name == "PKP2NX.nro")
     body.back() ^= 1;
@@ -283,6 +289,104 @@ static void folderTests(const string &dir, Fresh fresh, Installed installed,
 static string hashOf(const string &path) {
   return digest(readFile(path, 16777216));
 }
+// Another version arrives from the PC after an update here: the live files are
+// whole programs that the journal does not know. That ends the update, and
+// the next one works. A cut on the way ends the same.
+template <class Fresh, class Installed>
+static void replacedTests(const string &dir, Fresh fresh, Installed installed,
+                          const Source &src) {
+  const string app = string(16, 'n') + "NRO0" + string(180, 'n');
+  int number = 0;
+  for (string state : {"pending", "undone", "ready", "failed"})
+    for (string copied : {"app", "both", "title"}) {
+      if (copied == "title" && state != "pending")
+        continue; // there is no runtime of an update to put aside
+      auto base = fresh("replaced" + std::to_string(number++));
+      sample = dir + "/mini";
+      auto r = check(base, src);
+      stage(base, src, r);
+      if (state == "failed") {
+        injection = [](const char *what) {
+          if (string(what) == "before rename")
+            throw std::runtime_error("locked");
+        };
+        rejected([&] { finish(base, false, &r); });
+        injection = {};
+      } else if (state != "ready") {
+        finish(base, false, &r);
+        if (state == "undone")
+          finish(base, true);
+      }
+      const string main = copied == "both" ? "NSO0" + string(180, 'n') : "";
+      if (copied == "title")
+        fs::rename(base.exefs + "/main", base.root + "/updates/runtime-before-install-0");
+      else
+        put(base.root + "/PKP2NX.nro", app);
+      if (!main.empty())
+        put(base.exefs + "/main", main);
+      for (int cut = 1;; ++cut) {
+        assert(cut < 100);
+        Paths p{base.root + "-cut" + std::to_string(cut), base.exefs + "-cut" + std::to_string(cut),
+                1, base.root + "-cut" + std::to_string(cut) + "-rescue/"};
+        fs::copy(base.root, p.root, fs::copy_options::recursive);
+        fs::copy(base.exefs, p.exefs, fs::copy_options::recursive);
+        fs::copy(base.rescue, p.rescue, fs::copy_options::recursive);
+        auto pid = fork();
+        assert(pid >= 0);
+        if (!pid) {
+          int count = 0;
+          injection = [&](const char *) {
+            if (++count == cut)
+              _exit(42);
+          };
+          status(p);
+          _exit(0);
+        }
+        int result;
+        assert(waitpid(pid, &result, 0) == pid && WIFEXITED(result));
+        assert(!canUndo(p) && !canKeep(p));
+        assert(status(p) == "No update in progress.");
+        // Nothing of the player's was touched, and nothing was deleted.
+        assert(copied == "title" || readFile(p.root + "/PKP2NX.nro", 256) == app);
+        assert(main.empty() || readFile(p.exefs + "/main", 256) == main);
+        bool kept = state != "pending";
+        for (auto &e : fs::directory_iterator(p.work()))
+          kept |= e.file_size() == 128 &&
+                  readFile(e.path().string(), 128) == string(128, 'a');
+        assert(kept);
+        for (auto f : {p.exefs + "/main", p.root + "/PKP2NX.nro", p.root + "/Ounce2NX.nro"})
+          assert(!fs::exists(f + ".prev"));
+        if (WEXITSTATUS(result) == 0) {
+          sample = dir + "/mini2";
+          auto next = check(p, src);
+          stage(p, src, next);
+          finish(p, false, &next);
+          assert(installed(p, next) && canUndo(p));
+          finish(p, true);
+          assert(copied == "title" || readFile(p.root + "/PKP2NX.nro", 256) == app);
+          break;
+        }
+        assert(WEXITSTATUS(result) == 42);
+      }
+    }
+  // A damaged or lost app is no copy: Undo stays, and works.
+  for (bool lost : {false, true}) {
+    auto p = fresh(lost ? "app-lost" : "app-damaged");
+    sample = dir + "/mini";
+    auto r = check(p, src);
+    stage(p, src, r);
+    finish(p, false, &r);
+    if (lost)
+      fs::remove(p.root + "/PKP2NX.nro");
+    else
+      put(p.root + "/PKP2NX.nro", "damaged");
+    rejected([&] { status(p); });
+    assert(canUndo(p));
+    finish(p, true);
+    assert(readFile(p.root + "/PKP2NX.nro", 64) == "current");
+  }
+  std::cout << "REPLACED_OUTSIDE_PASS" << std::endl;
+}
 static void consoleTests(const string &dir) {
   const string plain = dir + "/plain";
   auto fresh = [&](const string &name) {
@@ -318,6 +422,22 @@ static void consoleTests(const string &dir) {
   noSpace = true;
   rejected([&] { stage(p, src, r); });
   noSpace = false;
+  // A slow connection: each file has its own time, whatever was used before.
+  {
+    auto late = src;
+    late.deadline = Clock::now() - std::chrono::seconds(1);
+    allowed.clear();
+    stage(p, late, r);
+    assert(allowed.size() == 2);
+    for (auto left : allowed)
+      assert(left > std::chrono::seconds(50));
+    auto big = r;
+    big.app.size = 6 * 1024 * 1024; // refused as too short, after it was asked for
+    allowed.clear();
+    rejected([&] { stage(p, src, big); });
+    assert(allowed.size() == 2 && allowed[1] > std::chrono::minutes(10) &&
+           allowed[1] < std::chrono::minutes(20));
+  }
   stage(p, src, r);
   assert(fs::exists(p.rescue + "inventory") && !fs::exists(p.rescue + "inventory.sig"));
   assert(!fs::exists(p.work() + "unused") && original(p) && !canUndo(p));
@@ -519,6 +639,7 @@ static void consoleTests(const string &dir) {
   finish(k, false, &rk);
   cuts(k, rk, true);
   folderTests(dir, fresh, installed, src);
+  replacedTests(dir, fresh, installed, src);
   std::cout << "CONSOLE_UPDATE_PASS" << std::endl;
 }
 

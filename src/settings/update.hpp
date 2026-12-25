@@ -33,6 +33,7 @@ struct Release {
 using Clock = std::chrono::steady_clock;
 struct Source {
   string base, ca;
+  // For all of a check; each file of a download gets its own (stage).
   Clock::time_point deadline = Clock::now() + std::chrono::seconds(60);
 };
 struct Paths {
@@ -62,6 +63,13 @@ void stage(const Paths &, const Source &, const Release &);
 void finish(const Paths &, bool undo, const Release *offer = nullptr);
 string status(const Paths &);
 void preflight(const Paths &);
+// The game on this console, from game.ini and the game's own files. What
+// cannot be read stays empty.
+struct InstalledGame {
+  string title, module; // the ID of its main program: one for each game version
+  bool data = false;    // its RomFS is there
+};
+InstalledGame installedGame(const Paths &);
 void idle();
 #ifndef __SWITCH__
 extern std::function<void(const char *)> injection;

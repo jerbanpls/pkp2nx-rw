@@ -246,8 +246,15 @@ static string logHash(const Paths &p) {
   }
 }
 
-static void download(const Source &src, const File &file, const string &dest) {
+// The time a file may take, from its size: enough at 8 KiB/s. A connection
+// that brings nothing ends much sooner (waitNetwork).
+static Clock::time_point deadlineFor(size_t size) {
+  return Clock::now() + std::chrono::seconds(60 + size / (8 * 1024));
+}
+
+static void download(Source src, const File &file, const string &dest) {
   auto h = openFile(dest, "wb");
+  src.deadline = deadlineFor(file.size);
   size_t left = file.size;
   O2nSha256 ctx;
   o2n_sha256_init(&ctx);
@@ -543,6 +550,8 @@ static void compatible(const Paths &p, const Release &r, const Record &last) {
             "Same runtime build. Use a different test baseline.");
 }
 
+static Record loadReconciled(const Paths &p);
+
 Release check(const Paths &p, const Source &src) {
   string msg, sig;
   const string name = "pkp2nx-switch-update.json";
@@ -550,7 +559,7 @@ Release check(const Paths &p, const Source &src) {
   get(src, name + ".sig", 64, [&](auto b, size_t n) { sig.append(b, n); });
   auto r = authenticate(msg, sig, src.ca.empty());
   if (!r.pc)
-    compatible(p, r, load(p));
+    compatible(p, r, loadReconciled(p));
   return r;
 }
 
@@ -608,7 +617,6 @@ string feedBase(const string &releasesPrefix, bool testing) {
 static string retained(const Paths &, int);
 static void moveFile(const string &, const string &);
 static void verifySet(const Targets &, const Record &, bool);
-static Record loadReconciled(const Paths &p);
 
 static string aside(const Paths &p, const string &name) {
   for (int n = 0; n < 128; ++n) {
@@ -829,15 +837,48 @@ static bool rescuedBack(const Paths &p, const Record &tx) {
   }
 }
 
+// Another version came from the PC or a store after an update here: the live
+// files are whole programs, but not the set the journal knows. Undo and Keep
+// can't use such files, and the next update needs neither. What is missing or
+// damaged is no such copy, except the runtime: installing the game's title
+// puts it aside (install.cpp). An interrupted install or Undo stays as it is.
+static bool replacedOutside(const Paths &p, const Record &tx) {
+  const bool pending = tx.state == "pending";
+  if (!pending && tx.state != "undone" && tx.state != "failed" &&
+      tx.state != "fetch" && tx.state != "ready")
+    return false;
+  Targets f(p);
+  const auto &known = pending ? tx.fresh : tx.old;
+  bool differs = false;
+  for (int i = 0; i < 3; i++) {
+    auto live = fingerprint(f.live[i]), prev = fingerprint(f.live[i] + ".prev");
+    if (prev != "-" && (!pending || prev != tx.old[i]))
+      return false;
+    if (live == known[i])
+      continue;
+    if (live == "-" ? i == 1 : damaged(f.live[i], i))
+      return false;
+    differs = true;
+  }
+  return differs;
+}
+
+// The state that a finished update really has when its files were changed
+// without the updater; null when the journal is right.
+static const char *changedTo(const Paths &p, const Record &tx) {
+  return rescuedBack(p, tx) ? "undone" : replacedOutside(p, tx) ? "closed" : nullptr;
+}
+
 static Record loadReconciled(const Paths &p) {
   auto tx = load(p);
-  if (!rescuedBack(p, tx))
+  const char *state = changedTo(p, tx);
+  if (!state)
     return tx;
   Targets f(p);
   for (int i = 0; i < 3; i++)
     if (exists(f.live[i] + ".prev"))
       moveFile(f.live[i] + ".prev", retained(p, i));
-  save(p, tx, "undone");
+  save(p, tx, state);
   return tx;
 }
 
@@ -984,12 +1025,12 @@ void finish(const Paths &p, bool undo, const Release *offer) {
 bool canUndo(const Paths &p) {
   auto r = load(p);
   return (r.state == "install" || r.state == "pending" || r.state == "undo") &&
-         !rescuedBack(p, r);
+         !changedTo(p, r);
 }
 
 bool canKeep(const Paths &p) {
   auto r = load(p);
-  return r.state == "pending" && !rescuedBack(p, r);
+  return r.state == "pending" && !changedTo(p, r);
 }
 
 void keep(const Paths &p) {
