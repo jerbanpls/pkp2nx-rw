@@ -51,7 +51,7 @@ uint32_t o2n_romfs_io_read_file(uint32_t entry, uint64_t off, uint64_t addr, uin
 uint32_t o2n_romfs_file_read(const O2nRomfsHandle *h, uint64_t off,
                              uint64_t addr, uint64_t size, uint64_t *got);
 uint32_t o2n_romfs_io_read(uint64_t off, uint64_t addr, uint64_t size);
-/* As the game's own read, but not counted as one (romfs_start.c). */
+/* As the game's own read, but not counted as one (romfs_ring.c). */
 uint32_t o2n_romfs_io_read_ahead(uint64_t off, uint64_t addr, uint64_t size);
 /* The game's image: its size, and a number that changes with its files. False:
    none, or its files are opened as they are read, under a lock that a thread
