@@ -72,9 +72,14 @@ int hook_game_frame(::Ctx* c, uint64_t, void*) {
 
 }  // namespace
 
+// Pokopia 3.0.0 only: every address in the mods is one of that build.
+extern "C" bool o2n_mods_fit(const uint8_t* main_build_id) {
+    return main_build_id && std::memcmp(main_build_id, kMain300, sizeof kMain300) == 0;
+}
+
 extern "C" void o2n_mods_install(const O2nModHost* host) {
     nxrt::g_host = host;
-    if (!host->main_build_id || std::memcmp(host->main_build_id, kMain300, sizeof kMain300) != 0) {
+    if (!o2n_mods_fit(host->main_build_id)) {
         NXLOG_W("mods", "the game's main is not Pokopia 3.0.0: no mods");
         return;
     }

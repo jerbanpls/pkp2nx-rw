@@ -164,7 +164,7 @@ def _romfs_now(info, folder, sd, exefs, romfs):
     """[folder, add-ons, tree_stamp of the folder, version]"""
     units = sd.aoc_units_for(exefs, folder)
     addons = [[aid, [[rel, work.file_stamp(path)] for path, rel, _offset, _size in files]]
-              for aid, _data, files in units or []]
+              for aid, _dest, _src, files in units or []]
     # The version, as for the code: each has its own folder on the card.
     return [romfs, addons, work.tree_stamp(romfs),
             info["version"] if info["several_versions"] else None]

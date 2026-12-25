@@ -73,3 +73,50 @@ keep:   mov     w8, #0x7fffffff                 // as the game's own code
         b.lo    2f
         ret
 2:      b       TEXTURE_CUT
+
+// Full: as much detail as there is memory for. The kernel says how much this
+// process has left; of a console with more than 4 GB only what a normal one has
+// counts. From 640 MiB on the game's own code goes on, below that the limit is
+// 512, below 512 MiB 256, and below 384 MiB 128.
+        .macro  memory_info type                // x1: the answer
+        mov     x1, #\type
+        mov     w2, #0x8001                     // this process
+        movk    w2, #0xffff, lsl #16
+        mov     x3, #0
+        svc     #0x29                           // GetInfo
+        .endm
+
+limit_full:
+        stp     x0, x1, [sp, #-112]!            // a system call keeps none of these
+        stp     x2, x3, [sp, #16]
+        stp     x4, x5, [sp, #32]
+        stp     x6, x7, [sp, #48]
+        stp     x15, x16, [sp, #64]
+        stp     x17, x18, [sp, #80]
+        memory_info 6                           // all there is
+        str     x1, [sp, #96]
+        memory_info 7                           // in use
+        ldr     x9, [sp, #96]
+        mov     x10, #0xcd500000                // 3285 MiB
+        cmp     x9, x10
+        csel    x9, x9, x10, lo
+        subs    x9, x9, x1
+        csel    x9, x9, xzr, hi
+        lsr     x11, x9, #20
+        ldp     x2, x3, [sp, #16]
+        ldp     x4, x5, [sp, #32]
+        ldp     x6, x7, [sp, #48]
+        ldp     x15, x16, [sp, #64]
+        ldp     x17, x18, [sp, #80]
+        ldp     x0, x1, [sp], #112
+        cmp     w11, #640
+        b.hs    keep
+        mov     w9, #9
+        cmp     w11, #512
+        b.hs    1f
+        mov     w9, #8
+        cmp     w11, #384
+        b.hs    1f
+        mov     w9, #7
+1:      mov     w10, w9
+        b       texture_limit

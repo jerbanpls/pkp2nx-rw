@@ -141,7 +141,7 @@ needs, the next copy brings it back.
 
 How shader packs are built:
 
-- **Processor threads**: how many shaders are worked on at the same time, at most. If you do
+- **CPU threads**: how many shaders are worked on at the same time, at most. If you do
   not choose, two fewer than your processor has, or one fewer if it has four or fewer.
 - **Most memory**: how many GiB they may use together, at most. If you do not choose,
   what is free, minus a quarter of your memory (2 GiB at least).

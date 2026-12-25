@@ -25,7 +25,7 @@ options:
   --fix-pack        next to an existing pack, write only the changed shaders,
                     as shaders.fix.pack
   -j N              processes at once, at most (default: CPU threads less two,
-                    or half of up to four)
+                    or less one of up to four)
   --timeout S       seconds for one uam compile (default 3600)
   --mem-gib N       memory the processes together may be counted at, at most
                     (default: what is free, less what is left to other

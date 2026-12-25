@@ -7,6 +7,8 @@
 #include "kit.hpp"
 #include "langpack.hpp"
 #include "screens.hpp"
+#include "update.hpp"
+#include "../save_editor/save_fields.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -92,10 +94,16 @@ std::vector<uint8_t> readBinaryPrefix(const std::string& path, size_t maxBytes)
 }
 
 // The game's mods.ini has "testing = on" (Pokopia's Testing features
-// switch; other games have no such line). Same reading as the mod's
-// settings::file_bool: on, true or 1; the last line wins.
+// switch; other games have no such line), and the mods work with the version
+// of the game that is here. Same reading as the mod's settings::file_bool: on,
+// true or 1; the last line wins.
 bool testingOn(const std::string& dir)
 {
+    const save::Layout* const version =
+        save::layout_of_game(swupd::installedGame({o2n_ui_root(), "", 0}).module);
+    if (version && std::string(version->label) != "3.0.0") {
+        return false;
+    }
     FILE* f = fopen((dir + "/mods.ini").c_str(), "r");
     if (!f) {
         return false;

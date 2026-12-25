@@ -210,7 +210,7 @@ def program_id(exefs):
 
 def addons(exefs, game, cut):
     """The game's add-on content beside the dump: [(ID, folder on the card,
-    Pieces)], where `game` is the game's folder on the card. It lies in
+    its folder here, Pieces)], where `game` is the game's folder on the card. It lies in
     aoc/<ID>/romfs next to the exefs folder or one or two folders further up;
     the IDs of a game's add-ons are its program ID + 0x1000 and the 4095
     after it."""
@@ -226,14 +226,17 @@ def addons(exefs, game, cut):
             romfs = os.path.join(top, name, "romfs")
             if re.fullmatch("[0-9A-Fa-f]{16}", name) and name.lower() not in found and \
                     int(name, 16) & ~0xFFF == game_id + 0x1000 and os.path.isdir(romfs):
-                found[name.lower()] = pieces(romfs, cut)
-    return [(key, "%s/aoc/%s/romfs" % (game, key), found[key]) for key in found]
+                found[name.lower()] = (romfs, pieces(romfs, cut))
+    return [(key, "%s/aoc/%s/romfs" % (game, key), *found[key]) for key in found]
 
 
 def push_addons(card, found, full):
-    """Copies what addons() found, only what differs. How many there are."""
-    for key, dest, parts in found:
+    """Copies what addons() found, only what differs. How many there are. The
+    list of what belongs there goes first, as for the RomFS: a start after a copy
+    that was cut off says so."""
+    for key, dest, src, parts in found:
         say("DLC %s -> %s on %s (%d files, %.2f MiB)" % (
             key, dest, card.label, len(parts), sum(p.size for p in parts) / 2**20))
+        put_expected(card, src, dest)
         send_all(card, dest, parts, full)
     return len(found)

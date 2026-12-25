@@ -41,7 +41,7 @@ are kept.
   processor threads. Every shader comes out as before.
 - **Room for other programs.** A quarter of the memory, and 2 GB at least, stays free
   during a shader or movie build. With four processor threads the build uses three
-  of them, with more it leaves two alone. Its programs run at low priority. **Processor
+  of them, with more it leaves two alone. Its programs run at low priority. **CPU
   threads** and **Most memory** in Settings are now the most a build may use.
 - **Short of memory, the build waits.** It stops one of its own programs if it has to,
   says so in the app, does the stopped work again later and speeds up again by itself after
@@ -53,6 +53,18 @@ are kept.
 - **Many smaller faults** in the game's runtime, the mods and both apps, found in a
   full review of the code. Among them: **Add item** fills only the bag slots you have unlocked, a chosen
   rain stops when you pick **Game's own** again, and a second movie of another size is shown right.
+- **Craft from anywhere counts the Portal Pod** (issue #19), however far away it stands.
+- **Refill PP fills up to your real maximum**, and moves know it at once.
+- **Add item** marks recipes, which have the same name as what they make.
+- **Texture detail Full no longer hangs while loading.** The game takes smaller textures as
+  memory runs low.
+- **Sleep during a loading screen** no longer ends the game after you wake the console.
+- **An incomplete copy of the add-on content (DLC)** is said at the start, with what to do.
+- **Updates on the Switch:** leaving the page during a download is safe, the console stays awake,
+  and an update that was cut off starts again cleanly.
+- **Save editor:** B asks before it drops your changes.
+- **The last run's text** says so when the game ran out of memory, when the firmware is too old, or
+  when a setting on the SD card stops the game.
 - **Consoles fitted with 8 GB of memory: the game keeps to what a normal Switch has.** With large
   textures it could crash. **Extra memory** in the settings lets it use the rest. Not
   tested on such a console, as we have none: if you do, please send your log.
@@ -66,11 +78,6 @@ are kept.
   starts, or with **Use it at this app's version** under Setup.
 - **Desktop app: Copy the title only** shows its progress, a Stop button and, if it
   fails, the reason.
-
-### Known problems
-
-- **Craft from anywhere does not see the Portal Pod** (issue #19): ingredients there only count
-  next to the workbench. Use a Storage Box for now.
 
 ## PKP1.4-pre3
 

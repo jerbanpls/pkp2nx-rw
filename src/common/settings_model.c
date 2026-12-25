@@ -489,8 +489,8 @@ O2nRowState o2n_row_state(const O2nGameInfo *gi, const O2nConfig *cfg, const O2n
         st.choices = O2N_TEXTURE_CHOICES;
         st.chosen = texture_chosen(cfg);
         put(&st.note, cfg->texture_size
-                          ? "Larger textures are cut to this size after loading. Lower frees memory and looks blurrier"
-                          : "Textures keep the size they were loaded with. Uses the most memory");
+                          ? "Cuts larger textures to this size. Changes little in Pokopia: use Texture detail there"
+                          : "Textures keep the size they were loaded with");
         break;
     case O2N_ROW_FPS:
         st.choices = fps_choices(gi);

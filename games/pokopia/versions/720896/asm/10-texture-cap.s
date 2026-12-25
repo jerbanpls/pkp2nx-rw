@@ -8,7 +8,8 @@
 // - 128 (default), 256, 512: for the longest side.
 // - 256 colour, 512 colour: that for colour textures (BC1 and BC7), and half as
 //   much for the others.
-// - Full: the game's own code.
+// - Full: the game's own code while there is memory for it, then smaller and
+//   smaller limits (limit_full).
 // Skies and masks (RGBA8 textures) keep 512. A long strip, four times as long as
 // wide or more, has its short side limited, and 1024 for the long one: clouds
 // are drawn on such strips, and at 128 there was little left of them.
@@ -23,12 +24,14 @@
 //! option = texcap:256 off Texture detail: 256
 //! option = texcap:256c off Texture detail: 256 for colors
 //! option = texcap:128 on Texture detail: 128
-//! note = texcap:full Loads everything. Can run out of memory. Set Largest texture size to Full as well
+//! note = texcap:full The sharpest that memory allows. As memory runs low, new areas get blurrier
 //! note = texcap:512 Sharper than 256, takes more memory. Speed: no change measured
 //! note = texcap:512c Colors as with 512, all other surface detail as with 256
 //! note = texcap:256 Sharper than 128, takes more memory
 //! note = texcap:256c Colors as with 256, all other surface detail as with 128
 //! note = texcap:128 The blurriest surfaces, takes the least memory
+//! patch = @texcap:full main+0x18dde94 0x12b00008 b:{limit_full} a texture as it is stored
+//! patch = @texcap:full main+0x18ddea8 0x12b00008 b:{limit_full} after the caller left out levels
 //! patch = @texcap:128 main+0x18dde94 0x12b00008 b:{limit_128} a texture as it is stored
 //! patch = @texcap:128 main+0x18ddea8 0x12b00008 b:{limit_128} after the caller left out levels
 //! patch = @texcap:256 main+0x18dde94 0x12b00008 b:{limit_256} a texture as it is stored

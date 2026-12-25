@@ -199,7 +199,7 @@ class SettingsTab : public brls::Box
     {
         const int cores = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
         panel->addView(desk::body("How this PC builds the shader file."));
-        panel->addView(numberRow("Processor threads", false, std::to_string(std::max(1, cores - (cores <= 4 ? 1 : 2))), "", 1, cores,
+        panel->addView(numberRow("CPU threads", false, std::to_string(std::max(1, cores - (cores <= 4 ? 1 : 2))), "", 1, cores,
                                  "1 to " + std::to_string(cores), &settings().threads));
         panel->addView(
             numberRow("Most memory", false, "Auto", "GiB", 1, 4096, "Whole GiB", &settings().memory));
