@@ -2112,23 +2112,27 @@ static void call_chain(const Call *c, uint64_t at[O2N_FW_DEPTH])
     }
 }
 
-/* A call of a watched thread: its time by kind, and where the longest since
-   the last report came from. The chain is walked only for a new longest. */
+/* The chain is walked only for a new longest. */
+static void keep_longest(O2nLongCall *longest, const Call *c, uint64_t what, uint64_t ticks)
+{
+    if (ticks > __atomic_load_n(&longest->ticks, __ATOMIC_ACQUIRE)) {
+        call_chain(c, longest->from);
+        longest->what = what;
+        __atomic_store_n(&longest->ticks, ticks, __ATOMIC_RELEASE);
+    }
+}
+
+/* A call of a watched thread: its time by kind, and where the longest since the
+   last report came from. */
 static void note_time(O2nFrameWaits *w, const Call *c, uint64_t ticks)
 {
     const uint32_t kind = o2n_fw_kind(c->n);
     add64(&w->ticks[kind], ticks);
     add64(&w->calls[kind], 1);
-    if (kind == O2N_FW_SLEEP && ticks > __atomic_load_n(&w->sleep_longest, __ATOMIC_ACQUIRE)) {
-        call_chain(c, w->sleep_at);
-        w->sleep_asked = (int64_t)c->in[0];
-        __atomic_store_n(&w->sleep_longest, ticks, __ATOMIC_RELEASE);
+    if (kind == O2N_FW_SLEEP) {
+        keep_longest(&w->sleep, c, c->in[0], ticks);
     }
-    if (ticks > __atomic_load_n(&w->longest, __ATOMIC_ACQUIRE)) {
-        call_chain(c, w->longest_at);
-        w->longest_svc = c->n;
-        __atomic_store_n(&w->longest, ticks, __ATOMIC_RELEASE);
-    }
+    keep_longest(&w->any, c, c->n, ticks);
 }
 
 void o2n_gate_dispatch(O2nGateFrame *f, uint64_t game_fp)

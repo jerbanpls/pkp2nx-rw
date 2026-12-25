@@ -29,20 +29,18 @@ const char *o2n_fw_kind_name(uint32_t kind);
 /* Return addresses kept of a long wait, innermost first. */
 #define O2N_FW_DEPTH 8
 
-/* ticks and calls only grow. The two "longest" records start again when the
-   reader writes 0 to them; their places are written before their times. */
+/* The longest call of one sort since the reader last wrote 0 to its time. What
+   and where are written before the time. */
+typedef struct {
+    uint64_t ticks;
+    uint64_t what; /* the call number, or the nanoseconds a sleep asked for */
+    uint64_t from[O2N_FW_DEPTH];
+} O2nLongCall;
+
+/* ticks and calls only grow. */
 typedef struct {
     uint64_t ticks[O2N_FW_KINDS], calls[O2N_FW_KINDS];
-
-    /* the longest call that was not a sleep */
-    uint64_t longest;
-    uint32_t longest_svc;
-    uint64_t longest_at[O2N_FW_DEPTH];
-
-    /* the longest sleep, and the nanoseconds it asked for */
-    uint64_t sleep_longest;
-    int64_t sleep_asked;
-    uint64_t sleep_at[O2N_FW_DEPTH];
+    O2nLongCall any, sleep; /* of every kind; of the sleeps */
 } O2nFrameWaits;
 
 /* ---- Running time of every thread ---- */

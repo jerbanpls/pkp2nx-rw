@@ -384,12 +384,12 @@ static void fp_cpu_log(uint64_t n)
     const uint64_t fw_all = all_grown(fw_ticks_last, fw->ticks, fw_ticks, O2N_FW_KINDS);
     const uint64_t fw_all_calls = all_grown(fw_calls_last, fw->calls, fw_calls, O2N_FW_KINDS);
     uint64_t call_at[O2N_FW_DEPTH], sleep_at[O2N_FW_DEPTH];
-    const uint64_t longest = longest_take(&fw->longest, fw->longest_at, call_at);
-    const uint32_t longest_svc = fw->longest_svc;
-    __atomic_store_n(&fw->longest, 0, __ATOMIC_RELEASE);
-    const uint64_t longest_sleep = longest_take(&fw->sleep_longest, fw->sleep_at, sleep_at);
-    const int64_t sleep_asked = fw->sleep_asked;
-    __atomic_store_n(&fw->sleep_longest, 0, __ATOMIC_RELEASE);
+    const uint64_t longest = longest_take(&fw->any.ticks, fw->any.from, call_at);
+    const uint32_t longest_svc = (uint32_t)fw->any.what;
+    __atomic_store_n(&fw->any.ticks, 0, __ATOMIC_RELEASE);
+    const uint64_t longest_sleep = longest_take(&fw->sleep.ticks, fw->sleep.from, sleep_at);
+    const int64_t sleep_asked = (int64_t)fw->sleep.what;
+    __atomic_store_n(&fw->sleep.ticks, 0, __ATOMIC_RELEASE);
 
     /* Core 3 counts with the others only if threads of the game's process are
        on it (fourth_core). */
