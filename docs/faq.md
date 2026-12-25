@@ -41,7 +41,7 @@ large shaders coming first.
 In versions after PKP1.4-pre2, a build looks after your computer by itself:
 
 - It lets your other programs go first, and leaves them at least two processor
-  threads (half of up to four) and a quarter of the memory (2 GiB at least).
+  threads (one of up to four, else two) and a quarter of the memory (2 GiB at least).
 - It looks at the free memory every second. When other programs need it, the
   build starts nothing new; when it gets really low, it stops one shader and
   does it again later, with fewer at the same time. After two quiet minutes it

@@ -107,7 +107,7 @@ the checkout for it.
 
    | Option | Meaning |
    |---|---|
-   | `-j N` | work on at most N shaders at the same time. By default, the number of processor threads minus two, or half of them if there are four or fewer |
+   | `-j N` | work on at most N shaders at the same time. By default, the number of processor threads minus two, or minus one if there are four or fewer |
    | `--mem-gib N` | let them use at most N GiB of memory. By default, what is free, minus a quarter of the memory (2 GiB at least) |
    | `--best-of-two` | compile each in two ways and take the faster result. Far slower, for very little gain |
    | `--fix-pack` | leave a finished pack alone and write what is new into a small file, see below |
