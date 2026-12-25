@@ -131,7 +131,7 @@ static void hits_line(const Hits *t, uint32_t slot, uint32_t kind, uint32_t skip
         most--;
     }
     if (len) {
-        O2N_INFO("stall:   %s: %s", what, line);
+        O2N_INFO("sampling:   %s: %s", what, line);
     }
 }
 
@@ -169,18 +169,15 @@ typedef struct {
 /* Pauses the thread for the time it takes. False if that failed. */
 static bool take_sample(Handle h, Sample *s)
 {
-    s->pc = 0;
-    if (R_FAILED(svcSetThreadActivity(h, ThreadActivity_Paused))) {
+    ThreadContext ctx;
+    if (R_FAILED(thread_hold(h, &ctx))) {
         return false;
     }
-    ThreadContext ctx;
-    if (R_SUCCEEDED(svcGetThreadContext3(&ctx, h))) {
-        s->pc = ctx.pc.x;
-        s->word = instruction_at(s->pc);
-        s->ret[0] = ctx.lr;
-        s->nret = 1 + stall_frames(ctx.fp, s->ret + 1, DEPTH - 1);
-    }
-    svcSetThreadActivity(h, ThreadActivity_Runnable);
+    s->pc = ctx.pc.x;
+    s->word = instruction_at(s->pc);
+    s->ret[0] = ctx.lr;
+    s->nret = 1 + stall_frames(ctx.fp, s->ret + 1, DEPTH - 1);
+    thread_let_go(h);
     return s->pc != 0;
 }
 
@@ -277,15 +274,12 @@ void prof_look_again(void)
 /* Paused for a moment: is the thread at work? */
 static bool is_busy(Handle h)
 {
-    if (R_FAILED(svcSetThreadActivity(h, ThreadActivity_Paused))) {
+    ThreadContext ctx;
+    if (R_FAILED(thread_hold(h, &ctx))) {
         return false;
     }
-    ThreadContext ctx;
-    uint32_t word = 0;
-    if (R_SUCCEEDED(svcGetThreadContext3(&ctx, h))) {
-        word = instruction_at(ctx.pc.x);
-    }
-    svcSetThreadActivity(h, ThreadActivity_Runnable);
+    const uint32_t word = instruction_at(ctx.pc.x);
+    thread_let_go(h);
     return word && !svc_parks(svc_number(word));
 }
 
@@ -423,9 +417,9 @@ static void freeze_places(void)
         len += (size_t)o2n_snprintf(svcs + len, sizeof(svcs) - len, "%s%s %u%%", len ? ", " : "",
                                     o2n_gate_svc_name(n), percent(g_fr.svc[n], all));
     }
-    O2N_INFO("stall: freeze profile %u, all %u samples of its threads: at an SVC %u%% (%s), in "
-             "the call gate %u%%, elsewhere in the runtime %u%% (the NVN recorder and the like), "
-             "in the SDK %u%%, in the game %u%%, elsewhere %u%%",
+    O2N_INFO("sampling: freeze %u, all threads together (%u samples): %u%% at an SVC (of all: %s), "
+             "%u%% in the gate around one, %u%% in the rest of PKP2NX, %u%% in the SDK, %u%% in "
+             "the game's code, %u%% elsewhere",
              g_fr.number, all, percent(in[IN_SVC], all), svcs[0] ? svcs : "none",
              percent(in[IN_GATE], all), percent(in[IN_RUNTIME], all), percent(in[IN_SDK], all),
              percent(in[IN_GAME], all), percent(in[IN_OTHER], all));
@@ -441,15 +435,15 @@ static void freeze_report(uint32_t last_frame)
         if (!t->samples) {
             continue;
         }
-        O2N_INFO("stall: freeze profile %u (no frame after frame %u, until frame %u; %u long "
-                 "frame(s) of %lu ms or more): thread %lu, %u samples in %lu ms (every %lu ms "
-                 "from %lu ms into the first freeze; %u lost, %u not readable)",
+        O2N_INFO("sampling: freeze %u, frames %u to %u (%u of them %lu ms or longer), thread %lu: "
+                 "%u samples in %lu ms, one each %lu ms, from %lu ms into the first; for all "
+                 "threads %u addresses found no room and %u samples failed",
                  g_fr.number, g_fr.first_frame, last_frame, g_fr.frames, LU(PROF_FROM_MS),
                  LU(t->tid), t->samples, LU(g_fr.sampled_ms), LU(PROF_EVERY_NS / NS_PER_MS),
                  LU(g_fr.from_ms), g_fr.hits.lost, g_fr.failed);
         if (t->wall) {
             const uint64_t ran = ticks_ms(t->cpu), wall = ticks_ms(t->wall);
-            O2N_INFO("stall:   thread %lu ran %lu ms of the %lu ms between its samples (%lu%%)",
+            O2N_INFO("sampling:   thread %lu ran for %lu of %lu ms (%lu%%)",
                      LU(t->tid), LU(ran), LU(wall), LU(wall ? ran * 100u / wall : 0));
         }
         hits_line(&g_fr.hits, i, AT_BLOCK, 0, 10, t->samples, "pc (64-byte blocks)");
@@ -478,7 +472,7 @@ void prof_final(uint32_t base)
         return;
     }
     prof_new_frame(__atomic_load_n(&g_o2n_gfx.frames, __ATOMIC_RELAXED));
-    O2N_INFO("stall: the freeze profile below was still open at the stop");
+    O2N_INFO("sampling: the run ended before the last freeze was reported; it follows");
     freeze_report(g_fr.end_frame - base);
 }
 
@@ -641,10 +635,10 @@ static void play_modules_line(const PlayThread *t)
         len = strlen(line);
     }
     if (t->in.other) {
-        o2n_snprintf(line + len, sizeof(line) - len, "%sother %u%%", len ? ", " : "",
+        o2n_snprintf(line + len, sizeof(line) - len, "%selsewhere %u%%", len ? ", " : "",
                      percent(t->in.other, run));
     }
-    O2N_INFO("stall:   samples away from an SVC (%u) by module: %s", run, line);
+    O2N_INFO("sampling:   not at an SVC, by module: %s", line);
 }
 
 /* The rows of a thread's report; `on` rows go on where the one before ends. */
@@ -699,8 +693,9 @@ static void play_thread_report(uint32_t slot, uint32_t from, uint32_t to, uint64
         o2n_snprintf(name, sizeof(name), "game thread %lu (priority %d, busy #%u)", LU(t->tid),
                      prio, slot - BUSY + 1);
     }
-    O2N_INFO("stall: play profile, frames %u-%u: %s ran %u%% of the time; %u samples every "
-             "%lu ms, %u%% at an SVC (%s; 0: number 0x%x or more); %u lost, %u not "
+    O2N_INFO("sampling: play, frames %u to %u, %s: ran %u%% of the time; %u samples, one each %lu "
+             "ms; %u%% at an SVC (of all: %s; 0x0 is also 0x%x and up); for all threads %u "
+             "addresses found no room and %u samples were not "
              "readable",
              from, to, name, ran, total, LU(PROF_EVERY_NS / NS_PER_MS),
              percent(t->in.at_svc, total), len ? svcs : "none", (unsigned)SVCS, g_pl.hits.lost,
@@ -717,7 +712,7 @@ static void play_thread_report(uint32_t slot, uint32_t from, uint32_t to, uint64
 static void play_write_file(uint32_t from, uint32_t to)
 {
     static bool started;
-    if (o2n_log_get_level() == O2N_LOG_OFF) {
+    if (o2n_log_get_level() < O2N_LOG_INFO) { /* the file goes with the log's lines */
         return;
     }
     char path[O2N_PATH_MAX];

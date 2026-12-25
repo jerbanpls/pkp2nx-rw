@@ -247,18 +247,14 @@ static void snap_running(Snap *s)
     s->cpu = thread_cpu(s->handle, UINT64_MAX);
 }
 
-/* The rest, with the thread paused. Refused: it is gone, or not to be paused.
-   Once paused it runs again whatever comes of the rest. */
+/* The rest, with the thread paused. Refused: it is gone, or not to be paused. */
 static Result snap_paused(Snap *s)
 {
     ThreadContext ctx;
-    Result rc = svcSetThreadActivity(s->handle, ThreadActivity_Paused);
+    const Result rc = thread_hold(s->handle, &ctx);
     if (R_SUCCEEDED(rc)) {
-        rc = svcGetThreadContext3(&ctx, s->handle);
-        if (R_SUCCEEDED(rc)) {
-            snap_registers(s, &ctx);
-        }
-        svcSetThreadActivity(s->handle, ThreadActivity_Runnable);
+        snap_registers(s, &ctx);
+        thread_let_go(s->handle);
     }
     return rc;
 }
@@ -276,7 +272,7 @@ static uint32_t snap_all(void)
         g_snap[first + i].handle = h[i];
     }
     g_nsnap = first + n;
-    o2n_pause_lock(); /* a memory reclaim has the game paused while it holds this */
+    o2n_pause_lock();
     for (uint32_t i = 0; i < g_nsnap; i++) {
         snap_running(&g_snap[i]);
         g_snap[i].rc = snap_paused(&g_snap[i]);
@@ -346,7 +342,7 @@ static void state_log(const Snap *s, const char *who)
 static void snap_log(const Snap *s, const char *who)
 {
     if (R_FAILED(s->rc)) {
-        O2N_INFO("stall: %s thread %lu (handle 0x%x): not readable (0x%x; exited?)", who,
+        O2N_INFO("stall: %s thread %lu (handle 0x%x) could not be paused and read: 0x%x", who,
                  LU(s->tid), s->handle, s->rc);
         return;
     }
@@ -526,14 +522,14 @@ static void peek_write(uint32_t i)
     static bool started;
     const O2nPeek *p = &g_peek[i].at;
     const uint32_t read = g_peek[i].big_read;
-    if (o2n_log_get_level() == O2N_LOG_OFF) {
+    if (o2n_log_get_level() < O2N_LOG_INFO) { /* nor is the line that says what is in it */
         return;
     }
     char path[O2N_PATH_MAX];
     o2n_log_path(path, sizeof(path), DUMP_FILE);
     FILE *f = fopen(path, started ? "ab" : "wb");
     if (!f) {
-        O2N_ERR("stall: cannot open %s for dump %s", path, p->text);
+        O2N_ERR("stall: %s cannot be opened; dump %s is lost", path, p->text);
         return;
     }
     started = true;
@@ -544,8 +540,8 @@ static void peek_write(uint32_t i)
     bool ok = fwrite(rec, sizeof(rec), 1, f) == 1;
     ok = ok && (!read || fwrite(g_peek[i].big, read, 1, f) == 1);
     ok = !fclose(f) && ok;
-    O2N_INFO("stall: dump %s (thread %lu): 0x%lx, %u of %u bytes readable; %s at +0x%lx of "
-             "stall-dumps.bin%s",
+    O2N_INFO("stall: dump %s (thread %lu): 0x%lx, %u of %u bytes readable; in " DUMP_FILE
+             " as %s at byte %lu%s",
              p->text, LU(g_peek[i].tid), LU(g_peek[i].addr), read, p->size,
              ok ? "record" : "a short record", LU(at), ok ? "" : " (write failed)");
 }
@@ -556,7 +552,7 @@ static void peeks_log(void)
         const O2nPeek *p = &g_peek[i].at;
         const unsigned long tid = LU(g_peek[i].tid), addr = LU(g_peek[i].addr);
         if (!g_peek[i].found) {
-            O2N_INFO("stall: dump %s: no thread is there", p->text);
+            O2N_INFO("stall: dump %s: no thread was at its place", p->text);
         } else if (!g_peek[i].ok) {
             O2N_INFO("stall: dump %s (thread %lu): step %u could not load from 0x%lx", p->text, tid,
                      g_peek[i].failed_step + 1, addr);
@@ -606,10 +602,10 @@ static void log_svcs(void)
         }
         below = g_svc_new[best];
         after = best;
-        len += (size_t)o2n_snprintf(line + len, sizeof(line) - len, " %02x %s %lu", best,
+        len += (size_t)o2n_snprintf(line + len, sizeof(line) - len, "%s%s %lu", len ? ", " : "",
                                     o2n_gate_svc_name(best), LU(below));
     }
-    O2N_INFO("stall: game SVCs in the last 5 s:%s", len ? line : " none");
+    O2N_INFO("stall: SVCs the game made since the last status: %s", len ? line : "none");
 }
 
 /* Waits up to a second for the graphics service to have nothing to do; *op: what
@@ -638,7 +634,7 @@ static void log_graphics(void)
         return;
     }
     if (!graphics_idle(&op)) {
-        O2N_INFO("stall: the graphics service mailbox is busy (last operation %u); no NVN "
+        O2N_INFO("stall: the graphics service does not finish what it is at (op %u); no NVN "
                  "report",
                  op);
         return;
@@ -658,7 +654,7 @@ static void report(void)
     g_ndump = 0;
     peeks_reset();
     const uint32_t first = snap_all();
-    o2n_romfs_io_report();
+    o2n_reclaim_tick();
     O2N_INFO("stall: %u game thread(s); each was paused only to copy its registers",
              g_nsnap - first);
     for (uint32_t i = 0; i < g_nsnap; i++) {
@@ -716,7 +712,7 @@ void o2n_stall_tick(void)
         const uint64_t idle = armTicksToNs(now - g_last_new);
         if (f != g_stall_base && g_reports < REPORTS_MOST && this_stall < REPORTS_A_STALL &&
             idle >= REPORT_FIRST_NS + REPORT_AGAIN_NS * this_stall) {
-            O2N_INFO("stall: no frame presented for %lu s (%u frames since game entry); report %u",
+            O2N_INFO("stall: no new frame for %lu s, after %u of them; report %u",
                      LU(idle / NS_PER_S), f - g_stall_base, g_reports + 1);
             this_stall++;
             report();
@@ -734,8 +730,8 @@ void o2n_stall_tick(void)
     if (g_o2n_gfx.diagnostics && samples < SAMPLES && since >= g_sample_at_ns[samples] &&
         g_reports < REPORTS_MOST) {
         samples++;
-        O2N_INFO("stall: sample %u, %lu s after the game's first frame: it presents (%u "
-                 "frames since game entry, %u in the last 5 s); report %u",
+        O2N_INFO("stall: a look at the running game, sample %u: %lu s after its first frame, %u "
+                 "frames in all and %u since the last status; report %u",
                  samples, LU(since / NS_PER_S), f - g_stall_base, recent, g_reports + 1);
         report();
     }
@@ -752,7 +748,7 @@ static const uint16_t k_gap_ms[] = {300, 1000, 3000};
 #define GAP_STRETCH_MOST 6u
 #define GAP_THREADS 12u
 
-static uint64_t g_main_tid;
+static uint64_t g_main_tid; /* 0: not known */
 
 void o2n_stall_set_main(uint64_t tid)
 {
@@ -772,9 +768,9 @@ static void gap_sample(uint32_t gap, uint64_t ms, uint32_t frame)
         busy += R_SUCCEEDED(s->rc) && !svc_parks(svc);
         asleep += R_SUCCEEDED(s->rc) && svc == 0x0B;
     }
-    O2N_INFO("stall: freeze sample: gap %u, no new frame for %lu ms after frame %u (uptime %lu "
-             "ms); of %u game threads %u busy (not parked in a wait), %u in SleepThread; the "
-             "snapshots took %lu us",
+    O2N_INFO("stall: long frame %u: %lu ms and still nothing after frame %u, uptime %lu ms; %u "
+             "game thread(s), of them %u busy and %u in a sleep call; it took %lu us to look at "
+             "them",
              gap, LU(ms), frame, LU(ticks_ms(armGetSystemTick())), g_nsnap - first, busy, asleep,
              LU(took / 1000));
     uint32_t left = GAP_THREADS;
