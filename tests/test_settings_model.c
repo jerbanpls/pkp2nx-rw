@@ -669,6 +669,19 @@ static void grid_game(const char *name, const O2nGameInfo *gi) {
 #define GRID_DIGEST 16190843996070854489ull  // of the grid, first implementation
 #endif
 
+// Texts that the grid does not ask for.
+static void test_row_texts(void) {
+    const O2nRow retry = {.kind = O2N_ROW_RETRY}, fps = {.kind = O2N_ROW_FPS};
+    const O2nRow dynamic = {.kind = O2N_ROW_DYNAMIC};
+    fresh_cfg();
+    CHECK(!strcmp(o2n_row_value(NULL, &retry, 0).s, "Off"));
+    CHECK(!strcmp(o2n_row_value(NULL, &retry, 1).s, "After 20"));
+    CHECK(!strcmp(o2n_row_value(NULL, &fps, 0).s, "Off"));
+    CHECK(!strcmp(o2n_row_value(NULL, &fps, 11).s, "30 fps"));
+    CHECK(!strcmp(o2n_row_value(&GC, &dynamic, 1).s, "On"));
+    CHECK(o2n_row_state(&GC, &C, &dynamic).choices == 2);
+}
+
 static void test_grid(void) {
     build_options_game();
     build_graphics_games();
@@ -809,6 +822,7 @@ static void test_retry(void) {
 int main(void) {
     test_option_rows();
     test_option_row_set();
+    test_row_texts();
     test_prune();
     test_render_rows();
     test_render_inactive();

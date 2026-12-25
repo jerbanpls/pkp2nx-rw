@@ -322,6 +322,11 @@ static void choices(void)
     CHECK(o2n_profile_load(&game,"bad.ini"));
     CHECK(game.patch_bad==1 && game.bad_line[O2N_BAD_PATCH]==2 && game.bad_line[O2N_BAD_CODE]==3);
     CHECK(game.bad_line[O2N_BAD_MEMORY]==4 && game.bad_line[O2N_BAD_SIZE_KEY]==6 && game.bad_line[O2N_BAD_GONE_KEY]==7);
+    put("swap.ini","title_id=1\nshader_swap=0000000000000005 0000000000000005\n"
+                   "present_gate_keep=0000000000000004\nframe_steps=main+0x94 0x0 x3\n");
+    static O2nGameInfo swap;
+    CHECK(o2n_profile_load(&swap,"swap.ini") && swap.bad_line[O2N_BAD_SHADER_SWAP]==2);
+    CHECK(!swap.shader_swap_count && swap.bad_line[O2N_BAD_PRESENT_GATE_KEEP]==3);
     CHECK(game.bad_line[O2N_BAD_OPTION]==9 && game.bad_line[O2N_BAD_ROMFS_HIDE]==10);
     const O2nGoneKey *gone=o2n_config_gone(game.gone_key);
     CHECK(!strcmp(gone->name,"reclaim_own") && *gone->why);

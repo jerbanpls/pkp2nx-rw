@@ -59,6 +59,12 @@ int main(int argc, char **argv)
     uint32_t cave[3]={0};
     CHECK(!o2n_cave_write(&code,cave,sizeof cave,p,0,NULL,text,NULL,err,sizeof err));
     CHECK(cave[1]==1 && cave[2]==0x17fffbfe);
+    /* a patch in the cave is written after the code lines */
+    O2nPatch over;
+    bool done[1]={0};
+    CHECK(o2n_patch_parse("cave+0x4 0x1 0x5",&over));
+    CHECK(o2n_cave_write(&code,cave,sizeof cave,&over,1,done,text,NULL,err,sizeof err)==1);
+    CHECK(done[0] && cave[1]==5);
     if (failures) return 1;
     puts("PATCH_PASS");
 }
