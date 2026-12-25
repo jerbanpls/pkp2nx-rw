@@ -16,37 +16,40 @@ enum {
     O2N_ROMFS_PARTITION = 0x200   /* where the data area starts */
 };
 /* ---- files cut in parts, and packs of files ---- */
-#define O2N_ROMFS_PATH_MAX 0x300u
-#define O2N_ROMFS_PARTS_SUFFIX ".o2n-parts"
-#define O2N_ROMFS_PART_MAX 64u
-#define O2N_ROMFS_PACK_SUFFIX ".o2n-pack"
-#define O2N_ROMFS_PACK_INDEX "index"
+#define O2N_ROMFS_PATH_MAX 0x300         /* bytes of a path in the image, with the 0 */
+#define O2N_ROMFS_PARTS_SUFFIX ".o2n-parts" /* <file>.o2n-parts/0, 1, ...: a file too large for the card */
+#define O2N_ROMFS_PART_MAX 64            /* parts of a file or a pack */
+#define O2N_ROMFS_PACK_SUFFIX ".o2n-pack" /* romfs.o2n-pack: all files in a few, beside romfs */
+#define O2N_ROMFS_PACK_INDEX "index"     /* its table; the data is in 0, 1, ... */
 #define O2N_ROMFS_PACK_MAGIC "O2NRPAK1"
-#define O2N_ROMFS_PACK_DIR 1u
 #define O2N_ROMFS_PACK_MAX_ENTRIES (1u << 20)
+#define O2N_ROMFS_PACK_DIR 1u            /* flag of an item: an empty folder */
 /* ---- an overlay replaces ranges of files ---- */
-#define O2N_ROVL_NAME "movies.pack"
-#define O2N_ROVL_MAGIC "O2NROVL1"
-#define O2N_ROVL_HEADER 0x10u
-#define O2N_ROVL_ENTRY 0x140u
-#define O2N_ROVL_PATH 0x100u
-#define O2N_ROVL_CHECK 4096u
-#define O2N_ROVL_MAX 256u
+#define O2N_ROVL_NAME "movies.pack"      /* in the game's folder */
+#define O2N_ROVL_MAGIC "O2NROVL1"        /* then the number of ranges and the size of a row */
+#define O2N_ROVL_HEADER 16u
+#define O2N_ROVL_ENTRY 320u              /* a row: path, five numbers, 24 bytes of zeros */
+#define O2N_ROVL_PATH 256u               /* the path's place in it, with a 0 */
+#define O2N_ROVL_CHECK 4096u             /* so many of the old bytes are in the checksum */
+#define O2N_ROVL_MAX 4096u               /* ranges */
 
+/* A file or an empty folder that goes into an image. */
 typedef struct {
     const char *path;                /* in the image */
     uint64_t size;                   /* bytes */
     bool dir;
 } O2nRomfsEntry;
 
+/* A file as the image has it. */
 typedef struct {
-    uint64_t offset;                 /* in the data area */
+    uint64_t offset;                 /* in the image */
     uint64_t size;                   /* bytes */
     uint32_t entry;                  /* index of its entry */
 } O2nRomfsFile;
 
+/* An image: all of it but the files' bytes. */
 typedef struct {
-    uint8_t header[O2N_ROMFS_HEADER_SIZE]; /* first bytes of the image */
+    uint8_t header[O2N_ROMFS_HEADER_SIZE];
     uint8_t *meta;                   /* directory and file tables */
     uint32_t meta_size;              /* their length; they end the image */
     O2nRomfsFile *files;             /* by data offset */
@@ -71,6 +74,7 @@ typedef struct {
     uint64_t left;                   /* bytes from there to the part's end */
 } O2nRomfsPartSpot;
 
+/* One item of a pack's index. */
 typedef struct {
     uint64_t offset;                 /* in the pack's data */
     uint64_t size;                   /* bytes */
@@ -92,6 +96,7 @@ typedef struct {
     uint32_t taken;                  /* items read */
 } O2nRomfsPack;
 
+/* A range of a file that comes from the overlay pack. */
 typedef struct {
     uint32_t entry;                  /* a matched entry */
     uint64_t offset;                 /* first byte replaced */

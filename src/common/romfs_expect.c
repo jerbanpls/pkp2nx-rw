@@ -70,11 +70,11 @@ static int tally_dir(const char *path, int depth, uint32_t *files, uint64_t *byt
     int rc = 0;
     struct dirent *de;
     while (rc == 0 && (de = readdir(d)) != NULL) {
-        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) {
             continue;
         }
         char full[EXPECT_PATH_MAX];
-        int fl = snprintf(full, sizeof(full), "%s/%s", path, de->d_name);
+        const int fl = snprintf(full, sizeof(full), "%s/%s", path, de->d_name);
         struct stat st;
         if (fl < 0 || (size_t)fl >= sizeof(full) || stat(full, &st) != 0) {
             rc = -1;

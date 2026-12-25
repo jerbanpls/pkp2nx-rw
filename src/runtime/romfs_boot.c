@@ -48,7 +48,7 @@ typedef struct {
 static Mount g_game;
 static O2nRomfsNote *g_note; /* NULL: no memory */
 static O2nRomfsLate *g_late; /* NULL: all files are open */
-static char *g_root;         /* the folder of the late ones */
+static char *g_root;         /* the romfs folder, for files opened late; else NULL */
 static FsFile g_langpack[ROMFS_LANGPACK_FILES];
 static uint32_t g_langpack_open;
 static O2nRovl *g_overlay;
@@ -226,7 +226,7 @@ static int open_folder(Mount *m, FsFileSystem *sd, const char *root, const O2nRo
             return -1;
         }
         if (m->opened++ == 0u && m == &g_game)
-            O2N_INFO("romfs: file objects on session 0x%x (own handle %u), first object %u",
+            O2N_INFO("romfs: %s is open: session 0x%x (own handle: %u), object %u", path,
                      f->s.session, f->s.own_handle, f->s.object_id);
     }
     return left;
@@ -287,7 +287,7 @@ static uint32_t check_pick(const O2nRomfsList *list, uint32_t i, bool late) {
 static bool check_folder(const char *dir, const O2nRomfsList *list) {
     const uint32_t i = check_pick(list, 0, false);
     if (i == list->n) {
-        O2N_INFO("romfs: no file of %u bytes to check the raw read path with", CHECK_BYTES);
+        O2N_INFO("romfs: raw read check left out: no whole file has %u bytes", CHECK_BYTES);
         return true;
     }
     uint32_t rc;
@@ -307,7 +307,7 @@ static bool check_pack(const char *pack, const O2nRomfsList *list) {
              at.left >= CHECK_BYTES))
         i++;
     if (i == list->n) {
-        O2N_INFO("romfs: no file of %u bytes to check the packed read path with", CHECK_BYTES);
+        O2N_INFO("romfs: packed read check left out: no file has its first %u bytes in one part", CHECK_BYTES);
         return true;
     }
     char number[12];
@@ -348,7 +348,7 @@ static bool check_sweep(const O2nRomfsList *list, uint32_t first) {
 static bool check_late(const char *dir, const O2nRomfsList *list) {
     const uint32_t i = check_pick(list, 0, true);
     if (i == list->n) {
-        O2N_INFO("romfs: no file of %u bytes to check opening at the first read with", CHECK_BYTES);
+        O2N_INFO("romfs: no check of opening at the first read: no such file has %u bytes", CHECK_BYTES);
         return true;
     }
     uint32_t rc[2], object[2];
@@ -448,7 +448,7 @@ static bool game_tables(const O2nRomfsList *list, const FsFileSystem *sd, const 
         ok = ok && !late; /* a late file is opened by its name */
     }
     if (!sd || !ok) {
-        O2N_ERR("romfs: %s; not served", sd ? "out of memory" : "no SD card file system");
+        O2N_ERR("romfs: %s; not served", sd ? "no memory for the tables of open files" : "no SD card file system");
         return false;
     }
     if (late && sd->s.object_id == 0u) {
@@ -555,7 +555,7 @@ static bool game_try(const O2nRomfsBoot *b, const GameFolders *at, bool *transla
 static bool game_start(const O2nRomfsBoot *b) {
     const char *const dir = b->dir;
     if (!dir || !dir[0]) {
-        O2N_INFO("romfs: the dump has no romfs folder; fsp-srv 200 goes to the service");
+        O2N_INFO("romfs: this dump has no romfs folder; the game gets no data");
         return false;
     }
     if (!on_card(dir)) {
@@ -629,7 +629,7 @@ static int overlay_ranges(uint64_t pack_size, O2nRovlEntry *all, uint8_t *buf, s
     for (const O2nRovlEntry *r = all; r < all + *listed; r++) {
         const O2nRomfsFile *const f = file_by_name(r->path);
         if (!f)
-            O2N_ERR("romfs: %s names %s, which the RomFS does not have; left out", O2N_ROVL_NAME,
+            O2N_ERR("romfs: %s: the game has no file %s; its range is left out", O2N_ROVL_NAME,
                     r->path);
         else if (overlay_fits(r, f, buf + table)) {
             g_overlay[kept] = r->range;

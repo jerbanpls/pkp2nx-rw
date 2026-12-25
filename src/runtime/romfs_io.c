@@ -579,7 +579,7 @@ void o2n_romfs_io_report(void) {
     O2N_INFO("romfs: %u of %u files read so far:", count32(&g_o2n_romfs.files_read),
              img->file_count);
     if (GAME.late)
-        O2N_INFO("romfs: %u files opened at a read so far, %u closed for others, %u opens failed",
+        O2N_INFO("romfs: %u opened when the game read them, %u closed again, %u failed to open",
                  count32(&g_o2n_romfs.late_opens), count32(&g_o2n_romfs.late_closes),
                  count32(&g_open.failed));
     if (g_ovl.count)
