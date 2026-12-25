@@ -2,7 +2,8 @@
 # Copyright (C) 2026 PKP2NX contributors
 """Builds the shader pack of a game for the Switch 1 GPU from an extraction.
 
-usage: o2n_shbuild.py [options] <extract dir> <work dir>
+usage: o2n_shbuild.py --profile games/<folder> [options] <extract dir> <work dir>
+       o2n_shbuild.py --no-profile [options] <extract dir> <work dir>
 
 <extract dir> is what o2n_shextract.py wrote. <work dir> receives store/
 (o2n_shb_store.py), results.tsv, summary.txt and failed.txt; run the same command

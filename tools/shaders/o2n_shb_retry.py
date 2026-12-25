@@ -10,10 +10,10 @@ from o2n_shb_jobs import save_jobs
 from o2n_shb_translate import translate
 
 # A size query on a texture of the bank with the handles; the name has the handle in hex.
-TXQ_HANDLE = re.compile(r"textureSize\(\w*_tcb_([0-9A-F]+)")
+TXQ_HANDLE = re.compile(r"textureSize\(\w*_tcb_([0-9A-Fa-f]+)")
 SWIZZLE = re.compile(r"0:(\d+)\(\d+\): error: invalid swizzle")
-# Mesa refuses the binding of the 17th buffer, or the number of them all.
-SBUF_LIMIT = re.compile(r"SSBO binding points|shader storage blocks \(\d+/\d+\)")
+# From Mesa's message about a binding past the last storage buffer.
+SBUF_LIMIT = "exceeds the maximum number of SSBO binding points"
 
 
 def again(opts, jobs, comp, fails, chosen):
@@ -78,7 +78,7 @@ def too_many_buffers(job, comp):
     if job["stage"] != "cs" or job.get("ubo_table_cbuf") or job["key"] not in comp:
         return False
     status, error = comp[job["key"]][:2]
-    return status != 0 and SBUF_LIMIT.search(error) is not None
+    return status != 0 and SBUF_LIMIT in error
 
 
 def sbuf_retry(opts, jobs, comp, fails):
