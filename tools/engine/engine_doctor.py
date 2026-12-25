@@ -214,6 +214,14 @@ def doctor_checks():
             _extractor_python(), _memory(), _room(), _output(), _ffmpeg(), _usb(), _console()]
 
 
+def require(needed, fix):
+    """Stops a build when one of these checks is not ok."""
+    missing = [row["title"] for row in doctor_checks()
+               if row["id"] in needed and row["status"] != "ok"]
+    if missing:
+        raise core.Failure("no_tools", "Missing: %s." % ", ".join(missing), fix)
+
+
 # --- build-nsp ------------------------------------------------------------------------
 
 def cmd_build_nsp(args):
@@ -282,12 +290,7 @@ def cmd_build_app(args):
     if os.name == "nt":
         raise core.Failure("not_supported", "The app builds PKP2NX from source on Linux and "
                            "macOS only.", "Build it by hand (docs/building.md).")
-    checks = {c["id"]: c for c in doctor_checks()}
-    missing = [checks[i]["title"] for i in ("devkitpro", "make", "cmake", "ninja")
-               if checks.get(i, {}).get("status") != "ok"]
-    if missing:
-        raise core.Failure("no_tools", "Missing: %s." % ", ".join(missing),
-                           tools.fix_for("devkitpro"))
+    require(("devkitpro", "make", "cmake", "ninja"), tools.fix_for("devkitpro"))
     stream(["bash", os.path.join("scripts", "bootstrap.sh")], build_env(), "Building")
     made = {key: _built(name) for key, name in
             (("runtime", "pkp2nx-game.nso"), ("settings_app", "PKP2NX.nro"),

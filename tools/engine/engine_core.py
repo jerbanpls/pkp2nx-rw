@@ -268,6 +268,11 @@ def listing(names):
     return "%s and %s" % (", ".join(names[:-1]), names[-1])
 
 
+def not_there(path, then="Refresh"):
+    """The message for a chosen file or folder that cannot be found."""
+    return "%s is not there. If it is on another drive, connect it, then %s." % (path, then)
+
+
 # --- what this checkout is --------------------------------------------------
 
 def platform_name():

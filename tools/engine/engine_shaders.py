@@ -96,6 +96,11 @@ def build_options():
 
 # --- starting it ------------------------------------------------------------------
 
+def _log_end(log):
+    """Where the next line of the job log will start."""
+    return os.path.getsize(log) if os.path.isfile(log) else 0
+
+
 def job_failure_from_log(log, start):
     """What the job said last, from where this run's log begins."""
     try:
@@ -112,15 +117,6 @@ def job_failure_from_log(log, start):
         if said.get("t") == "error":
             return said.get("text") or _ENDED
     return (lines and lines[-1]) or _ENDED
-
-
-def _require_tools():
-    checks = {c["id"]: c for c in doctor.doctor_checks()}
-    missing = [checks[i]["title"] for i in BUILD_NEEDS
-               if checks[i]["status"] != "ok"]
-    if missing:
-        raise core.Failure("no_tools", "Missing: %s." % ", ".join(missing),
-                           "Get what is missing under Setup, then build again.")
 
 
 def _detach(argv, out):
@@ -175,14 +171,14 @@ def cmd_shaders(args):
                            "shaders are in that code.",
                            "Fetch the modules first (the step above).")
     if not (os.environ.get("O2N_SHEXTRACT") or os.environ.get("O2N_SHBUILD")):
-        _require_tools()
+        doctor.require(BUILD_NEEDS, "Get what is missing under Setup, then build again.")
     home = work.job_dir(folder)
     os.makedirs(home, exist_ok=True)
     free = work.free_bytes(home)
     log = os.path.join(home, work.JOB_LOG)
-    if os.path.isfile(log) and os.path.getsize(log) > LOG_KEEP:
+    if _log_end(log) > LOG_KEEP:
         os.replace(log, log + ".1")
-    start = os.path.getsize(log) if os.path.isfile(log) else 0
+    start = _log_end(log)
     run_id = os.urandom(8).hex()
     argv = core.python_argv(sys.executable, core.ENTRY, "--repo", core.REPO, "job-run",
                             "shaders", folder, run_id)
@@ -374,8 +370,7 @@ def cmd_job_run(args):
         log = os.path.join(home, work.JOB_LOG)
         work.write_job(folder, id=run_id, kind="shaders", state="running", pid=os.getpid(),
                        started=time.time(), ended=None,
-                       log_from=os.path.getsize(log) if os.path.isfile(log) else 0,
-                       step=None, error=None, fix=None, failed=0, skipped=0)
+                       log_from=_log_end(log), step=None, error=None, fix=None, failed=0, skipped=0)
         core.emit("log", level="info", text="work folder: %s bytes free" % work.free_bytes(home))
         info = profiles.game_info(folder)
         if os.environ.get(JOB_DUMP_ENV):

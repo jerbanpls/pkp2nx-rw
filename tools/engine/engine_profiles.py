@@ -247,7 +247,7 @@ def _incomplete(exefs):
     if os.path.isfile(exefs):
         return _is_a_file(exefs)
     if not os.path.isdir(exefs):
-        return "%s is not there. If it is on another drive, connect it, then Refresh." % exefs
+        return core.not_there(exefs)
     if not os.path.isfile(os.path.join(exefs, "main.npdm")):
         return "%s has no main.npdm." % exefs
     if not os.path.isdir(os.path.join(os.path.dirname(exefs.rstrip("/\\")), "romfs")):

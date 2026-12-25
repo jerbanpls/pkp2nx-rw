@@ -204,6 +204,11 @@ def read_job_file(folder, version=None):
     return core.read_json(os.path.join(job_dir(folder, version), JOB_FILE))
 
 
+def read_built(folder, version=None):
+    """What job.json says of the last finished pack; {} without one."""
+    return (read_job_file(folder, version) or {}).get("built") or {}
+
+
 def read_job(folder, version=None):
     """The job's record with a state that is true now, or None."""
     record = read_job_file(folder, version)
@@ -349,7 +354,7 @@ def upgrade_built_stamp(folder, info):
     if not lock.acquire():
         return
     try:
-        built = (read_job_file(folder) or {}).get("built") or {}
+        built = read_built(folder)
         stamp = built.get("stamp")
         if old_stamp(stamp) and same_dump(stamp, info):
             write_job(folder, built=dict(built, stamp=dump_stamp(info)))

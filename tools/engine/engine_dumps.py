@@ -174,8 +174,7 @@ def cmd_dump_root(args):
     if os.path.isfile(path):
         raise core.Failure("no_dump", profiles.exefs_check(info, path)[1])
     if not os.path.isdir(path):
-        raise core.Failure("no_dump", "%s is not there. If it is on another drive, connect it, "
-                           "then choose it again." % path)
+        raise core.Failure("no_dump", core.not_there(path, "choose it again"))
     root, candidates, named = scan_dump(info, path)
     chosen = _pick(info, candidates, named)
     packed = [] if chosen or candidates else _nups_in(path)

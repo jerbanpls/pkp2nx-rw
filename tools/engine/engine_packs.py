@@ -34,7 +34,7 @@ def keep_built_uam(folder, build_dir):
     """A finished pack from before its uam was recorded gets it now, while
     tools.json still names it: the next build rewrites that file first, and
     may stop."""
-    built = (work.read_job_file(folder) or {}).get("built") or {}
+    built = work.read_built(folder)
     if not built or built.get("uam"):
         return
     uam, uam_id = read_tools_stamp(build_dir)
@@ -125,9 +125,8 @@ def pack_state(info, folder):
         # A deleted work folder, say: the console keeps the earlier copy.
         if record.on_console(folder, "pack", info):
             return True, ON_CONSOLE % "shader pack", 0
-        return False, ("%s is not there. If it is on another drive, connect it, then "
-                       "Refresh." % pack), 0
-    built = (work.read_job_file(folder) or {}).get("built") or {}
+        return False, core.not_there(pack), 0
+    built = work.read_built(folder)
     if not built.get("pack") or os.path.abspath(built["pack"]) != os.path.abspath(pack):
         advice = chosen_pack_advice(folder, pack)
         return (False, advice, 0) if advice else (True, pack, 0)

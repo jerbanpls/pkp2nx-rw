@@ -125,8 +125,7 @@ def movies_state(info, folder):
     not seen this pack and dump; "check" names what a check would hold for)."""
     pack = profiles.local_path(info, "movie_pack")
     if pack and not os.path.isfile(pack):
-        return _answer("no_file", None, None, "%s is not there. If it is on another drive, "
-                       "connect it, then Refresh." % pack)
+        return _answer("no_file", None, None, core.not_there(pack))
     result, key = _last_check(info, folder)
     if not isinstance(result, dict):
         # A front end checks again when this changes.

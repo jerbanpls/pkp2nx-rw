@@ -112,7 +112,7 @@ def _nsp_files(folder, info, versions):
 
 def _own_packs(folder, info, versions):
     for version in versions:
-        built = ((work.read_job_file(folder, version) or {}).get("built") or {}).get("pack")
+        built = work.read_built(folder, version).get("pack")
         homes = {work.job_dir(folder, version)}
         if built:
             homes.add(os.path.dirname(os.path.abspath(built)))
