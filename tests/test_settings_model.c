@@ -725,14 +725,14 @@ static void test_texture(void) {
         CHECK(C.texture_size == o2n_texture_size(i + 1) && (C.chosen & O2N_CHOSE_TEXTURE_SIZE));
         INT_IS(texture_choice(&C), i + 1);
         texture_note(&C, b, sizeof b);
-        STR_IS(b, "Larger textures are cut to this size after loading. Lower frees memory and looks blurrier");
+        STR_IS(b, "Cuts larger textures to this size. Changes little in Pokopia: use Texture detail there");
     }
     fresh_cfg();
     texture_set(&C, 0);
     CHECK(C.texture_size == 0 && (C.chosen & O2N_CHOSE_TEXTURE_SIZE));
     INT_IS(texture_choice(&C), 0);
     texture_note(&C, b, sizeof b);
-    STR_IS(b, "Textures keep the size they were loaded with. Uses the most memory");
+    STR_IS(b, "Textures keep the size they were loaded with");
     // a size between the steps takes the largest step not above it; below all, the smallest
     static const struct { uint32_t size, choice; } kSizes[] = {
         {0, 0}, {100, 5}, {128, 5}, {129, 5}, {256, 4}, {300, 4}, {512, 3}, {1000, 3},
