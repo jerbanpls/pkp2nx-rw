@@ -66,10 +66,18 @@ class ProfileError(Exception):
     """A profile that cannot be used; the text is for the person who wrote it."""
 
 
+def value_of(key, text):
+    """The value in `text`, what a line has behind `key =`: without a note
+    (` # ...`) at its end. A path is taken whole, as a folder can have such a
+    name; the desktop app reads and writes it so, too."""
+    return (text if _LOCAL.get(key) == _PATH else text.split(" #", 1)[0]).strip()
+
+
 def _split(line):
     """`key = value  # note` as (key, value)."""
     key, _, rest = line.partition("=")
-    return key.strip(), rest.split(" #", 1)[0].strip()
+    key = key.strip()
+    return key, value_of(key, rest)
 
 
 def movie_problem(key, value):

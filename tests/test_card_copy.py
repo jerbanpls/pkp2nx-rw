@@ -7,6 +7,7 @@ the old file or the whole new one, and the next run finishes the copy.
 Run: python3 -I tests/test_card_copy.py (made-up files, this computer only)
 """
 import contextlib
+import importlib.util
 import io
 import os
 import random
@@ -34,6 +35,13 @@ HOME = "/switch/pkp2nx"
 TITLE = HOME + "/install/Demo.nsp"
 RECEIPT = HOME + "/install/Demo.install.ini"
 RECEIPT_GOES = ["STOR %s.part" % RECEIPT, "RNFR %s.part" % RECEIPT, "RNTO " + RECEIPT]
+
+
+def pack_game():
+    spec = importlib.util.spec_from_file_location("pack_game", REPO / "scripts/pack-game.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class Case(unittest.TestCase):
@@ -435,6 +443,25 @@ class Folder(Case):
         table = re.search(r"k_settings\[\] = \{(.*?)\n\};", (REPO / "src/common/config.c").read_text(),
                           re.DOTALL)
         self.assertEqual(sorted(re.findall(r'SETTING\("(\w+)"', table[1])), sorted(SETTINGS_KEYS))
+
+    def test_a_folder_with_a_number_sign_in_its_name(self):
+        dump = self.tmp / "Games #1/dump"
+        shutil.copytree(self.tmp / "dump", dump)
+        text = self.profile.read_text().replace(str(self.tmp / "dump"), str(dump))
+        self.profile.write_text(text.replace("name = Demo", "name = Demo  # a note") +
+                                "icon = %s\n" % (dump / "my #2.jpg"))
+        self.assertEqual(self.sdftp("--via", self.sd, "push-romfs", self.profile)[0], 0)
+        self.assert_romfs_whole()
+        for prof in sdftp.read_profile(str(self.profile)), pack_game().read_profile(str(self.profile)):
+            self.assertEqual((prof["name"], prof["exefs"], prof["icon"]),
+                             ("Demo", str(dump / "exefs"), str(dump / "my #2.jpg")))
+
+    def test_the_version_of_a_dump_with_a_number_sign_in_its_path(self):
+        self.write("two/profile.ini", "name = Demo\nfolder = demo\ntitle_id = 0x0100000000abc000\n")
+        self.write("two/local.ini", "exefs = %s\n" % (self.tmp / "Games #1/updates/5/exefs"))
+        for version in "59":
+            (self.tmp / "two/versions" / version).mkdir(parents=True)
+        self.assertEqual(sdftp.o2n_profile.local_version(str(self.tmp / "two")), 5)
 
     def test_removing_a_game(self):
         self.assertEqual(self.sdftp("--via", self.sd, "push-romfs", self.profile)[0], 0)

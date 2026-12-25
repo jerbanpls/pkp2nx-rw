@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 import o2n_profile
-from sdftp_common import MODULE_DIR, beside_exefs, die, game_folder, plain, read_profile
+from sdftp_common import MODULE_DIR, beside_exefs, die, game_folder, read_profile
 
 REPORTS = ("/atmosphere/crash_reports", "/atmosphere/fatal_reports")
 NEWEST = 3           # reports of each kind in a folder
@@ -71,7 +71,7 @@ def known_titles(repo):
             for _, line in o2n_profile.lines(path):
                 key, _, value = line.partition("=")
                 if key.strip() == "title_id":
-                    title = plain(value)
+                    title = o2n_profile.value_of("title_id", value)
             if title is not None:
                 found.add("%016x" % int(title, 0))
         except (o2n_profile.ProfileError, ValueError):
