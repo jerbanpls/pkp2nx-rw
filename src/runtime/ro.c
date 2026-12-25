@@ -300,7 +300,7 @@ static void sys_save(const O2nRoModule *m)
     const int why = write_copy(&path, img, size, &done);
     if (why) {
         O2N_ERR("ldr:ro: %s (build %s) is not saved: writing %s stopped after %lu of %lu bytes "
-                "(errno %d); the PC shader extractor reads it (sdftp.py pull-modules)",
+                "(errno %d)",
                 name, id, path.file, LU(done), LU(size), why);
         return;
     }
@@ -411,8 +411,8 @@ static uint32_t load(O2nIpcRoReq *q)
                                    &q->out, &did, why, sizeof(why));
     const uint64_t ms = ms_since(begun);
     if (rc) {
-        O2N_ERR("ldr:ro: loading the module at 0x%lx (0x%lx bytes, bss 0x%lx bytes at 0x%lx) "
-                "failed after %lu ms: %s -> 0x%x",
+        O2N_ERR("ldr:ro: the module at 0x%lx (0x%lx bytes, and 0x%lx bytes of bss at 0x%lx) "
+                "was refused after %lu ms: %s -> 0x%x",
                 LU(q->arg[0]), LU(q->arg[1]), LU(q->arg[3]), LU(q->arg[2]), LU(ms), why, rc);
         return rc;
     }
@@ -478,7 +478,7 @@ static uint32_t serve(void *request)
     case 3:
         return unregister_nrr(q->arg[0]);
     default:
-        return O2N_IPC_RC_UNKNOWN_COMMAND;
+        return O2N_RO_RC_INTERNAL; /* ipc_fs.c lets no other command through */
     }
 }
 
