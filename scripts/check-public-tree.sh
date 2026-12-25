@@ -181,4 +181,4 @@ if [ "$finds" -gt 0 ]; then
     echo "public-tree: $finds violation(s); refusing to publish." >&2
     exit 1
 fi
-echo "public-tree: clean"
+echo "public-tree: ok, ${#files[@]} files"

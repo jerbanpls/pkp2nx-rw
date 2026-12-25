@@ -147,7 +147,7 @@ def check_cut_out():
     for text, file, first, last in CUT_OUT:
         source = ROOT / file
         if source.is_file() and lines_of(source)[first - 1:last] != lines_of(TEXTS / text):
-            die("third_party/licenses/%s is no longer lines %d-%d of %s: copy them again"
+            die("%s is not what lines %d to %d of %s say now. Cut it out again, and correct CUT_OUT"
                 % (text, first, last, file))
 
 
@@ -178,7 +178,7 @@ def check_translator():
     names = {name for _dir, _dirs, files in os.walk(ROOT / "external" / "xlate") for name in files}
     unknown = sorted(name for name in names if not _known_to_translator(name))
     if unknown:
-        die("the shader translator carries %s, which this table does not list"
+        die("external/xlate has files that no part in licences.ini stands for: %s"
             % ", ".join(unknown[:8]))
 
 
@@ -197,7 +197,7 @@ def check_runtime_map(path):
         with open(path, encoding="utf-8", errors="replace") as f:
             linked = {os.path.basename(library) for library in re.findall(r"(\S+\.a)\(", f.read())}
     except OSError as e:
-        die("%s cannot be read (%s)" % (path, e))
+        die("cannot read the runtime map: %s" % e)
     if not linked:
         die("no archive entries were found in the runtime map %s" % path)
     unknown = linked.difference(*RUNTIME_LIBRARIES.values())
@@ -222,7 +222,7 @@ def _first_notice(path):
 def wayland_notices(gui_build):
     """The notices of the protocol code that was generated for SDL2."""
     if not gui_build:
-        die("the appimage part needs --gui-build")
+        die("the notices of SDL2's Wayland code need --gui-build")
     code = sorted(Path(gui_build).glob("**/wayland-generated-protocols/*.c"))
     if not code:
         die("no generated Wayland protocol code under " + str(gui_build))
@@ -336,7 +336,8 @@ def job_of(words):
 def main(words):
     job = job_of(words)
     if job is None:
-        sys.exit(__doc__)
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        sys.exit(2)
     job()
 
 
