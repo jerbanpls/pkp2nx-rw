@@ -4,9 +4,17 @@
 #include <cstring>
 #include <filesystem>
 #include <set>
+#include <string>
 
 namespace fs = std::filesystem;
 using namespace lsfg;
+
+// A file that macOS or Windows puts into a folder that is opened there: no part of a cache.
+static bool ofTheSystem(std::string name) {
+    for (char& c : name)
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    return name.rfind("._", 0) == 0 || name == ".ds_store" || name == "desktop.ini" || name == "thumbs.db";
+}
 
 static bool verify(const fs::path& path) {
     if (!fs::is_directory(path) || fs::is_symlink(path)) return false;
@@ -14,6 +22,7 @@ static bool verify(const fs::path& path) {
     std::uintmax_t bytes = 0;
     for (const auto& entry : fs::directory_iterator(path)) {
         if (entry.is_symlink() || !entry.is_regular_file()) return false;
+        if (ofTheSystem(entry.path().filename().string())) continue;
         bytes += entry.file_size();
         if (bytes > (256u << 20) || files.size() > cache::max_passes) return false;
         files.insert(entry.path().filename().string());

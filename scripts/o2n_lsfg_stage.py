@@ -10,6 +10,12 @@ DEFAULT_TARGET = "/switch/pkp2nx/lsfg/cache"
 MAX_CACHE_BYTES = 256 << 20
 
 
+def _of_the_system(name: str) -> bool:
+    """A file that macOS or Windows puts into a folder that is opened there; tools/lsfg/verify.cpp
+    has the same rule. It is no part of a cache and never copied."""
+    return name.startswith("._") or name.lower() in (".ds_store", "desktop.ini", "thumbs.db")
+
+
 class StageError(RuntimeError):
     """Raised when local validation, transfer, or promotion fails."""
 
@@ -20,7 +26,7 @@ def _expected_files(cache_dir: Path) -> list[Path]:
     manifest = cache_dir / "manifest.bin"
     if not manifest.is_file() or manifest.is_symlink():
         raise StageError("Choose the folder directly containing manifest.bin and the modules.")
-    entries = sorted(p for p in cache_dir.iterdir())
+    entries = sorted(p for p in cache_dir.iterdir() if not _of_the_system(p.name))
     modules = []
     total = manifest.stat().st_size
     for p in entries:
@@ -105,7 +111,7 @@ def _layout(card, target_dir: str) -> dict:
     try:
         if not card.exists(target_dir):
             return {"status": "not_installed", "label": "Not installed", "files": 0}
-        names = set(card.list(target_dir))
+        names = {n for n in card.list(target_dir) if not _of_the_system(n)}
         if "manifest.bin" not in names:
             return {"status": "invalid_cache", "label": "Invalid cache", "files": len(names)}
         dksh = sorted(n for n in names if re.fullmatch(r"\d{2}\.dksh", n))
