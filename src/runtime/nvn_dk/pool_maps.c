@@ -223,8 +223,8 @@ static uint32_t lazy_map(uint32_t slot, uint64_t addr, uint64_t size, const MapR
     }
     if (rc) {
         O2N_ERR("NVN: memory pool %u: 0x%lx bytes that lazy memory had left out could not be "
-                "mapped: 0x%x", slot,
-                LU(size), rc);
+                "mapped: 0x%x",
+                slot, LU(size), rc);
     }
     return rc;
 }

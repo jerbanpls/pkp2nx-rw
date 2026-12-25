@@ -420,8 +420,7 @@ static uint32_t pool_open(uint32_t slot, NvnPoolHost *h)
     h->noimage = mb && !(flags & DkMemBlockFlags_Image);
     if (!mb) {
         O2N_ERR("NVN: memory pool %u: deko3d made no block for all of it, 0x%lx bytes at 0x%lx",
-                slot,
-                LU(h->size), LU(cpu));
+                slot, LU(h->size), LU(cpu));
         return k_fail;
     }
     if (h->noimage && !own) {

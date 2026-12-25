@@ -380,8 +380,8 @@ static struct {
 } g_ended = {.list = O2N_SPIN_INIT};
 
 /* For a reclaim (reclaim.c): the lock of the notes, and whether the chunk at an
-   address is given back. */
-/* given: bytes of the noted data that went back to the system meanwhile. */
+   address is given back. given: bytes of the noted data that went back to the
+   system while it had the lock. */
 void o2n_nvn_kept_unlock(uint64_t given)
 {
     __atomic_add_fetch(&g_ended.reclaimed, given, __ATOMIC_RELAXED);
