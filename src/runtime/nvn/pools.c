@@ -8,7 +8,7 @@ static void nvnMemoryPoolBuilderSetDefaults(NvnPoolBuilder *b)
 {
     FIRST_CALL();
     BUILDER_RESET(b);
-    b->flags = NVN_POOL_CPU_NO_ACCESS | NVN_POOL_GPU_CACHED; /* as both consoles' drivers */
+    b->flags = NVN_POOL_CPU_UNCACHED | NVN_POOL_GPU_CACHED;
 }
 SETTER(nvnMemoryPoolBuilderSetDevice, NvnPoolBuilder, void *, dev)
 SETTER(nvnMemoryPoolBuilderSetFlags, NvnPoolBuilder, int, flags)
@@ -380,7 +380,7 @@ static size_t nvnTextureBuilderGetStorageAlignment(const NvnTexBuilder *b)
  * there at nvnTextureInitialize; what is loaded later would be written over
  * the memory given back. The sampler's level of detail clamps count from the
  * cut as well. Runs on game threads. */
-static uint32_t g_tex_size; /* the longest side to keep; 0: all levels */
+static uint32_t g_tex_size; /* as set; the memory budget may ask for less (tex_before_block) */
 
 uint32_t o2n_nvn_texture_size(void)
 {
@@ -659,7 +659,7 @@ static void tex_slot_leave(uint32_t slot, NvnTexHost *h)
     NvnCall c = {.op = NC_TEX_FINI, .a = {slot}};
     if (!post(&c, NULL, 0, 4) && rpc(&c)) {
         h->ok = 0;
-        __atomic_store_n(&h->used, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&h->used, 0, __ATOMIC_RELEASE); /* last: another thread may take it now */
     }
 }
 
