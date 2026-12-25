@@ -259,6 +259,23 @@ class Ftp(Case):
         self.assertEqual(self.on_card(HOME + "/games/demo/updates/5.off/exefs/main"), b"other")
         self.assertEqual(self.on_card(HOME + "/games/demo/updates/9/exefs/main"), b"code")
 
+    def test_a_cut_between_code_and_data_leaves_one_update_in_use(self):
+        """The other update steps aside first: its data is never beside the new code."""
+        folder = self.tmp / "two"
+        self.write("two/profile.ini", "name = Demo\nfolder = demo\ntitle_id = 0x0100000000abc000\n")
+        self.write("two/local.ini", "exefs = %s\n" % (self.tmp / "dump/exefs"))
+        (folder / "versions/5").mkdir(parents=True)
+        (folder / "versions/9").mkdir()
+        updates = self.sd / ("%s/games/demo/updates" % HOME).lstrip("/")
+        self.write("card%s/games/demo/updates/5/exefs/main" % HOME, b"other")
+        self.write("card%s/games/demo/updates/5/romfs/a/0.bin" % HOME, b"other")
+        for part in ("push-code", "push-romfs"):
+            code, said = self.sdftp("--via", self.sd, part, folder)
+            self.assertEqual(code, 0, said)
+            self.assertEqual(sorted(p.name for p in updates.iterdir()), ["5.off", "9"], part)
+        self.assertEqual((updates / "5.off/romfs/a/0.bin").read_bytes(), b"other")
+        self.assertTrue((updates / "9/romfs/a/0.bin").is_file())
+
 
 class Folder(Case):
     def test_nothing_outside_the_folder(self):
