@@ -123,20 +123,19 @@ test also needs the log steps above.
 - **Send:** the row's name, what its text says, what happened instead, and the
   logs.
 
-### T6. Save editor
+### T6. Saves and the save editor
 
-- **Setup:** Settings app → **Save editor**.
+- **Setup:** back up your save with JKSV as well, once. Close the game. Settings app → **Saves**.
 - **Steps:**
-  1. With no JKSV backup, open it. You should see a "No backups found" card with
-     **Check again**, and nothing floating on the screen.
-  2. Make a backup with JKSV, press **Check again**, open it, change one thing
-     and save.
-  3. Also try **Wheels, Dive and food boosts** (swap two wheel slots, unlock
+  1. Choose **Back up now**. The backup appears in the list with today's date.
+  2. Press X on it. Change one thing and save. Go back: the list has an **Edited copy**.
+  3. Restore the edited copy. Start the game, check the change, and close the game.
+  4. Restore the backup marked **Before a restore**, and check that the change is gone.
+  5. In the editor also try **Wheels, Dive and food boosts** (swap two wheel slots, unlock
      Dive) and a list's **choose single entries** (unlock one entry, then **Take
      back last unlock**).
-- **Should happen:** a new backup appears next to the old one, and your game
-  save and the chosen backup are not changed. Restore the new one with JKSV to
-  use it.
+- **Should happen:** each step says that it finished, and the game loads the save you restored.
+  While the game is open the page offers to close it and changes nothing before that.
 - **Send:** a photo of any odd screen or error, and the logs.
 
 ### T7. Performance

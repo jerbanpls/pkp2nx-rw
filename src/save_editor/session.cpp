@@ -1,9 +1,6 @@
 // PokoHexNX editing session (see session.hpp).
 #include "session.hpp"
 
-#include <dirent.h>
-#include <sys/stat.h>
-
 #include <algorithm>
 #include <cstdio>
 #include <map>
@@ -26,37 +23,6 @@ bool named(const std::vector<std::string>& v, int i)
 {
     return in(v, i) && !v[size_t(i)].empty();
 }
-}
-
-std::vector<BackupFile> list_backups(const std::string& dir)
-{
-    std::vector<BackupFile> out;
-    DIR* d = opendir(dir.c_str());
-    if (!d) {
-        return out;
-    }
-    while (struct dirent* e = readdir(d)) {
-        std::string name(e->d_name);
-        if (name.size() <= 4 || name.compare(name.size() - 4, 4, ".zip") != 0) {
-            continue;
-        }
-        BackupFile b;
-        b.name = name;
-        b.path = dir + "/" + name;
-        struct stat st;
-        if (stat(b.path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
-            continue;
-        }
-        b.mtime = int64_t(st.st_mtime);
-        b.size = uint64_t(st.st_size);
-        b.ours = name.find("-pokohexnx-") != std::string::npos;
-        out.push_back(std::move(b));
-    }
-    closedir(d);
-    std::sort(out.begin(), out.end(), [](const BackupFile& a, const BackupFile& b) {
-        return a.mtime != b.mtime ? a.mtime > b.mtime : a.name > b.name;
-    });
-    return out;
 }
 
 uint8_t TableFacts::paint(uint16_t item) const

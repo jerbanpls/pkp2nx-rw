@@ -105,11 +105,12 @@ if(PLATFORM_SWITCH)
 endif()
 
 # --- the app ----------------------------------------------------------------------
-set(O2N_SAVE_EDITOR save_reader container jksv_zip save_fields stage tables_build tables session)
+set(O2N_SAVE_EDITOR container jksv_zip save_fields stage tables_build tables session)
 list(TRANSFORM O2N_SAVE_EDITOR REPLACE "^(.+)$" "${O2N_ROOT}/src/save_editor/\\1.cpp")
 add_executable(o2n-settings
     main.cpp kit.cpp drawings.cpp tiles.cpp
-    games.cpp home.cpp game_tab.cpp console_tab.cpp remove_page.cpp save_tab.cpp # the pages
+    games.cpp home.cpp game_tab.cpp console_tab.cpp remove_page.cpp # the pages
+    saves_page.cpp saves.cpp saves_restore.cpp save_tab.cpp
     ${O2N_SAVE_EDITOR}
     script.cpp)
 add_dependencies(o2n-settings o2n_settings_resources)
@@ -120,7 +121,7 @@ target_link_libraries(o2n-settings PRIVATE borealis o2n_common z)
 
 # --- on the PC: nothing more to do than its name on Windows -------------------------
 if(PLATFORM_DESKTOP)
-    target_sources(o2n-settings PRIVATE platform_desktop.c)
+    target_sources(o2n-settings PRIVATE platform_desktop.c platform_desktop_saves.c)
     target_compile_definitions(o2n-settings PRIVATE O2N_UI_DESKTOP=1)
     if(WIN32)
         set_property(TARGET o2n-settings PROPERTY OUTPUT_NAME PKP2NX)
@@ -131,7 +132,7 @@ if(PLATFORM_DESKTOP)
 endif()
 
 # --- on the console: updates, the Rescue app, the .nro files --------------------------
-target_sources(o2n-settings PRIVATE platform_switch.c
+target_sources(o2n-settings PRIVATE platform_switch.c platform_switch_saves.c
     "${BOREALIS_LIBRARY}/lib/platforms/switch/switch_wrapper.c"
     rescue.cpp update.cpp update_http.cpp update_ui.cpp version_check.cpp)
 

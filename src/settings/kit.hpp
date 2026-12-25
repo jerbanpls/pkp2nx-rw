@@ -144,8 +144,12 @@ class Setting : public brls::Box
     brls::Label* remark;
 };
 
-// Something to know, with one button to close it. The title may be empty.
-void alert(const std::string& title, const std::string& message);
+// Something to know, with one button to close it. The title may be empty. With `then` only the
+// button closes it, and `then` is next.
+void alert(const std::string& title, const std::string& message, std::function<void()> then = nullptr);
 void confirm(const std::string& message, const std::string& yes, std::function<void()> onYes);
+// Two ways to go on. Closing it with B is neither.
+void decide(const std::string& message, const std::string& no, std::function<void()> onNo,
+            const std::string& yes, std::function<void()> onYes);
 void toast(const std::string& message);
 } // namespace o2n::ui

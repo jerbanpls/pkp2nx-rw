@@ -3,7 +3,7 @@
 The app on the console's HOME menu side of PKP2NX, built as
 `build/PKP2NX.nro`. For each game folder in `sdmc:/switch/pkp2nx/games/` it
 edits `settings.ini`; beyond that it shows how the last run went, closes a game
-that was left running, and clears the HOME menu's icon cache. Starting games is
+that was left running, backs up and restores its save, and clears the HOME menu's icon cache. Starting games is
 not its job, and the runtime is not linked into it. For users:
 [`docs/usage.md`](../../docs/usage.md#settings-app).
 
@@ -27,6 +27,9 @@ AddressSanitizer).
 - `games.*`: which games there are, their paths, and what is running.
 - `game_tab.cpp`: the settings of one game in sections, with the Reset card
   (`o2n_config_reset`).
+- `saves_page.cpp`: the Saves page. `saves.*`, `saves_restore.cpp`: what it does, without
+  borealis; how a restore stays safe is at the top of `saves_restore.cpp`. `save_tab.cpp`: the
+  save editor on one backup.
 - `remove_page.cpp`: the Remove card, with Remove files and Uninstall game. What
   may go is decided by `o2n/remove.h`.
 - `console_tab.cpp`: the System and About tabs and the tab frame.
@@ -35,6 +38,8 @@ AddressSanitizer).
 - `platform.h`: everything the app asks of the console.
   `platform_switch.c` answers with pm:dmnt, pm:shell and ns;
   `platform_desktop.c` answers from environment variables, for screenshots.
+  `platform_*_saves.c`: the game's save; the one for the PC has a journal, too, and
+  `tests/test_saves_app.py` lets it fail at every step.
 - `script.cpp`: PC only, plays button presses and takes screenshots.
 - `res/`: the app's romfs files. `icon.jpg` is the icon of the NRO.
 

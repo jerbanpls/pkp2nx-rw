@@ -423,28 +423,39 @@ void Setting::say(const std::string& words, const NVGcolor& ink)
 
 namespace
 {
-// Opens a dialog. Its first button only closes it; the second one, if there is any, also acts.
-void ask(const std::string& body, const char* dismiss, const std::string& yes = "",
-         std::function<void()> onYes = nullptr)
+// Opens a dialog with one button or two.
+brls::Dialog* ask(const std::string& body, const char* dismiss, const std::string& yes = "",
+         std::function<void()> onYes = nullptr, std::function<void()> onDismiss = [] {})
 {
     auto* dialog = new brls::Dialog(body);
-    dialog->addButton(dismiss, [] {});
+    dialog->addButton(dismiss, std::move(onDismiss));
     if (!yes.empty())
         dialog->addButton(yes, onYes ? onYes : [] {});
     dialog->open();
+    return dialog;
 }
 } // namespace
 
-void o2n::ui::alert(const std::string& title, const std::string& message)
+void o2n::ui::alert(const std::string& title, const std::string& message, std::function<void()> then)
 {
     // borealis' dialog has no title of its own.
-    ask(title.empty() ? message : title + "\n\n" + message, "OK");
+    const std::string body = title.empty() ? message : title + "\n\n" + message;
+    if (then)
+        ask(body, "OK", "", nullptr, std::move(then))->setCancelable(false);
+    else
+        ask(body, "OK");
 }
 
 void o2n::ui::confirm(const std::string& message, const std::string& yes,
                       std::function<void()> onYes)
 {
     ask(message, "Cancel", yes, std::move(onYes));
+}
+
+void o2n::ui::decide(const std::string& message, const std::string& no, std::function<void()> onNo,
+                     const std::string& yes, std::function<void()> onYes)
+{
+    ask(message, no.c_str(), yes, std::move(onYes), std::move(onNo));
 }
 
 void o2n::ui::toast(const std::string& message) { brls::Application::notify(message); }

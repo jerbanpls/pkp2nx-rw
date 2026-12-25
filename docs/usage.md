@@ -297,6 +297,10 @@ Under **System** you see how the last start of a game went, and
   **Check icons**, empty the cache, and restart the console.
 - **Delete logs**, which deletes those of all games.
 
+**Saves** backs up the game's save to `sdmc:/switch/pkp2nx/saves/` and restores it. The
+backups are ordinary zips, laid out as JKSV does it, and JKSV's own backups are in the
+list, too. What happens in a restore: [settings.md](settings.md#saves).
+
 Did you change too much? **Reset to defaults** on a game's page deletes the file
 with your choices, `settings.ini`, and every row shows its default again. The
 game itself and its saves stay as they are.

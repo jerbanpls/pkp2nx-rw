@@ -5,7 +5,6 @@
 
 #include <sys/stat.h>
 #include <unistd.h>
-#include <utime.h>
 #include <zlib.h>
 
 #include <cstdio>
@@ -145,20 +144,12 @@ static Bytes slurp(const std::string& p)
     return b;
 }
 
-static void set_mtime(const std::string& p, time_t t)
-{
-    struct utimbuf u = { t, t };
-    utime(p.c_str(), &u);
-}
-
 int main(int argc, char** argv)
 {
     std::string dir = argc > 1 ? argv[1] : ".";
     std::string jk = dir + "/jksv";
     mkdir(jk.c_str(), 0777);
-    for (const BackupFile& b : list_backups(jk)) {
-        unlink(b.path.c_str());
-    }
+    std::system(("rm -f '" + jk + "'/*").c_str());
 
     // A layout with name, coins and bag (the version every field is known for).
     const Layout* full = nullptr;
@@ -185,7 +176,6 @@ int main(int argc, char** argv)
     Bytes other = { 'k', 'e', 'e', 'p' };
     std::string src = jk + "/2026-12-18_10-00-00.zip";
     write_zip(src, { { "G00/CMNDAT.BIN", common }, { "G00/OTHER.BIN", other } });
-    set_mtime(src, 1000);
     Bytes src_before = slurp(src);
 
     // Names: made up, item 5 named.
@@ -248,20 +238,6 @@ int main(int argc, char** argv)
         const ZipEntry* o = z.find("G00/OTHER.BIN");
         CHECK(o && z.read(*o, 64) == other);
     }
-
-    // The list: newest first, our copy marked.
-    set_mtime(copy, 2000);
-    std::string old = jk + "/2026-12-01_09-00-00.zip";
-    write_zip(old, { { "G00/CMNDAT.BIN", common } });
-    set_mtime(old, 500);
-    std::vector<BackupFile> list = list_backups(jk);
-    CHECK(list.size() == 3);
-    if (list.size() == 3) {
-        CHECK(list[0].path == copy && list[0].ours);
-        CHECK(list[1].path == src && !list[1].ours);
-        CHECK(list[2].path == old);
-    }
-    CHECK(list_backups(jk + "/missing").empty());
 
     // Without names: numeric item text, editing still works.
     {

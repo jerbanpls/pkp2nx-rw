@@ -33,6 +33,8 @@ brls::Activity* mainActivity();
 // After something was removed: the games are read again, and the first page is shown, with the
 // game of this number (or the last one).
 void reloadTabs(int number);
+// Asks whether to end the game that runs, with `why` above the question; `then` once that was tried.
+void askToEndGame(const std::string& why, std::function<void()> then);
 // What was chosen under App colors.
 Look savedLook();
 
@@ -56,12 +58,11 @@ brls::View* makeGamePage(const Game& game, GamePart part, int number);
 // Its last card: Remove files and Uninstall game (remove_page.cpp).
 brls::View* removeCard(const Game& game, int tab);
 
-// ---- The save editor (save_tab.cpp) ----
+// ---- Saves ----
 
-// The PokoHexNX page of a game that has one.
-brls::View* makeSaveEditorTab(const std::string& gameDir);
-// Looks into a JKSV backup without changing it.
-brls::View* saveReaderCard(const std::string& gameDir);
-// The editor's page for the game in gameDir.
-void openSaveEditor(const std::string& gameDir);
+// Back up, and the list of backups to restore (saves_page.cpp).
+brls::View* makeSavesPage(const Game& game, const Opener& open);
+// The save editor (save_tab.cpp) on the backup at this path; `closed` once it is gone.
+void openSaveEditor(const std::string& gameDir, const std::string& backup,
+                    std::function<void()> closed);
 } // namespace o2n::ui

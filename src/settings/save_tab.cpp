@@ -1,14 +1,11 @@
 #include <algorithm>
 #include <cstdio>
-#include <dirent.h>
 #include <exception>
 #include <string>
 #include <vector>
 
 #include <cctype>
 #include <cstring>
-#include <ctime>
-#include <sys/stat.h>
 #include <functional>
 #include <memory>
 
@@ -19,7 +16,6 @@
 #include "games.hpp"
 #include "kit.hpp"
 #include "screens.hpp"
-#include "../save_editor/save_reader.hpp"
 #include "../save_editor/session.hpp"
 #include "../save_editor/tables.hpp"
 #include "../save_editor/tables_build.hpp"
@@ -27,31 +23,15 @@
 namespace o2n::ui
 {
 
-static std::vector<std::string> listJksvZips(const std::string& dir)
-{
-    std::vector<std::string> out;
-    DIR* d = opendir(dir.c_str());
-    if (!d) return out;
-    while (struct dirent* e = readdir(d)) {
-        std::string name(e->d_name);
-        if (name.size() > 4 && name.compare(name.size() - 4, 4, ".zip") == 0)
-            out.push_back(dir + "/" + name);
-    }
-    closedir(d);
-    std::sort(out.begin(), out.end());
-    return out;
-}
-
 // ---- PokoHexNX save editor (experimental) --------------------------------
-// Reads a JKSV backup, edits it in memory, and writes the edits as a NEW
-// backup next to it (save_editor/session.hpp). The live save and the source
+// Reads a backup, edits it in memory, and writes the edits as a NEW backup
+// next to it (save_editor/session.hpp). The live save and the source
 // backup are never written. The editor keeps a short log (pokohexnx.log in the
 // Settings logs folder, sent only with Send Logs): the save version, the
 // open-time checks as numbers, and which fields changed; never names or values.
 
 namespace
 {
-const char* kJksvDir = "sdmc:/JKSV/Pokopia";
 const char* kNotConfirmed = "not confirmed for this game version";
 
 // The game's text language for the names, from the console's language.
@@ -85,24 +65,7 @@ std::string nameLanguage()
     return "en";
 }
 
-// One line in pokohexnx.log; the file starts over past 256 KiB.
-void editorLog(const std::string& line)
-{
-    std::string path = logDir() + "/pokohexnx.log";
-    struct stat stt {};
-    bool big = stat(path.c_str(), &stt) == 0 && stt.st_size > 256 * 1024;
-    std::FILE* f = std::fopen(path.c_str(), big ? "w" : "a");
-    if (!f) {
-        return;
-    }
-    char when[32] = "";
-    std::time_t now = std::time(nullptr);
-    if (std::tm* t = std::localtime(&now)) {
-        std::strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", t);
-    }
-    std::fprintf(f, "%s pokohexnx: %s\n", when, line.c_str());
-    std::fclose(f);
-}
+void editorLog(const std::string& line) { logLine("pokohexnx", line); }
 
 std::string itemLine(const o2n::save::EditSession& s, int slot)
 {
@@ -127,22 +90,29 @@ struct EditorState {
 class EditorPage : public Page
 {
   public:
-    explicit EditorPage(std::string gameDir) : st(std::make_shared<EditorState>())
+    EditorPage(std::string gameDir, std::string backup, std::function<void()> closed)
+        : st(std::make_shared<EditorState>()), backup(std::move(backup)), closed(std::move(closed))
     {
         st->gameDir = std::move(gameDir);
         start();
     }
-    ~EditorPage() override { *st->alive = false; }
+    ~EditorPage() override
+    {
+        *st->alive = false;
+        brls::sync(closed);
+    }
 
   private:
     std::shared_ptr<EditorState> st;
     brls::Label* pendingText = nullptr;
     std::string namesProblem;
+    const std::string backup;
+    const std::function<void()> closed;
     bool parking = false;
     int listPage = 0;
     bool partialMode = false;
 
-    // Issue #1 (2026-12-18): with nothing to select (Preparing, no backups) borealis left the focus on a view this
+    // Issue #1 (2026-12-18): with nothing to select (Preparing) borealis left the focus on a view this
     // page does not own, and its frame showed up floating in the middle of the screen. The page itself takes the
     // focus then (its frame is hidden), and before a rebuild the focus is parked on the page, so it never points
     // at a view that clearViews is about to free (the crash fixed in console_tab.cpp on 2026-12-17).
@@ -187,7 +157,7 @@ class EditorPage : public Page
         }
     }
 
-    // Names first (built on the console the first time), then the backup list.
+    // Names first (built on the console the first time), then the backup.
     void start()
     {
         reset("Save editor (experimental)");
@@ -208,93 +178,23 @@ class EditorPage : public Page
             } catch (const std::exception& e) {
                 problem = e.what();
             }
-            auto list = o2n::save::list_backups(kJksvDir);
-            brls::sync([this, state, names, problem, list] {
+            brls::sync([this, state, names, problem] {
                 if (!*state->alive) {
                     return; // the page is closed: `this` is gone
                 }
                 state->names = names;
                 state->busy = false;
                 namesProblem = problem;
-                showChooser(problem, list);
+                openBackup();
             });
         });
     }
 
-  public:
-    void showChooser(const std::string& problem, const std::vector<o2n::save::BackupFile>& list)
+    void openBackup()
     {
-        reset("Choose a backup");
-        auto* info = card();
-        info->addView(note("Edits are saved as a NEW backup next to the one you choose. Your "
-                           "game save and the chosen backup are never changed. Restore the new "
-                           "backup with JKSV to use it."));
-        info->addView(spaced(18.0f, note("While you use the editor it writes a short check log (the save version, "
-                                         "checks as numbers, which fields changed; no names or values). It is "
-                                         "only sent if you use Send Logs.", 15)));
-        if (!problem.empty()) {
-            info->addView(spaced(18.0f, note("Names are not available (" + problem +
-                                             "). Items show as numbers; editing still works.", 15)));
-        }
-        content->addView(info);
-        if (list.empty()) {
-            auto* c = card();
-            c->addView(note("No backups found in sdmc:/JKSV/Pokopia. Make one with JKSV first, then "
-                            "check again."));
-            auto* again = button("Check again", ButtonKind::Plain, [this] { checkAgain(); });
-            again->setWidth(240);
-            again->setMarginTop(14);
-            c->addView(again);
-            content->addView(c);
-            focusFirst();
-            return;
-        }
-        auto* c = spaced(14.0f, card());
-        for (const auto& b : list) {
-            std::string label = b.name + (b.ours ? "  (PokoHexNX copy)" : "");
-            auto* cell = new brls::DetailCell();
-            cell->setText(label);
-            std::string path = b.path;
-            cell->registerClickAction([this, path](brls::View*) {
-                openBackup(path);
-                return true;
-            });
-            c->addView(cell);
-        }
-        content->addView(c);
-        focusFirst();
-    }
-
-  private:
-    // No rebuild inside the button's own click: list on a worker, rebuild on the next frame.
-    void checkAgain()
-    {
-        if (st->busy) {
-            return;
-        }
         st->busy = true;
         auto state = st;
-        brls::async([this, state] {
-            auto list = o2n::save::list_backups(kJksvDir);
-            brls::sync([this, state, list] {
-                if (!*state->alive) {
-                    return;
-                }
-                state->busy = false;
-                showChooser(namesProblem, list);
-            });
-        });
-    }
-
-    void openBackup(const std::string& path)
-    {
-        if (st->busy) {
-            return;
-        }
-        st->busy = true;
-        // No rebuild here: this runs inside the tapped row's own click.
-        toast("Opening the backup...");
-        auto state = st;
+        const std::string path = backup;
         brls::async([this, state, path] {
             std::string err;
             std::unique_ptr<o2n::save::EditSession> s;
@@ -311,7 +211,11 @@ class EditorPage : public Page
                 state->busy = false;
                 if (!err.empty()) {
                     editorLog("open failed: " + err);
-                    alert("Backup not opened", err);
+                    reset("Backup not opened");
+                    auto* c = card();
+                    c->addView(note(err + " Nothing was changed. Press B to go back.", 18));
+                    content->addView(c);
+                    focusFirst();
                     return;
                 }
                 state->session = std::move(*holder);
@@ -391,6 +295,16 @@ class EditorPage : public Page
             groups += std::string(g.name) + ": " + (g.available ? "can be edited" : kNotConfirmed) + "\n";
         }
         sum->addView(note(groups, 15));
+        sum->addView(spaced(10.0f, note("Changes are saved as a new backup. Your game save and this backup stay as "
+                                        "they are. To play with the changes, restore the new backup on the Saves "
+                                        "page.")));
+        if (!namesProblem.empty()) {
+            sum->addView(spaced(10.0f, note("Names are not available (" + namesProblem +
+                                            "). Items show as numbers; editing still works.", 15)));
+        }
+        sum->addView(spaced(10.0f, note("The editor writes a short log: the save version, checks as numbers and which "
+                                        "fields changed, no names or values. It is only sent if you use Send Logs.",
+                                        15)));
         content->addView(sum);
 
         content->addView(section("Player"));
@@ -1002,7 +916,7 @@ class EditorPage : public Page
                 editorLog(err.empty() ? "saved a new backup" : "save failed: " + err);
                 if (err.empty()) {
                     alert("Saved", "New backup: " + path.substr(path.rfind('/') + 1) +
-                                       "\n\nRestore it with JKSV to play with the changes. Keep "
+                                       "\n\nRestore it on the Saves page to play with the changes. Keep "
                                        "the original backup until you have checked the game.");
                 } else {
                     alert("Not saved", err);
@@ -1014,91 +928,12 @@ class EditorPage : public Page
 
 } // namespace
 
-void openSaveEditor(const std::string& gameDir)
+void openSaveEditor(const std::string& gameDir, const std::string& backup, std::function<void()> closed)
 {
-    auto* page = new EditorPage(gameDir);
+    auto* page = new EditorPage(gameDir, backup, std::move(closed));
     auto frame = new brls::AppletFrame(page);
     frame->setTitle("PokoHexNX save editor (experimental)");
     brls::Application::pushActivity(new brls::Activity(frame));
-}
-
-namespace
-{
-class SaveEditorTab : public Page
-{
-  public:
-    explicit SaveEditorTab(const std::string& gameDir)
-    {
-        auto c = card();
-        c->addView(text("Save editor", 28));
-        auto n = note("PokoHexNX, ported from PokoHex by berichan (GPL-3.0). It works on JKSV "
-                      "backups in sdmc:/JKSV/Pokopia and saves your changes as a new backup; "
-                      "your game save and the chosen backup are never changed.",
-                      18);
-        n->setMarginTop(4);
-        c->addView(n);
-        content->addView(c);
-        content->addView(section("Inspect and edit"));
-        content->addView(saveReaderCard(gameDir));
-    }
-};
-} // namespace
-
-brls::View* makeSaveEditorTab(const std::string& gameDir)
-{
-    return new SaveEditorTab(gameDir);
-}
-
-brls::View* saveReaderCard(const std::string& gameDir)
-{
-    auto* c = card();
-    // V1 photo, 2026-12-19: two wrapping notes in a row were drawn over each other; one short note, then the
-    // status line with its own space.
-    c->addView(note("Inspect checks your newest JKSV backup and changes nothing."));
-    auto* status = note("No backup inspected yet.");
-    status->setMarginTop(8);
-    c->addView(status);
-
-    auto* btn = button("Inspect latest JKSV backup", ButtonKind::Plain, [status] {
-        const std::string dir = "sdmc:/JKSV/Pokopia";
-        auto zips = listJksvZips(dir);
-        if (zips.empty()) {
-            status->setText("No .zip backups found in sdmc:/JKSV/Pokopia.");
-            return;
-        }
-        o2n::save::SaveReport rep;
-        try {
-            rep = o2n::save::read_jksv_backup(zips.back());
-        } catch (const std::exception& e) {
-            // Out of memory or a stream failure: report it, never close Settings.
-            status->setText(std::string("Backup could not be read: ") + e.what());
-            return;
-        }
-        if (!rep.ok) {
-            status->setText("Backup rejected: " + rep.error);
-            return;
-        }
-        char buf[256];
-        if (rep.coins_available) {
-            std::snprintf(buf, sizeof(buf), "Valid %s (0x%08x, %u B) | Life Coins: %d%s",
-                          rep.version_label.c_str(), rep.save_id, rep.decoded_bytes,
-                          rep.life_coins,
-                          rep.coins_verified ? " (read-only)"
-                                             : " (unverified: this version's coin location is "
-                                               "not confirmed yet)");
-        } else {
-            std::snprintf(buf, sizeof(buf), "Valid %s (0x%08x, %u B) | Coins: unavailable",
-                          rep.version_label.c_str(), rep.save_id, rep.decoded_bytes);
-        }
-        status->setText(buf);
-    });
-    btn->setMarginTop(12);
-    c->addView(btn);
-    auto* edit = button("Open the save editor (experimental)", ButtonKind::Plain,
-                        [gameDir] { openSaveEditor(gameDir); });
-    edit->setMarginTop(12);
-    c->addView(edit);
-    return c;
 }
 
 } // namespace o2n::ui
