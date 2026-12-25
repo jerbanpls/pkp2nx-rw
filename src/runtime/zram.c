@@ -649,9 +649,8 @@ static uint64_t hide(const Chunk *c) {
     uint64_t hidden = 0u;
     const O2nGpuHold hold = o2n_nvn_gpu_hold(c->at, c->size);
     if (hold != O2N_GPU_HOLDS && g_o2n_reclaim_ops.plain(c->at, c->size)) {
-        uint32_t rc = 0u;
         g_n.pool_ok += hold == O2N_GPU_POOL_FREE ? 1u : 0u;
-        hidden = o2n_heap_take(c->at, c->size, &rc);
+        hidden = o2n_heap_take(c->at, c->size).at;
     }
     if (hidden == 0u)
         refused(c->idx, &g_n.held);

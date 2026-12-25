@@ -145,7 +145,7 @@ static GameRange alias_heap(uint64_t b, uint64_t size)
         stack = memalign(16, O2N_ENTRY_STACK);
     }
     GameRange game = take_game_range(size);
-    if (stack && game.held && o2n_heap_alias_setup(game.at, b, size)) {
+    if (stack && game.held && o2n_heap_alias(game.at, b, size)) {
         if (!g_o2n_zstack_top) {
             g_o2n_zstack_top = (uint64_t)(uintptr_t)(stack + O2N_ENTRY_STACK);
         }
@@ -159,7 +159,7 @@ static GameRange alias_heap(uint64_t b, uint64_t size)
 
 static void unalias_heap(GameRange *game)
 {
-    o2n_heap_alias_off();
+    (void)o2n_heap_alias(0, 0, 0);
     leave_game_range(game);
 }
 
