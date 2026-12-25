@@ -8,6 +8,7 @@
 typedef uint64_t u64;
 typedef uint32_t u32;
 typedef uint8_t u8;
+typedef int64_t s64;
 typedef uint32_t Result;
 typedef uint32_t Handle;
 typedef struct { Handle session; unsigned own_handle; } Service;
@@ -25,6 +26,7 @@ Result pmdmntInitialize(void);void pmdmntExit(void);
 Result pmdmntGetApplicationProcessId(u64*);Result pmdmntGetProgramId(u64*,u64);
 Result pmshellInitialize(void);void pmshellExit(void);Result pmshellTerminateProcess(u64);
 Result svcGetProcessId(u64*,Handle);
+void svcSleepThread(s64);
 Result nsInitialize(void);void nsExit(void);
 Result nsGetApplicationControlData(NsApplicationControlSource,u64,NsApplicationControlData*,size_t,u64*);
 Result nsGetApplicationManagerInterface(Service*);
@@ -33,7 +35,6 @@ Result mock_dispatch(Service*,unsigned);
 #define serviceDispatch(s,c,...) mock_dispatch(s,c)
 /* The saves. */
 typedef int32_t s32;
-typedef int64_t s64;
 typedef struct { u64 uid[2]; } AccountUid;
 typedef struct { Service s; } AccountProfile;
 typedef struct { AccountUid uid; u64 edited; char nickname[0x20]; } AccountProfileBase;

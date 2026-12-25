@@ -1,7 +1,7 @@
 /* Testing features forces a Normal log (o2n_log_force_info, src/runtime/logfile.c):
    Off opens last.log and rotates the old one to prev.log, Errors only is raised
    without a new file, Debug is never lowered.
-   Build: cc -std=gnu11 -Iinclude tests/test_force_log.c src/runtime/logfile.c src/common/log.c -o test_force_log
+   Build: cc -std=gnu11 -Iinclude -Itests/platform_mock tests/test_force_log.c src/runtime/logfile.c src/common/log.c -o test_force_log
    Run with a new empty scratch folder as the only argument. */
 #include <o2n/boot.h>
 #include <o2n/config.h>
@@ -11,6 +11,8 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <switch.h>
+#include <unistd.h>
 
 static char g_dir[400];
 
@@ -23,6 +25,7 @@ const char *o2n_setting_word(O2nWordList list, int level)
     static const char *n[] = {"off", "error", "info", "debug", "trace"};
     return level >= -1 && level <= 3 ? n[level + 1] : "?";
 }
+void svcSleepThread(s64 ns) { usleep((useconds_t)(ns / 1000)); }
 void o2n_memcpy(void *dst, const void *src, size_t n) { memcpy(dst, src, n); }
 size_t o2n_strlen(const char *s) { return strlen(s); }
 size_t o2n_strlcpy(char *dst, const char *src, size_t dstsz)
