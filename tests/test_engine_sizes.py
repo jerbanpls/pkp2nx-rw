@@ -80,6 +80,78 @@ class RomfsWithAddonsTests(unittest.TestCase):
             self.assertEqual(parts["romfs"]["status"], "changed")
 
 
+class NewDumpInTheSameFolder(unittest.TestCase):
+    """The game data's record tells other files at the same place, and one from
+    before it held the files counts for as long as the game code is the same."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+        self.romfs = self.dir / "dump/romfs"
+        for name in ("exefs", "romfs"):
+            (self.dir / "dump" / name).mkdir(parents=True)
+        self.dump(1000)
+        self.sd = mock.Mock(MODULES=["main"], aoc_units_for=lambda exefs, folder: [])
+        self.info = {"local": {"exefs": str(self.dir / "dump/exefs")}, "several_versions": False,
+                     "version": 0}
+        fixes = {"profile_dir": lambda folder: str(self.dir), "game_ini_hash": lambda folder: "h",
+                 "dump_wrong": lambda info: None, "nsp_path": lambda info: str(self.dir / "none"),
+                 "script": lambda *a: self.sd}
+        for name, value in fixes.items():
+            patch = mock.patch.object(eng, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def dump(self, size):
+        (self.dir / "dump/exefs/main").write_bytes(b"c" * size)
+        (self.romfs / "data.bin").write_bytes(b"d" * size)
+
+    def now(self):
+        return eng.copy_now(self.info, "g")
+
+    def status(self):
+        return {p["id"]: p["status"] for p in eng.copy_state(self.info, "g", self.now())}
+
+    def older_record(self):
+        """What an app before this wrote: the bare folder."""
+        eng.write_copied("g", self.now(), ("code", "romfs"))
+        path = self.dir / eng.COPIED_NAME
+        doc = json.loads(path.read_text())
+        doc["parts"]["romfs"]["stamp"] = str(self.romfs)
+        path.write_text(json.dumps(doc))
+
+    def test_other_files_at_the_same_place_are_a_change(self):
+        eng.write_copied("g", self.now(), ("code", "romfs"))
+        self.assertEqual(self.status()["romfs"], "copied")
+        self.dump(2000)
+        self.assertEqual(self.status()["romfs"], "changed")
+        eng.write_copied("g", self.now(), ("code",))
+        self.assertEqual((self.status()["code"], self.status()["romfs"]), ("copied", "changed"))
+
+    def test_an_older_record_needs_no_new_copy(self):
+        self.older_record()
+        self.assertEqual(self.status()["romfs"], "copied")
+        self.dump(2000)  # and from now on it knows the files
+        self.assertEqual(self.status()["romfs"], "changed")
+
+    def test_an_older_record_with_other_code_is_a_change(self):
+        self.older_record()
+        self.dump(2000)
+        self.assertEqual(self.status()["romfs"], "changed")
+        # The code goes first; were the copy cut off then, nothing else would tell.
+        eng.write_copied("g", self.now(), ("code",))
+        self.assertEqual(self.status()["romfs"], "changed")
+        eng.write_copied("g", self.now(), ("romfs",))
+        self.assertEqual(self.status()["romfs"], "copied")
+
+    def test_another_version_with_the_same_folder_is_a_change(self):
+        self.info.update(several_versions=True)
+        eng.write_copied("g", self.now(), ("code", "romfs"))
+        self.info.update(version=3)
+        self.assertEqual(self.status()["romfs"], "changed")
+
+
 class RecordTests(unittest.TestCase):
     def test_write_copied_keeps_size_and_old_records_get_one(self):
         with tempfile.TemporaryDirectory() as td:

@@ -53,9 +53,7 @@ def save_copied(folder, parts, card, removed_title=_KEEP):
         doc["card"] = card
     if "title" not in parts and isinstance(removed_title, dict):
         doc["removed_title"] = removed_title
-    with open(path + ".tmp", "w") as f:
-        json.dump(doc, f, indent=1, sort_keys=True)
-    os.replace(path + ".tmp", path)
+    core.write_json(path, doc, indent=1, sort_keys=True)
 
 
 def _recorded_card(folder):
@@ -65,6 +63,8 @@ def _recorded_card(folder):
 def write_copied(folder, now, parts, extra=None):
     """Records `parts` as copied, as they are in `now`."""
     record = read_copied(folder)
+    if "code" in parts and "romfs" not in parts:
+        _settle_romfs(folder, record, now, core.sdftp().MODULES, code_goes=True)
     when = int(time.time())
     for part in parts:
         stamp = now.get(part)
@@ -160,11 +160,14 @@ def _code_now(info, sd, exefs):
     return found
 
 
-def _romfs_now(folder, sd, exefs, romfs):
+def _romfs_now(info, folder, sd, exefs, romfs):
+    """[folder, add-ons, tree_stamp of the folder, version]"""
     units = sd.aoc_units_for(exefs, folder)
     addons = [[aid, [[rel, work.file_stamp(path)] for path, rel, _offset, _size in files]]
               for aid, _data, files in units or []]
-    return [romfs, addons] if addons else romfs
+    # The version, as for the code: each has its own folder on the card.
+    return [romfs, addons, work.tree_stamp(romfs),
+            info["version"] if info["several_versions"] else None]
 
 
 def _pack_now(info, sd):
@@ -203,7 +206,7 @@ def copy_now(info, folder):
         "title": work.file_stamp(profiles.nsp_path(info)),
         "code": _code_now(info, sd, exefs) if have_dump else None,
     }
-    addons_and_romfs = _romfs_now(folder, sd, exefs, romfs) if have_dump else None
+    addons_and_romfs = _romfs_now(info, folder, sd, exefs, romfs) if have_dump else None
     now["ini"] = game_ini_hash(folder)
     now["romfs"] = addons_and_romfs if os.path.isdir(romfs) else None
     now["pack"] = _pack_now(info, sd)
@@ -236,9 +239,10 @@ def _sizes(pid, stamp):
     if pid == "movies":
         return int(stamp[1][0])
     if pid == "romfs":
-        path, addons = (stamp, []) if isinstance(stamp, str) else stamp
+        path, addons = _romfs_place(stamp)
+        tree = stamp[2] if stamp[2:] and not isinstance(stamp, str) else work.tree_stamp(path)
         files = (found for _aid, listed in addons for _rel, found in listed if found)
-        return work.tree_stamp(path)[1] + sum(int(found[0]) for found in files)
+        return tree[1] + sum(int(found[0]) for found in files)
     return None
 
 
@@ -270,6 +274,35 @@ def copied_code_stamp(stamp, modules, folder):
     return kept
 
 
+def _romfs_place(stamp):
+    """[folder, add-ons] of a game data stamp. One from before the folder's
+    files were in it is just that, or the bare folder when there are no add-ons."""
+    return [stamp, []] if isinstance(stamp, str) else stamp[:2]
+
+
+def _settle_romfs(folder, record, now, modules, code_goes=False):
+    """A game data record from before its files were in it says only where they
+    were. While the game code is the one that was copied, so is the game data:
+    the record gets the files as they are now, and nobody has to copy again.
+    code_goes: the code's record is about to be replaced. With other code this
+    was the last sign of other game data, so the record then fits nothing.
+    Returns whether the record changed."""
+    old, current = record.get("romfs"), as_saved(now.get("romfs"))
+    stamp = old.get("stamp") if isinstance(old, dict) else None
+    if not (isinstance(stamp, str) or isinstance(stamp, list) and len(stamp) == 2):
+        return False
+    place, code = _romfs_place(stamp), record.get("code")
+    same_code = not isinstance(code, dict) or \
+        copied_code_stamp(code.get("stamp"), modules, folder) == as_saved(now.get("code"))
+    if same_code and current is not None and _romfs_place(current) == place:
+        old["stamp"] = current
+    elif code_goes and not same_code:
+        old["stamp"] = place + [None, None]
+    else:
+        return False
+    return True
+
+
 def movie_pack_chosen(info):
     """Chosen, whether or not its file is there."""
     return bool(((info or {}).get("local") or {}).get("movie_pack"))
@@ -299,7 +332,7 @@ def copy_state(info, folder, now=None):
         now = copy_now(info, folder)
     record = read_copied(folder)
     modules = core.sdftp().MODULES
-    parts, sizes_added = [], False
+    parts, completed = [], _settle_romfs(folder, record, now, modules)
     for pid in COPY_PARTS:
         current, old = as_saved(now.get(pid)), record.get(pid)
         status = _status(info, folder, pid, current, old, modules)
@@ -312,11 +345,11 @@ def copy_state(info, folder, now=None):
             size = part_bytes(pid, current)
             if size is not None:
                 old["bytes"] = size
-                sizes_added = True
+                completed = True
         parts.append({"id": pid, "title": COPY_TITLES[pid], "status": status,
                       "time": entry.get("time"),
                       "bytes": size if status in ("copied", "changed") else None})
-    if sizes_added:
+    if completed:
         save_copied(folder, record, _recorded_card(folder))
     return parts
 
