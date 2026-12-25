@@ -2,8 +2,8 @@
 // Ported to the Switch (Ounce2NX mod hooks) from upstream game-layer's ui/pkp_options_time.cpp (the Extras tab's clock rows and the Events tab);
 // changes marked "Switch port".
 // In-game Options, the Time tab (pkp_options_model.h). Switch port ("straightforward and easy to use"), events first:
-//   Back to real time   a button while the clock is shifted or a travel is pending ("Travelled" or "Picked" | "Use now"), else "Already real time"
-//   Game clock          read-only: "Console time" or "Travel to 26 Dec 2026, 12:00"; its note says to close Settings to apply
+//   Back to real time   a button while the clock is shifted or a travel is pending ("Traveled" or "Picked" | "Use now"), else "Already real time"
+//   Game clock          read-only: "Console time" or "Travel to Dec 26, 2026, 12:00"; its note says to close Settings to apply
 //   Event page          only when the events need more than one page
 //   <events>            one button per built-in event (pkp_time.cpp builtin_events(), in parse_events' order); its value is its dates,
 //                       "Now" while it runs on the shown clock, "Picked" once chosen; picking sets its first day at 12:00 local
@@ -112,7 +112,7 @@ public:
             }
             if (!changed_clock()) {
                 if (!now_.travel) return "The game follows the console's date and time. Pick an event below, or set a custom date at the bottom.";
-                char* e = put_str(note, end, "The game runs on a travelled clock (shown in ");
+                char* e = put_str(note, end, "The game runs on a time-travel clock (shown in ");
                 e = zone_into(e, end, now_.zone);
                 put_str(e, end, "). Back to real time, above, undoes it.");
                 return note;
@@ -150,7 +150,7 @@ public:
         // read-only row, so a text never shows twice).
         if (i == 0) {
             if (pos) return something_to_reset() ? "Use now" : "";
-            return something_to_reset() ? (now_.travel ? "Travelled" : "Picked") : "Already real time";
+            return something_to_reset() ? (now_.travel ? "Traveled" : "Picked") : "Already real time";
         }
         if (i == 1 && pos) return "";
         if (i == 1) {
@@ -334,13 +334,13 @@ private:
         const int v[kCustom] = {now_.year, now_.month, now_.day, now_.hour, now_.minute, now_.zone};
         for (int k = 0; k < kCustom; ++k) cur[f + k] = orig[f + k] = v[k];
     }
-    // "26 Dec 2026, 12:00" (+ " UTC-5" in target_into).
+    // "Dec 26, 2026, 12:00" (+ " UTC-5" in target_into).
     char* target_date_into(char* o, char* end) const {
         const int dim = days_in_month(year_of(now_.year), now_.month + 1);
-        o = put_int(o, static_cast<size_t>(end - o), now_.day + 1 > dim ? dim : now_.day + 1);
-        o = put_str(o, end, " ");
         o = put_str(o, end, kMonths[clamp_pos(now_.month, 12)]);
         o = put_str(o, end, " ");
+        o = put_int(o, static_cast<size_t>(end - o), now_.day + 1 > dim ? dim : now_.day + 1);
+        o = put_str(o, end, ", ");
         o = put_int(o, static_cast<size_t>(end - o), year_of(now_.year));
         o = put_str(o, end, ", ");
         o = put_two(o, end, now_.hour);
@@ -357,23 +357,19 @@ private:
         zone_text(zone_min(pos), z, sizeof z);
         return put_str(o, end, z);
     }
-    // "11 - 26 Dec", "26 Dec - 10 Jan", "1 Apr".
+    // "Dec 11 - 26", "Dec 26 - Jan 10", "Apr 1".
     static void short_dates(const TimeEvent& e, char* out, size_t n) {
         char* const end = out + n;
-        char* o = put_int(out, n, e.start % 100);
-        if (e.start == e.end) {
-            o = put_str(o, end, " ");
-            put_str(o, end, kMonths[e.start / 100 % 100 - 1]);
-            return;
-        }
-        if (e.start / 100 != e.end / 100) {
-            o = put_str(o, end, " ");
-            o = put_str(o, end, kMonths[e.start / 100 % 100 - 1]);
-        }
-        o = put_str(o, end, " - ");
-        o = put_int(o, static_cast<size_t>(end - o), e.end % 100);
+        char* o = put_str(out, end, kMonths[e.start / 100 % 100 - 1]);
         o = put_str(o, end, " ");
-        put_str(o, end, kMonths[e.end / 100 % 100 - 1]);
+        o = put_int(o, static_cast<size_t>(end - o), e.start % 100);
+        if (e.start == e.end) return;
+        o = put_str(o, end, " - ");
+        if (e.start / 100 != e.end / 100) {
+            o = put_str(o, end, kMonths[e.end / 100 % 100 - 1]);
+            o = put_str(o, end, " ");
+        }
+        put_int(o, static_cast<size_t>(end - o), e.end % 100);
     }
     // The local date and hour the tab shows, yyyymmddhh: the travel target, else the console's time (both in the chosen zone).
     int64_t shown_hour() const {

@@ -72,7 +72,7 @@ uint32_t g_added_id = 0, g_added_count = 0, g_set_count = 0;
 void read_bag(Ctx*, Bag* b, bool on) {
     b->n = 0;
     b->max_stack = on ? 99 : 0;
-    b->why = on ? "" : "Switch on Item editor in the Cheats tab first.";
+    b->why = on ? "" : "Turn on Item editor in the Cheats tab first.";
     if (!on) return;
     b->n = 2;
     b->stacks[0] = {3, 11, 5, "apple"};
