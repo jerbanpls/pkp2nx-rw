@@ -341,10 +341,7 @@ static bool block_at(uint64_t a, size_t n)
 static int scan_page(const void *p, size_t n)
 {
     if (block_at((uint64_t)(uintptr_t)p, n) && g_block.readable) {
-        const int zero = o2n_safe_all_zero(p, n);
-        if (zero >= 0) {
-            return zero;
-        }
+        return o2n_safe_all_zero(p, n);
     }
     g_scan.unread++;
     return 0;
@@ -976,7 +973,7 @@ static Quiet quiet_begin(void)
                R_SUCCEEDED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, -3, SCAN_CORES));
     q.lowered = prio_known && low_flag(0, 1);
     if (q.lowered && R_FAILED(svcSetThreadPriority(CUR_THREAD_HANDLE, SCAN_PRIORITY))) {
-        (void)low_flag(1, 0); /* a 2 of the watchdog's stays */
+        __atomic_store_n(&g_o2n_reclaim_low, 0, __ATOMIC_RELEASE); /* whatever it holds by now */
         q.lowered = false;
     }
     return q;
@@ -1777,6 +1774,7 @@ static bool own_self_test(O2nGiveback *g)
     g->reclaimed = before.reclaimed;
     const bool works = ok && !unmapped && type_at(a) == MemType_Unmapped;
     if (!works) {
+        __atomic_store_n(&g->own, 0, __ATOMIC_RELEASE); /* the entry and all others: not ours */
         O2N_INFO("memory reclaim: own-memory self-test: its chunks unmapped at the end -> 0x%x "
                  "(state 0x%x)",
                  unmapped, type_at(a));
