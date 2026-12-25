@@ -66,7 +66,7 @@ bool nvn_pgate_on(void)
 /* The frames a present stands for. Only the first present after a gated
    frame gets them: one from a loading screen or menu that does not run the
    gate stands for none. */
-uint32_t nvn_pgate_group(void)
+static uint32_t pgate_group(void)
 {
     return g_gate.on ? note_take(&g_gate.group) : 0;
 }
@@ -224,7 +224,7 @@ static uint32_t steps_begin(bool one, uint32_t place)
 void o2n_nvn_frame_steps(uint64_t *reg)
 {
     const uint32_t ask = (uint32_t)(*reg >> 32), place = (uint32_t)*reg;
-    if (ask == O2N_STEPS_ASK_NOW) { /* from any thread: what is the frame now? */
+    if (ask == O2N_STEPS_ASK_NOW) {
         *reg = __atomic_load_n(&g_steps.now, __ATOMIC_ACQUIRE);
     } else {
         *reg = g_steps.on ? steps_begin(ask == O2N_STEPS_ASK_ONE, place) : 1;

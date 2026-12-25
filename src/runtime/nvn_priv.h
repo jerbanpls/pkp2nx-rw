@@ -1131,7 +1131,6 @@ bool     nvn_steps_on(void);
 NvnStepCounts nvn_steps_counts(void);
 void     nvn_steps_one_take(NvnOneStep *out); /* since the last call */
 bool     nvn_pgate_on(void);
-uint32_t nvn_pgate_group(void);
 NvnGateCounts nvn_pgate_counts(void);
 
 /* The service thread (nvn_dk.c), and deko3d objects made through it. */

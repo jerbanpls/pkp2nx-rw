@@ -162,7 +162,7 @@ static uint64_t present_hold(void)
         /* Hidden frames do not present; if one does, it is over now. */
         __atomic_store_n(&g_gate.skip, 0u, __ATOMIC_RELEASE);
     }
-    const uint64_t by_gate = nvn_pgate_group();
+    const uint64_t by_gate = pgate_group();
     const uint32_t steps = steps_take();
     if (g_steps.on) {
         COUNT(g_steps.presents, 1u);
