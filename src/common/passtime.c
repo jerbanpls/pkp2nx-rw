@@ -10,39 +10,24 @@ void o2n_pt_init(O2nPassTable *table)
     for (unsigned i=0; i<O2N_PT_FIRST; ++i) table->e[i].used = true;
 }
 
-/* The smallest and largest size seen, by area. */
-static void range(uint32_t w, uint32_t h, uint32_t *lw, uint32_t *lh, uint32_t *hw, uint32_t *hh)
+static void widen(O2nExtentRange *seen, O2nExtent size)
 {
-    uint64_t area = (uint64_t)w*h;
-    if (!*lw || area < (uint64_t)*lw * *lh) {
-        *lw = w;
-        *lh = h;
-    }
-    if (area > (uint64_t)*hw * *hh) {
-        *hw = w;
-        *hh = h;
-    }
+    const uint64_t area = (uint64_t)size.w*size.h;
+    if (!seen->min.w || area < (uint64_t)seen->min.w * seen->min.h) seen->min = size;
+    if (area > (uint64_t)seen->max.w * seen->max.h) seen->max = size;
 }
 
-static void target(O2nPassEnt *e, uint32_t w, uint32_t h)
+/* A target's size; the first one stands even when it has no area. */
+static void target(O2nPassEnt *e, O2nExtent size)
 {
-    if (!e->sz_max_w) {
-        e->sz_min_w = e->sz_max_w = w;
-        e->sz_min_h = e->sz_max_h = h;
-    } else {
-        range(w,h,&e->sz_min_w,&e->sz_min_h,&e->sz_max_w,&e->sz_max_h);
-    }
+    if (e->sizes.max.w) widen(&e->sizes,size);
+    else e->sizes = (O2nExtentRange){.min=size,.max=size};
 }
 
 /* A compute pass has no target size. */
 static void target_of(O2nPassEnt *e, const O2nPassShape *s)
 {
-    if (!s->cs) target(e,s->w,s->h);
-}
-
-static void viewport(O2nPassEnt *e, uint32_t w, uint32_t h)
-{
-    range(w,h,&e->vp_min_w,&e->vp_min_h,&e->vp_max_w,&e->vp_max_h);
+    if (!s->cs) target(e,(O2nExtent){s->w,s->h});
 }
 
 /* Misra-Gries: one vote for a key. The hint is the slot of the last vote. A
@@ -137,7 +122,7 @@ void o2n_pt_draw_vp(O2nPassTable *t, uint32_t i, uint32_t w, uint32_t h)
 {
     if (i >= O2N_PT_SHAPES || !w || !h) return;
     O2nPassEnt *pass = t->e+i;
-    viewport(pass,w,h);
+    widen(&pass->viewports,(O2nExtent){w,h});
     if (pass->shape.w) {
         uint64_t bin = (uint64_t)w*10/pass->shape.w;
         ++pass->vp_hist[bin < O2N_PT_VP_BUCKETS ? bin : O2N_PT_VP_BUCKETS-1];
@@ -184,13 +169,13 @@ static void add_work(O2nPassEnt *to, const O2nPassEnt *from)
 static void combine(O2nPassEnt *to, const O2nPassEnt *from)
 {
     add_work(to,from);
-    if (from->sz_max_w) {
-        target(to,from->sz_min_w,from->sz_min_h);
-        target(to,from->sz_max_w,from->sz_max_h);
+    if (from->sizes.max.w) {
+        target(to,from->sizes.min);
+        target(to,from->sizes.max);
     }
-    if (from->vp_max_w) {
-        viewport(to,from->vp_min_w,from->vp_min_h);
-        viewport(to,from->vp_max_w,from->vp_max_h);
+    if (from->viewports.max.w) {
+        widen(&to->viewports,from->viewports.min);
+        widen(&to->viewports,from->viewports.max);
     }
     for (unsigned j=0; j<O2N_PT_VP_BUCKETS; ++j) to->vp_hist[j] += from->vp_hist[j];
     join_votes(to->ps_key,to->ps_n,from->ps_key,from->ps_n);
@@ -445,16 +430,17 @@ void o2n_dt_init(O2nDrawTable *table)
     memset(table,0,sizeof *table);
 }
 
-uint16_t o2n_dt_find(O2nDrawTable *t, uint8_t pass, uint64_t vs, uint64_t ps, uint64_t frame)
+uint16_t o2n_dt_find(O2nDrawTable *t, const O2nDrawKind *kind, uint64_t frame)
 {
     O2nDrawEnt *spare = NULL;
     for (O2nDrawEnt *e=t->e; e!=t->e+O2N_DT_ENTRIES; ++e) {
-        const bool same = e->used && e->pass==pass && e->vs==vs && e->ps==ps;
+        const bool same = e->used && e->kind.pass==kind->pass && e->kind.vs==kind->vs &&
+                          e->kind.ps==kind->ps;
         if (same || (!spare && !e->used)) spare = e;
         if (same) break;
     }
     if (!spare) return O2N_DT_NONE;
-    if (!spare->used) *spare = (O2nDrawEnt){.used=true,.pass=pass,.vs=vs,.ps=ps};
+    if (!spare->used) *spare = (O2nDrawEnt){.used=true,.kind=*kind};
     spare->last = frame;
     return (uint16_t)(spare-t->e);
 }
@@ -520,23 +506,23 @@ static void sort_in(O2nDrawPassSum *rows, unsigned last)
     rows[at] = moving;
 }
 
-uint32_t o2n_dt_by_pass(const O2nDrawTable *t, O2nDrawPassSum out[256], uint64_t *all)
+void o2n_dt_by_pass(const O2nDrawTable *t, O2nDrawPasses *out)
 {
     uint16_t row_of[256] = {0}; /* plus one */
     uint32_t rows = 0;
     for (const O2nDrawEnt *e=t->e; e!=t->e+O2N_DT_ENTRIES; ++e) {
         if (!e->used || !e->ticks) continue;
-        if (!row_of[e->pass]) {
-            out[rows] = (O2nDrawPassSum){.pass=e->pass};
-            row_of[e->pass] = (uint16_t)++rows;
+        const uint8_t pass = e->kind.pass;
+        if (!row_of[pass]) {
+            out->pass[rows] = (O2nDrawPassSum){.pass=pass};
+            row_of[pass] = (uint16_t)++rows;
         }
-        add_draws(out+row_of[e->pass]-1,e);
+        add_draws(out->pass+row_of[pass]-1,e);
     }
-    uint64_t sum = 0;
+    out->count = rows;
+    out->ticks = 0;
     for (unsigned i=0; i<rows; ++i) {
-        sum += out[i].ticks;
-        sort_in(out,i);
+        out->ticks += out->pass[i].ticks;
+        sort_in(out->pass,i);
     }
-    *all = sum;
-    return rows;
 }

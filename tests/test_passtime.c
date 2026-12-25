@@ -29,8 +29,8 @@ int main(int argc, char **argv)
     unsigned b=o2n_pt_find(&t,&s,1,0);
     CHECK(a!=b && o2n_pt_find(&t,&s,2,0)==b);
     CHECK(o2n_pt_merge_sizes(&t,2)==1 && !t.e[a].used);
-    CHECK(t.e[b].draws==1 && t.e[b].vp_min_w==600 && t.e[b].vp_max_h==600);
-    CHECK(t.e[b].sz_min_w==1000 && t.e[b].sz_max_w==1200);
+    CHECK(t.e[b].draws==1 && t.e[b].viewports.min.w==600 && t.e[b].viewports.max.h==600);
+    CHECK(t.e[b].sizes.min.w==1000 && t.e[b].sizes.max.w==1200);
     for (unsigned i=0;i<100;++i) {
         o2n_pt_draw(&t,b,i%2 ? 1 : 10+i);
         o2n_pt_draw_vs(&t,b,3);
@@ -49,7 +49,6 @@ int main(int argc, char **argv)
     uint8_t kind[]={0,1,2,0,2,0,2,0,2}, shape[]={0,a,b,0,b,0,a,0,b};
     uint8_t from[]={0,0,0,129,0,0,0,2,0};
     uint16_t order[5];
-    uint64_t in_draws;
     O2nPassStamps marks={9,ts,kind,shape,from,counters};
     O2nPassTime sum;
     ts[8]=0;
@@ -62,7 +61,7 @@ int main(int argc, char **argv)
     CHECK(gaps.split==5 && gaps.split_unshown==5 && gaps.late==3 && gaps.first==1);
     o2n_pt_reset(&t);
     /* Black-box: reset starts the new size range at the current target. */
-    CHECK(!t.e[b].ticks && t.e[b].used && t.e[b].sz_max_w==800 && !t.e[b].draws);
+    CHECK(!t.e[b].ticks && t.e[b].used && t.e[b].sizes.max.w==800 && !t.e[b].draws);
     ts[1]=0;
     marks.ctr=NULL;
     CHECK(o2n_pt_charge(&t,&marks,&sum) && sum.busy==19 && sum.submits==3);
@@ -70,15 +69,17 @@ int main(int argc, char **argv)
 
     static O2nDrawTable d;
     o2n_dt_init(&d);
-    uint16_t x=o2n_dt_find(&d,a,2,3,1), y=o2n_dt_find(&d,b,4,5,2);
-    CHECK(x!=y && x==o2n_dt_find(&d,a,2,3,1));
+    const O2nDrawKind one={a,2,3}, two={b,4,5};
+    uint16_t x=o2n_dt_find(&d,&one,1), y=o2n_dt_find(&d,&two,2);
+    CHECK(x!=y && x==o2n_dt_find(&d,&one,1));
     uint16_t ids[]={x,y,O2N_DT_NONE,y,O2N_DT_NONE,x,O2N_DT_NONE,y,O2N_DT_NONE},rank[4];
     bool start[]={true,false,false,true,false,true,false,true,false};
     CHECK(o2n_dt_charge(&d,&(O2nDrawStamps){9,ts,start,ids,counters}));
     CHECK(d.frames==1 && d.busy==27 && d.e[x].ticks==7 && d.e[y].draws==3);
     CHECK(o2n_dt_order(&d,rank,4)==2 && rank[0]==y);
-    O2nDrawPassSum sums[256];
-    CHECK(o2n_dt_by_pass(&d,sums,&in_draws)==2 && in_draws==27 && sums[0].pass==b && sums[0].ticks==20);
+    static O2nDrawPasses sums;
+    o2n_dt_by_pass(&d,&sums);
+    CHECK(sums.count==2 && sums.ticks==27 && sums.pass[0].pass==b && sums.pass[0].ticks==20);
     o2n_dt_reset(&d,2);
     CHECK(!d.frames && !d.e[x].used && d.e[y].used && !d.e[y].ticks);
     CHECK(o2n_gpu_ticks_to_ns(384)==625);
