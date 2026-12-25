@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PKP2NX contributors
 # Builds the desktop app (src/gui) and its resources into build/gui/.
-# ASAN=1 builds it with AddressSanitizer for checks.
+# ASAN=1 builds it with AddressSanitizer for checks; FAST_DEV=1 sooner and less optimized,
+# into build/gui-fast-dev/ (make fast-dev-gui).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 exe=pkp2nx-gui
@@ -50,6 +51,9 @@ if [ "${ASAN:-}" = 1 ]; then
         cmake_args+=("-DCMAKE_${language}_FLAGS=$sanitizer -fno-omit-frame-pointer")
     done
     cmake_args+=("-DCMAKE_EXE_LINKER_FLAGS=$sanitizer")
+elif [ "${FAST_DEV:-}" = 1 ]; then
+    out+=-fast-dev build_type=FastDev
+    cmake_args+=("-DCMAKE_C_FLAGS_FASTDEV=-O1 -DNDEBUG" "-DCMAKE_CXX_FLAGS_FASTDEV=-O1 -DNDEBUG")
 fi
 cmake -S src/gui -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$build_type" \
     -DO2N_GUI_SYSTEM_SDL2="$system_sdl2" \

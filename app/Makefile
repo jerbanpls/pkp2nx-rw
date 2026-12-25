@@ -20,6 +20,15 @@ HERE   := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 ROOT   := $(HERE)/..
 OUTPUT := $(ROOT)/build/pkp2nx-game
 BUILD  := $(HERE)/build/game
+OPTIMIZE := -g -O2
+
+# `make fast-dev`: compiles sooner, runs slower, and stays apart from the real one. To see whether
+# a change compiles; no title is made of it.
+ifdef FAST_DEV
+OUTPUT := $(ROOT)/build/fast-dev/pkp2nx-game
+BUILD  := $(HERE)/build/game-fast-dev
+OPTIMIZE := -g0 -O1
+endif
 
 # A folder of mods, relative to app/, that is built into the runtime (docs/modding.md); it and
 # the folders in it are searched for sources. One of them defines o2n_mods_install
@@ -36,9 +45,9 @@ ifndef O2N_INNER
 JOBS = $(if $(findstring -j,$(MAKEFLAGS)),,-j$(or $(O2N_JOBS),$(shell python3 -I $(ROOT)/tools/host/o2n_guard.py)))
 
 all:
-	@mkdir -p $(BUILD) $(ROOT)/build
+	@mkdir -p $(BUILD) $(dir $(OUTPUT))
 	@$(MAKE) $(JOBS) --no-print-directory -C $(BUILD) -f $(HERE)/Makefile O2N_INNER=1
-	@$(ROOT)/scripts/runtime-build-id.sh $(OUTPUT).nso
+	@$(if $(FAST_DEV),,$(ROOT)/scripts/runtime-build-id.sh $(OUTPUT).nso)
 
 clean:
 	@echo clean ...
@@ -52,6 +61,12 @@ else
 APP_JSON := $(HERE)/../config/game.npdm.json
 DEPSDIR  := $(BUILD)
 include $(DEVKITPRO)/libnx/switch_rules
+
+LD := $(CXX)
+# ccache, where there is one: what was compiled before is not compiled again.
+CCACHE := $(shell command -v ccache 2>/dev/null)
+CC     := $(CCACHE) $(CC)
+CXX    := $(CCACHE) $(CXX)
 
 all: $(OUTPUT).nso $(OUTPUT).npdm
 
@@ -92,7 +107,7 @@ INCLUDE  := -I$(ROOT)/include -I$(ROOT)/third_party/lsfg-deko3d/include \
 ARCH     := -march=armv8-a -mtune=cortex-a57 -mtp=soft -fPIE
 SECTIONS := -ffunction-sections -fdata-sections
 
-CFLAGS   := -g -Wall -Wextra -Wno-unused-parameter -O2 $(SECTIONS) -std=gnu11 \
+CFLAGS   := $(OPTIMIZE) -Wall -Wextra -Wno-unused-parameter $(SECTIONS) -std=gnu11 \
             -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 $(ARCH) $(INCLUDE) -D__SWITCH__
 ASFLAGS  := -g $(ARCH)
 
@@ -135,7 +150,6 @@ WRAPPED  := __libnx_exception_entry nvioctlChannel_KickoffPb nvGpuChannelAppendE
             _ZN2dk6detail12Blit2DEngineEPNS0_6CmdBufERKNS0_9ImageInfoES5_RKNS0_10BlitParamsEiijj \
             _ZN2dk6detail6Device20calcZcullStorageInfoERNS0_16ZcullStorageInfoEjjj13DkImageFormat8DkMsMode
 
-LD       := $(CXX)
 LDFLAGS   = -specs=$(LIBNX)/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) \
             $(addprefix -Wl$(comma)--wrap=,$(WRAPPED))
 comma    := ,
@@ -201,7 +215,7 @@ VPX      := $(ROOT)/third_party/libvpx
 VPX_C    := $(filter-out %/vpx_util/vpx_thread.c,$(shell find $(VPX) -name '*.c'))
 VPX_OBJ  := $(VPX_C:$(VPX)/%.c=vpx/%.o)
 VPX_INC  := -I$(VPX) -I$(VPX)/config
-VPX_FLAGS = -O2 $(ARCH) $(SECTIONS) -D__SWITCH__ -DNDEBUG -w $(VPX_INC) $(SYSTEM)
+VPX_FLAGS = $(filter -O%,$(OPTIMIZE)) $(ARCH) $(SECTIONS) -D__SWITCH__ -DNDEBUG -w $(VPX_INC) $(SYSTEM)
 vpx/vpx_mem/vpx_mem.o: VPX_FLAGS += -Dmalloc=o2n_vpx_malloc -Dfree=o2n_vpx_free
 movie_vpx.o vdec_vpx.o: CFLAGS += $(VPX_INC)
 

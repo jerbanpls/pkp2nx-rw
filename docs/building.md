@@ -57,6 +57,8 @@ In `.env`:
 | Command | Makes |
 |---|---|
 | `make` | the runtime `build/pkp2nx-game.nso`, and `build/PKP2NX.nro`, the settings app |
+| `make fast-dev` | the two Switch programs in about half the time, less optimized, in `build/fast-dev/`. To see whether a change compiles, not for a console you play on |
+| `make fast-dev-gui` | the same for the desktop app: `build/gui-fast-dev/pkp2nx-gui` |
 | `make shader-tools` | what a shader pack is built with, in `external/`: our uam, the translator, a Python for the extractor |
 | `make gui` | the desktop app: `build/gui/pkp2nx-gui`, on Windows with `.exe`. It takes the runtime from `build/`, so `make` comes first |
 | `make game PROFILE=games/<folder>` | the title of one game, `build/games/<Name>.nsp` |
@@ -66,6 +68,12 @@ In `.env`:
 
 A runtime is known by its build ID, which is in its log. It changes only when
 the code does. If it is still the same after `make`, your titles are still good.
+
+**On a small PC** nothing has to be set: the builds run as many compilers at once
+as the processor has threads and the free memory has room for. `O2N_JOBS=1 make`
+decides otherwise. Install `ccache` if you build often (`sudo apt-get install
+ccache`): it is used by itself, and what was compiled before then takes seconds,
+even after `make clean`. [BUILD_OPT_LOG.md](../BUILD_OPT_LOG.md) has the numbers.
 
 The scripts put what they download into `external/`, always the same versions:
 borealis, hacBrewPack, uam, Mbed TLS 2.16.12, portable-file-dialogs, the IBM

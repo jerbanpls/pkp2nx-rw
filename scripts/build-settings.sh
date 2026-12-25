@@ -10,6 +10,7 @@
 #   scripts/build-settings.sh desktop    build/settings-desktop/o2n-settings
 #                                        (on Windows PKP2NX.exe)
 #
+# FAST_DEV=1 builds the console's sooner, less optimized, into build/fast-dev/ (make fast-dev).
 # On Linux and macOS the desktop one has AddressSanitizer in it; ASAN=0 or
 # ASAN=1 decides otherwise.
 set -euo pipefail
@@ -27,17 +28,21 @@ build() { # <build folder> <target> [cmake options...]: without options as confi
 }
 
 for_switch() {
-    local out=app/build/settings-ui app
+    local out=app/build/settings-ui to=build type=(-DCMAKE_BUILD_TYPE=Release) app
+    if [ "${FAST_DEV:-}" = 1 ]; then
+        out=app/build/settings-fast-dev to=build/fast-dev
+        type=(-DCMAKE_BUILD_TYPE=FastDev "-DCMAKE_C_FLAGS_FASTDEV=-O1 -DNDEBUG" "-DCMAKE_CXX_FLAGS_FASTDEV=-O1 -DNDEBUG")
+    fi
     # shellcheck source=scripts/env.sh
     . scripts/env.sh
     if [ -f "$out/build.ninja" ]; then
         build "$out" o2n_settings_nro
     else
-        build "$out" o2n_settings_nro -DPLATFORM_SWITCH=ON -DCMAKE_BUILD_TYPE=Release
+        build "$out" o2n_settings_nro -DPLATFORM_SWITCH=ON "${type[@]}"
     fi
-    mkdir -p build
+    mkdir -p "$to"
     for app in PKP2NX.nro PKP2NX-Rescue.nro; do
-        cp "$out/$app" "build/$app"
+        cp "$out/$app" "$to/$app"
     done
 }
 
