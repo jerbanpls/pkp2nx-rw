@@ -29,8 +29,10 @@ extern "C" {
 /* Images, code, descriptors and command memory together may not pass this. */
 #define O2N_LSFG_BUDGET (48u * 1024u * 1024u)
 
-/* Loads the cache and makes the session for a w x h output, once. False:
-   frame generation is off for this run (the reason is logged once). */
+/* Loads the cache and makes the session for a w x h output, once; with another
+   size later on, its images are made anew, for which it waits until the game's
+   queues are idle. False: frame generation is off for this run (the reason is
+   logged once). */
 bool o2n_lsfg_setup(DkDevice dev, uint32_t w, uint32_t h);
 /* The image to put this game frame into (RGBA8, w x h; render target, 2D
    engine and load/store), before o2n_lsfg_run. NULL when not set up. */

@@ -42,6 +42,7 @@ extern "C" {
 #include <o2n/log.h>
 DkMemBlock o2n_nvn_memblock(const DkMemBlockMaker *mm);
 uint32_t o2n_nvn_dk_errors(void);
+void o2n_nvn_queues_wait(void);
 }
 
 namespace backend = lsfg::backend;
@@ -116,25 +117,38 @@ DkMemBlock make_block(uint32_t size, uint32_t flags)
     return b;
 }
 
-void release()
+void drop_block(DkMemBlock &b)
+{
+    if (b) {
+        g.total_bytes -= dkMemBlockGetSize(b);
+        dkMemBlockDestroy(b);
+        b = nullptr;
+    }
+}
+
+/* What make_sized made. */
+void drop_sized()
 {
     if (g.q) {
         dkQueueWaitIdle(g.q);
     }
     if (g.cb) {
         dkCmdBufDestroy(g.cb);
+        g.cb = nullptr;
     }
+    drop_block(g.images_mem);
+    drop_block(g.desc_mem);
+    drop_block(g.data);
+}
+
+void release()
+{
+    drop_sized();
     if (g.q) {
         dkQueueDestroy(g.q);
+        g.q = nullptr;
     }
-    for (DkMemBlock *b : {&g.code, &g.images_mem, &g.desc_mem, &g.data}) {
-        if (*b) {
-            dkMemBlockDestroy(*b);
-            *b = nullptr;
-        }
-    }
-    g.cb = nullptr;
-    g.q = nullptr;
+    drop_block(g.code);
     g.ready = false;
 }
 
@@ -385,6 +399,33 @@ bool make_data()
     return true;
 }
 
+/* All that depends on the output's size (width and height), with the history
+   empty; the reason is logged if that fails. */
+bool make_sized()
+{
+    g.generated = UINT32_MAX;
+    g.frame = g.warmup = g.slice = 0;
+    g.armed.fill(false);
+    g.timed.fill(false);
+    if (!make_images()) {
+        return fail("images or descriptors (no memory, or over the budget)");
+    }
+    if (!make_data()) {
+        return fail("uniform and command memory");
+    }
+    const uint32_t e0 = o2n_nvn_dk_errors();
+    DkCmdBufMaker cbm;
+    dkCmdBufMakerDefaults(&cbm, g.dev);
+    g.cb = dkCmdBufCreate(&cbm);
+    if (!g.cb || o2n_nvn_dk_errors() != e0) {
+        return fail("command buffer");
+    }
+    if (g.total_bytes > O2N_LSFG_BUDGET) {
+        return fail("over the memory budget");
+    }
+    return true;
+}
+
 bool make_waves()
 {
     g.waves.assign(g.schedule.cycle, {});
@@ -495,6 +536,29 @@ void emit(const backend::DispatchBinding &b, uint32_t s)
     dkCmdBufDispatchCompute(g.cb, b.groups_x, b.groups_y, 1);
 }
 
+/* The picture has another size (docked or handheld, with docked_output =
+   1080): the shaders and the queue stay, the rest is made anew. */
+bool resize(uint32_t w, uint32_t h)
+{
+    const uint64_t t0 = armGetSystemTick();
+    /* Earlier presents copy from the history images on the game's queue. */
+    o2n_nvn_queues_wait();
+    drop_sized();
+    g.ready = false;
+    g.width = w;
+    g.height = h;
+    if (!make_sized()) {
+        return false;
+    }
+    g.ready = true;
+    O2N_INFO("NVN: frame gen: the picture is %ux%u now (flow %ux%u): images made anew, %llu KiB of "
+             "GPU memory in all, in %llu ms",
+             w, h, g.plan.flow.width, g.plan.flow.height,
+             (unsigned long long)(g.total_bytes / 1024),
+             (unsigned long long)(armTicksToNs(armGetSystemTick() - t0) / 1000000u));
+    return true;
+}
+
 } // namespace
 
 extern "C" bool o2n_lsfg_setup(DkDevice dev, uint32_t w, uint32_t h)
@@ -503,7 +567,8 @@ extern "C" bool o2n_lsfg_setup(DkDevice dev, uint32_t w, uint32_t h)
         gp = new Session();
     }
     if (g.tried) {
-        return g.ready && w == g.width && h == g.height;
+        const bool same = w == g.width && h == g.height;
+        return g.ready && (same || resize(w, h));
     }
     g.tried = true;
     g.dev = dev;
@@ -554,11 +619,8 @@ extern "C" bool o2n_lsfg_setup(DkDevice dev, uint32_t w, uint32_t h)
     if (!load_shaders()) {
         return fail("deko3d refused a prepared shader, or no memory for them");
     }
-    if (!make_images()) {
-        return fail("images or descriptors (no memory, or over the budget)");
-    }
-    if (!make_data()) {
-        return fail("uniform and command memory");
+    if (!make_sized()) {
+        return false;
     }
     const bool waved = make_waves();
     DkQueueMaker qm;
@@ -588,14 +650,8 @@ extern "C" bool o2n_lsfg_setup(DkDevice dev, uint32_t w, uint32_t h)
     }
     const uint32_t e0 = o2n_nvn_dk_errors();
     g.q = dkQueueCreate(&qm);
-    DkCmdBufMaker cbm;
-    dkCmdBufMakerDefaults(&cbm, dev);
-    g.cb = g.q ? dkCmdBufCreate(&cbm) : nullptr;
-    if (!g.cb || o2n_nvn_dk_errors() != e0) {
-        return fail("queue or command buffer");
-    }
-    if (g.total_bytes > O2N_LSFG_BUDGET) {
-        return fail("over the memory budget");
+    if (!g.q || o2n_nvn_dk_errors() != e0) {
+        return fail("queue");
     }
     g.ready = true;
     note_status(O2N_LSFG_STATE_WAITING, nullptr, true);

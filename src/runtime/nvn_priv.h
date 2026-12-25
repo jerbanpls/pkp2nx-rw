@@ -1135,6 +1135,7 @@ NvnGateCounts nvn_pgate_counts(void);
 /* The service thread (nvn_dk.c), and deko3d objects made through it. */
 uint32_t   o2n_nvn_dk_errors(void);
 DkMemBlock o2n_nvn_memblock(const DkMemBlockMaker *maker);
+void       o2n_nvn_queues_wait(void); /* until the game's queues are idle */
 uint32_t   o2n_nvn_service(void *call);
 uint64_t   o2n_nvn_submits_all(void);
 /* Registers deko3d does not write (third_party/deko3d/o2n_dk_extra.cpp): the

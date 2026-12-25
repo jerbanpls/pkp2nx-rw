@@ -173,8 +173,8 @@ static void space_unmap(uint64_t gpu)
     }
 }
 
-/* Waits for the GPU: pages it may be using are about to go. */
-static void queues_wait(void)
+/* Waits for the GPU: memory it may be using is about to go. */
+void o2n_nvn_queues_wait(void)
 {
     for (NvnQueueHost *q = g_nvn.queues; q < g_nvn.queues + NVN_MAX_QUEUES; q++) {
         if (q->q) {
@@ -434,7 +434,7 @@ static void run_cut(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, uint32_t
     uint8_t *const kinds = left.n && !waits ? kinds_copy(slot, vp, &whole) : NULL;
     /* The GPU may be using what is left, and that is unmapped for a moment. */
     if (left.n && !waits && !*idle) {
-        queues_wait();
+        o2n_nvn_queues_wait();
         *idle = true;
     }
     run_drop(v, vp, i);
@@ -776,7 +776,7 @@ static bool source_gone(uint32_t slot)
             }
             if (!idle) {
                 idle = true;
-                queues_wait();
+                o2n_nvn_queues_wait();
                 O2N_INFO("NVN: the game finalized memory pool %u, but virtual memory pool %u still "
                          "shows its pages; these mappings are removed",
                          slot, s);
@@ -813,7 +813,7 @@ static void vpool_free(uint32_t slot, NvnPoolHost *h, bool idle)
 {
     struct NvnVPool *const vp = h->virt.pool;
     if (vp->n && !idle) {
-        queues_wait();
+        o2n_nvn_queues_wait();
     }
     for (uint32_t left = vp->n; left; left--) {
         run_drop(h, vp, left - 1);
