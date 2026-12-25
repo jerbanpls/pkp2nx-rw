@@ -93,65 +93,92 @@ static void forget_position_in(O2nNvnCmd *c, O2nNvnSpill *block)
 {
     const uint8_t *from = (const uint8_t *)(block + 1), *to = from + O2N_NVN_SPILL_DATA;
     if (c->cur < from || c->cur > to) return;
-    c->cur = c->end = c->piece = NULL;
+    c->cur = c->end = c->list.piece = NULL;
+}
+
+/* Takes the first block off the chain. The chain lies in the game's memory: NULL at its
+   end, and at the first block that is not ours. */
+static O2nNvnSpill *unhook_spill(O2nNvnCmd *c)
+{
+    O2nNvnSpill *block = c->spill;
+    if (!trusted(c, block)) return NULL;
+    c->spill = block->next;
+    block->owner = NULL;
+    return block;
 }
 
 static void return_spills(O2nNvnCmd *c)
 {
     leave_spill(c);
-    O2nNvnSpill *head = c->spill;
-    if (!head) return;
-    /* Control memory taken from a block goes with the blocks. */
-    if (c->spill_ctl) {
+    if (!c->spill) return;
+    if (c->spill_ctl) { /* control entries were going into one of them */
+        c->ctl = c->ctl_end = NULL;
         c->spill_ctl = 0;
-        c->ctl_end = c->ctl = NULL;
     }
-    /* The list lies in the game's memory: bounded, and ended at the first block not ours. */
-    for (unsigned given = 0; given != O2N_NVN_SPILL_MAX; ++given) {
-        if (!g_o2n_nvn_spill_free || !trusted(c, head)) break;
-        O2nNvnSpill *const rest = head->next;
-        forget_position_in(c, head);
-        head->owner = NULL;
-        g_o2n_nvn_spill_free(head);
-        head = rest;
+    O2nNvnSpill *block;
+    for (unsigned most = g_o2n_nvn_spill_free ? O2N_NVN_SPILL_MAX : 0;
+         most && (block = unhook_spill(c)); --most) {
+        forget_position_in(c, block);
+        g_o2n_nvn_spill_free(block);
     }
-    c->spill_used = 0;
+    /* What was not ours is not looked at again. */
     c->spill = NULL;
+    c->spill_used = 0;
 }
 
 /* --- life of a command buffer ---------------------------------------------- */
 
-void o2n_nvn_cmd_init(O2nNvnCmd *c, void *dev)
+/* What a start takes over from the object that lies there, which may be rubbish. */
+typedef struct {
+    uint64_t game10;
+    void *spill;
+    uint32_t last_round;
+    uint16_t spill_used;
+    bool spill_ok;
+} Kept;
+
+static Kept kept_from(O2nNvnCmd *c)
 {
-    bool done = c->magic == O2N_NVN_CMD_DONE, live = c->magic == O2N_NVN_CMD_MAGIC;
-    uint64_t wrote = done || live ? (uint64_t)c->round + c->cmd_used : 0;
-    uint64_t game = c->game10;
-    /* Without a Finalize the game may still use the old recordings. */
-    void *spill = NULL;
-    uint16_t spills = 0;
+    Kept kept = {.game10 = c->game10};
+    const bool live = c->magic == O2N_NVN_CMD_MAGIC, done = c->magic == O2N_NVN_CMD_DONE;
+    if (live || done) {
+        const uint64_t wrote = c->round + c->cmd_used;
+        kept.last_round = wrote < O2N_NVN_REMEMBER_MAX ? (uint32_t)wrote : O2N_NVN_REMEMBER_MAX;
+    }
+    /* Without a Finalize the game may still use the old recordings: their blocks stay, and
+       there are no new ones. */
+    kept.spill_ok = done;
     if (live) {
         leave_spill(c);
-        spill = c->spill;
-        spills = c->spill_used;
+        kept.spill = c->spill;
+        kept.spill_used = c->spill_used;
     }
+    return kept;
+}
+
+void o2n_nvn_cmd_init(O2nNvnCmd *c, void *dev)
+{
+    const Kept kept = kept_from(c);
     /* Volatile, or the compiler calls memset, which uses SIMD registers. */
-    volatile uint32_t *word = (volatile uint32_t *)(void *)c;
-    for (size_t i = 0; i < sizeof *c / sizeof *word; ++i) word[i] = 0;
-    c->magic = O2N_NVN_CMD_MAGIC;
+    volatile uint64_t *const words = (volatile uint64_t *)(void *)c;
+    for (size_t i = 0; i < sizeof *c / sizeof *words; ++i) words[i] = 0;
+    c->game10 = kept.game10;
     c->dev = dev;
-    c->game10 = game;
-    c->spill = spill;
-    c->spill_used = spills;
-    c->spill_ok = done;
-    c->last_round = wrote < O2N_NVN_REMEMBER_MAX ? (uint32_t)wrote : O2N_NVN_REMEMBER_MAX;
+    c->last_round = kept.last_round;
+    c->spill = kept.spill;
+    c->spill_used = kept.spill_used;
+    c->spill_ok = kept.spill_ok;
+    c->magic = O2N_NVN_CMD_MAGIC;
 }
 
 void o2n_nvn_cmd_fini(O2nNvnCmd *c)
 {
-    if (c->magic != O2N_NVN_CMD_MAGIC) return;
-    return_spills(c);
-    c->recording = 0;
-    c->magic = O2N_NVN_CMD_DONE;
+    const bool live = c->magic == O2N_NVN_CMD_MAGIC;
+    if (live) {
+        return_spills(c);
+        c->recording = 0;
+        c->magic = O2N_NVN_CMD_DONE;
+    }
 }
 
 void o2n_nvn_cmd_set_callback(O2nNvnCmd *c, O2nNvnMemCb cb) { c->cb = cb; }
@@ -159,40 +186,49 @@ void o2n_nvn_cmd_set_callback_data(O2nNvnCmd *c, void *data) { c->cb_data = data
 
 /* --- the game's memory callback -------------------------------------------- */
 
-static void ask_game(O2nNvnCmd *c, int event, size_t need)
+/* Calls the game, and measures how long it takes if there is a clock. */
+static void call_game(O2nNvnCmd *c, int event, size_t need)
 {
-    O2nNvnCbStats *stats = &g_o2n_nvn_cb_stats;
-    if (!c->cb) return;
-    bool command = event == O2N_NVN_OUT_OF_COMMAND_MEMORY;
-    size_t least = command ? g_o2n_nvn_cmd_min : CONTROL_MIN;
-    if (need < least) need = least;
-    if (command) {
-        if (g_o2n_nvn_cmd_remember && need < c->last_round) {
-            need = c->last_round;
-            count(&stats->raised, 1);
-            count(&stats->raised_bytes, need);
-        }
-        c->last_round = 0;
-    }
+    O2nNvnCbStats *const stats = &g_o2n_nvn_cb_stats;
+    uint64_t (*const now)(void) = g_o2n_nvn_cb_clock;
     count(&stats->calls[event & 1], 1);
-    uint64_t (*clock)(void) = g_o2n_nvn_cb_clock;
-    uint64_t start = clock ? clock() : 0;
+    const uint64_t start = now ? now() : 0;
     ++c->cb_depth;
     c->cb(c, event, need, c->cb_data);
     --c->cb_depth;
-    if (!clock) return;
-    uint64_t took = clock() - start;
+    const uint64_t took = now ? now() - start : 0;
+    if (!took) return;
     count(&stats->ticks, took);
     uint64_t most = __atomic_load_n(&stats->ticks_max, __ATOMIC_RELAXED);
     while (most < took && !__atomic_compare_exchange_n(&stats->ticks_max, &most, took, true,
                                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
 }
 
+static void ask_control(O2nNvnCmd *c, size_t need)
+{
+    if (c->cb) call_game(c, O2N_NVN_OUT_OF_CONTROL_MEMORY, need > CONTROL_MIN ? need : CONTROL_MIN);
+}
+
+static void ask_command(O2nNvnCmd *c, size_t need)
+{
+    if (!c->cb) return;
+    if (need < g_o2n_nvn_cmd_min) need = g_o2n_nvn_cmd_min;
+    /* The size of the last recording is a guess for the first request of this one only. */
+    const uint32_t guess = c->last_round;
+    c->last_round = 0;
+    if (guess > need && g_o2n_nvn_cmd_remember) {
+        need = guess;
+        count(&g_o2n_nvn_cb_stats.raised, 1);
+        count(&g_o2n_nvn_cb_stats.raised_bytes, need);
+    }
+    call_game(c, O2N_NVN_OUT_OF_COMMAND_MEMORY, need);
+}
+
 /* --- control memory -------------------------------------------------------- */
 
 static void link_to(O2nNvnCmd *c, const void *next)
 {
-    if (!c->recording || !c->handle || o2n_nvn_cmd_control_free(c) < WORD) return;
+    if (!c->recording || !c->list.first || o2n_nvn_cmd_control_free(c) < WORD) return;
     *(uint64_t *)(void *)c->ctl = entry(O2N_NVN_CTL_LINK, next, 0);
     c->ctl += WORD;
 }
@@ -207,7 +243,7 @@ static bool control_room(O2nNvnCmd *c, size_t need)
         c->ctl_end = data + O2N_NVN_SPILL_DATA;
         c->spill_ctl = 1;
     } else {
-        ask_game(c, O2N_NVN_OUT_OF_CONTROL_MEMORY, need);
+        ask_control(c, need);
     }
     return o2n_nvn_cmd_control_free(c) >= need;
 }
@@ -216,8 +252,9 @@ static bool control_room(O2nNvnCmd *c, size_t need)
 static bool append(O2nNvnCmd *c, uint64_t word)
 {
     if (!control_room(c, word ? 2 * WORD : WORD)) return false;
-    if (!c->handle) c->handle = (uint64_t *)(void *)c->ctl;
-    *(uint64_t *)(void *)c->ctl = word;
+    uint64_t *const place = (uint64_t *)(void *)c->ctl;
+    if (!c->list.first) c->list.first = place;
+    *place = word;
     c->ctl += WORD;
     if (!c->spill_ctl) c->ctl_used += WORD;
     return true;
@@ -228,26 +265,34 @@ static void append_piece(O2nNvnCmd *c, uint64_t word)
     if (word && !append(c, word)) ++c->drops;
 }
 
-/* Ends the open piece and returns its list entry, 0 for an empty one. */
-static uint64_t finish_piece(O2nNvnCmd *c)
+/* The entry of a piece from first up to the write position; 0 for none or an empty one. */
+static uint64_t piece_entry(const O2nNvnCmd *c, const uint8_t *first)
 {
-    const uint8_t *first = c->piece;
-    c->piece = NULL;
-    return first && c->cur != first ? entry(O2N_NVN_CTL_PIECE, first, (uint64_t)(c->cur - first)) : 0;
+    return first && first != c->cur ? entry(O2N_NVN_CTL_PIECE, first, (uint64_t)(c->cur - first)) : 0;
 }
 
-static void write_pending(O2nNvnCmd *c)
+/* Writing an entry may call the game, which may come back in here: what is written is
+   taken out of the object first. */
+static void write_waiting(O2nNvnCmd *c)
 {
-    uint64_t word = c->pending;
-    c->pending = 0;
+    O2nNvnList *const list = &c->list;
+    const uint64_t word = list->waiting;
+    list->waiting = 0;
     append_piece(c, word);
+}
+
+static void write_piece(O2nNvnCmd *c)
+{
+    const uint8_t *const first = c->list.piece;
+    c->list.piece = NULL;
+    append_piece(c, piece_entry(c, first));
 }
 
 void o2n_nvn_cmd_split(O2nNvnCmd *c)
 {
     if (!c->recording) return;
-    write_pending(c);
-    append_piece(c, finish_piece(c));
+    write_waiting(c);
+    write_piece(c);
 }
 
 void o2n_nvn_cmd_add_control(O2nNvnCmd *c, void *mem, size_t size)
@@ -264,29 +309,32 @@ void o2n_nvn_cmd_add_control(O2nNvnCmd *c, void *mem, size_t size)
 
 /* --- command memory -------------------------------------------------------- */
 
+/* The records so far are in memory that the object leaves now. */
+static void close_round(O2nNvnCmd *c)
+{
+    count(&g_o2n_nvn_cb_stats.bytes, c->cmd_used);
+    c->round = clamp32(c->round + c->cmd_used);
+    c->cmd_used = 0;
+}
+
 void o2n_nvn_cmd_add_command(O2nNvnCmd *c, void *mem, size_t size)
 {
     /* Often called from the memory callback, before the game adds control
        memory: the piece waits instead of asking for that from here. */
-    if (c->recording) {
-        uint64_t word = finish_piece(c);
-        if (word) c->pending = word;
-    }
-    if (c->cmd_used) {
-        count(&g_o2n_nvn_cb_stats.bytes, c->cmd_used);
-        c->round = clamp32((uint64_t)c->round + c->cmd_used);
-    }
+    const uint64_t ended = c->recording ? piece_entry(c, c->list.piece) : 0;
+    if (ended) c->list.waiting = ended;
+    if (c->recording) c->list.piece = NULL;
+    if (c->cmd_used) close_round(c);
     leave_spill(c);
     size_t usable;
     c->cur = whole_words(mem, size, &usable);
     c->end = c->cur + usable;
     c->cmd_size = clamp32(size);
-    c->cmd_used = 0;
 }
 
 static bool command_room(O2nNvnCmd *c, size_t bytes)
 {
-    append_piece(c, finish_piece(c));
+    write_piece(c);
     uint8_t *data = bytes <= O2N_NVN_SPILL_DATA ? take_spill(c) : NULL;
     if (data) {
         leave_spill(c);
@@ -295,50 +343,71 @@ static bool command_room(O2nNvnCmd *c, size_t bytes)
         c->spill_cmd = 1;
         return true;
     }
-    ask_game(c, O2N_NVN_OUT_OF_COMMAND_MEMORY, bytes);
-    write_pending(c);
+    ask_command(c, bytes);
+    write_waiting(c);
     return o2n_nvn_cmd_command_free(c) >= bytes;
 }
 
 /* --- recording ------------------------------------------------------------- */
 
+static void set_recording(O2nNvnCmd *c, bool on)
+{
+    c->list = (O2nNvnList){0};
+    c->recording = on;
+}
+
 void o2n_nvn_cmd_begin(O2nNvnCmd *c)
 {
-    c->recording = 1;
-    c->handle = NULL;
-    c->piece = NULL;
-    c->pending = 0;
+    set_recording(c, true);
 }
 
 uint64_t o2n_nvn_cmd_end(O2nNvnCmd *c)
 {
     if (!c->recording) return 0;
     o2n_nvn_cmd_split(c);
+    /* Off before the end mark: to make room for that the game may be asked, and it must not
+       find an open recording. */
     c->recording = 0;
     count(&g_o2n_nvn_cb_stats.recordings, 1);
-    uint64_t handle = append(c, 0) ? (uintptr_t)c->handle : 0;
-    c->handle = NULL;
+    const bool ended = append(c, 0);
+    const uint64_t handle = ended ? (uintptr_t)c->list.first : 0;
+    set_recording(c, false);
     return handle;
+}
+
+/* Whether the open piece would get longer than its entry can say. */
+static bool too_long_with(const O2nNvnCmd *c, size_t bytes)
+{
+    return c->list.piece && (size_t)(c->cur - c->list.piece) + bytes > O2N_NVN_PIECE_MAX;
+}
+
+/* The cases of o2n_nvn_cmd_put that are not everyday: something waits, the memory is full, or the
+   piece is. False: there is no room. */
+static __attribute__((noinline, cold)) bool prepare(O2nNvnCmd *c, size_t bytes)
+{
+    if (!c->recording || bytes > O2N_NVN_REC_MAX) return false;
+    if (c->list.waiting) write_waiting(c);
+    if (o2n_nvn_cmd_command_free(c) < bytes && !command_room(c, bytes)) return false;
+    if (too_long_with(c, bytes)) write_piece(c);
+    return true;
 }
 
 void *o2n_nvn_cmd_put(O2nNvnCmd *c, uint32_t op, uint32_t payload)
 {
-    size_t bytes = ((size_t)payload + 2 * WORD - 1) / WORD * WORD;
-    if (__builtin_expect(!c->recording || bytes > O2N_NVN_REC_MAX, 0)) goto dropped;
-    if (__builtin_expect(c->pending != 0, 0)) write_pending(c);
-    if (__builtin_expect(o2n_nvn_cmd_command_free(c) < bytes, 0) && !command_room(c, bytes)) goto dropped;
-    if (__builtin_expect(c->piece && (size_t)(c->cur - c->piece) + bytes > O2N_NVN_PIECE_MAX, 0))
-        append_piece(c, finish_piece(c));
-    if (!c->piece) c->piece = c->cur;
-    uint32_t *header = (uint32_t *)(void *)c->cur;
-    header[0] = op;
-    header[1] = (uint32_t)bytes;
+    const size_t bytes = O2N_ALIGN_UP((size_t)payload + WORD, WORD);
+    const bool everyday = c->recording && bytes <= O2N_NVN_REC_MAX && !c->list.waiting &&
+                          o2n_nvn_cmd_command_free(c) >= bytes && !too_long_with(c, bytes);
+    if (__builtin_expect(!everyday, 0) && !prepare(c, bytes)) {
+        ++c->drops;
+        return NULL;
+    }
+    uint32_t *const record = (uint32_t *)(void *)c->cur;
+    if (!c->list.piece) c->list.piece = c->cur;
     c->cur += bytes;
-    if (!c->spill_cmd) c->cmd_used += bytes;
-    return header + 2;
-dropped:
-    ++c->drops;
-    return NULL;
+    c->cmd_used += c->spill_cmd ? 0 : bytes;
+    record[0] = op;
+    record[1] = (uint32_t)bytes;
+    return record + 2;
 }
 
 /* --- finished lists -------------------------------------------------------- */
