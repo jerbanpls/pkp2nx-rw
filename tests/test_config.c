@@ -332,6 +332,34 @@ static void choices(void)
     CHECK(!strcmp(gone->name,"reclaim_own") && *gone->why);
 }
 
+static void receipt(void)
+{
+    O2nReceipt r;
+    const char good[]="# made up\nfile = My Game.nsp\r\nsize = 5000000000\n"
+        "sha256 = 00112233445566778899aabbccddeeff00112233445566778899AABBCCDDEEFF\n"
+        "title_id = 0100000000abc000\nversion = PKP1.4\nlater = x\n";
+    put("r.ini",good);
+    CHECK(o2n_receipt_load(&r,"r.ini") && !strcmp(r.file,"My Game.nsp") && r.size==5000000000u);
+    CHECK(r.sha256[1]==0x11 && r.sha256[31]==0xff && r.title_id==0x0100000000abc000u && !strcmp(r.version,"PKP1.4"));
+    CHECK(!o2n_receipt_load(&r,"none.ini"));
+    /* each needed line gone, or not readable */
+    const char *const keys[]={"file","size","sha","title_id"};
+    for (unsigned i=0;i<4;i++) {
+        char bad[sizeof good];
+        strcpy(bad,good);
+        char *at=strstr(bad,keys[i]);
+        *at='x';
+        put("r.ini",bad);
+        CHECK(!o2n_receipt_load(&r,"r.ini"));
+        strcpy(bad,good);
+        at=strchr(strstr(bad,keys[i]),'=')+1;
+        *at++=i?'-':' ';
+        if (!i) *at='\n';
+        put("r.ini",bad);
+        CHECK(!o2n_receipt_load(&r,"r.ini"));
+    }
+}
+
 int main(int argc, char **argv)
 {
     char root[1024];
@@ -341,6 +369,7 @@ int main(int argc, char **argv)
     preferences();
     profile_fields();
     choices();
+    receipt();
     if (failures) return 1;
     puts("CONFIG_PASS");
 }

@@ -24,7 +24,7 @@
 
 #define FOLDER_MAX 64
 #define PART_SUFFIX ".part"
-#define NSP_SUFFIX ".nsp"
+static const char *const kTitleFiles[] = {".nsp", O2N_RECEIPT_SUFFIX};
 
 // ---------------------------------------------------------------- names
 
@@ -151,10 +151,10 @@ static bool game_folder(const O2nRemoveGame *game, Path *p) {
            path_add(p, "/games/") && path_add(p, game->folder);
 }
 
-// <root>/install/<title>.nsp
-static bool title_file(const O2nRemoveGame *game, Path *p) {
+// <root>/install/<title><ending>, one of kTitleFiles
+static bool title_file(const O2nRemoveGame *game, const char *ending, Path *p) {
     return title_usable(game->title) && path_start(p, game->root) && path_add(p, "/install/") &&
-           path_add(p, game->title) && path_add(p, NSP_SUFFIX);
+           path_add(p, game->title) && path_add(p, ending);
 }
 
 bool o2n_remove_allowed(const O2nRemoveGame *game, const char *path) {
@@ -165,9 +165,12 @@ bool o2n_remove_allowed(const O2nRemoveGame *game, const char *path) {
         if (!*below) return true;
         if (*below == '/') return clean_parts(below + 1);
     }
-    if (!title_file(game, &own) || strncmp(path, own.text, own.length)) return false;
-    const char *ending = path + own.length;
-    return !*ending || !strcmp(ending, PART_SUFFIX);
+    for (size_t i = 0; i < O2N_ARRAY_SIZE(kTitleFiles); ++i) {
+        if (!title_file(game, kTitleFiles[i], &own) || strncmp(path, own.text, own.length)) continue;
+        const char *ending = path + own.length;
+        if (!*ending || !strcmp(ending, PART_SUFFIX)) return true;
+    }
+    return false;
 }
 
 // ---------------------------------------------------------------- version folders
@@ -257,7 +260,8 @@ static void version_exefs(void *plan, unsigned part, Path *version) {
 
 static void plan_title(O2nRemovePlan *plan, unsigned part, const O2nRemoveGame *game) {
     Path title;
-    if (title_file(game, &title)) plan_file(plan, part, &title);
+    for (size_t i = 0; i < O2N_ARRAY_SIZE(kTitleFiles); ++i)
+        if (title_file(game, kTitleFiles[i], &title)) plan_file(plan, part, &title);
 }
 
 static void plan_pack_files(O2nRemovePlan *plan, unsigned part, Path *game) {

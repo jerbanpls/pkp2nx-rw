@@ -45,8 +45,9 @@ The scripts expect a dump like this one:
    python3 -I scripts/sdftp.py push-romfs games/<folder>
    ```
 
-4. On the console, install `sdmc:/switch/pkp2nx/install/<Name>.nsp` with your NSP
-   installer.
+4. On the console, open **PKP2NX** in the homebrew menu and press **Install**
+   ([more about it](#installing-the-title)). Or install
+   `sdmc:/switch/pkp2nx/install/<Name>.nsp` with your NSP installer.
 
 The game starts now, with a black screen. For a picture it needs a
 [shader pack](#shader-pack).
@@ -272,7 +273,9 @@ under 99% of the bytes is refused with a message that says how many files it
 found. That catches a dump or an extraction that never finished, which the
 count on the card cannot (it only knows what your PC started with).
 
-Finally, install `/switch/pkp2nx/install/<Name>.nsp` with your NSP installer.
+Finally, install `/switch/pkp2nx/install/<Name>.nsp` with your NSP installer. The
+settings app cannot install a title that was copied by hand: the receipt it goes
+by is missing.
 
 Two things you may want from the card:
 
@@ -291,6 +294,29 @@ Choose a game, and you find **Graphics**, **Game options**, **Extras**,
 this game has. Pokopia's are for example the size of shadow maps, and **Texture
 detail**: less of it looks softer and leaves more memory free.
 
+### Installing the title
+
+After the desktop app (or `sdftp.py`) has copied a title that is not installed yet,
+the first page begins with **Finish installing Pokopia**. Press it, and wait until
+it says that the game is on the HOME Menu. The console needs signature patches
+for this, as with any installer.
+
+- It installs only the title of this game, as the desktop app packed it. Beside
+  `install/<Name>.nsp` lies a receipt, `<Name>.install.ini`, with the file's size
+  and checksum; if they do not match, nothing is installed. It is no installer
+  for other files.
+- It goes to the SD card. A title that is in the system memory now is renewed
+  there. Your save is not touched.
+- The title you had stays until the new one is complete and checked. You can
+  cancel until then. If the power goes, open the app and press **Install** again.
+- **Something wrong?** has **Check or repair**, which compares the installed title
+  with the file from your PC and replaces damaged parts. It also says why a
+  title cannot be installed, for example when an older desktop app copied it.
+
+Your NSP installer works as before, if you prefer it.
+
+### What else is there
+
 Under **System** you see how the last start of a game went, and
 
 - **HOME menu icons**, for when the home screen shows an old icon or name. Press
@@ -303,8 +329,8 @@ game itself and its saves stay as they are.
 
 **Remove**, at the end of a game's page, makes room on the SD card. With **Remove
 files** you choose what goes: the game's data or code, the shader pack or its fix
-pack, the movie pack, logs, settings, or the title file in `install/`. **Uninstall
-game** takes all of it. The title on the home screen stays until you delete it in
+pack, the movie pack, logs, settings, or the title file in `install/` with its
+receipt. **Uninstall game** takes all of it. The title on the home screen stays until you delete it in
 the console's own System Settings, under Data Management.
 
 Each game has its settings in a file, `sdmc:/switch/pkp2nx/games/<folder>/settings.ini`,

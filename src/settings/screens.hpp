@@ -13,6 +13,7 @@
 namespace o2n::ui
 {
 struct Game;
+class Tile;
 
 // ---- The screen (console_tab.cpp) ----
 
@@ -42,6 +43,13 @@ using Opener = std::function<void(Place)>;
 // `from`: the page one comes back from, or Home.
 brls::View* makeHome(const Game& game, const Opener& open, Place from);
 brls::View* makePictureChoice(const Game& game, const Opener& open);
+
+// ---- Installing the title that the PC app copied (install_page.cpp) ----
+
+// The next step, for the first page. Null when no title waits.
+Tile* installTile(const Game& game, const Opener& open);
+// How it stands with the title, for Something wrong? Null when none was copied.
+brls::View* titleCard(const Game& game, const Opener& open);
 
 // ---- A game's settings (game_tab.cpp) ----
 

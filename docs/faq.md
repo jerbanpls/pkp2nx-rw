@@ -113,15 +113,27 @@ PKP1.3 lets your save grow as the game needs instead of stopping at 64 MiB,
 which made saves fail once full (issue #5). The save sizes are part of the
 installed title, so the title is rebuilt once and installed again; your save is
 kept. With the desktop app: accept the update, open **Games → Pokopia**, build
-the **title**, press **Copy the title only**, then install
-`/switch/pkp2nx/install/Pokopia.nsp` on the Switch with your NSP installer. The
-Switch's **System → Updates** says this update needs the PC. Every step for
+the **title**, press **Copy the title only**, then open **PKP2NX** in the Switch's
+homebrew menu and press **Install** (or install
+`/switch/pkp2nx/install/Pokopia.nsp` with your NSP installer). The Switch's **System → Updates** says this update needs the PC. Every step for
 each setup: [Updating to PKP1.3](../README.md#updating-to-pkp13).
 
 ### My save failed with "not enough free storage space"
 
 Update to PKP1.3 and rebuild and install the title as above: before it, the save
 could not grow past 64 MiB. Back up the save with JKSV first.
+
+### PKP2NX on the Switch does not offer to install the title.
+
+It offers a title only while it differs from the installed one. If you expect
+one, look under **Something wrong?**: it says what is missing. Mostly the title
+was copied by an older desktop app; press **Copy what changed** in the newest one.
+
+### PKP2NX says that the console refuses the title.
+
+The console takes titles that it did not sign itself only with signature patches,
+and they must fit your system version. Add them, restart the console, and press
+**Install** again.
 
 ### The game shows a gray "?" instead of its icon.
 
@@ -135,8 +147,9 @@ You can also pick any picture yourself (JPG, PNG, WebP, HEIC and more).
 2. No icon? Click **Choose an icon…** and pick a picture.
 3. Click **Build again**, then **Copy the title only** (or **Copy what
    changed**).
-4. On the Switch, install the new NSP from `/switch/pkp2nx/install/` over the
-   old one with your NSP installer. Your save is not touched.
+4. On the Switch, open **PKP2NX** in the homebrew menu and press **Install**, or
+   install the new NSP from `/switch/pkp2nx/install/` over the old one with your
+   NSP installer. Your save is not touched.
 5. Clear the icon cache as in the next answer and restart the console.
 
 Deleted the app's work folder? You only need to build the title again: your

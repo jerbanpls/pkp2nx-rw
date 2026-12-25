@@ -7,7 +7,7 @@
  * folder on the SD card, the application that runs, and the icons the home
  * screen keeps. The console build takes platform_switch.c; the desktop build,
  * made for screenshots, takes platform_desktop.c, which reads its answers from
- * environment variables.
+ * environment variables. titles.h is the part that installs.
  *
  * Every "rc" and every uint32_t that is returned is a result code of the
  * console, 0 when it worked.

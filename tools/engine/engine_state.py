@@ -138,6 +138,7 @@ def cmd_state(args):
     console = checks.get("console", {})
     parts = record.copy_state(info, folder)
     copy = {"parts": parts, "bytes": record.card_bytes(parts),
+            "installable": record.title_installable(folder),
             "needs": [] if console.get("status") in ("ok", None) else [console["title"]]}
     return {"game": info, "steps": steps.rows, "next": upcoming, "job": job,
             "movies": movies, "warnings": warnings,

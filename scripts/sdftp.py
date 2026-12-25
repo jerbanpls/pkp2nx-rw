@@ -104,10 +104,10 @@ import sdftp_remove  # noqa: E402
 import sdftp_romfs  # noqa: E402
 from sdftp_checks import Lines, options_and_patches  # noqa: E402
 from sdftp_common import (DRAWDUMP_NAME, GSFOLD_NAME, MODULE_DIR, MOVIES_NAME,  # noqa: E402,F401
-                          PACK_FIX_NAME, SBUF_NAME, die, game_folder, local_path, read_profile,
-                          take_flag, take_value)
+                          PACK_FIX_NAME, RECEIPT_SUFFIX, SBUF_NAME, die, game_folder, local_path,
+                          read_profile, take_flag, take_value)
 from sdftp_game import (MODULES, card_sub, pack_parts, park_updates,  # noqa: E402,F401
-                        retire_old_settings)
+                        receipt_there, retire_old_settings)
 from sdftp_ini import ini_text  # noqa: E402
 from sdftp_fetch import pull_modules  # noqa: E402
 from sdftp_remove import PARTS as RM_PARTS, remove_game, rm_targets  # noqa: E402
@@ -178,6 +178,10 @@ def push_base_romfs(card, prof, full, pack=False):
     sdftp_romfs.push_base(card, prof, dest, full, pack, cut(), REPO)
 
 
+def built_title(profile):
+    return sdftp_game.built_title(REPO, profile)
+
+
 def push_settings_app(card):
     return sdftp_game.push_settings_app(card, REPO)
 
@@ -209,7 +213,7 @@ def push_code(card, profile, prof):
 @of_profile("push-game")
 def cmd_push_game(card, profile, prof):
     # Title, pack and dump are looked at before anything goes.
-    title = sdftp_game.built_title(REPO, profile)
+    title = built_title(profile)
     sdftp_game.check_swap_targets(profile)
     sdftp_game.check_dump(profile, prof)
     push_code(card, profile, prof)
@@ -239,7 +243,7 @@ def cmd_push_ini(card, profile, prof):
 
 @command("push-nsp", "<profile>", (1,))
 def cmd_push_nsp(card, profile):
-    sdftp_game.push_title(card, sdftp_game.built_title(REPO, profile))
+    sdftp_game.push_title(card, built_title(profile))
 
 
 @of_profile("push-pack", "shader_pack")

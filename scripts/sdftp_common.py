@@ -21,6 +21,7 @@ MOVIES_NAME = "movies.pack"
 MODULE_DIR = "modules"
 DRAWDUMP_NAME = "drawdump.txt"
 ROMFS_PACK_SUFFIX = ".o2n-pack"
+RECEIPT_SUFFIX = ".install.ini"  # beside a copied title (include/o2n/config.h)
 PARKED = ".off"  # ending of an update's folder that is not the chosen one
 
 

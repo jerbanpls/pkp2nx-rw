@@ -7,8 +7,8 @@ import re
 
 from card_core import CardError
 from sdftp_common import (DRAWDUMP_NAME, GSFOLD_NAME, MODULE_DIR, MOVIES_NAME, PACK_FIX_NAME,
-                          PACK_NAME, PACK_PART_FMT, PACK_PARTS, ROMFS_PACK_SUFFIX, SBUF_NAME,
-                          WARM_NAME, die)
+                          PACK_NAME, PACK_PART_FMT, PACK_PARTS, RECEIPT_SUFFIX, ROMFS_PACK_SUFFIX,
+                          SBUF_NAME, WARM_NAME, die)
 
 TITLES = {"romfs": "Game data", "code": "Game code", "pack": "Shader pack",
           "fix": "Shader fix pack", "movies": "Movie pack", "logs": "Logs",
@@ -48,7 +48,7 @@ def rm_targets(card, folder, title, parts):
                 if n in there:
                     found.setdefault("%s/%s" % (where, n), part)
 
-    titles = [title + ".nsp"] if title else []
+    titles = [title + ".nsp", title + RECEIPT_SUFFIX] if title else []
     if "all" in parts:
         look("all", install, titles, True)
         look("all", card.home + "/games", [folder])
@@ -66,7 +66,7 @@ def rm_targets(card, folder, title, parts):
 
 def rm_allowed(home, folder, title, path):
     """The guard before anything is deleted: only the game's folder, what is
-    in it by a plain path, and the game's title file."""
+    in it by a plain path, and the game's title file with its receipt."""
     def name_ok(name, form):
         return bool(name) and name not in (".", "..") and \
             re.fullmatch(form, name, re.ASCII) is not None
@@ -78,8 +78,9 @@ def rm_allowed(home, folder, title, path):
         return True
     if path.startswith(game + "/"):
         return not {"", ".", ".."} & set(path[len(game) + 1:].split("/"))
-    nsp = "%s/install/%s.nsp" % (home, title)
-    return name_ok(title, r"[\w .()-]+") and path in (nsp, nsp + ".part")
+    installs = ["%s/install/%s%s%s" % (home, title, ending, part)
+                for ending in (".nsp", RECEIPT_SUFFIX) for part in ("", ".part")]
+    return name_ok(title, r"[\w .()-]+") and path in installs
 
 
 def remove_game(card, folder, title, parts, dry=False, done=None):

@@ -4,6 +4,7 @@
 and game.ini (sdftp_ini.py): code, shader pack, movies, title, and the
 settings app that goes with them. Also which update of a game the console
 starts, since that is a matter of folder names."""
+import json
 import os
 import posixpath
 import re
@@ -14,9 +15,10 @@ from pathlib import Path
 import o2n_card
 import o2n_profile
 import sdftp_checks as checks
-from card_core import CardError, work_folder
+from card_core import CardError, digest, work_folder
 from sdftp_common import (GSFOLD_NAME, MOVIES_NAME, PACK_FIX_NAME, PACK_NAME, PACK_PART_FMT,
-                          PACK_PARTS, PARKED, SBUF_NAME, die, game_folder, local_path, read_profile)
+                          PACK_PARTS, PARKED, RECEIPT_SUFFIX, SBUF_NAME, die, game_folder, local_path,
+                          read_profile)
 
 # An ExeFS: what the runtime loads, in the order it goes.
 MODULES = ["main.npdm", "rtld", "main", *("subsdk%d" % n for n in range(10)), "sdk"]
@@ -257,17 +259,48 @@ def push_movies(card, prof):
 # --- the title and the settings app -------------------------------------------------------
 
 def built_title(repo, profile):
-    """(the title file `make game` built, its name without .nsp)."""
+    """(the title file `make game` built, its name without .nsp, its title ID)."""
     prof = read_profile(profile)
     path = o2n_profile.nsp_path(repo, prof["name"], prof["folder"])
     if not os.path.isfile(path):
         die("%s not found; run 'make game PROFILE=%s'" % (path, profile))
-    return path, o2n_profile.title_name(prof["name"], prof["folder"])
+    return path, o2n_profile.title_name(prof["name"], prof["folder"]), prof["title_id"]
+
+
+def receipt_text(title):
+    """What <Name>.install.ini beside a copied title says: that this app packed
+    it, and how to tell that it is whole. The settings app installs no file
+    without one (o2n_receipt_load in include/o2n/config.h reads it)."""
+    path, name, title_id = title
+    size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        sha = digest(f, 0, size)
+    try:
+        with open(path + ".json", encoding="utf-8") as f:
+            version = str(json.load(f).get("version") or "")
+    except (OSError, ValueError, AttributeError):
+        version = ""  # packed before versions were noted
+    return ("# With this file, the PKP2NX app on the console can install the title beside it.\n"
+            "file = %s.nsp\nsize = %d\nsha256 = %s\ntitle_id = %016x\nversion = %s\n"
+            % (name, size, sha, title_id, version)).encode()
+
+
+def receipt_path(card, title):
+    return "%s/install/%s%s" % (card.home, title[1], RECEIPT_SUFFIX)
+
+
+def receipt_there(card, title):
+    """Whether the card has the receipt of just this title."""
+    return card.read(receipt_path(card, title)) == receipt_text(title)
 
 
 def push_title(card, title):
-    path, name = title
-    card.put(path, "%s/install/%s.nsp" % (card.home, name), full=True)
+    """The title, and then its receipt: one that is there vouches for a file
+    that was compared in full. After a cut the old receipt no longer fits the
+    new file, and the settings app says to copy again."""
+    receipt = receipt_text(title)
+    card.put(title[0], "%s/install/%s.nsp" % (card.home, title[1]), full=True)
+    card.put_bytes(receipt, receipt_path(card, title))
 
 
 def push_settings_app(card, repo):

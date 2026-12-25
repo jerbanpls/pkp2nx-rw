@@ -29,6 +29,8 @@ from sdftp_remove import rm_allowed  # noqa: E402
 
 HOME = "/switch/pkp2nx"
 TITLE = HOME + "/install/Demo.nsp"
+RECEIPT = HOME + "/install/Demo.install.ini"
+RECEIPT_GOES = ["STOR %s.part" % RECEIPT, "RNFR %s.part" % RECEIPT, "RNTO " + RECEIPT]
 
 
 class Case(unittest.TestCase):
@@ -99,13 +101,13 @@ class Ftp(Case):
         server = self.serve()
         self.assertEqual(self.sdftp("push-nsp", self.profile)[0], 0)
         self.assertEqual(server.changes(), ["STOR %s.part" % TITLE, "DELE " + TITLE,
-                                            "RNFR %s.part" % TITLE, "RNTO " + TITLE])
+                                            "RNFR %s.part" % TITLE, "RNTO " + TITLE, *RECEIPT_GOES])
         # The new file was read back in full before the old one went.
         read = server.log.index("RETR %s.part" % TITLE)
         self.assertLess(read, server.log.index("DELE " + TITLE))
         self.assertEqual(self.on_card(TITLE), self.new)
         code, said = self.sdftp("push-nsp", self.profile)
-        self.assertEqual((code, len(server.changes())), (0, 4))
+        self.assertEqual((code, len(server.changes())), (0, 7))
         self.assertIn("  same     " + TITLE, said)
 
     def test_a_cut_copy_leaves_the_old_file_and_goes_on(self):
@@ -123,7 +125,7 @@ class Ftp(Case):
         os.unlink(self.sd / TITLE.strip("/"))
         self.write("card%s.part" % TITLE, self.new)
         self.assertEqual(self.sdftp("push-nsp", self.profile)[0], 0)
-        self.assertEqual(server.changes(), ["RNFR %s.part" % TITLE, "RNTO " + TITLE])
+        self.assertEqual(server.changes(), ["RNFR %s.part" % TITLE, "RNTO " + TITLE, *RECEIPT_GOES])
         self.assertEqual(self.on_card(TITLE), self.new)
 
     def test_half_of_another_file(self):
@@ -234,10 +236,11 @@ class Folder(Case):
 
     def test_the_guard_of_removal(self):
         game = HOME + "/games/demo"
-        for path in (game, game + "/base/romfs", TITLE, TITLE + ".part"):
+        for path in (game, game + "/base/romfs", TITLE, TITLE + ".part", RECEIPT, RECEIPT + ".part"):
             self.assertTrue(rm_allowed(HOME, "demo", "Demo", path), path)
         for path in (HOME, HOME + "/games", game + "2", game + "/../other", game + "/", game + "//x",
-                     HOME + "/install", HOME + "/install/Other.nsp", "/switch"):
+                     HOME + "/install", HOME + "/install/Other.nsp", HOME + "/install/Other.install.ini",
+                     HOME + "/install/Demo.ini", "/switch"):
             self.assertFalse(rm_allowed(HOME, "demo", "Demo", path), path)
         for folder in ("", ".", "..", "a/b"):
             self.assertFalse(rm_allowed(HOME, folder, "Demo", "%s/games/%s" % (HOME, folder)), folder)

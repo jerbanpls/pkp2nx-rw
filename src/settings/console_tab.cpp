@@ -91,6 +91,8 @@ class SystemPage : public Page
         end->setMarginRight(16.0f);
         add({section("Last run"), card({outcome, log})});
         add({section("Running now"), card({runs, aboutIt, spaced(16.0f, row({end, refresh}))})});
+        if (brls::View* const title = game ? titleCard(*game, open) : nullptr)
+            add({section("On the HOME Menu"), title});
         if (game)
             add({section("Reset, bug reports, remove"),
                  card({note("Set everything back, turn on more logging, see the game's details, or "
