@@ -19,7 +19,7 @@
 
 /* ---- results, as the ro service numbers them ---- */
 
-#define O2N_RO_RC(d) (((uint32_t)(d) << 9) | 22u) /* module 22 */
+#define O2N_RO_RC(description) (22u | (description) << 9) /* 22 is ro's module number */
 
 enum {
     O2N_RO_RC_OUT_OF_ADDRESS_SPACE = O2N_RO_RC(2),
@@ -38,11 +38,11 @@ enum {
 /* ---- limits ---- */
 
 #define O2N_RO_PAGE         0x1000ull       /* what all sizes are multiples of */
-#define O2N_RO_MAX_NRO      64              /* modules loaded at once */
-#define O2N_RO_MAX_NRR      64              /* hash lists at once */
-#define O2N_RO_MAX_IDS      32              /* build IDs remembered */
-#define O2N_RO_MAP_TRIES    4               /* addresses tried */
-#define O2N_RO_BRANCH_REACH (128ull << 20)  /* how far a branch goes */
+#define O2N_RO_MAX_NRO      64              /* modules loaded at a time */
+#define O2N_RO_MAX_NRR      64              /* hash lists registered at a time */
+#define O2N_RO_MAX_IDS      256             /* different modules that get a number in a run */
+#define O2N_RO_BRANCH_REACH 0x8000000ull    /* how far a b instruction can jump */
+#define O2N_RO_MAP_TRIES    8               /* before a mapping that fails is given up */
 
 /* ---- types ---- */
 
@@ -112,7 +112,7 @@ typedef struct {
 typedef struct {
     O2nRoRange lists[O2N_RO_MAX_NRR]; /* the registered NRRs, in the game's memory */
     O2nRoModule mod[O2N_RO_MAX_NRO];  /* those loaded; base 0: a free place */
-    uint8_t ids[O2N_RO_MAX_IDS][32];  /* build IDs seen */
+    uint8_t ids[O2N_RO_MAX_IDS][32];  /* build ID by number: the 5 of nro5 */
     uint32_t nids;                    /* how many */
     O2nRoPlan plan;
     struct {

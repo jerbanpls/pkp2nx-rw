@@ -19,7 +19,7 @@ typedef struct {
     uint32_t main_stack_size;
     char name[17]; /* 16 bytes in the file, which need not end */
     uint64_t program_id;
-    uint32_t acid_sig_area;
+    uint32_t acid_sig_area; /* bytes of signature and key before the ACID magic */
     bool switch2;
     bool has_thread_info; /* the four below are given */
     uint8_t lowest_priority, highest_priority; /* the lowest is the larger number */

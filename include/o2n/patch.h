@@ -16,10 +16,10 @@ enum {
 };
 /* the module name of our own code area */
 #define O2N_PATCH_CAVE "cave"
-#define O2N_PATCH_CAVE_MAX 0x4000u
+#define O2N_PATCH_CAVE_MAX 0x4000u   /* its size at most, in bytes */
 #define O2N_CODE_WORDS (O2N_PATCH_CAVE_MAX / 4u)
-#define O2N_CODE_LINE_WORDS 16       /* words a code line */
-#define O2N_CODE_BRANCH_MAX 32       /* and branches */
+#define O2N_CODE_LINE_WORDS 16u      /* words that one code line can give */
+#define O2N_CODE_BRANCH_MAX 32u      /* branches in all code lines together */
 
 /* the new word: as given, or a branch to target */
 enum {
@@ -29,14 +29,14 @@ enum {
 };
 
 typedef struct {
-    char module[O2N_PATCH_MODULE_MAX]; /* which module */
+    char module[O2N_PATCH_MODULE_MAX]; /* where the word is */
     uint32_t offset;                 /* in it */
     uint32_t old_word;               /* must be there */
     uint32_t new_word;               /* put instead */
-    char note[O2N_PATCH_NOTE_MAX];   /* the rest of the line */
+    char note[O2N_PATCH_NOTE_MAX];   /* the line's remark, for the log */
     uint8_t option;                  /* 0 or option index + 1 */
     uint8_t branch;                  /* O2N_PATCH_* */
-    char target[O2N_PATCH_MODULE_MAX]; /* branch target module */
+    char target[O2N_PATCH_MODULE_MAX]; /* a branch's module, */
     uint32_t target_offset;          /* and offset */
 } O2nPatch;
 
@@ -54,13 +54,15 @@ typedef struct {
 typedef uint64_t (*O2nPatchTextFn)(void *ctx, const char *name, uint32_t *size); /* 0: unknown */
 
 /* ---- patches for modules loaded later ---- */
-bool o2n_patch_is_nro(const char *module);
+bool o2n_patch_is_nro(const char *module); /* "nro" and a number */
+/* Moves those of such modules to out, and *count is what stays. Returns how many went, or
+   -1 (nothing changed) when cap is too small. */
 int o2n_patch_split_nro(O2nPatch *patches, uint32_t *count,
                         O2nPatch *out, uint32_t cap);
 /* ---- profile lines ---- */
 bool o2n_patch_parse(const char *value, O2nPatch *out);
-bool o2n_patch_parse_entry(const char *value, O2nPatch *out);
-bool o2n_code_parse(const char *value, O2nCode *code); /* a code line */
+bool o2n_patch_parse_entry(const char *value, O2nPatch *out); /* without a new word */
+bool o2n_code_parse(const char *value, O2nCode *code); /* adds the line's words */
 /* The first patch that writes a word of the cave that a code line gives, or NULL. */
 const O2nPatch *o2n_code_clash(const O2nCode *code, const O2nPatch *patches, uint32_t count);
 /* ---- branches: encode one, then fill in all of them ---- */

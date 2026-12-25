@@ -59,7 +59,7 @@ typedef struct {
     uint32_t ref[O2N_STRIP_PIXELS]; /* what a reader has so far; all 0 at first */
     uint32_t dim[O2N_STRIP_BAND];
     uint8_t raw[O2N_STRIP_BAND_MAX];
-    uint16_t tab[1u << O2N_LZ4_HASH_LOG];
+    uint16_t tab[1u << O2N_LZ4_HASH_LOG]; /* the compressor's */
     uint8_t out[O2N_STRIP_PICTURE_MAX];
 } O2nStripPacker;
 

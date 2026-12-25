@@ -8,7 +8,7 @@
 
 /* levels, as log_level names them */
 enum {
-    O2N_LOG_OFF   = -1,
+    O2N_LOG_OFF = -1, /* nothing at all */
     O2N_LOG_ERROR, /* 0; what went wrong */
     O2N_LOG_INFO,  /* a normal run's story */
     O2N_LOG_DEBUG,
@@ -29,13 +29,15 @@ enum {
 typedef void (*O2nLogSink)(void *ctx, const char *line, size_t len);
 
 /* ---- level ---- */
-void o2n_log_set_level(int level);
+void o2n_log_set_level(int level); /* later lines above it are not kept */
 int o2n_log_get_level(void);
 /* ---- writing ---- */
 void o2n_log(int level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 void o2n_log_long(int level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-void o2n_log_raw(const char *text, size_t len); /* text as it is */
+void o2n_log_raw(const char *text, size_t len); /* as it is, whatever the level */
 /* ---- reading ---- */
+/* One thread only. Hands each new line to sink, oldest first; returns how many. */
 size_t o2n_log_drain(O2nLogSink sink, void *ctx);
-size_t o2n_log_recent(char *out, size_t cols, size_t n); /* the last n lines */
-uint64_t o2n_log_dropped(void);      /* lines lost to a full ring */
+uint64_t o2n_log_dropped(void); /* lines that were overwritten before a drain */
+/* Copies the last n lines, oldest first, into rows of cols bytes; returns the rows filled. */
+size_t o2n_log_recent(char *out, size_t cols, size_t n);

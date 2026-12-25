@@ -15,18 +15,18 @@ enum {
     O2N_FW_CONDVAR = 0, /* a condition variable */
     O2N_FW_LOCK,        /* a mutex another thread holds */
     O2N_FW_SYNC,        /* events and other handles */
-    O2N_FW_ADDRESS,     /* a word in memory */
-    O2N_FW_SLEEP,       /* time */
+    O2N_FW_ADDRESS,     /* a word in memory to change */
+    O2N_FW_SLEEP,       /* the clock, or only another thread's turn */
     O2N_FW_IPC,         /* an answer from a system service */
     O2N_FW_OTHER,       /* every other call */
     O2N_FW_KINDS
 };
 
 uint32_t o2n_fw_kind(uint32_t svc);
-const char *o2n_fw_kind_name(uint32_t kind);
+const char *o2n_fw_kind_name(uint32_t kind); /* for the log; "?" for none of them */
 
 /* Return addresses kept of a long wait, innermost first. */
-#define O2N_FW_DEPTH 6
+#define O2N_FW_DEPTH 8
 
 /* The longest call of one sort since the reader last wrote 0 to its time. What
    and where are written before the time. */
