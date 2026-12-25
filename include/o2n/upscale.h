@@ -59,19 +59,24 @@ uint32_t o2n_up_from_name(const char *name);
 void o2n_up_uniforms(O2nUpUniforms *u, O2nUpRect src, uint32_t tex_w, uint32_t tex_h,
                      O2nUpRect dst, uint32_t target_h, bool flip_frag, float strength);
 O2nUpRect o2n_up_window_rect(O2nUpRect dst, uint32_t target_h, bool flip_window);
-/* ---- test pictures: make one, check the result (count of bad texels) ---- */
+/* ---- test pictures: make one, check the result ---- */
+typedef struct {
+    uint32_t wrong;   /* texels that are not as they should be */
+    uint32_t first;   /* the first of those */
+    uint32_t blended; /* FXAA: right ones it has changed */
+} O2nUpCheck;
 void o2n_up_test_source(uint32_t *texels);
-uint32_t o2n_up_test_check(const uint32_t *texels, uint32_t *first);
+O2nUpCheck o2n_up_test_check(const uint32_t *texels);
 uint16_t o2n_up_half(float f);       /* float to half */
 float o2n_up_float(uint16_t h);      /* and back */
 /* in high range */
 void o2n_up_hdr_source(uint16_t *texels);
-uint32_t o2n_up_hdr_check(const uint16_t *texels, uint32_t *first);
+O2nUpCheck o2n_up_hdr_check(const uint16_t *texels);
 /* anti-aliasing */
 void o2n_up_fxaa_source(uint32_t *texels);
 void o2n_up_fxaa_hdr_source(uint16_t *texels);
-uint32_t o2n_up_fxaa_check(const uint32_t *texels, uint32_t *blended, uint32_t *first); /* blended: texels changed */
-uint32_t o2n_up_fxaa_hdr_check(const uint16_t *texels, uint32_t *blended, uint32_t *first);
+O2nUpCheck o2n_up_fxaa_check(const uint32_t *texels);
+O2nUpCheck o2n_up_fxaa_hdr_check(const uint16_t *texels);
 /* The slanted edge: its picture, or what scaling it up should give. */
 void o2n_up_edge_picture(uint32_t *texels, bool scaled);
 typedef struct {

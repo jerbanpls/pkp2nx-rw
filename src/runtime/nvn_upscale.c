@@ -748,8 +748,12 @@ static uint32_t check_pattern(const Image *src, const Image *dst, const Image *f
         d->test.back[i] = 0;
     }
     const CheckData at = CHECK_DATA(test);
-    return check_job(src, dst, at, pattern_job(fsr, false)) ? o2n_up_test_check(d->test.back, first)
-                                                            : CHECK_NOT_RUN;
+    if (!check_job(src, dst, at, pattern_job(fsr, false))) {
+        return CHECK_NOT_RUN;
+    }
+    const O2nUpCheck found = o2n_up_test_check(d->test.back);
+    *first = found.first;
+    return found.wrong;
 }
 
 /* EASU alone, on slanted edges: how many colour values are off, and the
@@ -814,8 +818,12 @@ static uint32_t check_fxaa(bool is_float, uint32_t *blended, uint32_t *first)
     uint32_t wrong = CHECK_NOT_RUN;
     if (check_job(&image[0], &image[1], at,
                   (Job){.crop = all, .dst = all, .tone_map = is_float, .fxaa_only = true})) {
-        wrong = is_float ? o2n_up_fxaa_hdr_check(d->fxaa.back, blended, first)
-                         : o2n_up_fxaa_check((const uint32_t *)d->fxaa.back, blended, first);
+        const O2nUpCheck found = is_float
+                                     ? o2n_up_fxaa_hdr_check(d->fxaa.back)
+                                     : o2n_up_fxaa_check((const uint32_t *)d->fxaa.back);
+        wrong = found.wrong;
+        *first = found.first;
+        *blended = found.blended;
     }
     check_free(mem);
     return wrong;
@@ -844,9 +852,13 @@ static uint32_t check_float(uint32_t *first)
     }
     const CheckData at = CHECK_DATA(hdr);
     const bool ran = check_job(&image[SRC], &image[DST], at, pattern_job(&image[FSR], true));
-    const uint32_t wrong = ran ? o2n_up_hdr_check(d->hdr.back, first) : CHECK_NOT_RUN;
+    O2nUpCheck found = {.wrong = CHECK_NOT_RUN};
+    if (ran) {
+        found = o2n_up_hdr_check(d->hdr.back);
+        *first = found.first;
+    }
     check_free(mem);
-    return wrong;
+    return found.wrong;
 }
 
 /* The images of the set-up's checks. */
