@@ -1282,7 +1282,7 @@ class ShaderStep : public EngineStep
 
     void addActions() override
     {
-        addAction("Build the pack", Kind::Primary, [folder = folder] { buildShaders(folder); });
+        addAction("Build the pack", Kind::Primary, [folder = folder] { buildPack(folder); });
         addAction("Choose a pack…", Kind::Secondary, [folder = folder] {
             const GameState g(folder);
             const std::string pack = g.local["shader_pack"].str();

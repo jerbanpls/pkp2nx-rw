@@ -42,7 +42,7 @@ void goOn(const std::string& folder)
     const GameState g(folder);
     const std::string next = nextStep(g);
     const json::Value* step = g.step(next);
-    if (next == at->second || (step && (*step)["needs"].size() > 0))
+    if (next == at->second || (step && (*step)["needs"].size() > 0) || dumpChanging(folder))
         return end(folder);
     if (next == "nsp")
     {
@@ -50,7 +50,7 @@ void goOn(const std::string& folder)
     }
     else if (next == "shaders")
     {
-        buildShaders(folder);
+        buildPack(folder);
     }
     else if (next == "movies" && g.all["movies"]["status"].str() == "unknown")
     {

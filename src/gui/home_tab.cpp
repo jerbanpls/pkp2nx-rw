@@ -339,10 +339,10 @@ Now gameNow(const std::string& folder)
     }
 
     const std::string todo = nextStep(g);
+    if (todo == "dump" || dumpChanging(folder))
+        return dumpNow(g);
     if (todo == "copy")
         return copyNow(g);
-    if (todo == "dump")
-        return dumpNow(g);
     // All that is missing for the steps still to do, not only for the next one.
     std::vector<std::string> lacks;
     for (const json::Value& step : g.all["steps"].list())

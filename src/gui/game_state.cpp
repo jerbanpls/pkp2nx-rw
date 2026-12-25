@@ -2,6 +2,7 @@
 // Copyright (C) 2026 PKP2NX contributors
 
 #include "game_state.hpp"
+#include "desk.hpp"
 #include "saves.hpp"
 
 #include "icon.hpp"
@@ -126,8 +127,23 @@ std::map<std::string, std::string> g_copyFrom;
 // The games whose copy waits for the save backups.
 std::set<std::string> g_held;
 
+// The same as dumpChanging, and says why nothing starts.
+bool waitsForDump(const std::string& folder)
+{
+    if (!dumpChanging(folder)) {
+        return false;
+    }
+    desk::alert("Your NUP is being unpacked",
+                "The version in it becomes the game's dump when that is done. Start this again then, "
+                "so that everything is of one version. You can also stop the unpacking.");
+    return true;
+}
+
 void copyNow(const std::string& folder, bool all)
 {
+    if (waitsForDump(folder)) {
+        return;
+    }
     const CopyKeys keys(folder);
     if (!all) {
         startTask(keys.changed, { "push", folder, "changed" }, readAgain(folder));
@@ -178,6 +194,9 @@ void gui::startCopy(const std::string& folder, const char* step, bool all)
 
 void gui::fetchModules(const std::string& folder)
 {
+    if (waitsForDump(folder)) {
+        return;
+    }
     startTask(modulesKey(folder), { "pull", folder, "modules" }, readAgain(folder));
 }
 
@@ -188,6 +207,9 @@ void gui::buildTitle(const std::string& folder)
 
 void gui::encodeMovies(const std::string& folder)
 {
+    if (waitsForDump(folder)) {
+        return;
+    }
     startTask("movies:" + folder, { "movies", folder }, readAgain(folder));
 }
 
@@ -199,6 +221,19 @@ bool gui::dumpInUse(const std::string& folder)
     return CopyKeys(folder).anyRunning() ||
            std::any_of(std::begin(others), std::end(others),
                        [](const std::string& key) { return running(key); });
+}
+
+bool gui::dumpChanging(const std::string& folder)
+{
+    return running("nup:" + folder) &&
+           stateTask(folder).result["game"]["several_versions"].truthy();
+}
+
+void gui::buildPack(const std::string& folder)
+{
+    if (!waitsForDump(folder)) {
+        buildShaders(folder);
+    }
 }
 
 // The key of the task to show out of several: one that runs, else the one

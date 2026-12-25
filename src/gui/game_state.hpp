@@ -63,8 +63,12 @@ bool copyHeld(const std::string& folder);
 void fetchModules(const std::string& folder);
 void buildTitle(const std::string& folder);
 void encodeMovies(const std::string& folder);
+void buildPack(const std::string& folder); // the shader pack
 // Does anything run that reads the dump chosen now?
 bool dumpInUse(const std::string& folder);
+// Is a NUP being unpacked that can make another version the game's dump at its end? What reads the
+// dump waits for that, or parts of two versions would mix.
+bool dumpChanging(const std::string& folder);
 // The key of the task to show out of several: one that runs, else the one that ended last, else
 // the first.
 std::string latest(const Strings& keys);
