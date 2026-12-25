@@ -107,14 +107,19 @@ static O2nNvnSpill *unhook_spill(O2nNvnCmd *c)
     return block;
 }
 
+/* Where control entries go from now on, and whether that is in one of our blocks. */
+static void control_at(O2nNvnCmd *c, uint8_t *start, size_t bytes, bool ours)
+{
+    c->ctl = start;
+    c->ctl_end = start + bytes;
+    c->spill_ctl = ours;
+}
+
 static void return_spills(O2nNvnCmd *c)
 {
     leave_spill(c);
     if (!c->spill) return;
-    if (c->spill_ctl) { /* control entries were going into one of them */
-        c->ctl = c->ctl_end = NULL;
-        c->spill_ctl = 0;
-    }
+    if (c->spill_ctl) control_at(c, NULL, 0, false); /* they were going into one of them */
     O2nNvnSpill *block;
     for (unsigned most = g_o2n_nvn_spill_free ? O2N_NVN_SPILL_MAX : 0;
          most && (block = unhook_spill(c)); --most) {
@@ -239,9 +244,7 @@ static bool control_room(O2nNvnCmd *c, size_t need)
     uint8_t *data = take_spill(c);
     if (data) {
         link_to(c, data);
-        c->ctl = data;
-        c->ctl_end = data + O2N_NVN_SPILL_DATA;
-        c->spill_ctl = 1;
+        control_at(c, data, O2N_NVN_SPILL_DATA, true);
     } else {
         ask_control(c, need);
     }
@@ -300,11 +303,9 @@ void o2n_nvn_cmd_add_control(O2nNvnCmd *c, void *mem, size_t size)
     size_t usable;
     uint8_t *start = whole_words(mem, size, &usable);
     if (usable) link_to(c, start);
-    c->ctl = start;
-    c->ctl_end = start + usable;
+    control_at(c, start, usable, false);
     c->ctl_size = clamp32(size);
     c->ctl_used = 0;
-    c->spill_ctl = 0;
 }
 
 /* --- command memory -------------------------------------------------------- */
