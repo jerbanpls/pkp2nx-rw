@@ -233,13 +233,13 @@ static bool bl_cpu_read(const NvnTex *t, const NvnView *v, const NvnCopyRegion *
     }
     const bool known = __atomic_load_n(&b.h->read.state, __ATOMIC_ACQUIRE) == BL_CPU;
     if (known) {
-        const uint32_t tile = b.h->read.tile_h;
+        const O2nBlLevel level = {b.base, b.width, b.rows, b.h->read.tile_h};
         if (t->pool->flags & NVN_POOL_CPU_CACHED) {
             /* The CPU may still hold lines from before the GPU wrote. */
-            const uint64_t tiled = o2n_bl_size(b.width, b.rows, tile), all = t->storage_size;
+            const uint64_t tiled = o2n_bl_size(&level), all = t->storage_size;
             dcache_flush((void *)b.base, all < tiled ? all : tiled);
         }
-        o2n_bl_read(b.base, b.width, tile, (uint32_t)r->x * b.texel, (uint32_t)r->y,
+        o2n_bl_read(&level, (uint32_t)r->x * b.texel, (uint32_t)r->y,
                     (uint32_t)r->width * b.texel, (uint32_t)r->height, out);
     }
     return known;
@@ -284,10 +284,11 @@ static BlFit bl_fit(const BlTex *b, const uint8_t *got, uint64_t span)
         return fit;
     }
     for (uint32_t tile = 0; tile <= DkTileSize_ThirtyTwoGobs; tile++) {
-        if (o2n_bl_size(b->width, b->rows, tile) > span) {
+        const O2nBlLevel level = {g_bl_raw, b->width, b->rows, tile};
+        if (o2n_bl_size(&level) > span) {
             continue;
         }
-        o2n_bl_read(g_bl_raw, b->width, tile, 0, 0, b->width, b->rows, g_bl_try);
+        o2n_bl_read(&level, 0, 0, b->width, b->rows, g_bl_try);
         uint64_t same = 0;
         for (uint64_t i = 0; i < fit.of; i++) {
             same += g_bl_try[i] == got[i];
