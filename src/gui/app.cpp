@@ -199,7 +199,7 @@ class Shell : public desk::Root
     brls::Box* content          = nullptr;
 };
 
-Shell* g_shell = nullptr; // the one there is, once the app has started
+Shell* g_shell = nullptr; // borealis owns it, from mainActivity() to the end
 
 // Where the paths chosen for the games are to come from when `path` takes the place of `old`:
 // from there, or else from the one of the app's own that was used last. A copy that is still
@@ -366,8 +366,8 @@ void gui::askTrust(const std::string& path, std::function<void()> then)
         if (then)
             then();
     };
-    desk::confirm("Run what was downloaded?",
-                  checkoutSource(path) +
+    desk::confirm("Trust this checkout?",
+                  "It was downloaded from " + checkoutSource(path) +
                       "\n\nIts scripts run on this computer, with your keyset's path and your "
                       "console's login. Use it only if you trust where it came from.",
                   "Use it", trusted, desk::Care::Think);

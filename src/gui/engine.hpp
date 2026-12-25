@@ -34,7 +34,7 @@ struct LogLine
 
 // Without what names a person's console, game or home folder.
 std::string redact(const std::string& text);
-void addLog(LogLevel level, const std::string& text);
+void addLog(LogLevel level, const std::string& text); // redacts it first
 void clearLog();
 const std::deque<LogLine>& logLines();
 Signal<>& logChanged(); // told after each change
@@ -99,7 +99,7 @@ std::string ffmpegProgram();
 // ---- Checkouts ----
 
 std::string findRepo();
-std::string enginePath(const std::string& repo); // "" when it is no checkout
+std::string enginePath(const std::string& repo); // its engine script; "" when it is no checkout
 std::string newestCheckoutWithGames(const std::string& exclude);
 bool checkoutHasRuntime(const std::string& repo);
 std::string checkoutOrigin(const std::string& repo); // "app" for one that came with the app

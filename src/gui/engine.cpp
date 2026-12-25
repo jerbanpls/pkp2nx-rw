@@ -92,14 +92,15 @@ struct Job
     }
 };
 
-Settings g_settings;
-json::Value g_hello;
+// All of this belongs to the UI thread.
 std::deque<LogLine> g_log;
+Settings g_settings;
+json::Value g_hello; // of the checkout in use, null before the first command
 
 std::mutex g_jobsMutex;
 std::vector<std::shared_ptr<Job>> g_jobs; // those that ended go when the next one starts
 int g_nextJobId = 1;
-std::atomic<int> g_generation{0};
+int g_generation = 0; // UI thread; abandonAll starts a new one, and older commands are not heard
 
 // A variable of the app's environment; empty when it is not there.
 std::string getEnv(const char* name)
@@ -668,7 +669,7 @@ std::string gui::checkoutSource(const std::string& repo)
         return {};
     const std::string commit = (*note)["commit"].str();
     if (commit.empty())
-        return "a source it does not name";
+        return "an unknown place (the note about its download is damaged)";
     const auto named = [&note](const char* key) {
         const std::string value = (*note)[key].str();
         return value.empty() ? "?" : value;
