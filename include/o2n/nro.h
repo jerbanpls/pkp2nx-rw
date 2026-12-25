@@ -142,11 +142,21 @@ int o2n_nrr_parse(const uint8_t *nrr, uint64_t size,
 
 /* ---- what every module gets ---- */
 
-void o2n_ro_setup(const O2nRewriteOptions *opt);
-void o2n_ro_set_patches(const O2nPatch *patches, uint32_t count,
-                        O2nPatchTextFn text, void *ctx);
-void o2n_ro_set_entries(const O2nPatch *game_log, uint32_t game_log_count,
-                        const O2nPatch *probe, uint32_t probe_count);
+/* Places of the profile; the list stays the caller's and is valid for the whole run. */
+typedef struct {
+    const O2nPatch *at;
+    uint32_t n;
+} O2nRoPlaces;
+
+typedef struct {
+    const O2nRewriteOptions *opt; /* copied */
+    O2nRoPlaces patches;
+    O2nPatchTextFn text;          /* where the code of the first modules is */
+    O2nRoPlaces game_log, probes; /* these lead into the runtime */
+} O2nRoPlan;
+
+/* Once, before the game runs: from then on the runtime answers for ldr:ro. */
+void o2n_ro_setup(const O2nRoPlan *plan);
 
 /* ---- the service's requests ---- */
 
