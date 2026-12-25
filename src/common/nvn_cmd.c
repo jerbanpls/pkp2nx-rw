@@ -33,12 +33,12 @@ static uint64_t entry(uint64_t kind, const void *p, uint64_t bytes)
 
 size_t o2n_nvn_cmd_command_free(const O2nNvnCmd *c)
 {
-    return c->cur && c->end > c->cur ? (size_t)(c->end - c->cur) : 0;
+    return (size_t)(c->end - c->cur);
 }
 
 size_t o2n_nvn_cmd_control_free(const O2nNvnCmd *c)
 {
-    return c->ctl && c->ctl_end > c->ctl ? (size_t)(c->ctl_end - c->ctl) : 0;
+    return (size_t)(c->ctl_end - c->ctl);
 }
 
 /* The whole words inside a block the game gave. */
@@ -178,7 +178,7 @@ void o2n_nvn_cmd_fini(O2nNvnCmd *c)
     const bool live = c->magic == O2N_NVN_CMD_MAGIC;
     if (live) {
         return_spills(c);
-        c->recording = 0;
+        c->recording = 0; /* its memory is the game's again: no more records */
         c->magic = O2N_NVN_CMD_DONE;
     }
 }
@@ -399,7 +399,7 @@ static __attribute__((noinline, cold)) bool prepare(O2nNvnCmd *c, size_t bytes)
     return true;
 }
 
-void *o2n_nvn_cmd_put(O2nNvnCmd *c, uint32_t op, uint32_t payload)
+void *o2n_nvn_cmd_put(O2nNvnCmd *c, uint32_t op, size_t payload)
 {
     const size_t bytes = O2N_ALIGN_UP((size_t)payload + WORD, WORD);
     const bool everyday = c->recording && bytes <= O2N_NVN_REC_MAX && !c->list.waiting &&
@@ -458,7 +458,7 @@ bool o2n_nvn_cmd_call(O2nNvnCmd *c, uint64_t handle)
 {
     int more = -1;
     if (c->recording && handle && !(handle % WORD)) {
-        o2n_nvn_cmd_split(c);
+        o2n_nvn_cmd_split(c); /* what was recorded so far comes before the list */
         O2nNvnListIt it = {(const uint64_t *)(uintptr_t)handle, O2N_NVN_WALK_MAX_ENTRIES, 0};
         uint64_t word;
         while ((more = o2n_nvn_cmd_next(&it, &word)) > 0) {
