@@ -285,8 +285,6 @@ static void pool_publish_block(uint32_t slot, NvnPoolHost *h, DkMemBlock mb, uin
 /* For the address space list: set before a memblock_create for a pool, which
    sets it back to 0. Service thread. */
 static uint32_t g_space_pool;
-static void space_note_at(uint32_t what, uint32_t slot, uint64_t gpu, uint64_t size, uint64_t ra,
-                          bool gone);
 
 /* Asks deko3d for the block, a second time if giving up blocks made ahead that
    nobody has used yet may have left room for it. False: deko3d raised an
@@ -328,8 +326,8 @@ static __attribute__((noinline)) DkMemBlock memblock_make(const DkMemBlockMaker 
         return NULL;
     }
     if (mb) {
-        space_note_at(O2N_SPACE_BLOCK, for_pool, dkMemBlockGetGpuAddr(mb), dkMemBlockGetSize(mb),
-                      ra, false);
+        o2n_nvn_space_note(O2N_SPACE_BLOCK, for_pool, dkMemBlockGetGpuAddr(mb),
+                           dkMemBlockGetSize(mb), ra);
         return mb;
     }
     /* A block made ahead may fail; for any other the game is stopped when it

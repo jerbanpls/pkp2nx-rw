@@ -638,12 +638,12 @@ static uint32_t device_reset(void)
     g_nvn_dummy.ok = false;
 
     device_shaders_drop();
-    DkMemBlock *const shared[] = {&g_dummy_mem, &g_c0_ring, &g_support, &g_standin};
+    DkMemBlock *const shared[] = {&g_dummy_mem, &g_c0_ring, &g_support};
     for (uint32_t i = 0; i < sizeof(shared) / sizeof(shared[0]); i++) {
         block_free(shared[i]);
     }
     g_c0_cs_slot = 0;
-    g_standin_tried = false;
+    standin_drop();
     bisect_fini();
     ovl_fini();
     lscr_fini();

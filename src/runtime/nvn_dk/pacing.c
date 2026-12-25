@@ -375,8 +375,8 @@ static void fp_bind(NvnQueueHost *q, const RecRenderTargets *r, uint32_t n, bool
     }
     const NvnTexHost *colour = n ? nvn_tex_host(r->color[0].tex) : NULL;
     const NvnTexHost *depth = has_depth ? nvn_tex_host(r->depth.tex) : NULL;
-    O2nPassShape shape = {.w = g_rt_w,
-                          .h = g_rt_h,
+    O2nPassShape shape = {.w = g_rt.w,
+                          .h = g_rt.h,
                           .cfmt = colour ? colour->format : 0,
                           .dfmt = depth ? depth->format : 0,
                           .ncolor = n};

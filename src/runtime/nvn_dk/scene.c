@@ -240,7 +240,7 @@ static SELDOM void stretch_refused_log(const NvnReplayState *rs, uint32_t count,
     }
     told[why]++;
     const uint32_t depth = rs->rt.last.depth.tex;
-    const TexFacts z = tex_facts(depth);
+    const TexNow z = tex_now(depth);
     const DkViewport *const v = &rs->view.port[0];
     O2N_INFO_LONG("NVN: upscale: the game's own stretch stays for a draw of %u vertices that "
                   "reads a lowered scene (%ux%u) into texture %u (%ux%u), because %s "

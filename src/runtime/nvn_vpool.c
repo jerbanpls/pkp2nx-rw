@@ -1177,7 +1177,7 @@ static uint64_t ximg_view(uint32_t slot, struct NvnXImg *x, uint8_t kind)
     }
     x->view[i].gpu = at;
     x->view[i].kind = kind;
-    o2n_nvn_space_note(depth ? O2N_SPACE_XDEPTH : O2N_SPACE_XGENERIC, slot, at, x->size);
+    o2n_nvn_space_note(depth ? O2N_SPACE_XDEPTH : O2N_SPACE_XGENERIC, slot, at, x->size, 0);
     if (i == 2) {
         ONCE_INFO("NVN: memory pool %u: one block holds depth textures of page kind 0x%x and of "
                   "0x%x, so there is a depth mapping for each",

@@ -469,7 +469,7 @@ static uint32_t call_pool(NvnCall *c)
     switch (c->a[1]) {
     case 2: /* nvnMemoryPoolInitialize: memory never written goes back */
         if (valid) {
-            gb_give_pool(slot);
+            gb_give_pool(slot, &g_nvn.pools[slot - 1]);
         }
         return 0;
     case 3: /* gpu_pool_premap: a block ahead of time, if the budget has room */
@@ -494,10 +494,10 @@ static uint32_t call_vmap(NvnCall *c)
 
 static uint32_t call_range(NvnCall *c)
 {
-    const uint32_t slot = (uint32_t)c->a[0];
-    uint64_t gpu = range_gpu(slot, c->a[1], c->a[2], (c->a[4] & NVN_RANGE_DATA) != 0);
+    const PoolPart part = {(uint32_t)c->a[0], c->a[1], c->a[2]};
+    uint64_t gpu = pool_part_gpu(part, (c->a[4] & NVN_RANGE_DATA) != 0);
     if (!gpu && (c->a[4] & NVN_RANGE_STANDIN)) {
-        gpu = standin_gpu(slot, c->a[1], c->a[2]);
+        gpu = standin_gpu(part);
     }
     c->a[3] = gpu;
     return gpu ? 0 : k_fail;
@@ -601,10 +601,7 @@ static uint32_t call_present(NvnCall *c)
    may still be submitted, so tex_fini keeps the image for them. */
 static uint32_t call_tex_fini(NvnCall *c)
 {
-    const uint32_t slot = (uint32_t)c->a[0];
-    const uint32_t r = nvn_tex_host(slot) ? 0 : k_fail;
-    tex_fini(slot);
-    return r;
+    return tex_fini((uint32_t)c->a[0]) ? 0 : k_fail;
 }
 
 static uint32_t call_texels(NvnCall *c)

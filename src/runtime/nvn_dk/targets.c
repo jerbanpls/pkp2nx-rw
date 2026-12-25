@@ -766,8 +766,8 @@ static void clear_texture(NvnQueueHost *q, const RecClearTex *r)
     if (!clear_plan(r, &p)) {
         return;
     }
-    wlog_tex(q, W_CLEAR, p.to.tex, &p.to.view, &r->r);
-    color_seen_note(q, p.to.tex, &p.to.view);
+    wlog_tex(q, W_CLEAR, &p.to, &r->r);
+    color_seen_note(q, &p.to);
     fp_note(q, false);
     if (is_3d(p.tex)) {
         clear_slices(q, &p, r->mask, r->rgba);

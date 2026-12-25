@@ -498,7 +498,7 @@ static void fp_next_frame(void)
 /* A present of the game's: its frame ends here. */
 static void fp_present(uint32_t qslot)
 {
-    vp_scene_frame();
+    scene_frame_end();
     const bool up = !g_fp.failed && (g_fp.marks.cpu || fp_make(qslot));
     if (!up) {
         return;

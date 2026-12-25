@@ -422,14 +422,13 @@ static inline void stage_changed(NvnReplayState *rs, uint32_t stage)
     rs->dirty |= NVN_DIRTY_GFX | NVN_DIRTY_COMPUTE;
 }
 
-/* The size a target is bound at; if it is not that of the first one
-   (g_rt_w, g_rt_h) that is noted. which: as rt_mismatch has it. */
+/* The size a target is bound at; if it is not that of the first one (g_rt)
+   that is noted. which: as rt_mismatch has it. */
 static inline Size2 target_size_check(const RecTarget *t, int which)
 {
-    Size2 s;
-    target_size(t, &s.w, &s.h);
-    if (s.w != g_rt_w || s.h != g_rt_h) {
-        rt_mismatch(g_rt_w, g_rt_h, s.w, s.h, which);
+    const Size2 s = target_size(t);
+    if (!size_same(s, g_rt)) {
+        rt_mismatch(g_rt, s, which);
     }
     return s;
 }
@@ -438,7 +437,7 @@ static inline Size2 target_size_check(const RecTarget *t, int which)
 static inline void targets_sizes(const RecRenderTargets *r, uint32_t n, bool has_depth)
 {
     g_rt_scene = n && has_depth;
-    target_size(n ? &r->color[0] : &r->depth, &g_rt_w, &g_rt_h);
+    g_rt = target_size(n ? &r->color[0] : &r->depth);
     for (uint32_t i = 1; i < n; i++) {
         (void)target_size_check(&r->color[i], (int)i);
     }
@@ -467,13 +466,13 @@ static inline void op_targets(NvnQueueHost *q, const RecRenderTargets *r)
     rs->rt.written = 0;
     rt_bind(q->cb, rs, r, v.list, n, has_depth ? &v.depth : NULL);
     if (has_depth) {
-        wlog_tex(q, W_DEPTH, r->depth.tex, &r->depth.view, NULL);
+        wlog_tex(q, W_DEPTH, &r->depth, NULL);
         depth_seen_note(q, r->depth.tex);
     }
     for (uint32_t i = 0; i < n; i++) {
         const RecTarget *t = &r->color[i];
-        color_seen_note(q, t->tex, &t->view);
-        wlog_tex(q, W_COLOR, t->tex, &t->view, NULL);
+        color_seen_note(q, t);
+        wlog_tex(q, W_COLOR, t, NULL);
         static bool slice_told;
         const uint32_t slice = view_slice(t);
         if (slice && !slice_told) {
@@ -526,7 +525,7 @@ static inline void op_viewports(NvnQueueHost *q, const RecFloats *r)
     }
     const float w = rs->view.port[0].width, h = rs->view.port[0].height;
     if (r->n) {
-        vp_seen((uint32_t)w, (uint32_t)h);
+        viewport_note((Size2){(uint32_t)w, (uint32_t)h});
         pass_key_update(rs);
     }
     if (g_support && w > 0 && h > 0) {

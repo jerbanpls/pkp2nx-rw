@@ -538,12 +538,12 @@ static void fp_window_log(void)
              UL(w->first), UL(w->first + n - 1), TENTHS(ms10(w->cpu, n)), UL(w->hist[0]),
              UL(w->hist[1]), UL(w->hist[2]), UL(w->hist[3]), UL(w->hist[4]), UL(w->hist[5]),
              UL(w->hist[6]), lows);
-    if (g_vpw.frames) {
+    const SceneSummary scene = scene_summary_take();
+    if (scene.frames) {
         O2N_INFO("frame pacing: scene size (each frame's viewport with the most draws on render "
                  "targets with colour and depth, at least 320 wide) in %u frames: smallest %ux%u, largest %ux%u, last %ux%u",
-                 g_vpw.frames, g_vpw.min.w, g_vpw.min.h, g_vpw.max.w, g_vpw.max.h, g_vpw.last.w,
-                 g_vpw.last.h);
-        memset(&g_vpw, 0, sizeof(g_vpw));
+                 scene.frames, scene.min.w, scene.min.h, scene.max.w, scene.max.h, scene.last.w,
+                 scene.last.h);
     }
     if (g_ts_mode == O2N_TS_NS) {
         static uint64_t done_last, lost_last, nocpu_last;

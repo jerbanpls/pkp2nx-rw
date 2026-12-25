@@ -40,7 +40,7 @@
 #define US(n) ((uint64_t)(n) * 1000ull)
 
 /* Passes run below this much free memory. The graphics service keeps 128 MiB
-   free for the game's heap when it maps GPU memory (GPU_MAP_HEADROOM), so this
+   free for the game's heap when it maps GPU memory (g_map_headroom), so this
    leaves room for GPU memory on top. */
 #define PASS_BELOW O2N_RPACE_BELOW
 #define PASS_MOST MIB(512)

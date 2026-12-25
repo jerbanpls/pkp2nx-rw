@@ -567,7 +567,7 @@ static bool view_fits(uint32_t slot, const NvnTexHost *h, const NvnView *view)
 /* texture_size left the target's level out of the image. */
 static void target_cut_note(const RecTarget *t, const NvnTexHost *h)
 {
-    if (__atomic_fetch_add(&g_cut_refused, 1, __ATOMIC_RELAXED) < 4) {
+    if (__atomic_fetch_add(&g_cut.refused, 1, __ATOMIC_RELAXED) < 4) {
         O2N_INFO("NVN: skipped: a copy or target use of level %u of texture %u, of which "
                  "texture_size keeps the levels from %u on",
                  view_level(&t->view), t->tex, h->cut);
