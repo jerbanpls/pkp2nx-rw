@@ -472,12 +472,6 @@ static uint32_t call_tex_fini(NvnCall *c)
     return r;
 }
 
-static uint32_t call_texels(NvnCall *c)
-{
-    return texels((uint32_t)c->a[1], c->a[2] != 0, c->p[0], c->p[1], c->p[2], c->out[0], c->a[3],
-                  c->a[4], c->out[1]);
-}
-
 static uint32_t call_prog_free(NvnCall *c)
 {
     NvnProgHost *const p = nvn_prog_host((uint32_t)c->a[0]);

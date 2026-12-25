@@ -181,37 +181,53 @@ static uint64_t texel_region_bytes(uint32_t format, const NvnCopyRegion *rg)
     return blocks * bpb * (uint64_t)rg->depth;
 }
 
-/* NC_TEXELS: region rg of texture slot, read into dst or written from src.
-   For nvn.c bl_check a read also copies the raw_len bytes of the texture's
-   storage at raw_src to raw, right after the GPU's copy and before any other
-   work is sent; the check compares the two. */
-static uint32_t texels(uint32_t slot, bool read, const NvnView *view, const NvnCopyRegion *rg,
-                       const void *src, void *dst, uint64_t raw_src, uint64_t raw_len, void *raw)
+/* The image a call names, if the copy can be made: it needs a region that is
+   not empty and memory on the game's side. */
+static bool texel_view(const RecTarget *t, const NvnCopyRegion *rg, const void *game,
+                       DkImageView *v)
 {
-    const char *const what = read ? "read" : "write";
-    const NvnTexHost *const h = nvn_tex_host(slot);
-    NvnQueueHost *const q = first_queue();
-    RecTarget t = {.tex = slot};
-    if (view) {
-        t.view = *view;
-    }
+    const NvnTexHost *const h = nvn_tex_host(t->tex);
     const bool region = rg && rg->width > 0 && rg->height > 0 && rg->depth > 0;
-    const bool memory = read ? dst != NULL : src != NULL;
+    return h && h->ok && region && game && target_view(t, v);
+}
+
+/* For nvn.c bl_check: a[4] bytes of the texture's storage at a[3], as they are
+   right after the GPU's copy and before any other work is sent. */
+static void texel_raw_copy(const NvnCall *c)
+{
+    void *const storage = (void *)(uintptr_t)c->a[3];
+    if (storage && c->a[4] && c->out[1]) {
+        armDCacheFlush(storage, c->a[4]); /* the pool may be CPU-cached */
+        memcpy(c->out[1], storage, c->a[4]);
+    }
+}
+
+/* NC_TEXELS: region p[1] of texture a[1], by the view p[0] if there is one,
+   read (a[2]) into out[0] or written from p[2]. */
+static uint32_t call_texels(NvnCall *c)
+{
+    const bool read = c->a[2] != 0;
+    const char *const what = read ? "read" : "write";
+    const NvnCopyRegion *const rg = c->p[1];
+    const NvnView *const view = c->p[0];
+    const RecTarget t = {.tex = (uint32_t)c->a[1], .view = view ? *view : (NvnView){0}};
+    NvnQueueHost *const q = first_queue();
     DkImageView v;
-    if (!h || !h->ok || !q || !region || !memory || !target_view(&t, &v)) {
+    if (!q || !texel_view(&t, rg, read ? c->out[0] : c->p[2], &v)) {
         ONCE("NVN: skipped: a texel %s on texture %u, which needs an image, a queue of the game "
              "and a region that is not empty",
-             what, slot);
+             what, t.tex);
         return k_fail;
     }
-    const uint64_t bytes =
-        texel_region_bytes(t.view.set & NVN_VIEW_FORMAT ? t.view.format : h->format, rg);
-    if (!bytes || bytes > TEXEL_STAGING_MAX) {
-        ONCE("NVN: texel %s left out: texture %u in format 0x%x, 0x%lx bytes at once",
-             what, slot, h->format, (unsigned long)bytes);
-        return k_fail;
+    const uint32_t own = nvn_tex_host(t.tex)->format;
+    const uint32_t seen_as = t.view.set & NVN_VIEW_FORMAT ? t.view.format : own;
+    const uint64_t bytes = texel_region_bytes(seen_as, rg);
+    const bool fits = bytes && bytes <= TEXEL_STAGING_MAX;
+    if (!fits) {
+        ONCE("NVN: texel %s left out: texture %u in format 0x%x, 0x%lx bytes at once", what,
+             t.tex, own, UL(bytes));
     }
-    if (!texel_staging(bytes, read)) {
+    if (!fits || !texel_staging(bytes, read)) {
         return k_fail;
     }
     uint8_t *const staging = dkMemBlockGetCpuAddr(g_texel.staging);
@@ -219,19 +235,15 @@ static uint32_t texels(uint32_t slot, bool read, const NvnView *view, const NvnC
     DkImageRect at = rect(rg);
     at.z += view_slice(&t);
     if (!read) {
-        memcpy(staging, src, bytes);
-        __asm__ volatile("dsb sy" ::: "memory");
+        memcpy(staging, c->p[2], bytes);
+        __asm__ volatile("dsb sy" ::: "memory"); /* the GPU reads it next */
         texel_write(q, &rows, &v, &at);
-    } else if (!texel_read(q, slot, &v, &at, &rows)) {
+        return 0;
+    }
+    if (!texel_read(q, t.tex, &v, &at, &rows)) {
         return k_fail;
     }
-    if (read) {
-        memcpy(dst, staging, bytes);
-    }
-    if (read && raw && raw_src && raw_len) {
-        void *const storage = (void *)(uintptr_t)raw_src;
-        armDCacheFlush(storage, raw_len); /* the pool may be CPU-cached */
-        memcpy(raw, storage, raw_len);
-    }
+    memcpy(c->out[0], staging, bytes);
+    texel_raw_copy(c);
     return 0;
 }
