@@ -25,7 +25,7 @@
 //! option = texcap:256c off Texture detail: 256 for colors
 //! option = texcap:128 on Texture detail: 128
 //! note = texcap:full The sharpest that memory allows. As memory runs low, new areas get blurrier
-//! note = texcap:512 Sharper than 256, takes more memory. Speed: no change measured
+//! note = texcap:512 Sharper than 256, takes more memory. Speed: may cost 1 to 2 fps
 //! note = texcap:512c Colors as with 512, all other surface detail as with 256
 //! note = texcap:256 Sharper than 128, takes more memory
 //! note = texcap:256c Colors as with 256, all other surface detail as with 128

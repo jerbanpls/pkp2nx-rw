@@ -47,7 +47,31 @@ Rows that do nothing under your current choices show their note in orange.
 
 ### What they cost, measured
 
-SPEEDTABLE
+One start for each setting, in the same busy town: a Switch Lite at 1020 MHz
+(CPU), 460.8 MHz (GPU) and 1600 MHz (memory), no FPS limit, 960x540. *Graphics
+time* is the work of the graphics chip for one picture: less is better.
+
+| What was changed | Frames a second | Slowest 1% | Graphics time |
+|---|---|---|---|
+| Nothing (three starts) | 26.7 to 28.5 | 22.7 to 24.0 | 27 to 29 ms |
+| 3D resolution 1280x720 | 25.1 | 21.7 | 39 ms |
+| 3D resolution 704x396 | 27.3 | 22.2 | 22 ms |
+| Upscaling FSR 1 | 29.1 | 23.8 | 27 ms |
+| Upscaling Bilinear | 28.3 | 23.3 | 27 ms |
+| Shadows Low | 25.9 | 21.3 | 30 ms |
+| Shadows High | 26.3 | 21.1 | 32 ms |
+| Shadows High, the game's distance | 26.2 | 22.0 | 31 ms |
+| Ambient occlusion on | 28.6 | 24.0 | 28 ms |
+| Texture detail 512 | 25.8 | 19.6 | 29 ms |
+| RAM compression off | 26.7 | 21.9 | 29 ms |
+| 4th CPU core off | 28.1 | 23.1 | 27 ms |
+
+The same settings differed by up to 2 frames a second from start to start, so a
+smaller difference than that says nothing. At these clocks the processor is the
+limit in this town, which is why a smaller picture gains so little here. At the
+console's normal clocks the size counts for more: 16.2 frames a second at
+1280x720, 23.8 at 960x540 and 24.8 at 704x396, on the same Switch Lite.
+
 ## Extras: Memory and CPU
 
 | Setting | Does | Does not |

@@ -15,9 +15,9 @@
 //! option = shadow:half off Shadows: Medium
 //! option = shadow:small off Shadows: Low
 //! option = shadow:off on Shadows: Off
-//! note = shadow:full Sharp shadows. Speed: costs 2 to 3 fps in busy places
-//! note = shadow:half Softer shadows. Speed: costs 2 to 3 fps in busy places
-//! note = shadow:small Rough shadows. Speed: costs 2 to 3 fps in busy places, like High
+//! note = shadow:full Sharp shadows. Speed: costs about 2 fps in busy places
+//! note = shadow:half Softer shadows. Speed: costs about 2 fps in busy places
+//! note = shadow:small Rough shadows. Speed: costs about 2 fps in busy places, like High
 //! note = shadow:off People and things cast no shadow, only the clouds do. Speed: the fastest choice
 //! patch = @shadow:half main+0x2573188 0xf100037f b:{made_half} the map is made
 //! patch = @shadow:half main+0x2131e2c 0xb86ad929 b:{chosen_half} a light's shadow is chosen
