@@ -82,7 +82,7 @@ struct EditorState {
     std::string gameDir;
     o2n::save::NameTables names;
     std::unique_ptr<o2n::save::EditSession> session;
-    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+    bool alive = true; // false once the page is gone; work in the background may end later
     bool busy = false;
     int page = 0; // counts rebuilds, so a late correction never touches a view that was freed
 };
@@ -98,7 +98,7 @@ class EditorPage : public Page
     }
     ~EditorPage() override
     {
-        *st->alive = false;
+        st->alive = false;
         brls::sync(closed);
     }
 
@@ -179,7 +179,7 @@ class EditorPage : public Page
                 problem = e.what();
             }
             brls::sync([this, state, names, problem] {
-                if (!*state->alive) {
+                if (!state->alive) {
                     return; // the page is closed: `this` is gone
                 }
                 state->names = names;
@@ -205,7 +205,7 @@ class EditorPage : public Page
             }
             auto holder = std::make_shared<std::unique_ptr<o2n::save::EditSession>>(std::move(s));
             brls::sync([this, state, holder, err] {
-                if (!*state->alive) {
+                if (!state->alive) {
                     return;
                 }
                 state->busy = false;
@@ -256,7 +256,7 @@ class EditorPage : public Page
         auto state = st;
         int page = st->page;
         brls::sync([state, page, mute, show] {
-            if (!*state->alive || state->page != page) {
+            if (!state->alive || state->page != page) {
                 return;
             }
             *mute = true;
@@ -547,7 +547,7 @@ class EditorPage : public Page
         auto state = st;
         int page = st->page;
         brls::sync([state, page, fn] {
-            if (*state->alive && state->page == page) {
+            if (state->alive && state->page == page) {
                 fn();
             }
         });
@@ -912,7 +912,7 @@ class EditorPage : public Page
                 err = e.what();
             }
             brls::sync([this, state, path, err] {
-                if (!*state->alive) {
+                if (!state->alive) {
                     return;
                 }
                 state->busy = false;
