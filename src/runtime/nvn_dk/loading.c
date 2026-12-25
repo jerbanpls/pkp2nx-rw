@@ -503,7 +503,9 @@ static void present_probes(NvnQueueHost *q, const NvnWinHost *w, const DkImageVi
 {
     const uint64_t n = w->presents + 1;
     probe_read();
-    probe_record(q, screen, w->width, w->height, w->height - OVL_H + 4, image, tslot, n);
+    if (log_keeps(O2N_LOG_INFO)) { /* its lines are all that comes of it */
+        probe_record(q, screen, w->width, w->height, w->height - OVL_H + 4, image, tslot, n);
+    }
     shot_send();
     shot_record(q, w, t, tslot, n);
     crop_log(w);
