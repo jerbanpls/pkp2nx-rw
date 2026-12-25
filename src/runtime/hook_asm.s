@@ -61,7 +61,7 @@
 // Stub i, of 8 bytes, stands for the i-th NVN name without an implementation (gfx_hooks.c).
     entry   o2n_nvn_missing_stubs
     .set    stub, 0
-    .rept   1024                // O2N_NVN_STUBS
+    .rept   1024                // O2N_NVN_STUBS (o2n/gfx.h)
     movz    w17, #stub
     b       .Lmissing_nvn
     .set    stub, stub + 1
