@@ -117,6 +117,25 @@ class AppUpdate(unittest.TestCase):
         self.assertEqual((r["state"], r["version"], r["asset"]), ("release", "PKP9.0", self.asset))
         self.assertEqual(Path(r["file"]).read_bytes(), b"new app")
 
+    def test_a_download_that_waits_is_not_fetched_again(self):
+        self.publish()
+        file = Path(self.run_update()["file"])
+        self.srv.routes["/dl/" + self.asset] = None
+        self.assertEqual(Path(self.run_update()["file"]), file)
+        # One that is not the signed file any more is.
+        file.write_bytes(b"damaged")
+        self.srv.routes["/dl/" + self.asset] = b"new app"
+        self.assertEqual(Path(self.run_update()["file"]).read_bytes(), b"new app")
+
+    def test_older_downloads_go(self):
+        older, other = self.dir / "updates/vPKP8.0", self.dir / "updates/mine"
+        for folder, name in ((older, "SHA256SUMS"), (other, "notes.txt")):
+            folder.mkdir(parents=True)
+            (folder / name).write_text("x")
+        self.publish()
+        self.run_update()
+        self.assertEqual(sorted(p.name for p in (self.dir / "updates").iterdir()), ["mine", "vPKP9.0"])
+
     def test_tampered_checksum_list_is_refused(self):
         self.publish(tamper=True)
         with self.assertRaises(fetch.Failure) as e:

@@ -71,6 +71,8 @@ try {
     $ok = $true
     Remove-Item -LiteralPath $new -Recurse -Force -ErrorAction SilentlyContinue
     Say "updated $Root from $Zip"
+    # The app's own copy of the download, which it put beside this script.
+    if ((Split-Path -Parent $Zip) -eq $PSScriptRoot) { Remove-Item -LiteralPath $Zip -Force -ErrorAction SilentlyContinue }
 } catch {
     Say ("failed: " + $_)
     # The portable data goes back to the old bin first: nothing below may remove it.
