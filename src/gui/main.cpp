@@ -140,8 +140,7 @@ int main(int argc, char* argv[])
 
     brls::Application::pushActivity(mainActivity());
     ui::script::start();
-    refreshDoctor();
-    refreshGames();
+    refreshAll();
     while (brls::Application::mainLoop())
     {
     }

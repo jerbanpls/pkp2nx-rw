@@ -30,8 +30,6 @@ class NavTab : public desk::Pressable
           icon(new desk::Icon(glyph, 16.0f, desk::color::text3())),
           label(new desk::Text(name, desk::size::body, desk::color::text2()))
     {
-        setAxis(brls::Axis::ROW);
-        setAlignItems(brls::AlignItems::CENTER);
         setShrink(0.0f);
         setHeight(desk::CONTROL_HEIGHT);
         setPadding(0.0f, 14.0f, 0.0f, 12.0f);

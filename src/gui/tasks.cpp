@@ -279,6 +279,12 @@ void gui::refreshGames()
     start("games", {"games"}, readStates, Program::Engine, true);
 }
 
+void gui::refreshAll()
+{
+    refreshDoctor();
+    refreshGames();
+}
+
 void gui::refreshGame(const std::string& folder)
 {
     // A shader build goes on without the app, so there may be one to follow.

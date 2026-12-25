@@ -83,6 +83,7 @@ void refreshDoctor();
 // One of the doctor's checks; an empty value when it told of none like that.
 const json::Value& doctorCheck(const std::string& id);
 void refreshGames();
+void refreshAll(); // both
 void refreshGame(const std::string& folder);
 void buildShaders(const std::string& folder);
 

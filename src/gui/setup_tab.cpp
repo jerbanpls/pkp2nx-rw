@@ -20,12 +20,6 @@ using namespace o2n::gui;
 namespace
 {
 
-void afterTools()
-{
-    refreshDoctor();
-    refreshGames();
-}
-
 struct StatusLook
 {
     const char* word;
@@ -77,7 +71,7 @@ void triggerBuildApp()
 {
     if (running("build-app") || anyRunning("nsp:"))
         return;
-    startTask("build-app", {"build-app"}, [](const Task&) { afterTools(); });
+    startTask("build-app", {"build-app"}, [](const Task&) { refreshAll(); });
 }
 
 class SetupTab : public brls::Box
@@ -530,7 +524,7 @@ class SetupTab : public brls::Box
                             return;
                         settings().python = f;
                         saveSettings();
-                        afterTools();
+                        refreshAll();
                     });
                 pf->field->setText(settings().python);
                 pf->browse->setKind(desk::Kind::Primary);
@@ -540,7 +534,7 @@ class SetupTab : public brls::Box
             else if (doc.trouble.code == "untrusted")
             {
                 auto* btn = desk::button("Confirm\u2026", desk::Kind::Primary,
-                                         []() { askTrust(settings().repo, []() { afterTools(); }); });
+                                         []() { askTrust(settings().repo, refreshAll); });
                 btn->setMarginTop(desk::gap::m);
                 btn->setAlignSelf(brls::AlignSelf::FLEX_START);
                 p->addView(btn);
@@ -788,7 +782,7 @@ class SetupTab : public brls::Box
                                                  {
                                                      *field = p;
                                                      saveSettings();
-                                                     afterTools();
+                                                     refreshAll();
                                                  }
                                              });
                                          });
@@ -798,7 +792,7 @@ class SetupTab : public brls::Box
                 auto* defBtn = desk::button("Use the default", desk::Kind::Secondary, [field]() {
                     field->clear();
                     saveSettings();
-                    afterTools();
+                    refreshAll();
                 });
                 defBtn->setMarginLeft(desk::gap::s);
                 ar->addView(defBtn);
@@ -828,7 +822,7 @@ class SetupTab : public brls::Box
         else if (id == "shader_python" && stat != "ok")
         {
             auto* b = desk::button("Set it up", desk::Kind::Secondary, []() {
-                startTask("setup-python", {"setup-python"}, [](const Task&) { afterTools(); });
+                startTask("setup-python", {"setup-python"}, [](const Task&) { refreshAll(); });
             });
             b->setEnabled(!pyBusy);
             action = b;

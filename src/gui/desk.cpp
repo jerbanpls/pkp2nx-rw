@@ -1086,8 +1086,9 @@ void Icon::paint(NVGcontext* vg, const Area& at)
     drawGlyph(vg, sign, at.x + at.w / 2.0f, at.middle(), at.h, a(ink));
 }
 
-Pressable::Pressable(std::function<void()> f) : action(std::move(f))
+Pressable::Pressable(std::function<void()> f) : DrawnBox(brls::Axis::ROW), action(std::move(f))
 {
+    setAlignItems(brls::AlignItems::CENTER);
     takeFocusQuietly(this);
     onTap(this, [this](const brls::TapGestureStatus& tap) {
         const bool up   = tap.state == brls::GestureState::END;
@@ -1147,21 +1148,10 @@ void Pressable::paintOver(NVGcontext* vg, const Area& at)
     ringIfFocused(this, vg, ringed(at));
 }
 
-namespace
-{
-// Buttons and checks: a row of the controls' height with its parts centred.
-void layOutAsControl(brls::Box* control)
-{
-    control->setHeight(CONTROL_HEIGHT);
-    control->setAxis(brls::Axis::ROW);
-    control->setAlignItems(brls::AlignItems::CENTER);
-}
-} // namespace
-
 Button::Button(const std::string& words, Kind k, std::function<void()> f)
     : Pressable(std::move(f)), label(new Text(words, size::body, color::text(), Face::SemiBold)), kind(k)
 {
-    layOutAsControl(this);
+    setHeight(CONTROL_HEIGHT);
     setJustifyContent(brls::JustifyContent::CENTER);
     setShrink(0.0f);
     setPadding(0.0f, BUTTON_PAD, 0.0f, BUTTON_PAD);
@@ -1278,7 +1268,7 @@ Check::Check(const std::string& label, bool on, std::function<void(bool)> onChan
       }),
       checked(on)
 {
-    layOutAsControl(this);
+    setHeight(CONTROL_HEIGHT);
     setAlignSelf(brls::AlignSelf::FLEX_START);
     // The box is drawn in the left padding, the label stands after it.
     setPadding(0.0f, gap::s, 0.0f, TICK_BOX + gap::s + 2.0f);
@@ -1310,12 +1300,6 @@ void Check::paintUnder(NVGcontext* vg, const Area& at)
         fillBox(vg, box, ROUND, a(over ? nvgRGB(48, 58, 64) : color::field()));
         strokeBox(vg, box, ROUND, 1.0f, a(over ? nvgRGB(86, 98, 106) : nvgRGB(70, 82, 90)));
     }
-}
-
-Row::Row(std::function<void()> f) : Pressable(std::move(f))
-{
-    setAxis(brls::Axis::ROW);
-    setAlignItems(brls::AlignItems::CENTER);
 }
 
 void Row::paintUnder(NVGcontext* vg, const Area& at)

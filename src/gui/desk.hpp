@@ -257,7 +257,7 @@ class Icon : public Drawn
 
 // ---- things to click -------------------------------------------------------
 
-// The base of all of them: a box with an action.
+// The base of all of them: a row with an action, what is in it centred.
 // It runs after the frame, as it may remove views.
 class Pressable : public DrawnBox, public Tipped
 {
@@ -368,7 +368,7 @@ class Check : public Pressable
 class Row : public Pressable
 {
   public:
-    explicit Row(std::function<void()> action);
+    using Pressable::Pressable;
 
   protected:
     Area ringed(const Area& at) const override { return at.inset(1.0f); }
