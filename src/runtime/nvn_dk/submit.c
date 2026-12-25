@@ -209,6 +209,27 @@ static bool gpu_channel_signalled(DkQueue dq)
     return event && svcWaitSynchronizationSingle(event, 0) == 0;
 }
 
+/* Waits until the GPU is past f, a fence of queue dq. With a channel that
+   failed it never comes there, and an endless wait would keep the service
+   thread from telling so: hence slices, with a look at the queue between
+   them. A queue that is only slow gets all the time it needs, and a line in
+   the log. */
+static void fence_wait(DkQueue dq, DkFence *f)
+{
+    enum { SLICE_NS = 100000000, TOLD_AT = 50 }; /* 5 s */
+    for (uint32_t slices = 1; dkFenceWait(f, SLICE_NS) == DkResult_Timeout; slices++) {
+        if (dkQueueIsInErrorState(dq) || gpu_channel_signalled(dq)) {
+            ONCE("NVN: a wait for the GPU ends without it, as that queue's channel has failed");
+            gpu_error_report(); /* or gpu_error_poll at the queue's next submit */
+            return;
+        }
+        if (slices == TOLD_AT) {
+            ONCE("NVN: the GPU did not get to a fence in 5 s, though its channel has no error: it "
+                 "is waited for further");
+        }
+    }
+}
+
 /* --- checks of the linked deko3d ------------------------------------------------------ */
 
 /* dkCmdBufClear of deko3d 0.5.0 forgets all chunks of a command buffer's

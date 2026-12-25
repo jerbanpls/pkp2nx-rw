@@ -247,7 +247,7 @@ static uint32_t big_slice(BigQueue *b)
 {
     const uint32_t s = b->dk.next;
     if (b->dk.slice[s].in_flight) {
-        dkFenceWait(&b->dk.slice[s].done, -1);
+        fence_wait(b->dk.q, &b->dk.slice[s].done);
         b->dk.slice[s].in_flight = false;
     }
     b->dk.next = (s + 1) % BIG_SLICES;
@@ -281,10 +281,13 @@ static bool big_sent(BigQueue *b, uint32_t s, NvnQueueHost *q, const NvnShader *
 static bool big_dispatch(NvnQueueHost *q, const NvnShader *cs, const uint32_t groups[3])
 {
     BigQueue *const b = &g_big[cs->scratch > BIG_SCRATCH_MID];
-    if (!big_open(b, cs) || big_faulted(b, cs, "about to be sent")) {
+    if (!big_open(b, cs)) {
         return false;
     }
     const uint32_t qi = queue_index(q), s = big_slice(b);
+    if (big_faulted(b, cs, "about to be sent")) { /* also when that ended the wait for a slice */
+        return false;
+    }
     /* What q recorded so far goes first. */
     dkCmdBufSignalFence(q->cb, &b->around[qi].before, true);
     ring_submit(q);
