@@ -9,9 +9,9 @@
 #include <string.h>
 
 /* how many of each there are */
-#define O2N_HELD_VBUFS 16u
-#define O2N_HELD_ATTRIBS 32u
-#define O2N_HELD_TARGETS 8u
+#define O2N_HELD_VBUFS    16u
+#define O2N_HELD_ATTRIBS  16u
+#define O2N_HELD_TARGETS  8u
 #define O2N_HELD_SCISSORS 16u
 
 /* O2nHeld.waiting: for each kind of state a field with a bit per slot; a kind
@@ -27,12 +27,12 @@
 typedef struct {
     uint64_t waiting;                /* O2N_HELD_*: what is not sent yet */
     uint8_t nattrib;                 /* attributes */
-    uint64_t vbuf_addr[O2N_HELD_VBUFS];
-    uint32_t vbuf_size[O2N_HELD_VBUFS];
-    uint32_t blend_word[O2N_HELD_TARGETS];
-    uint32_t chmask;
-    uint32_t depth_bias[3];
+    uint32_t chmask;                 /* color masks of all targets */
     uint32_t attrib[O2N_HELD_ATTRIBS];
+    uint32_t blend_word[O2N_HELD_TARGETS];
+    uint32_t depth_bias[3];          /* as the record has them */
+    uint32_t vbuf_size[O2N_HELD_VBUFS];
+    uint64_t vbuf_addr[O2N_HELD_VBUFS];
     uint32_t scissor_rect[O2N_HELD_SCISSORS][4];
 } O2nHeld;
 
