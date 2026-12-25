@@ -476,6 +476,8 @@ class SetupTab : public brls::Box
             key += "sp+";
         else if (sp.ran && !sp.ok)
             key += "sp!";
+        // The rows for building PKP2NX itself hang on what the engine can do, and where it runs.
+        key += "|" + hello()["protocol"].str() + "|" + hello()["platform"].str();
         // Their rows have one more button once a folder is chosen.
         key += "|" + settings().output + "|" + settings().work;
         if (devView())
@@ -566,10 +568,10 @@ class SetupTab : public brls::Box
         std::vector<GroupDef> defs = {
             {"Titles", "For the title that goes on the home screen.",
              {"keys", "runtime", "hacbrewpack", "switch_tools"}},
+            {"Copies to the console", "For Wi-Fi and USB.", {"settings_app", "console", "usb"}},
             {"Shader packs", "For building a game's shaders ahead of time.",
              {"shader_tools", "dotnet", "shader_python", "memory"}},
             {"Movie packs", "For movies the Switch cannot play as they are.", {"ffmpeg"}},
-            {"Copies to the console", "For Wi-Fi and USB.", {"settings_app", "console", "usb"}},
             {"Where files go", "Both need a drive with room.",
              {"output", "work"}},
             {"Build PKP2NX itself",

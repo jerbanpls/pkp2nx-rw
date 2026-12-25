@@ -1344,7 +1344,8 @@ class ShaderStep : public EngineStep
         }
         if (job["skipped"].num() > 0) {
             l.detail += "\n" + std::to_string((long long)job["skipped"].num()) +
-                        " of the dump's shaders could not be read, so the pack goes without.";
+                        " of the dump's shaders could not be read, so the pack goes without. "
+                        "extract/summary.txt in the work folder lists them.";
         }
         l.detail += "\nWork folder: " + work;
         // A pack goes to the work folder too, unless Setup has an output
@@ -1357,7 +1358,8 @@ class ShaderStep : public EngineStep
         const int lost = (int)step["failed"].num();
         if (l.done && lost > 0 && !run.busy) {
             l.detail += "\n" + std::to_string(lost) + (lost == 1 ? " shader" : " shaders") +
-                        " not in the pack after a failed build.";
+                        " not in the pack after a failed build. build/failed.txt in the "
+                        "work folder lists " + (lost == 1 ? "it." : "them.");
         }
         if (run.busy) {
             lookAtBuild(l);

@@ -104,7 +104,7 @@ struct CopyState
     bool known   = false; // the engine keeps notes
     bool any     = false; // something was copied from here
     bool all     = false; // the card has every part as it is here
-    bool starts  = false; // the card has what a first start needs
+    bool starts  = false; // the card has what a first start needs, as it is here
     bool title   = false; // the title is one a copy would send
     int sendable = 0;     // the other parts it would send now
     Strings stale;        // parts to copy again, by name

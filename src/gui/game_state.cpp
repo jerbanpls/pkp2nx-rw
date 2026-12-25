@@ -540,8 +540,8 @@ void CopyState::add(const std::string& id, const std::string& status, const std:
     }
     all = false;
     any = any || changed;
-    // Shaders and movies are not needed for that, and an older part is there too.
-    if (!changed && id != "pack" && id != "movies") {
+    // A first start needs these four as they are here now. The game runs without any other part.
+    if (id == "code" || id == "title" || id == "ini" || id == "romfs") {
         starts = false;
     }
     if (changed || removed) {
