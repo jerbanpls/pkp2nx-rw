@@ -49,9 +49,13 @@ void boot_apply_network(void)
     }
     /* The home server's certificate for Cloud Islands, DER. ipc keeps it. */
     size_t n = 0;
-    const uint8_t *ca = boot_read_file(O2N_CLOUD_CA_PATH, &n, CA_MAX);
-    if (ca) {
-        n = n < CA_MAX ? n : CA_MAX;
+    uint8_t *ca = boot_read_file(O2N_CLOUD_CA_PATH, &n, CA_MAX);
+    if (ca && n > CA_MAX) {
+        O2N_ERR("Cloud Islands: %s has %lu bytes, more than the %u a certificate may have: it is "
+                "not used, and the game keeps the console's certificates",
+                O2N_CLOUD_CA_PATH, LU(n), CA_MAX);
+        free(ca);
+    } else if (ca) {
         o2n_ipc_set_cloud_ca(ca, n);
         O2N_INFO("Cloud Islands: %s, %lu bytes: the game trusts it in place of the console's "
                  "built-in certificates",
