@@ -197,10 +197,10 @@ bool boot_check_profile(void)
                          "upload it again",
                          O2N_GAME_INFO_NAME, gi->bad_line[O2N_BAD_GONE_KEY], key->name, key->why);
     }
-    const int clash = o2n_code_clash(&gi->code, gi->patch, gi->patch_count);
-    if (clash >= 0) {
+    const O2nPatch *const clash = o2n_code_clash(&gi->code, gi->patch, gi->patch_count);
+    if (clash) {
         return boot_fail("%s: patch cave+0x%x: a code line sets that word too",
-                         O2N_GAME_INFO_NAME, gi->patch[clash].offset);
+                         O2N_GAME_INFO_NAME, clash->offset);
     }
     for (uint32_t k = 0; k < gi->probe_if_count; k++) {
         const O2nPeek *at = &gi->probe_if[k].at;

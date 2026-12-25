@@ -710,10 +710,10 @@ static bool apply_patches(uint32_t *cave)
         g_boot.nro_patch_n = (uint32_t)waiting;
         O2N_INFO("profile: %d patch word(s) wait for modules loaded at run time", waiting);
     }
-    const int clash = o2n_code_clash(&gi->code, use, n);
-    if (clash >= 0) {
-        return code_fail("cave+0x%x (%s): a code line sets that word too", use[clash].offset,
-                         use[clash].note);
+    const O2nPatch *const clash = o2n_code_clash(&gi->code, use, n);
+    if (clash) {
+        return code_fail("cave+0x%x (%s): a code line sets that word too", clash->offset,
+                         clash->note);
     }
     if (sc.on) {
         log_scene(&sc, plan.scene_count);
@@ -722,11 +722,8 @@ static bool apply_patches(uint32_t *cave)
         return false;
     }
     bool applied[O2N_PATCH_USE_MAX] = {false};
-    const O2nPatchImage own = {
-        .name = O2N_PATCH_CAVE, .bytes = (uint8_t *)cave, .text_size = cave_bytes};
-    if (cave && (o2n_code_place(&gi->code, cave, cave_bytes, boot_text, NULL, g_why,
-                                sizeof(g_why)) < 0 ||
-                 o2n_patch_apply(&own, use, n, applied, g_why, sizeof(g_why)) < 0)) {
+    if (cave && o2n_cave_write(&gi->code, cave, cave_bytes, use, n, applied, boot_text, NULL,
+                               g_why, sizeof(g_why)) < 0) {
         return false;
     }
     for (uint32_t m = 0; m < g_boot.lay.count; m++) {

@@ -8,10 +8,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* limits */
-#define O2N_PATCH_MAX 512
-#define O2N_PATCH_MODULE_MAX 16
-#define O2N_PATCH_NOTE_MAX 64
+/* limits of a profile's patches */
+enum {
+    O2N_PATCH_MAX = 512,       /* patch lines */
+    O2N_PATCH_MODULE_MAX = 16, /* bytes of a module's name */
+    O2N_PATCH_NOTE_MAX = 64    /* bytes of a note kept */
+};
 /* the module name of our own code area */
 #define O2N_PATCH_CAVE "cave"
 #define O2N_PATCH_CAVE_MAX 0x4000u
@@ -58,12 +60,12 @@ int o2n_patch_split_nro(O2nPatch *patches, uint32_t *count,
 /* ---- profile lines ---- */
 bool o2n_patch_parse(const char *value, O2nPatch *out);
 bool o2n_patch_parse_entry(const char *value, O2nPatch *out);
-uint32_t o2n_patch_cave_bytes(const O2nPatch *patches, uint32_t count);
 bool o2n_code_parse(const char *value, O2nCode *code); /* a code line */
-bool o2n_code_has(const O2nCode *code, uint32_t off);
-int o2n_code_clash(const O2nCode *code, const O2nPatch *patches, uint32_t count);
+/* The first patch that writes a word of the cave that a code line gives, or NULL. */
+const O2nPatch *o2n_code_clash(const O2nCode *code, const O2nPatch *patches, uint32_t count);
 /* ---- branches: encode one, then fill in all of them ---- */
-bool o2n_patch_branch(uint64_t site, uint64_t target, bool link, uint32_t *word);
+/* The instruction at site that branches to target; 0 (which is no branch) when it cannot. */
+uint32_t o2n_patch_branch(uint64_t site, uint64_t target, bool link);
 int o2n_patch_branches(O2nPatch *patches, uint32_t count,
                        O2nPatchTextFn text, void *ctx, char *err, size_t errsz);
 /* ---- writing: check every old word, then change the image ---- */
@@ -77,5 +79,8 @@ int o2n_patch_apply(const O2nPatchImage *image, const O2nPatch *patches, uint32_
                     bool *applied, char *err, size_t errsz);
 /* ---- the cave ---- */
 uint32_t o2n_cave_need(const O2nCode *code, const O2nPatch *patches, uint32_t count);
-int o2n_code_place(const O2nCode *code, uint32_t *cave, uint32_t cave_bytes,
+/* Puts the code lines' words into the cave, then writes the patches that are in it, as
+   o2n_patch_apply() does. Below 0 with err. */
+int o2n_cave_write(const O2nCode *code, uint32_t *cave, uint32_t cave_bytes,
+                   const O2nPatch *patches, uint32_t count, bool *applied,
                    O2nPatchTextFn text, void *ctx, char *err, size_t errsz);
