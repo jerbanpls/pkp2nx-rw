@@ -8,8 +8,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define O2N_CS_TARGETS_MAX 256u
-#define O2N_CS_VALUES_MAX  32u
+/* The most bytes of targets and of values that are compared; a clear with more
+   is never left out. */
+enum { O2N_CS_TARGETS_MAX = 256, O2N_CS_VALUES_MAX = 32 };
 
 /* A cleared rectangle: its corner and size. */
 typedef struct {
