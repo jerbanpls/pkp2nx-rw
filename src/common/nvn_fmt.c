@@ -205,16 +205,13 @@ bool o2n_nvn_tic_view_dims(uint32_t tic[8], uint32_t image_dk, uint32_t view_dk)
     return true;
 }
 
-static int32_t api_minor=O2N_NVN_API_MINOR_DEFAULT;
-static uint32_t minimum=512;
-void o2n_nvn_set_api_minor(int32_t minor) {api_minor=minor;}
-void o2n_nvn_set_command_min(uint32_t bytes) {minimum=bytes;}
+O2nNvnDeviceAsk g_o2n_nvn_device={.api_minor=O2N_NVN_API_MINOR_DEFAULT,.command_min=512};
 bool o2n_nvn_device_info(uint32_t item,int32_t *out)
 {
     switch(item) {
     case 0: *out=O2N_NVN_API_MAJOR;break;
-    case 1: *out=api_minor;break;
-    case 0x15: *out=minimum;break;
+    case 1: *out=g_o2n_nvn_device.api_minor;break;
+    case 0x15: *out=g_o2n_nvn_device.command_min;break;
     case 0x5a: *out=0;break;
     case 0x28: case 0x29: case 0x2a: *out=1;break;
     case 0x59: *out=2;break;

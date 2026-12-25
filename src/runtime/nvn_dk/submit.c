@@ -39,8 +39,6 @@ static struct {
 static bool g_kick_split;
 static uint32_t g_kick_parts;
 
-BOOT_OPTION(o2n_nvn_set_kick_split, bool, g_kick_split)
-
 /* The request's argument, as the driver has it. */
 typedef struct {
     u64 gpfifo;

@@ -79,7 +79,6 @@ static uint32_t g_display = 0x4F32444Fu, g_layer = 0x4F32434Cu;
 static uint32_t g_vi_users, g_display_opens;
 static bool g_layer_taken;
 static bool g_black_shown;
-static uint64_t g_attach_event; /* the SDK's function; 0: none */
 
 /* --- the first call of each hook ------------------------------------------------ */
 
@@ -92,7 +91,7 @@ static bool is_first(uint32_t hook) {
 #define FIRST_CALL(hook)                                                                       \
     do {                                                                                       \
         if (is_first(hook)) {                                                                  \
-            O2N_INFO("gfx: first call of %s; backtrace:", g_o2n_gfx_hooks[hook].name);         \
+            O2N_INFO("gfx: first call of %s; backtrace:", g_o2n_gfx_sdk.hooks[hook].name);         \
             o2n_gate_log_backtrace(O2N_LOG_INFO, FN(__builtin_frame_address(0)));              \
         }                                                                                      \
     } while (0)
@@ -125,7 +124,7 @@ static _Noreturn void end_game(uint32_t reason, uint64_t kind, uint64_t hook, ui
 
 /* From hook_asm.s: a function of the table without one of ours. */
 _Noreturn void o2n_hook_missing(uint32_t idx, uint64_t lr, uint64_t fp) {
-    const char *const name = idx < g_o2n_gfx_hook_count ? g_o2n_gfx_hooks[idx].name : "?";
+    const char *const name = idx < g_o2n_gfx_sdk.hook_count ? g_o2n_gfx_sdk.hooks[idx].name : "?";
     O2N_ERR("%s does nothing here (in the SDK it talks to the Switch 2's graphics supervisor); "
             "caller %s",
             name, place_of(lr).text);
@@ -343,10 +342,6 @@ static uint32_t hk_vi_buffer_max(uint32_t *out, const void *display) {
     return 0;
 }
 
-void o2n_gfx_set_attach_event(uint64_t fn) {
-    g_attach_event = fn;
-}
-
 static uint32_t hk_vi_vsync_event(void *ev, const void *display) {
     FIRST_CALL(H_VI_VSYNC_EVENT);
     if (display != &g_display)
@@ -354,7 +349,7 @@ static uint32_t hk_vi_vsync_event(void *ev, const void *display) {
     const char *lacks = NULL;
     if (!ev)
         lacks = "no event";
-    else if (!g_attach_event)
+    else if (!g_o2n_gfx_sdk.attach_event)
         lacks = "the game has no nn::os::AttachReadableHandleToSystemEvent";
     if (lacks) {
         O2N_ERR("nn::vi::GetDisplayVsyncEvent: %s", lacks);
@@ -368,7 +363,7 @@ static uint32_t hk_vi_vsync_event(void *ev, const void *display) {
     }
     /* Not managed: the handle stays the runtime's. 1: a wait on it clears it. */
     void (*const attach)(void *event, uint32_t handle, bool managed, int clear_mode) =
-        (void *)(uintptr_t)g_attach_event;
+        (void *)(uintptr_t)g_o2n_gfx_sdk.attach_event;
     attach(ev, handle, false, 1);
     O2N_INFO("nn::vi::GetDisplayVsyncEvent: the game gets the display's own");
     return 0;
@@ -505,7 +500,7 @@ static void hk_vi_hdr_tone_clear(void *layer) {
 /* One the game never calls as far as is known: it stops with its name. */
 #define NONE(n) {n, MISSING}
 
-const O2nHookDef g_o2n_gfx_hooks[] = {
+static const O2nHookDef k_hooks[] = {
     [H_INIT_GRAPHICS] = {"_ZN2nv18InitializeGraphicsEPvm", FN(hk_initialize_graphics)},
     [H_SET_ALLOCATOR] = {"_ZN2nv20SetGraphicsAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_", FN(hk_set_graphics_allocator)},
     [H_NVN_BOOTSTRAP] = {"nvnBootstrapLoader", FN(hk_nvn_bootstrap_loader)},
@@ -608,6 +603,6 @@ const O2nHookDef g_o2n_gfx_hooks[] = {
     NONE("_Z35nvnTextureInitializeFromNativeImageP10NVNtextureP14NVNnativeImage"),
 };
 
-const uint32_t g_o2n_gfx_hook_count = O2N_ARRAY_SIZE(g_o2n_gfx_hooks);
+O2nGfxSdk g_o2n_gfx_sdk = {.hooks = k_hooks, .hook_count = O2N_ARRAY_SIZE(k_hooks)};
 
-_Static_assert(O2N_ARRAY_SIZE(g_o2n_gfx_hooks) <= O2N_HOOK_TABLE_MAX, "hook table");
+_Static_assert(O2N_ARRAY_SIZE(k_hooks) <= O2N_HOOK_TABLE_MAX, "hook table");

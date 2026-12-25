@@ -72,9 +72,9 @@ static void getters(void)
 int main(void)
 {
     CHECK(!o2n_nvn_state_lookup("not-an-nvn-function"));
-    CHECK(o2n_nvn_state_count==204);
-    for(size_t i=0;i<o2n_nvn_state_count;++i)
-        CHECK(o2n_nvn_state_lookup(o2n_nvn_state_entries[i].name)==o2n_nvn_state_entries[i].fn);
+    CHECK(o2n_nvn_state_calls.count==204);
+    for(size_t i=0;i<o2n_nvn_state_calls.count;++i)
+        CHECK(o2n_nvn_state_lookup(o2n_nvn_state_calls.entry[i].name)==o2n_nvn_state_calls.entry[i].fn);
     NvnBlendState blend;
     CALL(BlendStateSetDefaults,Default)(&blend);
     CHECK(blend.target==0xc0000 && blend.state==0x1088c29);

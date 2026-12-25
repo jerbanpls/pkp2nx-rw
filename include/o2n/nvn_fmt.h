@@ -33,5 +33,9 @@ bool o2n_nvn_vattrib_bad(uint32_t word);
 bool o2n_nvn_tic_view_dims(uint32_t tic[8], uint32_t image_dk, uint32_t view_dk); /* texture header of a view */
 /* ---- the device ---- */
 bool o2n_nvn_device_info(uint32_t item, int32_t *out);
-void o2n_nvn_set_api_minor(int32_t minor);
-void o2n_nvn_set_command_min(uint32_t bytes);
+/* what of the device's answers can be changed */
+typedef struct {
+    int32_t api_minor;
+    uint32_t command_min; /* least command memory */
+} O2nNvnDeviceAsk;
+extern O2nNvnDeviceAsk g_o2n_nvn_device;

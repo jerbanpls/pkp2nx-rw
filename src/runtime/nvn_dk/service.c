@@ -417,7 +417,7 @@ uint32_t o2n_nvn_service(void *call)
  * The queue's head and the entries up to it belong to the game threads that
  * queue; the service thread reads them after an acquire of the head, runs
  * them in order and gives them back with a release of the tail. A request
- * (o2n_gfx_run, o2n_gfx_peek) is a call a game thread stands waiting for: it
+ * (o2n_gfx_run, o2n_gfx_request) is a call a game thread stands waiting for: it
  * comes after the work queued before it, unless that work cannot matter to
  * it. All of this runs on the service thread. */
 
@@ -440,12 +440,16 @@ typedef struct {
 
 static Request request_look(void)
 {
-    uint64_t arg[2]; /* of the runtime's own: the dispatcher, the call */
     Request r = {0};
-    const uint32_t op = o2n_gfx_peek(arg, &r.seq);
-    r.any = op != O2N_GFX_OP_NONE;
-    if (op == O2N_GFX_OP_RUN && arg[0] == (uint64_t)(uintptr_t)o2n_nvn_service) {
-        r.call = (NvnCall *)(uintptr_t)arg[1];
+    const O2nGfxRequest *const box = o2n_gfx_request();
+    if (!box) {
+        return r;
+    }
+    r.any = true;
+    r.seq = box->number;
+    /* Of the runtime's own: arg are the dispatcher and the call. */
+    if (box->op == O2N_GFX_OP_RUN && box->arg[0] == (uint64_t)(uintptr_t)o2n_nvn_service) {
+        r.call = (NvnCall *)(uintptr_t)box->arg[1];
     }
     return r;
 }
@@ -577,7 +581,7 @@ static bool post_entry_run(const NvnPostEntry *e)
 
 /* Runs one piece of queued work: a present that was set aside and has its
    image, or the oldest call. False: there is none. */
-bool o2n_nvn_post_step(void)
+static bool post_step(void)
 {
     if (pp_step()) {
         return true;
@@ -675,7 +679,7 @@ static bool sync_early(const Request *r)
     g_nc_calls[NC_SYNC_POLL]++;
     g_post_early++;
     c->result = answer;
-    o2n_gfx_serve_done(0);
+    o2n_gfx_answered();
     return true;
 }
 
@@ -685,7 +689,7 @@ static bool made_early(NvnCall *c)
 {
     (void)o2n_nvn_service(c); /* its answer is in the call */
     g_post_early_made++;
-    o2n_gfx_serve_done(0);
+    o2n_gfx_answered();
     return true;
 }
 
@@ -722,9 +726,15 @@ bool o2n_nvn_serve_early(void)
     }
 }
 
-/* The service loop has a request in front of it: does one thing that comes
-   before that, if there is any. False: the request is to be served now. */
-bool o2n_nvn_before_request(void)
+bool o2n_nvn_work(bool asked)
 {
-    return !request_ready() && (o2n_nvn_serve_early() || o2n_nvn_post_step());
+    if (asked) {
+        if (request_ready()) {
+            return false;
+        }
+        if (o2n_nvn_serve_early()) {
+            return true;
+        }
+    }
+    return post_step();
 }

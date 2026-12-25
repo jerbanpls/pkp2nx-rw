@@ -13,10 +13,14 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "o2n/gsfold.h"
 #include "o2n/nvn_pack.h"
 #include "o2n/romfs.h"
 #include "o2n/util.h"
+
+/* A list the shader build can write next to the pack. The runtime does not
+   read it, as Pokopia has no shader for it; it is known here so that removing
+   a game removes the file too. */
+#define GSFOLD_FILE "shaders.gsfold"
 
 #define FOLDER_MAX 64
 #define PART_SUFFIX ".part"
@@ -265,7 +269,7 @@ static void plan_pack_files(O2nRemovePlan *plan, unsigned part, Path *game) {
     }
     plan_file_in(plan, part, game, O2N_PACK_FIX_NAME);
     plan_file_in(plan, part, game, O2N_SBUF_NAME);
-    plan_file_in(plan, part, game, O2N_GSFOLD_NAME);
+    plan_file_in(plan, part, game, GSFOLD_FILE);
     plan_file_in(plan, part, game, O2N_WARM_NAME);
 }
 

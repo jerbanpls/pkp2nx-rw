@@ -35,18 +35,14 @@ static struct {
     } waited;
 } g_pres;
 
-/* gpu_swapchain_images (o2n/config.h). */
-static uint32_t g_images_wanted;
-
-BOOT_OPTION(o2n_nvn_set_swapchain_images, uint32_t, g_images_wanted)
-
-/* How many images a new swapchain gets for a window of that many textures:
-   as many, unless the option has a number that works. With one image nothing
-   could be drawn while it is shown; for the most see NvnWinHost.images. */
+/* How many images a new swapchain gets for a window of that many textures: as
+   many, unless gpu_swapchain_images has a number that works. With one image
+   nothing could be drawn while it is shown; for the most see
+   NvnWinHost.images. */
 static uint32_t swapchain_images(uint32_t textures)
 {
-    const bool usable = g_images_wanted > 1 && g_images_wanted <= NVN_SC_IMAGES_MAX;
-    return usable ? g_images_wanted : textures;
+    const uint32_t asked = g_profile->game->swapchain_images;
+    return asked > 1 && asked <= NVN_SC_IMAGES_MAX ? asked : textures;
 }
 
 /* The present gate (o2n/pgate.h). */

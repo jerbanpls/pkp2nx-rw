@@ -4,6 +4,8 @@
 #include <string.h>
 #include <math.h>
 
+const float o2n_up_strength[O2N_UP_COUNT]={0.0f,1.0f,0.87055056f};
+
 /* A mode as the profile names it, and as the pages do, alone and behind FXAA. */
 static const struct {
     const char *name, *label, *with_fxaa;
@@ -201,7 +203,7 @@ uint32_t o2n_up_fxaa_hdr_check(const uint16_t *a,uint32_t *blended,uint32_t *fir
 /* Synthetic stripes and off-centre disc exercise edge directions. The
  * EASU kernel below is independently evaluated from the public FidelityFX
  * FSR 1 mathematical description (AMD MIT notice: src/runtime/shaders/LICENSE-FSR1.txt). */
-void o2n_up_edge_source(uint32_t *a)
+static void edge_source(uint32_t *a)
 {
     for(int y=0;y<20;y++)for(int x=0;x<20;x++){
         int i=x-2,j=y-2;
@@ -271,19 +273,20 @@ static uint32_t interpolate(const uint32_t *a,int output_x,int output_y)
     for(unsigned c=0;c<3;c++)result|=(uint32_t)(clampf(rgb[c]/sum,lo[c],hi[c])+.5f)<<(8*c);
     return result;
 }
-void o2n_up_edge_expect(uint32_t *a)
+void o2n_up_edge_picture(uint32_t *a,bool scaled)
 {
-    uint32_t source[400];o2n_up_edge_source(source);
+    if(!scaled){edge_source(a);return;}
+    uint32_t source[O2N_UP_EDGE_SRC*O2N_UP_EDGE_SRC];edge_source(source);
     for(int y=0;y<32;y++)for(int x=0;x<32;x++)a[y*32+x]=interpolate(source,x,y);
 }
-uint32_t o2n_up_edge_check(const uint32_t *a,uint32_t *worst)
+O2nUpEdge o2n_up_edge_check(const uint32_t *a)
 {
-    uint32_t reference[1024],bad=0,max=0;o2n_up_edge_expect(reference);
+    uint32_t reference[O2N_UP_EDGE_DST*O2N_UP_EDGE_DST];o2n_up_edge_picture(reference,true);
+    O2nUpEdge found={0};
     for(unsigned p=0;p<1024;p++)for(unsigned c=0;c<3;c++){
         unsigned d=diff(channel(a[p],c),channel(reference[p],c));
-        if(d>O2N_UP_EDGE_TOL)++bad;
-        if(d>max)max=d;
+        if(d>O2N_UP_EDGE_TOL)++found.wrong;
+        if(d>found.worst)found.worst=d;
     }
-    if(worst)*worst=max;
-    return bad;
+    return found;
 }

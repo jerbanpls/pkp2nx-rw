@@ -665,18 +665,18 @@ static struct {
 
 static void nv_step(const char *name)
 {
-    uint32_t bytes[4], err;
+    O2nNvStatus is;
     size_t len = strlen(g_nv_steps.text), room = sizeof(g_nv_steps.text) - len;
     char *end = g_nv_steps.text + len;
     if (room <= 1) {
         return;
     }
     const char *comma = g_nv_steps.n++ ? ", " : "";
-    if (o2n_nv_status(bytes, &err) != 0) {
+    if (o2n_nv_status(&is) != 0) {
         snprintf(end, room, "%s%s ?", comma, name);
     } else {
-        snprintf(end, room, "%s%s %u/%u/%u/%u", comma, name, bytes[0] >> 10, bytes[1] >> 10,
-                 bytes[2] >> 10, bytes[3] >> 10);
+        snprintf(end, room, "%s%s %u/%u/%u/%u", comma, name, is.size[0] >> 10, is.size[1] >> 10,
+                 is.size[2] >> 10, is.size[3] >> 10);
     }
 }
 

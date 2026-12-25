@@ -97,8 +97,6 @@ static const char *const k_mk_at[] = {
     "after the present's own work",
 };
 
-BOOT_OPTION(o2n_nvn_set_marks, bool, g_mk_want)
-
 /* The memory of the marks, with the first one. */
 static SELDOM bool mk_init(void)
 {

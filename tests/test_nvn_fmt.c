@@ -33,8 +33,8 @@ int main(void)
     CHECK(o2n_nvn_tic_view_dims(tic,68,37) && tic[4]==5 && tic[5]==2);
     CHECK(!o2n_nvn_tic_view_dims(tic,68,68));
     int32_t value;
-    o2n_nvn_set_api_minor(19);CHECK(o2n_nvn_device_info(1,&value)&&value==19);
-    o2n_nvn_set_command_min(2048);CHECK(o2n_nvn_device_info(0x15,&value)&&value==2048);
+    g_o2n_nvn_device.api_minor=19;CHECK(o2n_nvn_device_info(1,&value)&&value==19);
+    g_o2n_nvn_device.command_min=2048;CHECK(o2n_nvn_device_info(0x15,&value)&&value==2048);
     if(failures)return 1;
     puts("NVN_FMT_PASS");
 }

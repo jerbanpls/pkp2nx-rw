@@ -324,7 +324,7 @@ static void fp_waits_log(uint64_t n)
 static void fp_recorder_log(uint64_t n)
 {
     const uint64_t *t = g_fp.w.tot;
-    const O2nNvnCbStats *s = &g_o2n_nvn_cb_stats;
+    const O2nNvnCbStats *s = &g_o2n_nvn_rec.stats;
     O2N_INFO("frame pacing: on the CPU the game's presenting thread needed %lu.%lu ms a frame, for "
              "everything between two presents but waits and the sleep of fps_limit",
              TENTHS(ms10(t[TOT_PCPU], n)));
@@ -339,7 +339,7 @@ static void fp_recorder_log(uint64_t n)
                   TENTHS(t[TOT_RECS] * 10 / n), UL((t[TOT_REC_BYTES] >> 10) / n),
                   TENTHS(t[TOT_CB_CMD] * 10 / n), TENTHS(t[TOT_CB_CTL] * 10 / n),
                   TENTHS(ms10(t[TOT_CB_TICKS], n)), TENTHS(ms10(g_fp.w.cb_max, 1)));
-    if (g_o2n_nvn_cmd_remember) {
+    if (g_o2n_nvn_rec.remember) {
         static uint64_t raised_last, bytes_last;
         const uint64_t raised = grown_at(&raised_last, &s->raised);
         const uint64_t bytes = grown_at(&bytes_last, &s->raised_bytes);
@@ -347,8 +347,8 @@ static void fp_recorder_log(uint64_t n)
                  "for command memory was for as much as the last round used, %lu bytes on average",
                  TENTHS(raised * 10 / n), UL(raised ? bytes / raised : 0));
     }
-    const bool spills_now = __atomic_load_n(&g_o2n_nvn_cmd_spill, __ATOMIC_RELAXED);
-    if (spills_now || g_o2n_nvn_cmd_spill_alt) {
+    const bool spills_now = __atomic_load_n(&g_o2n_nvn_rec.spill, __ATOMIC_RELAXED);
+    if (spills_now || g_o2n_nvn_rec.spill_alt) {
         static uint64_t spills_last, bytes_last, fails_last;
         const uint64_t spills = grown_at(&spills_last, &s->spills);
         const uint64_t bytes = grown_at(&bytes_last, &s->spill_bytes);
@@ -359,7 +359,7 @@ static void fp_recorder_log(uint64_t n)
                       "%lu.%lu times a frame the runtime gave a block of its own and did not call "
                       "the game's memory callback, for %lu KiB of records a frame; %lu.%lu times "
                       "it had none. It holds %u blocks now, and held %u at most",
-                      g_o2n_nvn_cmd_spill_alt ? "alternate" : "spill", spills_now ? "on" : "off",
+                      g_o2n_nvn_rec.spill_alt ? "alternate" : "spill", spills_now ? "on" : "off",
                       TENTHS(spills * 10 / n), UL((bytes >> 10) / n), TENTHS(fails * 10 / n),
                       held, held_most);
     }
@@ -491,7 +491,7 @@ static void fp_alternate(uint32_t windows)
         /* Game threads read these: in the gate at a lock wait, in the
            recorder when a command buffer is out of memory. */
         {g_o2n_lock_spin.mode == O2N_LOCK_SPIN_ALTERNATE, &g_o2n_lock_spin.on},
-        {g_o2n_nvn_cmd_spill_alt, &g_o2n_nvn_cmd_spill},
+        {g_o2n_nvn_rec.spill_alt, &g_o2n_nvn_rec.spill},
     };
     uint32_t every = 1;
     for (uint32_t i = 0; i < sizeof(s) / sizeof(s[0]); i++) {

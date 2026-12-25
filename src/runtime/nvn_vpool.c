@@ -553,12 +553,12 @@ static uint32_t vmap_one(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, con
     if (q->pslot && !p) {
         return REFUSED;
     }
-    const uint32_t why =
-        o2n_vmap_check(q->voff, q->size, v->size, p != NULL, q->poff, p ? p->size : 0);
+    const char *const why =
+        o2n_vmap_refusal(q->voff, q->size, v->size, p != NULL, q->poff, p ? p->size : 0);
     if (why) {
         ONCE("NVN: MapVirtual, pool %u: a mapping of 0x%lx bytes at 0x%lx (out of pool %u + 0x%lx) "
              "is %s and is not made",
-             slot, UL(q->size), UL(q->voff), q->pslot, UL(q->poff), o2n_vmap_why(why));
+             slot, UL(q->size), UL(q->voff), q->pslot, UL(q->poff), why);
         return REFUSED;
     }
     bool known = true;

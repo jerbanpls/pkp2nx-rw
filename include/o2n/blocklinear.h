@@ -38,12 +38,6 @@ static inline uint64_t o2n_bl_line(uint32_t y, uint32_t width_bytes, uint32_t ti
     return ((above << tile_h) + (gob_row & ((1u << tile_h) - 1u))) << 9;
 }
 
-static inline uint64_t o2n_bl_offset(uint32_t x, uint32_t y, uint32_t width_bytes, uint32_t tile_h)
-{
-    return o2n_bl_line(y, width_bytes, tile_h) + ((uint64_t)(x >> 6) << (9u + tile_h)) +
-           o2n_bl_gob_offset(x % 64u, y % 8u);
-}
-
 /* bytes of a level: whole blocks */
 static inline uint64_t o2n_bl_size(uint32_t width_bytes, uint32_t rows, uint32_t tile_h)
 {

@@ -41,7 +41,6 @@
 
 /* What nro.c keeps. The parts that no boot changes are here from the start. */
 static O2nRo g_ro = {
-    .by_name.at = g_o2n_gfx_hooks,
     .enter.game_log = (uintptr_t)&o2n_game_log_entry,
     .enter.probes = (uintptr_t)&o2n_probe_entry,
 };
@@ -206,7 +205,7 @@ typedef struct {
 
 static bool copy_path(CopyPath *p, const char *id)
 {
-    const char *const base = o2n_nvn_game_dir(); /* "": none */
+    const char *const base = g_o2n_gfx.game_dir; /* "": none */
     const int chars = snprintf(p->part, sizeof(p->part), "%s/%s/%s.nro" PART_SUFFIX, base,
                                O2N_MODULE_DIR, id);
     if (!*base || chars < 0 || (size_t)chars >= sizeof(p->part)) {
@@ -489,6 +488,7 @@ void o2n_ro_setup(const O2nRoPlan *plan)
     memset(g_ro.mod, 0, sizeof(g_ro.mod));
     g_ro.nids = 0;
 
-    g_ro.by_name.n = g_o2n_gfx_hook_count;
+    g_ro.by_name.at = g_o2n_gfx_sdk.hooks;
+    g_ro.by_name.n = g_o2n_gfx_sdk.hook_count;
     g_ro.plan = *plan;
 }

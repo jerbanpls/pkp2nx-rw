@@ -128,7 +128,7 @@ static void compute_wait(NvnQueueHost *q)
 
 /* --- options for the GPU ------------------------------------------------------- */
 
-/* gpu_serialize (o2n_nvn_set_serialize): finds out whether a hang depends on
+/* gpu_serialize: finds out whether a hang depends on
    the replay getting ahead of the GPU, by making the service thread wait. */
 enum {
     SERIAL_OFF,
@@ -158,33 +158,18 @@ static struct {
     } kick[NVN_MAX_QUEUES];
 } g_serial;
 
-BOOT_OPTION(o2n_nvn_set_serialize, uint32_t, g_serial.mode)
-
 /* gpu_zcull: which game queues get a zcull context. In deko3d each has its
    own context over one shared zcull region, which the GPU saves and restores
    whenever it changes queues (one waits for an event of another). */
 enum { ZCULL_ALL, ZCULL_MAIN, ZCULL_NONE };
-static uint32_t g_zcull;
-
-BOOT_OPTION(o2n_nvn_set_zcull, uint32_t, g_zcull)
 
 /* gpu_target_barrier, the barriers it added and how many of them the last
    summary had. */
 static AltOption g_target_barrier = {.on = true};
 static uint64_t g_tb_added, g_tb_logged;
 
-void o2n_nvn_set_target_barrier(uint32_t mode)
-{
-    g_target_barrier = alt_option(mode, O2N_TARGET_BARRIER_OFF);
-}
-
 /* gpu_barrier_l2 (o2n/config.h): barrier_caches. */
 static AltOption g_barrier_l2;
-
-void o2n_nvn_set_barrier_l2(uint32_t mode)
-{
-    g_barrier_l2 = alt_option(mode, O2N_BARRIER_L2_OFF);
-}
 
 /* gpu_l2_wait: where a SetReference goes before deko3d's L2 flush. The
    Switch 1 driver has SetReference ahead of its L2 flush and none at a queue
@@ -196,19 +181,11 @@ enum {
 };
 static uint32_t g_l2_wait;
 
-BOOT_OPTION(o2n_nvn_set_l2_wait, uint32_t, g_l2_wait)
-
 /* A barrier of the runtime's own that invalidates the L2 and those caches. */
 static void l2_barrier(DkCmdBuf cb, uint32_t caches)
 {
     dkCmdBufBarrier(cb, g_l2_wait & L2_WAIT_IN_LIST ? DkBarrier_Full : DkBarrier_None,
                     DkInvalidateFlags_L2Cache | caches);
-}
-
-/* async_submit: from here on queue work goes through the post thread. */
-void o2n_nvn_set_async_submit(bool async)
-{
-    __atomic_store_n(&g_nvn_post.on, async, __ATOMIC_RELEASE);
 }
 
 /* --- gpu_serialize's waits */
@@ -547,7 +524,8 @@ static uint32_t queue_init(uint32_t slot, uint32_t flags)
     want.perWarpScratchMemorySize = size->scratch;
     want.commandMemorySize = size->cmdmem;
     want.flushThreshold = size->cmdmem; /* why: at FIRST_QUEUE_JOBS */
-    const bool no_zcull = g_zcull == ZCULL_NONE || (g_zcull == ZCULL_MAIN && small);
+    const uint32_t zcull = g_profile->game->zcull;
+    const bool no_zcull = zcull == ZCULL_NONE || (zcull == ZCULL_MAIN && small);
     want.flags |= no_zcull ? DkQueueFlags_DisableZcull : 0;
     if (r->ring) {
         DkCmdBufMaker recorder;

@@ -705,17 +705,11 @@ static const uint8_t *picture_of(const O2nMovieDec *d, int32_t i, size_t need) {
 }
 
 /* The client's texture behind an output buffer. */
-typedef struct {
-    void *tex;
-    int w, h;
-    uint32_t format;
-} Target;
-
-static bool target_of(O2nMovieDec *d, const void *buf, Target *t) {
+static bool target_of(O2nMovieDec *d, const void *buf, O2nNvnTarget *t) {
     const Memory m = buffer_memory(buf);
-    *t = (Target){.tex = m.at};
+    *t = (O2nNvnTarget){.tex = m.at};
     if (m.size >= 8u && readable(m.at, 0x80u) &&
-        o2n_nvn_movie_texture(t->tex, &t->w, &t->h, &t->format))
+        o2n_nvn_movie_texture(t))
         return true;
     if (mv_first(d, MV_TOLD_NO_TEXTURE))
         MV_ERR(d, "texture-mode buffer %p (%lu bytes) is not a texture the runtime made", t->tex,
@@ -746,7 +740,7 @@ static bool target_bgr(O2nMovieDec *d, uint32_t format) {
 
 /* Converts a picture and writes it into the texture, as much as fits; the times
    both took go to us[]. False: no memory for that. */
-static bool target_draw(O2nMovieDec *d, const uint8_t *nv12, const Target *t, bool bgr,
+static bool target_draw(O2nMovieDec *d, const uint8_t *nv12, const O2nNvnTarget *t, bool bgr,
                         uint64_t us[2]) {
     const MvSize s = mv_size(d);
     const int w = t->w < s.w ? t->w : s.w, h = t->h < s.h ? t->h : s.h;
@@ -785,7 +779,7 @@ static void target_signal(O2nMovieDec *d, const void *buf) {
 
 /* Both give the picture of output i to the client. False: its buffer will not do. */
 static bool output_to_texture(O2nMovieDec *d, int32_t i, const void *buf) {
-    Target t;
+    O2nNvnTarget t;
     if (!target_of(d, buf, &t)) return false;
     const bool bgr = target_bgr(d, t.format);
     const MvSize s = mv_size(d);

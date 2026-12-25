@@ -12,8 +12,6 @@ static uint32_t g_discard_pool; /* its slot, 0: none */
 static uint64_t g_discarded, g_discarded_bytes; /* textures left out, and their size */
 static uint64_t g_discard_sweeps;
 
-BOOT_OPTION(o2n_nvn_set_discard_pool, uint32_t, g_discard_pool)
-
 /* Whether a partial block lies under the pool's window at offset off. */
 static bool window_used(const NvnPoolHost *h, uint64_t off)
 {
@@ -856,8 +854,6 @@ static uint32_t tex_init(NvnCall *c)
 /* --- samplers ---------------------------------------------------------------------- */
 
 static float g_max_aniso; /* gpu_max_anisotropy; 0: as the game asks */
-
-BOOT_OPTION(o2n_nvn_set_max_anisotropy, uint32_t, g_max_aniso)
 
 /* Counts what the game asked for: 1, 2, 4, 8, and 16 or more. */
 static void aniso_count(float asked)

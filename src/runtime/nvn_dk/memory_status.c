@@ -24,8 +24,6 @@ void o2n_nvn_pool_spans(O2nSpanFn *fn, void *ctx)
     }
 }
 
-BOOT_OPTION(o2n_nvn_gpu_pools_on, bool, g_gpu_pools_on)
-
 /* The memory of the block being made, which no pool shows yet. It stays until
    the next block, and by then this one is in its pool. The service thread
    writes it and the supervisor reads it; the turn is odd during a write, so

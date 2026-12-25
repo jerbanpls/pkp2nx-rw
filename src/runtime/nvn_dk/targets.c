@@ -254,8 +254,6 @@ static struct {
     uint64_t sets; /* conditions set since the last frame pacing summary */
 } g_rc;
 
-BOOT_OPTION(o2n_nvn_set_render_cond, uint32_t, g_rc.mode)
-
 static bool rc_counts(void)
 {
     return g_rc.mode != O2N_RENDER_COND_OFF && !g_rc.left_out;

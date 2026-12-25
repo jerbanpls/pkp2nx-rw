@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PKP2NX contributors
 """Makes shaders.gsfold, the table beside a shader pack that lets the runtime
-draw pass-through geometry shaders as plain draws (include/o2n/gsfold.h).
+draw pass-through geometry shaders as plain draws.
 
 usage:
   o2n_gsfold.py <out shaders.gsfold> <work dir> [<work dir> ...]
@@ -26,7 +26,7 @@ from o2n_gsfold_read import (ADD, AND, CONST, F2I, F2U, FLAG_RELATIVE, LOAD,  # 
                              MUL, OR, SAR, SHL, SHR, SUB, XOR, NoRecipe, recipe)
 from o2n_shb_store import GLSL, NOTE, Store  # noqa: E402
 
-# include/o2n/gsfold.h
+# the runtime knows the name (src/common/remove.c)
 GSFOLD_NAME = "shaders.gsfold"
 GSFOLD_MAGIC = b"O2NGSFD1"
 GSFOLD_MAX = 4096

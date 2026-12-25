@@ -284,9 +284,6 @@ uint32_t o2n_nvn_commit(NvnPoolHost *pool, uint32_t slot, uint64_t addr, uint64_
     return gpu_commit(pool, slot, addr, size);
 }
 
-/* gpu_map_quick */
-BOOT_OPTION(o2n_nvn_set_map_quick, bool, g_map_quick)
-
 static uint64_t g_nvn_blocks_made; /* partial blocks made so far, for the frame pacing report */
 
 /* --- gpu_pool_premap (nvn_premap.h) ---------------------------------------------
@@ -309,14 +306,10 @@ static struct {
     uint64_t made, used, dropped;
 } g_early = {.shut = UINT32_MAX};
 
-BOOT_OPTION(o2n_nvn_set_premap, bool, g_premap_on)
-
 /* frame_gen (o2n/lsfg.h): set at boot; cleared for the run when frame
    generation cannot work (no prepared shaders, an error). */
 static bool g_frame_gen_on;
 static uint64_t g_fg_pairs; /* game frames shown as a generated + real pair */
-
-BOOT_OPTION(o2n_nvn_set_frame_gen, bool, g_frame_gen_on)
 
 void o2n_nvn_premap_stats(uint64_t *made, uint64_t *used, uint64_t *dropped)
 {

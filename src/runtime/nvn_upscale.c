@@ -414,7 +414,7 @@ static void job_easu(uint32_t s, const Job *j, PassInput from, const DkImageView
     /* EASU reads them blended; the shader wants the edge image's size. */
     const Pass scale = {job_shader(j, SH_EASU), UBO_MAIN, {IMG_SOURCE, IMG_EDGES}, color, ci->h,
                         {0, 0, j->dst.w, j->dst.h}};
-    u = pass_uniforms(&scale, (PassInput){ei->w, ei->h, crop}, O2N_UP_FSR1_STRENGTH);
+    u = pass_uniforms(&scale, (PassInput){ei->w, ei->h, crop}, o2n_up_strength[O2N_UP_FSR1]);
     pass_draw(s, &scale, &u);
 }
 
@@ -477,11 +477,11 @@ static void job_record(uint32_t s, const Job *j)
         job_easu(s, j, from, &color, &edges);
         dkCmdBufBarrier(g_up.cmd, DkBarrier_Fragments, DkInvalidateFlags_Image);
         from = (PassInput){half->w, half->h, {0, 0, j->dst.w, j->dst.h}};
-        pass_to_target(s, j, UBO_RCAS, SH_RCAS, IMG_COLOR, from, O2N_UP_FSR1_STRENGTH);
+        pass_to_target(s, j, UBO_RCAS, SH_RCAS, IMG_COLOR, from, o2n_up_strength[O2N_UP_FSR1]);
     } else {
         /* Mode "none", with FXAA: bilinear alone. */
         pass_to_target(s, j, UBO_MAIN, SH_SHARP, IMG_SOURCE, from,
-                       g_up.mode == O2N_UP_SHARP ? O2N_UP_SHARP_STRENGTH : 0.0f);
+                       g_up.mode == O2N_UP_SHARP ? o2n_up_strength[O2N_UP_SHARP] : 0.0f);
     }
 }
 
@@ -729,7 +729,7 @@ static bool check_job(const Image *src, const Image *dst, CheckData at, Job job)
 static Job pattern_job(const Image *fsr, bool tone_map)
 {
     return (Job){
-        .crop = {O2N_UP_TEST_CROP_X, O2N_UP_TEST_CROP_Y, O2N_UP_TEST_CROP, O2N_UP_TEST_CROP},
+        .crop = {O2N_UP_TEST_CROP_AT, O2N_UP_TEST_CROP_AT, O2N_UP_TEST_CROP, O2N_UP_TEST_CROP},
         .dst = {0, 0, O2N_UP_TEST_RECT, O2N_UP_TEST_RECT},
         .tone_map = tone_map,
         .fsr = fsr,
@@ -768,12 +768,17 @@ static uint32_t check_edges(const Image *src, const Image *fsr, uint32_t *worst)
         [IMG_SOURCE] = &in, [IMG_COLOR] = &color, [IMG_EDGES] = &edges, [IMG_INPUT] = &in};
     job_descriptors(s, image);
     job_begin(s);
-    const uint32_t margin = O2N_UP_EDGE_CROP_XY, side = O2N_UP_EDGE_CROP;
+    const uint32_t margin = O2N_UP_EDGE_CROP_AT, side = O2N_UP_EDGE_CROP;
     const PassInput from = {src->w, src->h, {margin, margin, side, side}};
     const Job job = {.dst = {0, 0, O2N_UP_EDGE_DST, O2N_UP_EDGE_DST}, .fsr = fsr};
     job_easu(s, &job, from, &color, &edges);
     const bool ran = check_run(s, &color, O2N_UP_EDGE_DST, UP_GPU(edge.back));
-    return ran ? o2n_up_edge_check(d->edge.back, worst) : CHECK_NOT_RUN;
+    if (!ran) {
+        return CHECK_NOT_RUN;
+    }
+    const O2nUpEdge found = o2n_up_edge_check(d->edge.back);
+    *worst = found.worst;
+    return found.wrong;
 }
 
 /* FXAA alone, on RGBA8, or on RGBA16F through the tone map. *blended: texels
@@ -960,7 +965,7 @@ static bool up_check(void)
         return false;
     }
     o2n_up_test_source(up_data()->test.src);
-    o2n_up_edge_source(up_data()->edge.src);
+    o2n_up_edge_picture(up_data()->edge.src, false);
 
     CheckResult r = {0};
     uint32_t way = 0;

@@ -14,14 +14,6 @@ static uint32_t key_index(const uint64_t *list, uint32_t n, uint64_t key)
     return i;
 }
 
-/* Copies at most max keys from an option's list; returns how many. */
-static uint32_t keys_set(uint64_t *list, uint32_t max, const uint64_t *keys, uint32_t n)
-{
-    n = n > max ? max : n;
-    memcpy(list, keys, n * sizeof(*list));
-    return n;
-}
-
 /* The first of n records, `stride` bytes each and sorted by the key they
    begin with, that has this key. NULL: none. */
 static const void *key_search(const void *recs, uint32_t n, size_t stride, uint64_t key)
@@ -80,25 +72,12 @@ static int32_t key_add(KeySet *s, uint64_t key)
 
 /* --- shader pack ---------------------------------------------------------------- */
 
-/* The game's folder on the SD card: its packs, captures and lists. */
-static char g_game_dir[O2N_PATH_MAX];
-
-const char *o2n_nvn_game_dir(void)
-{
-    return g_game_dir;
-}
-
-void o2n_nvn_set_game_dir(const char *path)
-{
-    snprintf(g_game_dir, sizeof(g_game_dir), "%s", path);
-}
-
 /* The path of a file in the game's folder, good until the next call; NULL: too
    long. Service thread. */
 static const char *game_path(const char *name)
 {
     static char path[O2N_PATH_MAX];
-    const int n = snprintf(path, sizeof(path), "%s/%s", g_game_dir, name);
+    const int n = snprintf(path, sizeof(path), "%s/%s", g_o2n_gfx.game_dir, name);
     return n < (int)sizeof(path) ? path : NULL;
 }
 
@@ -347,45 +326,17 @@ static bool pack_open(void)
     return g_npacks != 0;
 }
 
-/* Options about single shaders, set at boot before the game has a device. */
-
-/* shader_swap (game.ini): the game's shader `from` is loaded as the pack's
-   module `to`. Of two for one shader the first counts. */
-static struct {
-    uint32_t n;
-    struct {
-        uint64_t from, to;
-    } pair[O2N_SHADER_SWAP_MAX];
-} g_swaps;
-
-void o2n_nvn_set_shader_swaps(const uint64_t *from, const uint64_t *to, uint32_t n)
-{
-    g_swaps.n = n < O2N_SHADER_SWAP_MAX ? n : O2N_SHADER_SWAP_MAX;
-    for (uint32_t i = 0; i < g_swaps.n; i++) {
-        g_swaps.pair[i].from = from[i];
-        g_swaps.pair[i].to = to[i];
-    }
-}
-
-/* The key in the pack for the game's shader key. */
+/* The key in the pack for the game's shader key: shader_swap (game.ini) can name
+   another module for it. Of two for one shader the first counts. */
 static uint64_t pack_key(uint64_t key)
 {
-    uint32_t i = 0;
-    while (i < g_swaps.n && g_swaps.pair[i].from != key) {
-        i++;
+    const O2nNvnProfile *const p = g_profile;
+    for (uint32_t i = 0; i < p->swaps; i++) {
+        if (p->swap[i].from == key) {
+            return p->swap[i].to;
+        }
     }
-    return i < g_swaps.n ? g_swaps.pair[i].to : key;
-}
-
-/* shader_depth_off (o2n/config.h): pixel shaders that are to write no depth. */
-static struct {
-    uint32_t n;
-    uint64_t key[O2N_SHADER_DEPTH_OFF_MAX];
-} g_no_depth;
-
-void o2n_nvn_set_shader_depth_off(const uint64_t *keys, uint32_t n)
-{
-    g_no_depth.n = keys_set(g_no_depth.key, O2N_SHADER_DEPTH_OFF_MAX, keys, n);
+    return key;
 }
 
 /* --- shader code memory ----------------------------------------------------------- */

@@ -148,20 +148,11 @@ static uint32_t g_prog_gen;
 /* What a call that could not be done returns. Compared with 0, and logged. */
 enum { k_fail = MAKERESULT(Module_Libnx, LibnxError_BadInput) };
 
-/* The setter of an option that boot.c hands over once, before the game has a
-   device. */
-#define BOOT_OPTION(setter, type, var)                                                             \
-    void setter(type value)                                                                        \
-    {                                                                                              \
-        var = value;                                                                               \
-    }
-
-/* The same for one that is on unless `off` says so. */
-#define BOOT_SWITCH(setter, off)                                                                   \
-    void setter(bool on)                                                                           \
-    {                                                                                              \
-        off = !on;                                                                                 \
-    }
+/* What the boot handed over (nvn_dk/profile.c). Options that are read now and
+   then are read here; what the replay asks for all the time lies with its
+   part. */
+static const O2nNvnProfile k_no_profile = {.game = &(const O2nGameInfo){0}};
+static const O2nNvnProfile *g_profile = &k_no_profile;
 
 /* A line that is logged at its first time only: an error, or information. */
 #define ONCE(...) ONCE_WITH(O2N_ERR, __VA_ARGS__)
@@ -239,3 +230,4 @@ static void own_queues(bool device_up);
 #include "nvn_dk/texel_copy.c"
 #include "nvn_dk/stall_probe.c"
 #include "nvn_dk/memory_status.c"
+#include "nvn_dk/profile.c"

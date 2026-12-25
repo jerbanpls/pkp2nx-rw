@@ -569,8 +569,8 @@ static bool work_is_new(const O2nRepeat *shown, uint64_t key)
     if (k < end) {
         return true;
     }
-    const bool known = o2n_repeat_age(shown, key, g_shown_gen) <= UN_NEW_SPAN ||
-                       o2n_repeat_age(&g_un_new.did, key, group) <= UN_NEW_SPAN;
+    const bool known = o2n_repeat_look(shown, key, g_shown_gen).age <= UN_NEW_SPAN ||
+                       o2n_repeat_look(&g_un_new.did, key, group).age <= UN_NEW_SPAN;
     (void)o2n_repeat_seen(&g_un_new.did, key, group);
     if (known) {
         return false;
@@ -643,12 +643,12 @@ static bool keep_pass_drops(const NvnReplayState *rs)
         return false;
     }
     const bool alone =
-        !window && !o2n_repeat_streak(&g_shown_did.targets, rs->pass.rt_key, g_shown_gen);
+        !window && !o2n_repeat_look(&g_shown_did.targets, rs->pass.rt_key, g_shown_gen).streak;
     /* Work that the last shown frame did not do is named, run or not: it may
        be done once only, and then it is lost, as with a game's own frame
        skip. At the start all of it is new. */
     if (g_shown_gen >= UN_SETTLED &&
-        (alone || !o2n_repeat_streak(&g_shown_did.work, rs->pass.key, g_shown_gen))) {
+        (alone || !o2n_repeat_look(&g_shown_did.work, rs->pass.key, g_shown_gen).streak)) {
         un_tell_pass(rs, !alone);
     }
     return !alone;
@@ -676,7 +676,7 @@ static bool keep_leaves_out(NvnReplayState *rs, uint32_t part, CapRec rec)
             return false;
         }
         if (g_shown_gen >= UN_SETTLED &&
-            !o2n_repeat_streak(&g_shown_did.work, key, g_shown_gen)) {
+            !o2n_repeat_look(&g_shown_did.work, key, g_shown_gen).streak) {
             un_tell_clear(r, true);
         }
     } else if (part == UN_PASS) {
@@ -693,7 +693,7 @@ static bool streak_leaves_out(NvnReplayState *rs, uint32_t part, CapRec rec)
         return false;
     }
     const uint64_t key = part == UN_PASS ? rs->pass.key : part_key(rs, part, rec.pl);
-    const uint32_t streak = o2n_repeat_streak(&g_shown_did.work, key, g_shown_gen);
+    const uint32_t streak = o2n_repeat_look(&g_shown_did.work, key, g_shown_gen).streak;
     if (!streak) {
         if (part == UN_PASS) {
             un_tell_pass(rs, false);
@@ -759,6 +759,3 @@ static struct {
     bool shortcut;  /* gpu_replay_rare: rec_gate only for records that may need it */
 } g_replay_off;
 
-BOOT_SWITCH(o2n_nvn_set_list_split, g_replay_off.split)
-BOOT_SWITCH(o2n_nvn_set_dry_fence, g_replay_off.dry_fence)
-BOOT_SWITCH(o2n_nvn_set_replay_rare, g_replay_off.shortcut)

@@ -11,17 +11,15 @@ static int fails;
 
 static void ranges(void)
 {
-    CHECK(o2n_vmap_check(0,P,P,true,0,P)==O2N_VMAP_OK);
-    CHECK(o2n_vmap_check(P,P,2*P,false,-1,0)==O2N_VMAP_OK);
-    CHECK(o2n_vmap_check(-1,P,P,false,0,0)==O2N_VMAP_RANGE);
-    CHECK(o2n_vmap_check(0,0,P,false,0,0)==O2N_VMAP_RANGE);
-    CHECK(o2n_vmap_check(P,P,P,false,0,0)==O2N_VMAP_RANGE);
-    CHECK(o2n_vmap_check(0,P,P,true,0,P-1)==O2N_VMAP_RANGE);
-    CHECK(o2n_vmap_check(1,1,P,false,0,0)==O2N_VMAP_ALIGN);
-    CHECK(o2n_vmap_check(0,P,P,true,1,2*P)==O2N_VMAP_ALIGN);
-    CHECK(o2n_vmap_check(P,UINT64_MAX,UINT64_MAX,false,0,0)==O2N_VMAP_RANGE);
-    CHECK(!strcmp(o2n_vmap_why(0),"ok") && !strcmp(o2n_vmap_why(99),"unknown"));
-    CHECK(strstr(o2n_vmap_why(1),"outside") && strstr(o2n_vmap_why(2),"64 KiB"));
+    CHECK(!o2n_vmap_refusal(0,P,P,true,0,P));
+    CHECK(!o2n_vmap_refusal(P,P,2*P,false,-1,0));
+    CHECK(strstr(o2n_vmap_refusal(-1,P,P,false,0,0),"outside"));
+    CHECK(strstr(o2n_vmap_refusal(0,0,P,false,0,0),"outside"));
+    CHECK(strstr(o2n_vmap_refusal(P,P,P,false,0,0),"outside"));
+    CHECK(strstr(o2n_vmap_refusal(0,P,P,true,0,P-1),"outside"));
+    CHECK(strstr(o2n_vmap_refusal(1,1,P,false,0,0),"64 KiB"));
+    CHECK(strstr(o2n_vmap_refusal(0,P,P,true,1,2*P),"64 KiB"));
+    CHECK(strstr(o2n_vmap_refusal(P,UINT64_MAX,UINT64_MAX,false,0,0),"outside"));
     O2nVmapRun r={P,4*P,8*P,5,7}, out[2];
     for (unsigned lo=0;lo<7;++lo) for(unsigned hi=lo;hi<7;++hi) {
         bool overlap=lo<hi && lo<5 && hi>1;

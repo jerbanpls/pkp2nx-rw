@@ -1106,7 +1106,7 @@ static size_t nvnTextureBuilderGetZCullStorageSize(const NvnTexBuilder *s) {
   return 0;
 }
 
-const O2nNvnEntry o2n_nvn_state_entries[] = {
+static const O2nNvnEntry state_entries[] = {
     {"nvnBlendStateGetAdvancedMode", (void *)nvnBlendStateGetAdvancedMode},
     {"nvnBlendStateGetAdvancedNormalizedDst",
      (void *)nvnBlendStateGetAdvancedNormalizedDst},
@@ -1396,15 +1396,15 @@ const O2nNvnEntry o2n_nvn_state_entries[] = {
     {"nvnWindowGetNumActiveTextures", (void *)nvnWindowGetNumActiveTextures},
     {"nvnWindowGetNumTextures", (void *)nvnWindowGetNumTextures},
 };
-const size_t o2n_nvn_state_count =
-    sizeof o2n_nvn_state_entries / sizeof o2n_nvn_state_entries[0];
+const O2nNvnCalls o2n_nvn_state_calls = {
+    state_entries, sizeof state_entries / sizeof state_entries[0]};
 void *o2n_nvn_state_lookup(const char *name) {
-  size_t lo = 0, hi = o2n_nvn_state_count;
+  size_t lo = 0, hi = o2n_nvn_state_calls.count;
   while (lo < hi) {
     size_t mid = lo + (hi - lo) / 2;
-    int order = o2n_strcmp(name, o2n_nvn_state_entries[mid].name);
+    int order = o2n_strcmp(name, state_entries[mid].name);
     if (!order)
-      return o2n_nvn_state_entries[mid].fn;
+      return state_entries[mid].fn;
     if (order < 0)
       hi = mid;
     else

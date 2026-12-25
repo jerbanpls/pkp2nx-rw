@@ -2,6 +2,10 @@
 // Copyright (C) 2026 PKP2NX contributors
 #include <o2n/livesize.h>
 
+/* The controller: in percent of a frame's time, it goes down above OVER and up
+   below UNDER, after that many frames, to a size that would take AIM. */
+enum { OVER = 95, UNDER = 80, AIM = 85, OVER_N = 3, UNDER_N = 15 };
+
 /* Whole steps from one side's largest length down to its floor. */
 static uint32_t steps_down(uint32_t largest, uint32_t floor, uint32_t step)
 {
@@ -37,13 +41,13 @@ bool o2n_live_note(O2nLiveSize *s, uint64_t ns, uint64_t budget, uint64_t of, ui
 {
     if (!s->steps || !ns || !budget || of <= s->last_of || of < s->hold_to) return false;
     s->last_of = of;
-    int up = o2n_sgt_step(&s->count,ns,percent(budget,O2N_LIVE_OVER),
-                          percent(budget,O2N_LIVE_UNDER),O2N_LIVE_OVER_N,O2N_LIVE_UNDER_N);
+    int up = o2n_sgt_step(&s->count,ns,percent(budget,OVER),
+                          percent(budget,UNDER),OVER_N,UNDER_N);
     if (up<0 || (up ? !s->at : s->at==s->steps)) return false;
 
     /* Compare pixel costs without floating point or a square root. */
     uint32_t lo = up ? 0 : s->at+1, hi = up ? s->at-1 : s->steps;
-    __uint128_t target = (__uint128_t)pixels(s,s->at)*percent(budget,O2N_LIVE_AIM);
+    __uint128_t target = (__uint128_t)pixels(s,s->at)*percent(budget,AIM);
     while (lo<hi) {
         unsigned mid = lo+(hi-lo)/2;
         if ((__uint128_t)pixels(s,mid)*ns > target) lo = mid+1;

@@ -14,34 +14,23 @@ enum {
     O2N_UP_COUNT = 3
 };
 
-/* strength of the sharpening step of each */
-#define O2N_UP_SHARP_STRENGTH 1.0f
-#define O2N_UP_FSR1_STRENGTH 0.87055056f
+/* strength of the sharpening step of each mode */
+extern const float o2n_up_strength[O2N_UP_COUNT];
 
-/* ---- self test: a small cut-out scaled up ---- */
-#define O2N_UP_TEST_SRC 12u
-#define O2N_UP_TEST_CROP_X 2u
-#define O2N_UP_TEST_CROP_Y 2u
-#define O2N_UP_TEST_CROP 8u
-#define O2N_UP_TEST_DST 16u
-#define O2N_UP_TEST_RECT 12u
+/* The test pictures, sizes and places in texels. */
+enum {
+    /* a cut-out scaled up: its picture, the part taken, what it goes to */
+    O2N_UP_TEST_SRC = 12, O2N_UP_TEST_CROP_AT = 2, O2N_UP_TEST_CROP = 8,
+    O2N_UP_TEST_DST = 16, O2N_UP_TEST_RECT = 12,
+    O2N_UP_TEST_TOL = 8,      /* how far a value may be off */
+    /* FXAA: the picture's side, and how many texels it must change at least */
+    O2N_UP_FXAA_N = 16, O2N_UP_FXAA_BLEND = 8,
+    /* a slanted edge; how far a value may be off, and how many may */
+    O2N_UP_EDGE_SRC = 20, O2N_UP_EDGE_CROP_AT = 2, O2N_UP_EDGE_CROP = 16,
+    O2N_UP_EDGE_DST = 32, O2N_UP_EDGE_TOL = 16, O2N_UP_EDGE_ALLOW = 48,
+};
 #define O2N_UP_TEST_MARKER 0x44332211u
-#define O2N_UP_TEST_TOL 8u
-
 #define O2N_UP_HDR_MARKER 0xC700u    /* the same, half floats */
-
-/* ---- self test of FXAA ---- */
-#define O2N_UP_FXAA_N 16u
-#define O2N_UP_FXAA_BLEND 8u
-
-/* ---- self test of an edge ---- */
-#define O2N_UP_EDGE_SRC 20u
-#define O2N_UP_EDGE_CROP_XY 2u
-#define O2N_UP_EDGE_CROP 16u
-#define O2N_UP_EDGE_DST 32u
-/* how far a texel may be off, and how many */
-#define O2N_UP_EDGE_TOL 16u
-#define O2N_UP_EDGE_ALLOW 48u
 
 /* a rectangle in texels */
 typedef struct {
@@ -83,7 +72,10 @@ void o2n_up_fxaa_source(uint32_t *texels);
 void o2n_up_fxaa_hdr_source(uint16_t *texels);
 uint32_t o2n_up_fxaa_check(const uint32_t *texels, uint32_t *blended, uint32_t *first); /* blended: texels changed */
 uint32_t o2n_up_fxaa_hdr_check(const uint16_t *texels, uint32_t *blended, uint32_t *first);
-/* a slanted edge */
-void o2n_up_edge_source(uint32_t *texels);
-void o2n_up_edge_expect(uint32_t *texels);
-uint32_t o2n_up_edge_check(const uint32_t *texels, uint32_t *worst);
+/* The slanted edge: its picture, or what scaling it up should give. */
+void o2n_up_edge_picture(uint32_t *texels, bool scaled);
+typedef struct {
+    uint32_t wrong; /* values further off than the tolerance */
+    uint32_t worst; /* furthest off */
+} O2nUpEdge;
+O2nUpEdge o2n_up_edge_check(const uint32_t *texels);

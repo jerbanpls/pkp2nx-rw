@@ -12,24 +12,15 @@ static bool fits(int64_t offset, uint64_t bytes, uint64_t capacity)
            bytes<=capacity-(uint64_t)offset;
 }
 
-uint32_t o2n_vmap_check(int64_t voff, uint64_t size, uint64_t vsize,
-                        bool has_phys, int64_t poff, uint64_t psize)
+const char *o2n_vmap_refusal(int64_t voff, uint64_t size, uint64_t vsize,
+                             bool has_phys, int64_t poff, uint64_t psize)
 {
-    if (!size || !fits(voff,size,vsize) ||
-        (has_phys && !fits(poff,size,psize))) return O2N_VMAP_RANGE;
-    uint64_t mask=O2N_VMAP_PAGE-1;
-    return ((voff|size)&mask) || (has_phys && (poff&mask))
-           ? O2N_VMAP_ALIGN : O2N_VMAP_OK;
-}
-
-const char *o2n_vmap_why(uint32_t rc)
-{
-    static const char *const reasons[]={
-        [O2N_VMAP_OK]="ok",
-        [O2N_VMAP_RANGE]="outside the virtual or the physical pool, or empty",
-        [O2N_VMAP_ALIGN]="not whole 64 KiB pages (smaller pages are not mapped on the Switch 1 backend)",
-    };
-    return rc<sizeof reasons/sizeof reasons[0] ? reasons[rc] : "unknown";
+    if (!size || !fits(voff,size,vsize) || (has_phys && !fits(poff,size,psize)))
+        return "outside the virtual or the physical pool, or empty";
+    const uint64_t mask=O2N_VMAP_PAGE-1;
+    if (((voff|size)&mask) || (has_phys && (poff&mask)))
+        return "not whole 64 KiB pages (smaller pages are not mapped on the Switch 1 backend)";
+    return NULL;
 }
 
 /* Bytes of the run in front of a place in the virtual pool: none to all of it. */

@@ -440,11 +440,6 @@ bool o2n_nvn_pool_cpu_cached(uint32_t flags)
     return g_cached_pools == O2N_CACHED_POOLS_CACHED && (flags & NVN_POOL_CPU_CACHED);
 }
 
-void o2n_nvn_set_cached_pools(uint32_t setting)
-{
-    g_cached_pools = setting;
-}
-
 /* Service thread. For good: a flush too many costs little. */
 void o2n_nvn_cached_pool_left(void)
 {
