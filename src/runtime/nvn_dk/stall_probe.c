@@ -10,31 +10,38 @@
  * later flush on the GPU a finished list can read "not passed", so the report
  * cannot tell a GPU that stopped inside a list from one that never began it
  * or runs nothing at all. */
-static bool g_stall_probed;
-static DkQueue g_stall_q;
+static struct {
+    DkQueue q;   /* NULL without diagnostics, or if it could not be made */
+    bool probed; /* on this device: once is enough */
+} g_stall_probe;
 
-static void stall_queue_make(void)
+static void probe_queue_make(void)
 {
-    if (!g_o2n_gfx.diagnostics || g_stall_q) {
+    if (g_stall_probe.q || !g_o2n_gfx.diagnostics) {
         return;
     }
-    g_stall_q = copy_queue_make("dkQueueCreate (stall probe queue)");
-    if (g_stall_q) {
-        return;
+    g_stall_probe.q = copy_queue_make("dkQueueCreate (stall probe queue)");
+    if (!g_stall_probe.q) {
+        O2N_ERR("NVN: there is no stall probe queue: a report of a GPU stall cannot say whether "
+                "the GPU still runs other queues");
     }
-    O2N_ERR("NVN: there is no stall probe queue: a report of a GPU stall cannot say whether the "
-            "GPU still runs other queues");
 }
 
-/* Device reset. */
-static void stall_queue_fini(void)
+/* The queues the runtime has on the device for itself: made with it as far as
+   they have to be there before a stall, and gone before it goes. */
+static void own_queues(bool device_up)
 {
-    const DkQueue old = g_stall_q;
-    g_stall_q = NULL;
-    g_stall_probed = false; /* once more on the next device */
-    if (old) {
-        dkQueueDestroy(old);
+    if (device_up) {
+        probe_queue_make();
+        return;
     }
+    const DkQueue probe = g_stall_probe.q;
+    g_stall_probe.q = NULL; /* first: the watchdog's thread may look */
+    g_stall_probe.probed = false;
+    if (probe) {
+        dkQueueDestroy(probe);
+    }
+    texel_drop();
 }
 
 /* What the GPU driver says of the queue's last submission. */
@@ -70,8 +77,8 @@ static void stall_flush(void)
             "(without a line on how it ended, the driver or deko3d did not take it)");
     o2n_logfile_pump();
     const uint64_t sent = armGetSystemTick();
-    dkQueueSignalFence(g_stall_q, &done, true);
-    dkQueueFlush(g_stall_q);
+    dkQueueSignalFence(g_stall_probe.q, &done, true);
+    dkQueueFlush(g_stall_probe.q);
     const DkResult answer = dkFenceWait(&done, 2000000000ll);
     const unsigned long us = (unsigned long)(armTicksToNs(armGetSystemTick() - sent) / 1000);
     if (answer == DkResult_Success) {
@@ -87,192 +94,56 @@ static void stall_flush(void)
             us, (int)answer);
 }
 
-/* The stall probe. The first time a device is reported stalled, the run
-   watchdog starts a thread for this. It logs what the driver knows about each
-   queue, then flushes the cache with a fence on the probe queue and compares
-   the progress slots from before with those from after. fp_stall_where is
-   asked both times, since the frame timestamps can need the flush as well to
-   be seen. The error guard protects the service thread only, so a deko3d
-   error here is the end of this thread, but of no other. */
-void o2n_nvn_stall_probe(void)
+/* How far a queue came, before the flush and now. */
+static void stall_compare_log(uint32_t qi, int before)
 {
-    if (g_stall_probed) {
+    const QueueCome come = queue_come(qi);
+    if (come.made) {
+        O2N_ERR("NVN: stall probe: queue %u: of its lists the GPU had passed number %d when "
+                "the flush began and %d when it was over; %u were made, and the last may never "
+                "have been sent",
+                qi + 1, before, come.passed, come.made);
+    }
+}
+
+/* Logs what the driver knows about each queue, then flushes the cache with a
+   fence on the probe queue and compares the progress slots from before with
+   those from after. */
+static void stall_probe(void)
+{
+    if (g_stall_probe.probed) {
         return;
     }
-    g_stall_tls = armGetTls(); /* before deko3d is asked anything */
-    g_stall_probed = true;
+    g_stall_probe.probed = true;
+    /* The error guard is the service thread's. A deko3d error here ends this
+       thread, and by this address the log says so. */
+    g_stall_tls = armGetTls();
+    int passed[NVN_MAX_QUEUES];
     fp_stall_where();
-    uint32_t passed[NVN_MAX_QUEUES]; /* the newest list, before the flush */
     for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
-        const QueueRing *const r = &g_rings[qi];
-        const uint32_t made = __atomic_load_n(&r->seq, __ATOMIC_ACQUIRE);
-        passed[qi] = newest_passed(r, made);
-        if (made) {
+        const QueueCome come = queue_come(qi);
+        passed[qi] = come.passed;
+        if (come.made) {
             stall_driver_log(qi);
         }
     }
-    if (!g_stall_q) {
+    if (!g_stall_probe.q) {
         O2N_ERR("NVN: stall probe: there is no queue to probe with, as diagnostics were off");
         return;
     }
     stall_flush();
     for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
-        const QueueRing *const r = &g_rings[qi];
-        const uint32_t made = __atomic_load_n(&r->seq, __ATOMIC_ACQUIRE);
-        if (!made) {
-            continue;
-        }
-        /* ~0, none passed, prints as -1. */
-        const int before = (int)passed[qi], now = (int)newest_passed(r, made);
-        O2N_ERR("NVN: stall probe: queue %u: of its lists the GPU had passed number %d when "
-                "the flush began and %d when it was over; %u were made, and the last may never "
-                "have been sent",
-                qi + 1, before, now, made);
+        stall_compare_log(qi, passed[qi]);
     }
-    fp_stall_where();
+    fp_stall_where(); /* the frame's timestamps, too, can show only after a flush */
 }
 
-/* The lowest queue the game has, NULL for none. */
-static NvnQueueHost *first_queue(void)
+/* The thread the run watchdog starts when a device is reported stalled. */
+void o2n_nvn_stall_probe(void *arg)
 {
-    for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
-        if (g_nvn.queues[i].q) {
-            return &g_nvn.queues[i];
-        }
-    }
-    return NULL;
-}
-
-/* The staging block, made larger when bytes do not fit it. */
-static bool texel_staging(uint64_t bytes, bool read)
-{
-    if (bytes <= g_texel.staging_size) {
-        return true;
-    }
-    block_free(&g_texel.staging);
-    g_texel.staging_size = 0;
-    const uint64_t size =
-        (bytes + TEXEL_STAGING_STEP - 1) & ~(uint64_t)(TEXEL_STAGING_STEP - 1);
-    DkMemBlockMaker mm;
-    dkMemBlockMakerDefaults(&mm, g_nvn.dev, (uint32_t)size);
-    /* Uncached on both sides, so no line of it goes stale in the L2. */
-    mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuUncached;
-    g_texel.staging = memblock_create(&mm);
-    if (!g_texel.staging) {
-        ONCE("NVN: %lu MiB for the staging of texels were not to be had",
-             (unsigned long)(size >> 20));
-        return false;
-    }
-    g_texel.staging_size = size;
-    O2N_INFO("NVN: %lu MiB for the staging of texels, made at the first %s of a block-linear "
-             "texture",
-             (unsigned long)(size >> 20), read ? "read" : "write");
-    return true;
-}
-
-/* The commands for a copy of texels go on the game's first queue: behind all
-   it has drawn, and waited for. */
-static void texel_copy_game(NvnQueueHost *q, bool read, const DkCopyBuf *buf,
-                            const DkImageView *v, const DkImageRect *at)
-{
-    ring_begin(q);
-    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
-    if (read) {
-        dkCmdBufCopyImageToBuffer(q->cb, v, at, buf, 0);
-    } else {
-        dkCmdBufCopyBufferToImage(q->cb, buf, v, at, 0);
-        /* What samples it later must not find old texture cache lines. */
-        dkCmdBufBarrier(q->cb, DkBarrier_Full, DkInvalidateFlags_Image);
-    }
-    ring_submit(q);
-    dkQueueWaitIdle(q->q);
-}
-
-/* A read on the queue for reads, whose command memory starts over each time.
-   False: the GPU lost that queue. */
-static bool texel_copy_own(uint32_t slot, const DkCopyBuf *buf, const DkImageView *v,
-                           const DkImageRect *at)
-{
-    dkCmdBufClear(g_texel.cb);
-    dkCmdBufCopyImageToBuffer(g_texel.cb, v, at, buf, 0);
-    dkQueueSubmitCommands(g_texel.q, dkCmdBufFinishList(g_texel.cb));
-    dkQueueWaitIdle(g_texel.q);
-    g_texel.bad = dkQueueIsInErrorState(g_texel.q);
-    if (g_texel.bad) {
-        O2N_ERR("NVN: the texel read queue is lost to a GPU fault while it copied texture %u; "
-                "this read fails, and the ones after it go on the game's first queue",
-                slot);
-    }
-    return !g_texel.bad;
-}
-
-/* The bytes of region rg in a format, rows without gaps; 0: not one to
-   copy. */
-static uint64_t texel_region_bytes(uint32_t format, const NvnCopyRegion *rg)
-{
-    const O2nNvnFormat *const f = o2n_nvn_format(format);
-    uint32_t bw = 1, bh = 1;
-    const uint64_t bpb = f ? o2n_dk_format_block(f->image, &bw, &bh) : 0;
-    const uint64_t blocks = (uint64_t)(((uint32_t)rg->width + bw - 1) / bw) *
-                            (((uint32_t)rg->height + bh - 1) / bh);
-    return blocks * bpb * (uint64_t)rg->depth;
-}
-
-/* NC_TEXELS: region rg of texture slot, read into dst or written from src.
-   For nvn.c bl_check a read also copies the raw_len bytes of the texture's
-   storage at raw_src to raw, right after the GPU's copy and before any other
-   work is sent; the check compares the two. */
-static uint32_t texels(uint32_t slot, bool read, const NvnView *view, const NvnCopyRegion *rg,
-                       const void *src, void *dst, uint64_t raw_src, uint64_t raw_len, void *raw)
-{
-    const char *const what = read ? "read" : "write";
-    const NvnTexHost *const h = nvn_tex_host(slot);
-    NvnQueueHost *const q = first_queue();
-    RecTarget t = {.tex = slot};
-    if (view) {
-        t.view = *view;
-    }
-    const bool region = rg && rg->width > 0 && rg->height > 0 && rg->depth > 0;
-    const bool memory = read ? dst != NULL : src != NULL;
-    DkImageView v;
-    if (!h || !h->ok || !q || !region || !memory || !target_view(&t, &v)) {
-        ONCE("NVN: skipped: a texel %s on texture %u, which needs an image, a queue of the game "
-             "and a region that is not empty",
-             what, slot);
-        return k_fail;
-    }
-    const uint64_t bytes =
-        texel_region_bytes(t.view.set & NVN_VIEW_FORMAT ? t.view.format : h->format, rg);
-    if (!bytes || bytes > TEXEL_STAGING_MAX) {
-        ONCE("NVN: texel %s left out: texture %u in format 0x%x, 0x%lx bytes at once",
-             what, slot, h->format, (unsigned long)bytes);
-        return k_fail;
-    }
-    if (!texel_staging(bytes, read)) {
-        return k_fail;
-    }
-    uint8_t *const staging = dkMemBlockGetCpuAddr(g_texel.staging);
-    const DkCopyBuf buf = {dkMemBlockGetGpuAddr(g_texel.staging), 0, 0}; /* packed rows */
-    DkImageRect at = rect(rg);
-    at.z += view_slice(&t);
-    if (!read) {
-        memcpy(staging, src, bytes);
-        __asm__ volatile("dsb sy" ::: "memory");
-    }
-    if (!read || !texel_queue()) {
-        texel_copy_game(q, read, &buf, &v, &at);
-    } else if (!texel_copy_own(slot, &buf, &v, &at)) {
-        return k_fail;
-    }
-    if (read) {
-        memcpy(dst, staging, bytes);
-    }
-    if (read && raw && raw_src && raw_len) {
-        void *const storage = (void *)(uintptr_t)raw_src;
-        armDCacheFlush(storage, raw_len); /* the pool may be CPU-cached */
-        memcpy(raw, storage, raw_len);
-    }
-    return 0;
+    (void)arg;
+    stall_probe();
+    o2n_logfile_pump();
 }
 
 /* The totals the frame trace splits a replay's time by. */
@@ -324,6 +195,15 @@ static NvnQueueHost *call_queue(const NvnCall *c)
     return slot && g_nvn.queues[slot - 1].q ? &g_nvn.queues[slot - 1] : NULL;
 }
 
+/* A submit, and the time it took. */
+static uint32_t submit_timed(const NvnCall *c, uint32_t slot, uint32_t *us)
+{
+    const uint64_t from = armGetSystemTick();
+    const uint32_t r = slot ? submit(slot, (uint32_t)c->a[1], c->p[0], (uint32_t)c->a[2]) : k_fail;
+    *us = gained_us(from, armGetSystemTick());
+    return r;
+}
+
 /* NC_SUBMIT, with the replay's time for the frame trace and, while a round
    of it runs, what that time went to. */
 static uint32_t call_submit(NvnCall *c)
@@ -333,10 +213,9 @@ static uint32_t call_submit(NvnCall *c)
     if (trace) {
         a = replay_split();
     }
-    const uint32_t slot = call_queue_slot(c), n = (uint32_t)c->a[1];
-    const uint64_t t0 = armGetSystemTick();
-    const uint32_t r = slot ? submit(slot, n, c->p[0], (uint32_t)c->a[2]) : k_fail;
-    nvn_ft_service(NVN_FT_SV_REPLAY, n, gained_us(t0, armGetSystemTick()));
+    uint32_t us;
+    const uint32_t r = submit_timed(c, call_queue_slot(c), &us);
+    nvn_ft_service(NVN_FT_SV_REPLAY, (uint32_t)c->a[1], us);
     if (trace) {
         const ReplaySplit b = replay_split();
         nvn_ft_service(NVN_FT_SV_CPU, gained_us(a.cpu, b.cpu), gained_us(a.ring, b.ring));
@@ -436,30 +315,19 @@ static uint32_t call_finish(NvnCall *c)
     if (!c->a[1]) {
         queue_fence(q, f);
     }
-    const bool passed = dkFenceWait(f, (int64_t)NVN_WAIT_SLICE_NS) == DkResult_Success;
-    if (passed) {
-        ts_poll(); /* the game may read its reports next */
-    }
-    return !passed;
+    return !reports_first(dkFenceWait(f, (int64_t)NVN_WAIT_SLICE_NS) == DkResult_Success);
 }
 
 /* NC_SYNC_POLL in its turn. */
 static uint32_t call_sync_poll(NvnCall *c)
 {
-    uint64_t ns = c->a[1];
-    if (ns && g_req.deferred) {
-        /* It let later work go first (sync_wait_defer): that was waiting,
-           too. */
-        const uint64_t age = req_age_ns();
-        ns = age < ns ? ns - age : 0;
-    }
-    const uint32_t r = sync_poll(c, ns);
-    if (r == NVN_SYNC_ALREADY_SIGNALED) {
-        /* The game fences a sync after its submits, so every report before
-           it is done: converted before the game reads it. */
-        ts_poll();
-    }
-    return r;
+    const uint64_t given = c->a[1];
+    /* One that let later work go first (sync_wait_defer) was waiting then,
+       too. */
+    const uint64_t ns = given && g_req.deferred ? request_time_left(given) : given;
+    const uint32_t answer = sync_poll(c, ns);
+    (void)reports_first(answer == NVN_SYNC_ALREADY_SIGNALED);
+    return answer;
 }
 
 /* NC_POOL_BLOCK: a[1] says what is asked for pool slot a[0]. */
@@ -557,18 +425,15 @@ static uint32_t call_guard_test(NvnCall *c)
     if (!g_nvn.dev) {
         return k_fail;
     }
-    DkMemBlockMaker mm;
-    dkMemBlockMakerDefaults(&mm, g_nvn.dev, 0x1000);
-    mm.storage = storage + 0x10;
-    const uint32_t hits = g_guard_expected_hits;
+    DkMemBlockMaker crooked = block_maker(0x1000, MEM_COMMON);
+    crooked.storage = storage + 0x10;
+    const uint32_t before = g_guard_expected_hits;
     g_guard_expected = true;
-    DkMemBlock mb = memblock_create(&mm);
+    DkMemBlock made = memblock_create(&crooked);
     g_guard_expected = false;
-    if (mb) {
-        dkMemBlockDestroy(mb);
-        return k_fail;
-    }
-    return g_guard_expected_hits == hits + 1 ? 0 : k_fail;
+    const bool caught = !made && g_guard_expected_hits - before == 1;
+    block_free(&made);
+    return caught ? 0 : k_fail;
 }
 
 /* What call c may have to wait for before it runs. */
@@ -578,7 +443,7 @@ static void call_order(const NvnCall *c)
     /* A texture set-up goes ahead of the GPU unless it gives pages under the
        frame's draws another kind. */
     if (__atomic_load_n(&g_nvn_fa.pending, __ATOMIC_RELAXED) &&
-        (c->op == NC_TEX_INIT ? tex_init_rekinds(c) : frame_ahead_holds(c))) {
+        (c->op == NC_TEX_INIT ? tex_rekinds(c->p[0]) : frame_ahead_holds(c))) {
         frame_ahead_settle(c->op);
     }
     if (g_serial.mode == SERIAL_CALLS && g_serial.lists_sent) {
