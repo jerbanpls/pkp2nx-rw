@@ -13,12 +13,12 @@
 void o2n_stall_setup(const O2nPeek *dumps, uint32_t n, const uint32_t sample_s[2]);
 /* ---- running: armed at the first frame, ticked by the service thread ---- */
 void o2n_stall_arm(void);
-void o2n_stall_tick(void);
+void o2n_stall_tick(void);           /* a frame since the last one? */
 void o2n_stall_set_main(uint64_t tid); /* the game's main thread */
 void o2n_stall_gap_tick(void);       /* short gaps */
 /* ---- relief of starved threads ---- */
-void o2n_stall_relief_self_test(void);
-void o2n_stall_relief_start(int prio);
+void o2n_stall_relief_start(int prio); /* the priority of its thread */
 uint64_t o2n_stall_relief_pauses(void);
+void o2n_stall_relief_self_test(void);
 uint64_t o2n_stall_wait_ns(void);    /* time waited, and the report at the end */
 void o2n_stall_final(void);
