@@ -1040,7 +1040,7 @@ static void dd_write(const NvnQueueHost *q, const CapRec *rec)
 static void dd_record(const NvnQueueHost *q, const CapRec *rec)
 {
     const uint32_t qi = queue_index(q);
-    if (!q->rs.unshown) { /* the next frame not shown tells of its first draw again */
+    if (qi < NVN_MAX_QUEUES && !q->rs.unshown) { /* so the next one not shown is told of */
         g_dd.fate[qi] = DD_FATE_NONE;
     }
     dd_follow_vb(q, rec->op, rec->pl);

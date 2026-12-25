@@ -288,7 +288,7 @@ _Static_assert(sizeof(RbEnt) == 16 * sizeof(uint32_t), "rb-<k>.bin");
 /* Enough of a crop to see a pattern. A frame of 50 passes has about 2.3 MiB
    of them. */
 #define RB_CROP_W 128u
-#define RB_CROP_H 96u
+#define RB_CROP_H 64u
 #define RB_CROP_SIZE (3u << 20)
 
 enum { RB_IDLE, RB_RECORDS /* the frame is replayed */, RB_ON_GPU };
