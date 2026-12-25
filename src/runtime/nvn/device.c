@@ -30,14 +30,14 @@
 
 static void nvnDeviceBuilderSetDefaults(NvnDevBuilder *b)
 {
-    FIRST("nvnDeviceBuilderSetDefaults");
+    FIRST_CALL();
     b->flags = 0;
 }
 SETTER(nvnDeviceBuilderSetFlags, NvnDevBuilder, int, flags)
 
 static bool nvnDeviceInitialize(NvnDev *dev, const NvnDevBuilder *b)
 {
-    FIRST("nvnDeviceInitialize");
+    FIRST_CALL();
     /* The recorder (o2n/nvn_cmd.h) times the game's memory callbacks. */
     g_o2n_nvn_rec.clock = armGetSystemTick;
     *dev = (NvnDev){.flags = b->flags, .magic = NVN_DEV_MAGIC};
@@ -51,7 +51,7 @@ static bool nvnDeviceInitialize(NvnDev *dev, const NvnDevBuilder *b)
 
 static void nvnDeviceFinalize(NvnDev *dev)
 {
-    FIRST("nvnDeviceFinalize");
+    FIRST_CALL();
     dev->magic = 0; /* the deko3d device stays for the next one */
 }
 
@@ -84,7 +84,7 @@ static bool device_mode(uint32_t *mode, uint32_t m)
 
 static void nvnDeviceSetWindowOriginMode(NvnDev *dev, int mode)
 {
-    FIRST("nvnDeviceSetWindowOriginMode");
+    FIRST_CALL();
     dev->origin = (uint32_t)mode;
     if (!device_mode(&g_nvn.origin, dev->origin)) {
         ONCE("NVN: the game sets window origin mode %d, but the deko3d device exists already; "
@@ -95,7 +95,7 @@ static void nvnDeviceSetWindowOriginMode(NvnDev *dev, int mode)
 
 static void nvnDeviceSetDepthMode(NvnDev *dev, int mode)
 {
-    FIRST("nvnDeviceSetDepthMode");
+    FIRST_CALL();
     dev->depth = (uint32_t)mode;
     if (!device_mode(&g_nvn.depth, dev->depth)) {
         ONCE("NVN: the game sets depth mode %d, but the deko3d device exists already; the mode it "
@@ -156,7 +156,7 @@ static uint64_t pgate_submit_flags(void);
 
 static void nvnQueueBuilderSetDefaults(NvnQueueBuilder *b)
 {
-    FIRST("nvnQueueBuilderSetDefaults");
+    FIRST_CALL();
     BUILDER_RESET(b);
 }
 SETTER(nvnQueueBuilderSetDevice, NvnQueueBuilder, void *, dev)
@@ -169,7 +169,7 @@ SETTER(nvnQueueBuilderSetPrimaryQueue, NvnQueueBuilder, void *, primary)
 
 static bool nvnQueueInitialize(NvnQueue *q, const NvnQueueBuilder *b)
 {
-    FIRST("nvnQueueInitialize");
+    FIRST_CALL();
     *q = (NvnQueue){0};
     ensure_device();
     NvnQueueHost *hosts = g_nvn.queues;
@@ -200,7 +200,7 @@ static uint32_t queue_slot(const NvnQueue *q)
 
 static void nvnQueueFinalize(NvnQueue *q)
 {
-    FIRST("nvnQueueFinalize");
+    FIRST_CALL();
     uint32_t slot = queue_slot(q);
     if (slot) {
         NvnCall c = {.op = NC_QUEUE_FINI, .a = {slot}};
@@ -255,7 +255,7 @@ static void submit_check(const NvnQueue *q, int n, const uint64_t *h, const void
 
 static void nvnQueueSubmitCommands(NvnQueue *q, int n, const uint64_t *h)
 {
-    FIRST("nvnQueueSubmitCommands");
+    FIRST_CALL();
     uint32_t slot = queue_slot(q);
     if (!slot || n <= 0 || !h) {
         return;
@@ -282,7 +282,7 @@ static void nvnQueueFlush(NvnQueue *q)
 /* Returns when the GPU has run everything the queue got. */
 static void nvnQueueFinish(NvnQueue *q)
 {
-    FIRST("nvnQueueFinish");
+    FIRST_CALL();
     enum { ASK_FENCE, ASK_WAIT, NOT_YET = 1 };
     const uint32_t slot = queue_slot(q);
     if (!slot) {
@@ -411,7 +411,7 @@ static void sync_reset(NvnSyncHost *h)
 static bool nvnSyncInitialize(NvnSync *s, void *d)
 {
     (void)d;
-    FIRST("nvnSyncInitialize");
+    FIRST_CALL();
     NvnSyncHost *hosts = g_nvn.syncs;
     const uint32_t slot = take_slot(&hosts->used, sizeof(*hosts), NVN_MAX_SYNCS);
     if (slot) {

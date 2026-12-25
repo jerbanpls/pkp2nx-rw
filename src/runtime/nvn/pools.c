@@ -6,7 +6,7 @@
 
 static void nvnMemoryPoolBuilderSetDefaults(NvnPoolBuilder *b)
 {
-    FIRST("nvnMemoryPoolBuilderSetDefaults");
+    FIRST_CALL();
     BUILDER_RESET(b);
     b->flags = NVN_POOL_CPU_NO_ACCESS | NVN_POOL_GPU_CACHED; /* as both consoles' drivers */
 }
@@ -72,7 +72,7 @@ static bool pool_premaps(const NvnPoolBuilder *b)
    (pool_gpu) or, for some kinds, at the end of this. */
 static bool nvnMemoryPoolInitialize(NvnPool *p, const NvnPoolBuilder *b)
 {
-    FIRST("nvnMemoryPoolInitialize");
+    FIRST_CALL();
     const uint32_t slot = take_slot(&g_nvn.pools[0].used, sizeof(g_nvn.pools[0]), NVN_MAX_POOLS);
     if (!slot) {
         *p = (NvnPool){0};
@@ -120,7 +120,7 @@ static bool pool_needs_service(const NvnPoolHost *h, uint32_t slot)
 
 static void nvnMemoryPoolFinalize(NvnPool *p)
 {
-    FIRST("nvnMemoryPoolFinalize");
+    FIRST_CALL();
     NvnPoolHost *host = pool_host(p);
     if (host) {
         if (pool_needs_service(host, p->slot)) {
@@ -219,7 +219,7 @@ static void buffer_census(const NvnBuf *buf, bool made)
 
 static bool nvnBufferInitialize(NvnBuf *buf, const NvnBufBuilder *b)
 {
-    FIRST("nvnBufferInitialize");
+    FIRST_CALL();
     *buf = (NvnBuf){.magic = NVN_BUF_MAGIC, .pool = b->pool, .off = b->off, .size = b->size};
     buffer_census(buf, true);
     return true;
@@ -265,7 +265,7 @@ static void nvnBufferFlushMappedRange(const NvnBuf *b, int64_t start, size_t byt
 
 static void nvnTextureBuilderSetDefaults(NvnTexBuilder *b)
 {
-    FIRST("nvnTextureBuilderSetDefaults");
+    FIRST_CALL();
     BUILDER_RESET(b);
     b->target = NVN_TARGET_2D;
     b->width = b->height = b->depth = b->levels = 1;
@@ -303,7 +303,7 @@ static void nvnTextureBuilderSetSize1D(NvnTexBuilder *b, int w)
 /* The two layout bytes a packaged texture has in its file; NULL: none. */
 static void nvnTextureBuilderSetPackagedTextureLayout(NvnTexBuilder *b, const uint8_t *bytes)
 {
-    FIRST("nvnTextureBuilderSetPackagedTextureLayout");
+    FIRST_CALL();
     b->has_layout = bytes != NULL;
     if (b->has_layout) {
         o2n_memcpy(b->layout, bytes, sizeof(b->layout));
@@ -602,7 +602,7 @@ static uint32_t tex_before_block(NvnTex *rec, uint64_t *skip)
    thread's; what the CPU has to convert is done here, before and after. */
 static bool nvnTextureInitialize(NvnTex *t, const NvnTexBuilder *b)
 {
-    FIRST("nvnTextureInitialize");
+    FIRST_CALL();
     ensure_device(); /* the layouts need it */
     NvnTex rec = builder_tex(b);
     tex_keep_full_size(&rec, t);
