@@ -15,6 +15,8 @@ from card_core import ROOT_NEW, ROOT_OLD, CardError, without_folder
 from card_mtp import WholeFileWay
 
 NOT_THERE = 3
+ANSWER_IN = 180     # seconds an operation may take, and
+SLOWEST = 500_000   # for the bytes of a file, this many a second on top
 
 
 def win_mtp_helper(repo=None):
@@ -55,15 +57,21 @@ class WindowsWay(WholeFileWay):
                             "run ./scripts/build-mtp.sh in MSYS2 UCRT64." % self.helper)
         self.reconnect()
 
-    def ask(self, operation, *args, absent_ok=False):
+    def ask(self, operation, *args, absent_ok=False, size=0):
         """The helper's answer, a list of dicts; None for "not there" with
-        absent_ok."""
+        absent_ok. size: the bytes that move, for how long it may take. A
+        console that sleeps answers no more, and Windows does not say so."""
         def failed(why):
             return CardError("Windows MTP %s: %s" % (operation, why))
         try:
             done = subprocess.run([self.helper, operation, *args], stdin=subprocess.DEVNULL,
                                   capture_output=True, encoding="utf-8",
+                                  timeout=ANSWER_IN + size / SLOWEST,
                                   creationflags=subprocess.CREATE_NO_WINDOW)
+        except subprocess.TimeoutExpired as e:
+            raise failed("the console stopped answering. Wake it, open its USB file transfer app "
+                         "again and reconnect the cable, then try again: finished files are "
+                         "skipped") from e
         except (OSError, UnicodeError) as e:
             raise failed(e) from e
         if done.returncode == NOT_THERE and absent_ok:
@@ -118,7 +126,7 @@ class WindowsWay(WholeFileWay):
         return None if entry["is_dir"] or not entry["exists"] else entry["size"]
 
     def get(self, path, local):
-        self.ask_about("get", path, os.fspath(local))
+        self.ask_about("get", path, os.fspath(local), size=self.size(path) or 0)
 
     # Writing.
     def mkdirs(self, path):
@@ -131,7 +139,7 @@ class WindowsWay(WholeFileWay):
     def send(self, local, base, size, part, progress):
         self.remove(part)
         self.ask_about("put", self.owned(part), os.fspath(local),
-                       "--offset", str(base), "--length", str(size))
+                       "--offset", str(base), "--length", str(size), size=size)
         progress(size)
 
     def rename(self, src, dst):
