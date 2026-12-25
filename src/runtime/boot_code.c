@@ -369,15 +369,14 @@ static void load_gifts(void)
 /* What the runtime's stand-ins for SDK functions need to know of the SDK. */
 static void sdk_functions(void)
 {
-    const O2nS2Nifm nifm = {symbol(O2N_S2_NIFM_GENERAL_SERVICE, false),
-                            symbol(O2N_S2_NIFM_CONVERT_V1, false)};
-    o2n_s2_nifm_set_sdk(&nifm);
-    O2nS2Events ev = {.user_time = symbol(O2N_S2_EV_USER_TIME, false)};
-    if (ev.user_time) {
-        ev.user_time_code =
-            (const uint32_t *)(uintptr_t)(g_boot.src + (ev.user_time - g_boot.dst));
+    O2nS2Sdk sdk = {.nifm_general_service = symbol(O2N_S2_NIFM_GENERAL_SERVICE, false),
+                   .nifm_convert_v1 = symbol(O2N_S2_NIFM_CONVERT_V1, false),
+                   .user_time = symbol(O2N_S2_EV_USER_TIME, false)};
+    if (sdk.user_time) {
+        sdk.user_time_code =
+            (const uint32_t *)(uintptr_t)(g_boot.src + (sdk.user_time - g_boot.dst));
     }
-    o2n_s2_events_set(&ev, g_boot.cfg->online_events, g_boot.cfg->clock_date);
+    o2n_s2_start(&sdk, g_boot.cfg->online_events, g_boot.cfg->clock_date);
     if (g_boot.cfg->online_events) {
         load_gifts();
     }

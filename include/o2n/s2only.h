@@ -42,15 +42,17 @@
 #define O2N_S2_GIFT_FILE_READ "_ZN2nn4bcat17DeliveryCacheFile4ReadEPmlPvm"
 #define O2N_S2_GIFT_FILE_SIZE "_ZN2nn4bcat17DeliveryCacheFile7GetSizeEv"
 
+/* What the stand-ins use of the SDK: addresses in the game's own modules, 0 where
+   no module has the function. */
 typedef struct {
-    uint64_t general_service;
-    uint64_t convert_v1;
-} O2nS2Nifm;
-
-typedef struct {
+    uint64_t nifm_general_service;
+    uint64_t nifm_convert_v1;
     uint64_t user_time;
-    const uint32_t *user_time_code;
-} O2nS2Events;
+    const uint32_t *user_time_code; /* the same function, where it can be read */
+} O2nS2Sdk;
+
+/* Once, before the game runs. online and clock_date: the settings. */
+void o2n_s2_start(const O2nS2Sdk *sdk, bool online, uint32_t clock_date);
 
 /* ---- multiplayer and controllers (stpl) ---- */
 
@@ -100,8 +102,6 @@ void o2n_s2_nmouse_config(const void *config);
 
 /* ---- network status (nifm) ---- */
 
-void o2n_s2_nifm_set_sdk(const O2nS2Nifm *sdk);
-bool o2n_s2_nifm_is_cmd5(const uint32_t *thunk);
 uint32_t o2n_s2_nifm_current_profile(void *out);
 
 /* ---- clock ---- */
@@ -115,8 +115,6 @@ uint32_t o2n_s2_clock_rate(void);
 bool o2n_s2_clock_live(void);
 /* ---- online events ---- */
 
-/* sdk: the real functions; online and clock_date: the settings */
-void o2n_s2_events_set(const O2nS2Events *sdk, bool online, uint32_t clock_date);
 bool o2n_s2_nifm_available(void);
 void o2n_s2_nifm_set_ip(uint32_t ip);
 uint32_t o2n_s2_nifm_address(uint32_t *out);
