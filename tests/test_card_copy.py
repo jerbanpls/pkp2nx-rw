@@ -137,6 +137,17 @@ class Ftp(Case):
         self.assertEqual((code, self.on_card(TITLE), server.silent), (0, self.new, []), said)
         self.assertIn("connecting again", said)
 
+    def test_a_console_that_does_not_answer_a_cut_transfer(self):
+        server = self.serve()
+        big = random.Random(7).randbytes(12 << 20)  # only some ranges of it are compared
+        self.write("dump/romfs/a/big.bin", big)
+        server.silent_cuts = [1.5]
+        with patch.object(card_ftp, "CUT_IN", 0.3):
+            code, said = self.sdftp("push-romfs", self.profile)
+        self.assertEqual((code, server.silent_cuts), (0, []), said)
+        self.assertEqual(said.count("connecting again"), 1)
+        self.assert_romfs_whole()
+
     def test_a_stop_between_removing_and_renaming(self):
         server = self.serve()
         os.unlink(self.sd / TITLE.strip("/"))

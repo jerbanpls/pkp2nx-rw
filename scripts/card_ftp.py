@@ -4,8 +4,9 @@
 
 The small FTP servers of the console differ in what they answer, so this way
 asks only for what all of them do: a folder's names for "is it there", REST
-with RETR and a cut connection for a range of a file, APPE to go on with a
+with RETR, ABOR and a cut connection for a range of a file, APPE to go on with a
 file that a stopped copy left."""
+import contextlib
 import errno
 import hashlib
 import os
@@ -17,6 +18,7 @@ from card_core import Card, CardError, CardLost, digest, ranges_to_check, withou
 BLOCK = 1 << 16
 ANSWER_IN = 20  # seconds, for a new connection
 REPLY_IN = 60   # later: a console says that a file is there once its card has all of it
+CUT_IN = 10     # for what it says to a transfer that this end cut short
 # What an OSError of a network carries; one of a local file has another number.
 NETWORK = {None, errno.EHOSTUNREACH, errno.ENETUNREACH, errno.ENETDOWN, errno.ETIMEDOUT}
 
@@ -131,7 +133,8 @@ class FtpWay(Card):
 
     def range_digest(self, path, start, length):
         """SHA-256 of a range: the server sends from `start` on, and this end
-        hangs up after `length` bytes."""
+        hangs up after `length` bytes. Some servers only notice when they are
+        told to stop as well."""
         sha = hashlib.sha256()
         data = self.ftp.transfercmd("RETR " + path, rest=start)
         try:
@@ -141,12 +144,14 @@ class FtpWay(Card):
                     break
                 sha.update(block)
                 length -= len(block)
+            self.ftp.putcmd("ABOR")
         finally:
             data.close()
-        try:
-            self.ftp.voidresp()
-        except Exception:
-            pass  # 426: the server says that the transfer was cut short
+        self.ftp.sock.settimeout(CUT_IN)
+        for _answer in ("the transfer", "ABOR"):
+            with contextlib.suppress(error_temp, error_perm):  # 426: cut short; 502: no ABOR
+                self.ftp.voidresp()
+        self.ftp.sock.settimeout(REPLY_IN)
         return sha.hexdigest()
 
     def holds(self, local, base, size, path, full):

@@ -180,6 +180,8 @@ class Session(socketserver.StreamRequestHandler):
             with data:
                 going = run(data)
         except OSError:
+            if self.server.silent_cuts:
+                time.sleep(self.server.silent_cuts.pop(0))
             self.say("426 cut short")
             return None
         if going is False:
@@ -201,6 +203,7 @@ class FtpCard(socketserver.ThreadingTCPServer):
         self.cut = []             # [(STOR, APPE or RETR, bytes)], each once
         self.refuse = {}          # {verb or whole command: answer}
         self.silent = []          # seconds until a STOR or APPE is answered, each once
+        self.silent_cuts = []     # the same for a transfer that the other end cut
         self.pause = 0            # seconds after each block that arrives
         self.whole_paths = False  # NLST answers with paths, not names
 
