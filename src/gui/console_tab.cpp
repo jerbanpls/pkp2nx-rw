@@ -62,7 +62,6 @@ class ConsoleTab : public brls::Box
     desk::TextField* userF    = nullptr;
     desk::TextField* passF    = nullptr;
     desk::PathField* folderPf  = nullptr;
-    desk::StatusLine* folderSt = nullptr;
     desk::Button* testBtn      = nullptr;
     desk::StatusLine* cardSt   = nullptr;
     Problem* cardProb          = nullptr;
@@ -162,10 +161,6 @@ class ConsoleTab : public brls::Box
         r->addView(folderPf);
         page->addView(r);
 
-        folderSt = new desk::StatusLine();
-        folderSt->setMarginLeft(112.0f);
-        folderSt->setMarginTop(desk::gap::s);
-        page->addView(folderSt);
         return page;
     }
 
@@ -245,10 +240,6 @@ class ConsoleTab : public brls::Box
         userF->setText(settings().user);
         passF->setText(settings().pass);
         folderPf->field->setText(rememberedFolder);
-        if (rememberedFolder.empty())
-            folderSt->setText("Choose it: until then copies go over FTP.", desk::color::warn());
-        else
-            folderSt->clear();
 
         modeSeg->setEnabled(!busy);
         hostF->setEnabled(!busy);

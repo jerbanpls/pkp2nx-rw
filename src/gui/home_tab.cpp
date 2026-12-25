@@ -197,15 +197,6 @@ Now notAnswering(const std::string& folder)
     return now;
 }
 
-// The title goes along when it is new, and only then there is something to install.
-bool titleGoes(const GameState& g)
-{
-    for (const json::Value& part : g.all["copy"]["parts"].list())
-        if (part["id"].str() == "title")
-            return part["status"].str() == "never" || part["status"].str() == "changed";
-    return false;
-}
-
 Now copyNow(const GameState& g)
 {
     const std::string folder = g.folder, name = g.name();
@@ -245,12 +236,12 @@ Now copyNow(const GameState& g)
                     "homebrew menu and press Install.", {},
                     details(folder));
     }
-    const int parts       = g.copy.sendable + (titleGoes(g) ? 1 : 0);
+    const int parts       = g.copy.sendable + (g.copy.title ? 1 : 0);
     const std::string say = g.copy.any
                                 ? std::to_string(parts) + (parts == 1 ? " part" : " parts") + " changed since the last copy."
                                 : "Everything is ready.";
     return next("Put " + name + " on your Switch", say,
-                {titleGoes(g) ? "Copy and install" : "Copy",
+                {g.copy.title ? "Copy and install" : "Copy",
                  [folder, all = !g.copy.known] { startCopy(folder, "copy", all); }},
                 otherWay());
 }
@@ -292,6 +283,11 @@ Now prepareNow(const GameState& g, const std::string& step)
     if (step == "shaders" && g.all["job"]["state"].str() == "stopped")
         return next("Preparing is paused", "The shader pack goes on where it stopped.", {"Continue", go.act},
                     details(folder));
+    // After an update only the title is made anew, from what is here.
+    if (step == "nsp" && g.done("shaders"))
+        return next("Make " + g.name() + "'s title again",
+                    "PKP2NX or the icon changed since it was made. This takes about a minute.",
+                    {"Make the title", go.act}, details(folder));
     return next("Prepare " + g.name(),
                 "PKP2NX makes the files your Switch needs from your dump. The first time takes a while; you can stop "
                 "and go on later.",
@@ -323,7 +319,8 @@ Now gameNow(const std::string& folder)
                       {"Stop", [] { stopTask("saves"); }});
     for (const std::string& key : {keys.changed, keys.game, keys.data, keys.title})
         if (running(key))
-            return follow("Copying " + g.name() + " to your Switch", "Leave the Switch on and connected.", task(key),
+            return follow("Copying " + g.name() + " to your Switch", connectionWay() == "folder" ? "Leave the SD card in." : "Leave the Switch on and connected.",
+                          task(key),
                           {"Stop", [key] { stopTask(key); }});
     const std::string step = stepAtWork(folder);
     const Deed stop{"Stop", [folder] { stopPreparing(folder); }};

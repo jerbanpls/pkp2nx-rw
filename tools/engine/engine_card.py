@@ -109,19 +109,22 @@ def _parts_there(sd, card, profile, here):
     return have
 
 
+def _with_profile():
+    top = profiles.games_dir()
+    folders = sorted(os.listdir(top)) if os.path.isdir(top) else []
+    return [f for f in folders if os.path.isfile(os.path.join(top, f, "profile.ini"))]
+
+
 def reconcile_copied(sd, card, on_card, folders=None):
     """Parts removed on the console (the settings app's Remove) come off the
     record of each game, or of `folders`, when the record is this card's.
     Only reads the card. {folder: parts taken off}"""
     cid = record.read_card_id(sd, card)
     top = profiles.games_dir()
-    if folders is None:
-        folders = sorted(os.listdir(top)) if os.path.isdir(top) else []
+    there = _with_profile()
     dropped = {}
-    for folder in folders:
+    for folder in there if folders is None else [f for f in folders if f in there]:
         place = os.path.join(top, folder)
-        if not os.path.isfile(os.path.join(place, "profile.ini")):
-            continue
         done = record.read_copied(folder) if os.path.isfile(record.copied_path(folder)) else {}
         if not (done and cid and record.read_copied_doc(folder).get("card") == cid):
             continue
@@ -144,8 +147,11 @@ def cmd_card(args, via):
         names = sorted(card.list(root + "/games")) if there else []
         names = [posixpath_base(name) for name in names]
         dropped = reconcile_copied(sd, card, names) if there else {}
+        cid = record.read_card_id(sd, card) if there else None
+        # Games whose record is another card's: nothing of them is known to be on this one.
+        others = [folder for folder in _with_profile() if not record.record_is_cards(folder, cid)]
         return {"reachable": True, "ounce2nx": there, "root": root, "games": names,
-                "dropped": dropped}
+                "dropped": dropped, "other_card": others}
 
     return with_card(via, look)
 

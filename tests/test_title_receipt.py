@@ -162,6 +162,11 @@ class Changed(Case):
         self.assertEqual((data["pushed"], data["installable"]), (["nsp"], True))
         self.assert_vouched(self.title, "PKP9.1")
 
+    def test_another_card_is_told_of(self):
+        self.assertEqual(self.run_engine("card")["other_card"], [])
+        shutil.rmtree(self.sd / "switch")
+        self.assertEqual(self.run_engine("card")["other_card"], ["demo"])
+
     def test_a_receipt_alone_is_no_title(self):
         (self.sd / INSTALL / "Demo.nsp").unlink()
         self.assertEqual(self.run_engine("card")["dropped"], {"demo": ["title"]})

@@ -469,20 +469,35 @@ void gui::checkMovies(const GameState& g)
     }
 }
 
-CopyState::CopyState(const json::Value& state)
+bool gui::onOtherCard(const std::string& folder)
+{
+    const Task& card = task("card");
+    if (!card.ok || card.finished < task(latest(CopyKeys(folder).ofCopySteps())).finished) {
+        return false;
+    }
+    const auto& others = card.result["other_card"].list();
+    return std::any_of(others.begin(), others.end(),
+                       [&](const json::Value& other) { return other.str() == folder; });
+}
+
+CopyState::CopyState(const json::Value& state, bool otherCard)
 {
     const json::Value& parts = state["copy"]["parts"];
     known  = state.has("copy");
     all    = known && parts.size() > 0;
     starts = known;
     for (size_t i = 0; i < parts.size(); i++) {
-        add(parts[i]);
+        const std::string status = parts[i]["status"].str();
+        if (!otherCard) {
+            add(parts[i]["id"].str(), status, parts[i]["title"].str());
+        } else if (status != "removed") { // what is missing here cannot be sent there either
+            add(parts[i]["id"].str(), status == "missing" ? status : "never", "");
+        }
     }
 }
 
-void CopyState::add(const json::Value& part)
+void CopyState::add(const std::string& id, const std::string& status, const std::string& name)
 {
-    const std::string id = part["id"].str(), status = part["status"].str();
     const bool changed = status == "changed", removed = status == "removed";
     if (status == "copied") {
         any = true;
@@ -494,10 +509,14 @@ void CopyState::add(const json::Value& part)
         starts = false;
     }
     if (changed || removed) {
-        stale.push_back(part["title"].str());
+        stale.push_back(name);
     }
-    if (id != "title" && (changed || removed || status == "never")) {
-        sendable++;
+    if (changed || removed || status == "never") {
+        if (id == "title") {
+            title = true;
+        } else {
+            sendable++;
+        }
     }
 }
 

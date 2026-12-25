@@ -101,14 +101,19 @@ struct CopyState
     bool any     = false; // something was copied from here
     bool all     = false; // the card has every part as it is here
     bool starts  = false; // the card has what a first start needs
-    int sendable = 0;     // parts a copy would send now, without the title
+    bool title   = false; // the title is one a copy would send
+    int sendable = 0;     // the other parts it would send now
     Strings stale;        // parts to copy again, by name
 
-    explicit CopyState(const json::Value& state);
+    // otherCard: the notes are about another SD card than the one that is there now.
+    CopyState(const json::Value& state, bool otherCard);
 
   private:
-    void add(const json::Value& part);
+    void add(const std::string& id, const std::string& status, const std::string& name);
 };
+
+// Whether the connection test, since the last copy, found a card that got none of it from here.
+bool onOtherCard(const std::string& folder);
 
 struct GameState
 {
@@ -123,7 +128,7 @@ struct GameState
         , all(stateTask(folder).result)
         , game(all["game"])
         , local(game["local"])
-        , copy(all)
+        , copy(all, onOtherCard(folder))
     {
     }
 
