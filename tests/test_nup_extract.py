@@ -6,10 +6,12 @@ import contextlib
 import hashlib
 import io
 from pathlib import Path
+import shutil
 import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/host"))
 import o2n_nup as nup  # noqa: E402
@@ -62,6 +64,27 @@ class Extract(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("error: bad_nup:", text)
             self.assertFalse((self.dir / "out/base/exefs/main.npdm").exists())
+
+    def test_a_virus_scanner_is_waited_for(self):
+        """As Windows does it: a file that is open cannot get its name."""
+        move = nup.os.replace
+        for refusals, wanted in ((3, 0), (100000, 1)):
+            left = [None] * refusals
+
+            def busy(part, path, left=left):
+                if left and path.endswith("main.npdm"):
+                    left.pop()
+                    raise PermissionError(13, "in use", part)
+                move(part, path)
+
+            with self.subTest(refusals=refusals), \
+                    mock.patch.object(nup.os, "replace", busy), \
+                    mock.patch.object(nup, "SCANNER_DONE_IN", 0.3), \
+                    mock.patch.object(nup, "WINDOWS", True):
+                code, text = self.run_extract(container())
+                self.assertEqual(code, wanted, text)
+                self.assertEqual("error: in_use:" in text, bool(wanted))
+            shutil.rmtree(self.dir / "out")
 
 
 if __name__ == "__main__":

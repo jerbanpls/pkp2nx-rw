@@ -22,6 +22,8 @@ NUP_FIX = {
     "io": "Check that the drive is connected, then try again.",
     "exists": _ELSEWHERE,
     "no_write": _ELSEWHERE,
+    "in_use": "Wait until the scan is over, then extract to the same folder again: it goes on "
+              "where it stopped.",
     "no_room": "Free some space, or extract to a folder on another drive.",
     "no_package": "Choose a NUP of the version that the profile is made for.",
     "no_code": "Choose a NUP that holds the whole game or update.",
