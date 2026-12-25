@@ -9,7 +9,9 @@
 #include "o2n/layout.h" /* O2nModuleLayout */
 
 /* Services of the process itself that loading a game needs. Results are the kernel's. */
-#define O2N_LAUNCHER_HEAP (80ULL << 20)
+/* Of the heap, the start is the launcher's and the runtime's own: malloc, and the
+   graphics driver's memory. */
+#define O2N_LAUNCHER_HEAP (64ull << 20)
 #define O2N_HEAP_ALIGN    0x200000ULL /* 2 MiB */
 
 uint32_t o2n_own_process(uint32_t *handle); /* a real handle; 0 with a failure */
