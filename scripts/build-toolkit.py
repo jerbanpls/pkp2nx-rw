@@ -36,7 +36,6 @@ without jemalloc, which uam would link if it is there. --allow-libs leaves
 the check out, for tests on this computer.
 """
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -56,22 +55,14 @@ import o2n_payload  # noqa: E402
 import o2n_pe  # noqa: E402
 import toolkit_hacbrewpack  # noqa: E402
 import toolkit_libs  # noqa: E402
+from o2n_ffmpeg_win import sha256  # noqa: E402
 
-EXE = ".exe" if os.name == "nt" else ""
 BIN, XLATE = "external/bin/", "external/xlate/"
 USB_HELPER = BIN + "o2n-mtp.exe"
 
 
 def die(msg):
     sys.exit("build-toolkit: " + str(msg))
-
-
-def sha256(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        while block := f.read(1 << 20):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def files_below(folder):
@@ -92,8 +83,9 @@ def head_of(checkout):
 class Contents:
     """The files of the toolkit: (name in the zip, path here)."""
 
-    def __init__(self):
+    def __init__(self, system):
         self.files = []
+        self.exe = ".exe" if system == "windows" else ""  # how programs end there
 
     def add(self, name, path, how):
         """One file that has to be there; `how` says how to get it."""
@@ -103,7 +95,7 @@ class Contents:
 
     def program(self, name, how):
         """One of external/bin."""
-        name = BIN + name + EXE
+        name = BIN + name + self.exe
         self.add(name, ROOT / name, how)
 
     def tree(self, name, folder, skip=lambda file: False):
@@ -155,10 +147,10 @@ def add_translator(contents):
     """external/xlate, which must have been built with its own .NET."""
     folder = ROOT / "external" / "xlate"
     contents_of = {file.name for file in folder.glob("*") if file.is_file()}
-    for name in ("o2n_xlate.dll",) + (("o2n_xlate.exe",) if EXE else ()):
+    for name in ("o2n_xlate.dll",) + (("o2n_xlate.exe",) if contents.exe else ()):
         if name not in contents_of:
             die("%s%s is missing (make shader-tools)" % (XLATE, name))
-    if contents_of.isdisjoint(["coreclr.dll"] if EXE else ["libcoreclr.so", "libcoreclr.dylib"]):
+    if contents_of.isdisjoint(["coreclr.dll"] if contents.exe else ["libcoreclr.so", "libcoreclr.dylib"]):
         die("the translator in external/xlate would need an installed .NET; build it once more with "
             "O2N_XLATE_SELF_CONTAINED=1 make shader-tools")
     contents.tree(XLATE, folder, skip=lambda file: file.suffix == ".pdb" or file.name == ".o2n-stamp")
@@ -179,7 +171,7 @@ def add_licences(contents, system):
 
 
 def collect(system, switch_build):
-    contents = Contents()
+    contents = Contents(system)
     add_switch_files(contents, switch_build)
     contents.program("o2n-lsfg-verify", "scripts/build-lsfg-verify.sh")
     add_title_tools(contents, system)
@@ -192,7 +184,7 @@ def collect(system, switch_build):
 
 # --- where the programs of others come from ---
 
-def switch_tools_source():
+def switch_tools_source(exe):
     """Windows and macOS build switch-tools with scripts/build-switch-tools.sh.
     What is packed must be of the commit named there."""
     script = (ROOT / "scripts" / "build-switch-tools.sh").read_text(encoding="utf-8")
@@ -202,7 +194,7 @@ def switch_tools_source():
         die("scripts/build-switch-tools.sh does not name a URL and commit")
     url, commit = url.group(1), commit.group(1)
     for name in ("npdmtool", "nacptool"):
-        program = BIN + name + EXE
+        program = BIN + name + exe
         note = ROOT / (program + ".commit")
         if not note.is_file() or note.read_text(encoding="utf-8").strip() != commit:
             die("%s was not built from commit %s (run scripts/build-switch-tools.sh)"
@@ -292,7 +284,7 @@ def build(args, system, machine):
     contents = collect(system, Path(args.switch_build))
     sources = {}
     if system in ("windows", "macos"):
-        sources["switch_tools"] = switch_tools_source()
+        sources["switch_tools"] = switch_tools_source(contents.exe)
     if system == "windows":
         sources["ffmpeg"] = o2n_ffmpeg_win.SOURCE
     if not args.allow_libs:

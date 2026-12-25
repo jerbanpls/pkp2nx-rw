@@ -39,6 +39,7 @@ the ones read here are:
 Settings: O2N_KEYS (key file, default ~/.switch/prod.keys), O2N_HACBREWPACK
 (the packer), O2N_STOCK_UAM=1 (pack a runtime without upscalers).
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -66,7 +67,7 @@ AUTHOR = "Ounce2NX"  # of a profile that names nobody
 
 def die(msg):
     # Printed rather than raised: the desktop app shows the last line of stderr.
-    print("pack-game: " + msg, file=sys.stderr)
+    sys.stderr.write("pack-game: %s\n" % msg)
     sys.exit(1)
 
 
@@ -76,8 +77,8 @@ NACP_SIZE = 0x4000
 TITLE_SLOT, TITLE_SLOTS = 0x300, 16   # name and author, one slot per language
 NACP_SUPPORTED_LANGUAGES = 0x302C     # one bit per slot
 NACP_VIDEO_CAPTURE = 0x3035
-NACP_PRESENCE_GROUP = 0x3038
-NACP_SAVE_OWNER = 0x3078
+NACP_PRESENCE_GROUP = 0x3038          # by default the title ID
+NACP_SAVE_OWNER = 0x3078              # the title whose save data it is
 NACP_LOCAL_COMM_ID = 0x30B0           # eight 64-bit IDs
 LOCAL_COMM_IDS = 8
 # Account save data: the profile key of each size and where it is kept.
@@ -105,8 +106,8 @@ def _wants_all_languages(prof):
 def fix_nacp(path, tid, prof):
     """Finishes the NACP that nacptool wrote for title `tid`; returns the
     four save sizes it ends up with, in SAVE_KEYS order."""
-    with open(path, "rb") as f:
-        nacp = bytearray(f.read())
+    file = Path(path)
+    nacp = bytearray(file.read_bytes())
 
     # nacptool takes 16 characters as hex and does not know "0x": with one,
     # the ID comes out shifted and the save data would belong to nobody.
@@ -134,8 +135,7 @@ def fix_nacp(path, tid, prof):
 
     ids = prof.get("local_comm_ids") or [tid]
     struct.pack_into("<%dQ" % len(ids), nacp, NACP_LOCAL_COMM_ID, *ids)
-    with open(path, "wb") as f:
-        f.write(nacp)
+    file.write_bytes(nacp)
     listed = struct.unpack_from("<%dQ" % LOCAL_COMM_IDS, nacp, NACP_LOCAL_COMM_ID)
     print("nacp: local communication id " + " ".join("%016x" % i for i in listed if i))
     return tuple(_save_sizes(nacp))
@@ -249,13 +249,17 @@ def read_profile(path):
 
 # --- the dump ---
 
-def game_program_id(exefs):
-    """The game's own program ID, out of the dump's main.npdm; or None."""
+def _bytes_of(path):
+    """What a file holds; None if it cannot be read."""
     try:
-        with open(os.path.join(exefs, "main.npdm"), "rb") as f:
-            npdm = f.read()
+        return Path(path).read_bytes()
     except OSError:
         return None
+
+
+def game_program_id(exefs):
+    """The game's own program ID, out of the dump's main.npdm; or None."""
+    npdm = _bytes_of(os.path.join(exefs, "main.npdm")) or b""
     if len(npdm) < 0x80 or not npdm.startswith(b"META"):
         return None
     aci, = struct.unpack_from("<I", npdm, 0x70)
@@ -264,36 +268,42 @@ def game_program_id(exefs):
     return struct.unpack_from("<Q", npdm, aci + 0x10)[0]
 
 
-def check_title_id(tid, exefs, local_ini):
-    """The title must be an application, and not the game itself."""
-    problem = None
+def title_id_problem(tid, exefs):
+    """Why a title cannot have this ID, or None: it must be an application,
+    and not the game itself."""
     if not FIRST_APPLICATION <= tid <= LAST_APPLICATION:
-        problem = "applications have IDs from %016x to %016x" % (FIRST_APPLICATION, LAST_APPLICATION)
-    elif tid & (1 << ADDON_BITS) - 1:
-        problem = "the last %d bits of an application's ID are 0" % ADDON_BITS
-    elif exefs and tid == game_program_id(exefs):
-        problem = "this is the game itself; the title needs an ID of its own"
-    if problem:
-        die("title_id %016x: %s" % (tid, problem))
-    if not exefs:
+        return "applications have IDs from %016x to %016x" % (FIRST_APPLICATION, LAST_APPLICATION)
+    if tid & (1 << ADDON_BITS) - 1:
+        return "the last %d bits of an application's ID are 0" % ADDON_BITS
+    if exefs and tid == game_program_id(exefs):
+        return "this is the game itself; the title needs an ID of its own"
+    return None
+
+
+def dump_problem(path, prof):
+    """Why the profile's patches do not fit the dump's code (module_id), or None."""
+    try:
+        module = o2n_profile.dump_mismatch(path, os.path.expanduser(prof["exefs"]))
+    except o2n_profile.ProfileError as e:
+        return str(e)
+    which = o2n_profile.wrong_update(prof["version"], prof.get("game_version"))
+    return module and "%s Its %s is another build than module_id names." % (which, module)
+
+
+def check_profile(path, prof):
+    """The title and the dump that a profile names must go together."""
+    why = title_id_problem(prof["title_id"], prof.get("exefs"))
+    if why:
+        die("title_id %016x: %s" % (prof["title_id"], why))
+    if prof.get("exefs"):
+        why = dump_problem(path, prof)
+        if why:
+            die(why)
+    else:
         # Fine: `new` picked an ID that is not the game's, and that one is
         # the same in every dump.
         print("pack-game: %s names no exefs, so nobody checks that title_id is not the game's own"
-              % local_ini)
-
-
-def check_dump(path, prof):
-    """The profile's patches must fit the dump's code (module_id)."""
-    exefs = prof.get("exefs")
-    if not exefs:
-        return
-    try:
-        module = o2n_profile.dump_mismatch(path, os.path.expanduser(exefs))
-    except o2n_profile.ProfileError as e:
-        die(str(e))
-    if module:
-        which = o2n_profile.wrong_update(prof["version"], prof.get("game_version"))
-        die("%s Its %s is another build than module_id names." % (which, module))
+              % prof["local_ini"])
 
 
 def dump_dirs(exefs):
@@ -320,12 +330,9 @@ def _beside_dump(exefs, name):
     """(path, content) of each readable file of this name in dump_dirs."""
     for folder in dump_dirs(exefs):
         path = os.path.join(folder, name)
-        try:
-            with open(path, "rb") as f:
-                content = f.read()
-        except OSError:
-            continue
-        yield path, content
+        content = _bytes_of(path)
+        if content is not None:
+            yield path, content
 
 
 def dump_saves(exefs):
@@ -356,21 +363,22 @@ def dump_icon(exefs):
 
 def sha256_of(path):
     """A file's SHA-256 in hex; "unreadable" if it is."""
-    try:
-        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    except OSError:
-        return "unreadable"
+    content = _bytes_of(path)
+    return "unreadable" if content is None else hashlib.sha256(content).hexdigest()
 
 
-def icon_stamp(path):
+def icon_stamp(icon):
     """How <name>.nsp.json remembers an icon: its SHA-256; None for no icon."""
-    return sha256_of(path) if path else None
+    return sha256_of(icon) if icon else None
 
 
-def runtime_version():
-    with open(os.path.join(REPO, "include", "o2n", "version.h")) as f:
-        found = re.search(r'O2N_VERSION\s+"([^"]+)"', f.read())
-    return found.group(1) if found else "0.0.0"
+def shown_version(prof):
+    """The title's version on the console; the runtime's if the profile has none."""
+    given = prof.get("display_version") or prof.get("game_version")
+    if given:
+        return given
+    header = Path(REPO, "include", "o2n", "version.h").read_text()
+    return next(iter(re.findall(r'O2N_VERSION\s+"([^"]+)"', header)), "0.0.0")
 
 
 NO_UPSCALERS = (
@@ -484,41 +492,44 @@ def _fresh_title_id(not_this):
             return tid
 
 
-def cmd_new(args):
-    if len(args) < 3:
-        die("usage: new <exefs dir> <name> <folder> [profile folder]")
-    exefs, name, folder = os.path.abspath(args[0]), args[1], args[2]
+def _start_local(file, exefs):
+    """A new local.ini that names the dump. One that is there stays."""
+    if os.path.exists(file):
+        return
+    try:
+        text = o2n_profile.local_from_template(exefs)
+    except (OSError, o2n_profile.ProfileError) as e:
+        die("cannot write %s from the template (%s)" % (file, e))
+    _write_text(file, text)
+
+
+def cmd_new(dump, name, folder, place=None, *_more):
+    exefs = os.path.abspath(dump)
+    place = os.path.join(REPO, "games", folder) if place is None else place
+    profile = os.path.join(place, o2n_profile.PROFILE_NAME)
+    local = o2n_profile.where_local(profile)
     if not FOLDER_NAME.fullmatch(folder):
         die("folder may only use letters, digits and ._-")
     if not os.path.isfile(os.path.join(exefs, "main.npdm")):
         die("%s has no main.npdm; is it an ExeFS directory?" % exefs)
-    place = args[3] if len(args) > 3 else os.path.join(REPO, "games", folder)
-    profile, local = (os.path.join(place, n)
-                      for n in (o2n_profile.PROFILE_NAME, o2n_profile.LOCAL_NAME))
     if os.path.exists(profile):
         die("%s exists; keep its title_id (save data follows it). To use your dump with "
             "it, copy games/local.ini.template to %s and set exefs there" % (profile, local))
 
-    tid = _fresh_title_id(game_program_id(exefs))
     os.makedirs(os.path.join(place, o2n_profile.PATCH_DIR), exist_ok=True)
-    _write_text(profile, NEW_PROFILE.format(
-        name=name, folder=folder, tid=tid, author=AUTHOR,
-        version=o2n_profile.dump_version(exefs) or 0))
-    if not os.path.exists(local):
-        try:
-            text = o2n_profile.local_from_template(exefs)
-        except (OSError, o2n_profile.ProfileError) as e:
-            die("cannot write %s from the template (%s)" % (local, e))
-        _write_text(local, text)
-    print("pack-game: wrote %s and %s (title_id %016x)" % (profile, local, tid))
+    wanted = {"name": name, "folder": folder, "author": AUTHOR,
+              "tid": _fresh_title_id(game_program_id(exefs)),
+              "version": o2n_profile.dump_version(exefs) or 0}
+    _write_text(profile, NEW_PROFILE.format(**wanted))
+    _start_local(local, exefs)
+    print("pack-game: wrote %s and %s (title_id %016x)" % (profile, local, wanted["tid"]))
 
 
 # --- pack ---
 
 def _write_npdm(work, folder, tid):
     """exefs/main.npdm: config/game.npdm.json with this title's name and ID."""
-    with open(os.path.join(REPO, "config", "game.npdm.json"), encoding="utf-8") as f:
-        npdm = json.load(f)
+    npdm = json.loads(Path(REPO, "config", "game.npdm.json").read_text(encoding="utf-8"))
     npdm["name"] = re.sub(r"[^\w.\-]", "", folder, flags=re.A)[:15] or "pkp2nx-game"
     npdm.update(dict.fromkeys(
         ("program_id", "program_id_range_min", "program_id_range_max"), "0x%016X" % tid))
@@ -530,9 +541,8 @@ def _write_npdm(work, folder, tid):
 def _write_nacp(work, prof):
     """control/control.nacp: name, author, version, save sizes."""
     nacp = os.path.join(work, "control", "control.nacp")
-    shown = prof.get("display_version") or prof.get("game_version") or runtime_version()
-    run([host_tool("nacptool"), "--create", prof["name"], prof.get("author") or AUTHOR, shown,
-         nacp, "--titleid=%016x" % prof["title_id"]])
+    run([host_tool("nacptool"), "--create", prof["name"], prof.get("author") or AUTHOR,
+         shown_version(prof), nacp, "--titleid=%016x" % prof["title_id"]])
     prof["game_saves"], control = dump_saves(prof.get("exefs"))
     sizes = fix_nacp(nacp, prof["title_id"], prof)
     whose = "the game's own, " + control if control else "the profile"
@@ -540,88 +550,103 @@ def _write_nacp(work, prof):
           "0x%x and 0x%x (%s)" % (*sizes, whose))
 
 
-def _place_icon(work, prof):
-    """Puts the icon into control/; returns the file it is from, or None."""
+def _choose_icon(prof):
+    """The picture for the title: the profile's or the dump's; None for no icon."""
     icon = prof.get("icon")
     if icon == "none":  # taken away in the desktop app: not the dump's either
         return None
     if not icon:
         icon = dump_icon(prof.get("exefs"))
-        if not icon:
-            return None
-        print("pack-game: no icon chosen; using the dump's own: %s" % icon)
-    found = os.path.isfile(icon)
-    why = icon_problem(Path(icon).read_bytes()) if found else ""
-    if not found:
-        die("icon %s not found" % icon)
-    elif why:
-        die("icon %s is %s; convert it, for example: %s" % (icon, why, CONVERT))
-    shutil.copyfile(icon, os.path.join(work, "control", "icon_AmericanEnglish.dat"))
+        if icon:
+            print("pack-game: no icon chosen; using the dump's own: %s" % icon)
     return icon
+
+
+def _place_icon(work, icon):
+    """Puts the icon into control/, in the one language that stands for all."""
+    picture = _bytes_of(icon)
+    if picture is None:
+        die("icon %s not found" % icon)
+    why = icon_problem(picture)
+    if why:
+        die("icon %s is %s; convert it, for example: %s" % (icon, why, CONVERT))
+    Path(work, "control", "icon_AmericanEnglish.dat").write_bytes(picture)
+
+
+# hacBrewPack's options and the folders of the work folder that go with them.
+PACKER_FOLDERS = {"--exefsdir": "exefs", "--controldir": "control", "--nspdir": "nsp",
+                  "--tempdir": "tmp", "--ncadir": "nca", "--backupdir": "backup"}
 
 
 def _make_nsp(packer, keys, work, tid):
     """Runs hacBrewPack over the work folder; returns the NSP it made."""
     ident = "%016x" % tid
-    folders = {"--exefsdir": "exefs", "--controldir": "control", "--nspdir": "nsp",
-               "--tempdir": "tmp", "--ncadir": "nca", "--backupdir": "backup"}
     command = [packer, "-k", packer_keys(keys, os.path.join(work, "prod.keys")),
                "--titleid", ident, "--noromfs", "--nologo"]
-    for option, name in folders.items():
+    for option, name in PACKER_FOLDERS.items():
         command += [option, os.path.join(work, name)]
     run(command)
     made = list(Path(work, "nsp").glob("*.nsp"))
     if len(made) != 1:
         die("hacbrewpack produced %d NSPs" % len(made))
-    nsp = made.pop()
+    nsp = made[0]
     if ident not in nsp.name.lower():
         die("hacbrewpack named its NSP %s, not after title %s" % (nsp.name, ident))
     return nsp
 
 
-def cmd_pack(args):
-    if len(args) != 1:
-        die("usage: pack <profile>")
-    profile = args[0]
+@contextlib.contextmanager
+def _work_folder(place):
+    """An empty folder with the packer's folders in it. It goes away at the end;
+    after a failure it stays, to look into, until the next run."""
+    shutil.rmtree(place, ignore_errors=True)
+    for name in PACKER_FOLDERS.values():
+        os.makedirs(os.path.join(place, name))
+    yield place
+    shutil.rmtree(place, ignore_errors=True)
+
+
+def cmd_pack(profile):
     prof = read_profile(profile)
-    tid = prof["title_id"]
-    check_title_id(tid, prof.get("exefs"), prof["local_ini"])
-    check_dump(profile, prof)
+    check_profile(profile, prof)
     nso = os.path.join(REPO, "build", "pkp2nx-game.nso")
     check_runtime(nso)
     packer, keys = _find_packer(), _find_keys()
 
-    dest = o2n_profile.nsp_path(REPO, prof["name"], prof["folder"])
-    work = os.path.join(os.path.dirname(dest), "work-" + prof["folder"])
-    shutil.rmtree(work, ignore_errors=True)
-    for name in ("exefs", "control", "nsp", "tmp", "nca", "backup"):
-        os.makedirs(os.path.join(work, name))
-
-    _write_npdm(work, prof["folder"], tid)
-    main_module = os.path.join(work, "exefs", "main")
-    shutil.copyfile(nso, main_module)
-    # Of the copy, so that it is the hash of what the title really holds.
-    runtime = sha256_of(main_module)
-    _write_nacp(work, prof)
-    icon = _place_icon(work, prof)
-    print("pack-game: packing %s (title %016x)" % (prof["name"], tid))
-    shutil.copyfile(_make_nsp(packer, keys, work, tid), dest)
-
-    # Lets the desktop app tell when the title has to be built again.
-    _write_text(dest + ".json", json.dumps({"icon": icon_stamp(icon), "runtime": runtime}))
-    shutil.rmtree(work, ignore_errors=True)
-    print("pack-game: %s" % dest)
+    title = o2n_profile.nsp_path(REPO, prof["name"], prof["folder"])
+    with _work_folder(os.path.join(os.path.dirname(title), "work-" + prof["folder"])) as work:
+        _write_npdm(work, prof["folder"], prof["title_id"])
+        main_module = os.path.join(work, "exefs", "main")
+        shutil.copyfile(nso, main_module)
+        # Of the copy, so that it is the hash of what the title really holds.
+        runtime = sha256_of(main_module)
+        _write_nacp(work, prof)
+        icon = _choose_icon(prof)
+        if icon:
+            _place_icon(work, icon)
+        print("pack-game: packing %(name)s (title %(title_id)016x)" % prof)
+        shutil.copyfile(_make_nsp(packer, keys, work, prof["title_id"]), title)
+        # Lets the desktop app tell when the title has to be built again.
+        _write_text(title + ".json", json.dumps({"icon": icon_stamp(icon), "runtime": runtime}))
+    print("pack-game: " + title)
 
 
-COMMANDS = {"new": cmd_new, "pack": cmd_pack}
+# Each command: what does it, its words, and how many it needs and takes at most.
+COMMANDS = {
+    "new": (cmd_new, "<exefs dir> <name> <folder> [profile folder]", 3, None),
+    "pack": (cmd_pack, "<profile>", 1, 1),
+}
 
 
 def main():
-    command = COMMANDS.get(sys.argv[1]) if len(sys.argv) > 1 else None
-    if command is None:
-        print(__doc__.strip())
+    name, *words = sys.argv[1:] or [None]
+    if name not in COMMANDS:
+        sys.stdout.write(__doc__)
         sys.exit(2)
-    command(sys.argv[2:])
+    run_command, usage, least, most = COMMANDS[name]
+    if len(words) < least or (most is not None and len(words) > most):
+        die("usage: %s %s" % (name, usage))
+    run_command(*words)
 
 
 if __name__ == "__main__":

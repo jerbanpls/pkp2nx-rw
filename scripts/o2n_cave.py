@@ -34,7 +34,7 @@ import tempfile
 from pathlib import Path
 
 CAVE_SIZE = 0x4000
-WORDS_PER_LINE = 8
+LINE_WORDS = 8  # of a `code` line
 ARCH = "-march=armv8-a"
 
 BASE_LINE = re.compile(r"base\s*=\s*(0x[0-9a-fA-F]+)")
@@ -138,25 +138,19 @@ class ObjectFile:
 
 def read_directives(src):
     """(base, [(line number, text)]) of the //! lines of a source."""
-    with open(src) as f:
-        source = f.read().splitlines()
-    base, copied = None, []
-    for number, line in enumerate(source, 1):
-        line = line.strip()
-        if not line.startswith("//!"):
-            continue
-        text = line[3:].strip()
-        found = BASE_LINE.fullmatch(text)
-        if not found:
-            copied.append((number, text))
-            continue
-        if base is not None:
-            raise Fail("%s:%d: a second base line" % (src, number))
-        base = int(found.group(1), 16)
-        if base % 16 or base >= CAVE_SIZE:
-            raise Fail("%s:%d: base must be 16-aligned and inside the cave" % (src, number))
-    if base is None:
+    bases, copied = [], []
+    for number, line in enumerate(Path(src).read_text(encoding="utf-8").splitlines(), 1):
+        mark, text = line.strip()[:3], line.strip()[3:].strip()
+        if mark == "//!":
+            (bases if BASE_LINE.fullmatch(text) else copied).append((number, text))
+    if not bases:
         raise Fail("%s: no '//! base = 0x<offset>' line" % src)
+    (number, text), *more = bases
+    base = int(BASE_LINE.fullmatch(text).group(1), 16)
+    if base % 16 or base >= CAVE_SIZE:
+        raise Fail("%s:%d: base must be 16-aligned and inside the cave" % (src, number))
+    if more:
+        raise Fail("%s:%d: a second base line" % (src, more[0][0]))
     return base, copied
 
 
@@ -222,11 +216,9 @@ def generate(src, asm):
            % os.path.basename(src),
            "# the script again. %d words at cave+0x%x..0x%x." % (len(words), base, base + size)]
     out.extend(fill_labels(src, number, text, base, labels) for number, text in copied)
-    while words:
-        out.append("code = cave+0x%x %s" % (base, " ".join(words[:WORDS_PER_LINE])))
-        del words[:WORDS_PER_LINE]
-        base += 4 * WORDS_PER_LINE
-    return "\n".join(out) + "\n"
+    for i in range(0, len(words), LINE_WORDS):
+        out.append("code = cave+0x%x %s" % (base + 4 * i, " ".join(words[i:i + LINE_WORDS])))
+    return "".join(line + "\n" for line in out)
 
 
 def target(src):
@@ -240,41 +232,46 @@ def target(src):
 
 def compare(src, out, text):
     try:
-        with open(out) as f:
-            there = f.read()
+        same = Path(out).read_text() == text
     except OSError:
-        there = None
-    if there != text:
+        same = False
+    if not same:
         raise Fail("%s is not what %s gives; run scripts/o2n_cave.py %s" % (out, src, src))
 
 
 def write(_src, out, text):
     os.makedirs(os.path.dirname(out), exist_ok=True)  # the first patch of a version
-    with open(out, "w") as f:
-        f.write(text)
+    Path(out).write_text(text)
     print("%s: %d code line(s)" % (out, text.count("\ncode = ")))
+
+
+def failure(src, command, finish):
+    """Does one source; what is wrong with it, or None."""
+    try:
+        out = target(src)
+        finish(src, out, generate(src, command))
+    except (Fail, OSError) as e:
+        return str(e)
+    return None
 
 
 def main(argv):
     sources = [a for a in argv if a != "--check"]
     if not sources:
-        print(next(line for line in __doc__.splitlines() if line.startswith("usage:")),
-              file=sys.stderr)
+        sys.stderr.write(__doc__.splitlines()[2] + "\n")
         return 2
     command = assembler()
     if command is None:
         print("o2n_cave: devkitA64's aarch64-none-elf-as not found (set DEVKITPRO)", file=sys.stderr)
         return 2
     finish = write if len(sources) == len(argv) else compare
-    failed = False
-    for src in sources:
-        try:
-            out = target(src)
-            finish(src, out, generate(src, command))
-        except Fail as e:
-            print("o2n_cave: %s" % e, file=sys.stderr)
-            failed = True
-    return int(failed)
+    status = 0
+    for src in sources:  # all of them, also after one that failed
+        why = failure(src, command, finish)
+        if why:
+            print("o2n_cave: " + why, file=sys.stderr)
+            status = 1
+    return status
 
 
 if __name__ == "__main__":

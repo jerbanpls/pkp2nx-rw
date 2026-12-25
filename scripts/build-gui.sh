@@ -4,8 +4,7 @@
 # Builds the desktop app (src/gui) and its resources into build/gui/.
 # ASAN=1 builds it with AddressSanitizer for checks.
 set -euo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 exe=pkp2nx-gui
 system_sdl2=${O2N_GUI_SYSTEM_SDL2-}
 cmake_args=()
@@ -43,12 +42,14 @@ for part in pfd fonts; do
 done
 out=build/gui build_type=Release
 
-if [ "${ASAN:-0}" = 1 ]; then
-    out=build/gui-asan
-    build_type=Debug
-    asan="-fsanitize=address -fno-omit-frame-pointer"
-    cmake_args+=(-DCMAKE_C_FLAGS="$asan" -DCMAKE_CXX_FLAGS="$asan"
-        -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address")
+if [ "${ASAN:-}" = 1 ]; then
+    # In a folder of its own, so that the normal build stays as it is.
+    out+=-asan build_type=Debug
+    sanitizer=-fsanitize=address
+    for language in C CXX; do
+        cmake_args+=("-DCMAKE_${language}_FLAGS=$sanitizer -fno-omit-frame-pointer")
+    done
+    cmake_args+=("-DCMAKE_EXE_LINKER_FLAGS=$sanitizer")
 fi
 cmake -S src/gui -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$build_type" \
     -DO2N_GUI_SYSTEM_SDL2="$system_sdl2" \

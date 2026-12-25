@@ -9,6 +9,7 @@ a runtime into something a player gets. NSO segments are LZ4 blocks; only
 Python's own library is used, so the desktop app needs nothing more.
 """
 import struct
+from pathlib import Path
 
 STOCK_UAM_TEXT = b"built without Ounce2NX's uam"  # app/Makefile, nvn_upscale.c
 
@@ -17,31 +18,42 @@ LZ4_MORE = 15     # a length in a token that goes on in the bytes after it
 LZ4_MATCH = 4     # the shortest match, not counted in its length
 
 
-def lz4_block(src, size):
-    """The `size` bytes an LZ4 block unpacks to. ValueError if it does not;
-    IndexError for a block cut off in the middle of a match."""
-    out, at = bytearray(), 0
+def _pieces(block):
+    """Cuts an LZ4 block into (plain bytes, distance, count): bytes to take as
+    they are, then `count` to copy from `distance` before the end. The last
+    piece has nothing to copy, and None for both."""
+    at = 0
 
     def length(first):
         nonlocal at
         total, last = first, 255 if first == LZ4_MORE else 0
         while last == 255:
-            last = src[at]
+            last = block[at]
             total += last
             at += 1
         return total
 
-    while at < len(src):
-        token = src[at]
+    while at < len(block):
+        token = block[at]
         at += 1
-        plain = length(token >> 4)
-        out += src[at:at + plain]
-        at += plain
-        if at >= len(src):
-            break  # the last piece has no match
-        distance = src[at] + 256 * src[at + 1]
+        end = length(token >> 4) + at
+        plain, at = block[at:end], end
+        if at >= len(block):
+            yield plain, None, None
+            return
+        distance = block[at] + 256 * block[at + 1]
         at += 2
-        count = length(token & 15) + LZ4_MATCH
+        yield plain, distance, length(token & 15) + LZ4_MATCH
+
+
+def lz4_block(block, size):
+    """The `size` bytes an LZ4 block unpacks to. ValueError if it does not;
+    IndexError for a block cut off in the middle of a match."""
+    out = bytearray()
+    for plain, distance, count in _pieces(block):
+        out += plain
+        if distance is None:
+            break
         if not 0 < distance <= len(out):
             raise ValueError("bad LZ4 offset")
         start = len(out) - distance
@@ -56,15 +68,13 @@ def lz4_block(src, size):
 
 def nso_segments(path):
     """An NSO's text, ro and data, unpacked, one after the other."""
-    with open(path, "rb") as f:
-        nso = f.read()
+    nso = Path(path).read_bytes()
     if len(nso) < NSO_HEADER or not nso.startswith(b"NSO0"):
         raise ValueError("not an NSO")
     packed, = struct.unpack_from("<I", nso, 0xC)
-    stored = struct.unpack_from("<3I", nso, 0x60)
+    places = struct.iter_unpack("<I4xI4x", nso[0x10:0x40])  # in the file, and the size in memory
     parts = []
-    for i, length in enumerate(stored):
-        start, _address, size = struct.unpack_from("<3I", nso, 0x10 + 0x10 * i)
+    for i, ((start, size), length) in enumerate(zip(places, struct.unpack_from("<3I", nso, 0x60))):
         part = nso[start:start + length]
         parts.append(lz4_block(part, size) if packed >> i & 1 else part)
     return b"".join(parts)

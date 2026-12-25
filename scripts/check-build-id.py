@@ -21,8 +21,8 @@ MODULE_ID = 0x40  # in the NSO's header
 SHOWN = 8         # bytes of the ID in the log
 
 
-def fail(text):
-    sys.exit("check-build-id: " + text)
+def fail(why):
+    sys.exit("check-build-id: " + why)
 
 
 def binutil(name, *args):
@@ -37,9 +37,7 @@ def binutil(name, *args):
 def relro_start(elf):
     found = [int(row[0], 16) for row in binutil("nm", elf)
              if len(row) == 3 and row[2] == "__relro_start"]
-    if not found:
-        fail("no __relro_start in %s" % elf)
-    return found[-1]
+    return found[-1] if found else fail("no __relro_start in %s" % elf)
 
 
 def note_place(elf):

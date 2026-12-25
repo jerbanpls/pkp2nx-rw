@@ -5,13 +5,15 @@
 # installed, gets and builds the rest, and builds PKP2NX. Fine to run again.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-# shellcheck disable=SC1091
+# shellcheck source=scripts/env.sh
 . scripts/env.sh
 
+warn() { echo "  warning: $*" >&2; }
 fail() {
     echo "bootstrap: $*" >&2
     exit 1
 }
+heading() { echo "== $* =="; }
 installed() { command -v "$1" >/dev/null 2>&1; }
 
 system="$(uname -s)"
@@ -20,7 +22,7 @@ case "$system" in
     *) windows=no exe="" ;;
 esac
 
-echo "== PKP2NX bootstrap =="
+heading PKP2NX bootstrap
 
 # --- devkitPro ---
 [ -d "$DEVKITPRO" ] ||
@@ -40,8 +42,7 @@ part -x "tools/bin/uam$exe" \
 # For borealis on the console. The PC's own glm is of no use to this compiler.
 part -f portlibs/switch/include/glm/vec2.hpp \
     "glm not found under $DEVKITPRO/portlibs/switch (install the devkitPro package switch-glm)"
-echo "  devkitA64: $("$DEVKITPRO/$gcc" -dumpversion)"
-echo "  libnx:     $DEVKITPRO/libnx"
+printf '  %-10s %s\n' devkitA64: "$("$DEVKITPRO/$gcc" -dumpversion)" libnx: "$DEVKITPRO/libnx"
 
 # --- the PC's programs ---
 # cmake and ninja: the settings app. patch: our changes to deko3d.
@@ -57,7 +58,7 @@ if [ ! -f .env ]; then
 fi
 if [ "$system" = Linux ] || [ "$windows" = yes ]; then
     ./scripts/build-hacbrewpack.sh ||
-        echo "  warning: hacBrewPack was not built; 'make game' will not work" >&2
+        warn "hacBrewPack was not built; 'make game' will not work"
 fi
 
 lacking=()
@@ -72,12 +73,12 @@ if [ -d .git ]; then
     git config core.hooksPath .githooks
 fi
 
-echo "== checks =="
+heading checks
 make check-public
 # Before the runtime: its present upscalers' shaders need our uam. It can do
 # without, but then has these upscalers off.
 ./scripts/build-shader-tools.sh --uam-only ||
-    echo "  warning: Ounce2NX's uam was not built: the runtime keeps its present upscalers off until 'make shader-tools' and 'make'" >&2
+    warn "Ounce2NX's uam was not built: the runtime keeps its present upscalers off until 'make shader-tools' and 'make'"
 make app
 
 cat <<'EOF'

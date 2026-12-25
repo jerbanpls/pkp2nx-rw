@@ -44,7 +44,10 @@ for option in "$@"; do
     case "$option" in
         --force) all=yes ;;
         --uam-only) uam_only=yes ;;
-        *) echo "usage: $0 [--force] [--uam-only]" >&2; exit 2 ;;
+        *)
+            echo "usage: $0 [--force] [--uam-only]" >&2
+            exit 2
+            ;;
     esac
 done
 
