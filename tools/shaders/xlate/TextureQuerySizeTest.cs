@@ -13,28 +13,27 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 
-static class TextureQuerySizeTest
+// One query: the numbers of the texture and the sampler, and the mip level
+sealed record TextureQuerySizeTest(uint Texture, uint Sampler, uint Level)
 {
-    // Texture number, sampler number, mip level
-    static readonly (uint Texture, uint Sampler, uint Level)[] _cases = [(17, 2, 3), (1, 1, 0), (200, 45, 14)];
-
     public static int Run()
     {
-        int wrong = _cases.Count(c => !Holds(c.Texture, c.Sampler, c.Level));
+        TextureQuerySizeTest[] queries = [new(17, 2, 3), new(1, 1, 0), new(200, 45, 14)];
+        int wrong = queries.Count(query => !query.Holds());
 
-        Console.WriteLine($"texture-query-size: {_cases.Length} queries by handle, {wrong} wrong");
+        Console.WriteLine($"texture-query-size: {queries.Length} queries by handle, {wrong} wrong");
 
         return Math.Min(wrong, 1);
     }
 
-    static bool Holds(uint texture, uint sampler, uint level)
+    bool Holds()
     {
-        string query = $"textureSize(sampler2D(uvec2(uint({texture}) | (uint({sampler}) << 20), 0u)), {level}).r";
+        string query = $"textureSize(sampler2D(uvec2(uint({Texture}) | (uint({Sampler}) << 20), 0u)), {Level}).r";
         string glsl;
 
         try
         {
-            glsl = Translate(Move(2, texture | sampler << 20), Move(3, level), QueryWidth(0, 2), Exit());
+            glsl = Translate(Move(2, Texture | Sampler << 20), Move(3, Level), QueryWidth(0, 2), Exit());
         }
         catch (Exception e)
         {
