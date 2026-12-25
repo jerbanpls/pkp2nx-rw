@@ -5,8 +5,8 @@
 https://github.com/a55uka/nup, its SPEC.md) into the dump folder that the rest
 of Ounce2NX reads:
 
-  OUT/updates/<version>/exefs/  romfs/   an update
-  OUT/base/exefs/  romfs/                the base game
+  OUT/updates/<version>/exefs/, romfs/   an update, with the RomFS it runs on
+  OUT/base/exefs/, romfs/                the base game
   OUT/aoc/<title_id>/romfs/              its add-on content (DLC)
 
 It writes one package, the newest update or else the base game (or the one
@@ -41,6 +41,7 @@ import errno
 import json
 import os
 import shutil
+import stat
 import sys
 import time
 from pathlib import Path
@@ -50,8 +51,7 @@ from o2n_nupfile import (ADDON, BASE, KINDS, NACP_SIZE, NO_DIR, STANDALONE, T_IC
                          UPDATE, Error, Nup, damaged, is_image, zstd)
 
 GAME_KINDS = (BASE, UPDATE)
-PART = ".o2n-part"
-MARKER = ".o2n-nup.json"
+PART = ".o2n-part"  # a file that is being written; dumps begun by older versions have such files too
 ROOM_MARGIN = 64 * 2 ** 20  # free space to leave
 PROGRESS_EVERY = 0.25  # seconds
 
@@ -143,6 +143,7 @@ class Target:
         self.rel = package.rel()
         self.files = []  # (path parts, file index)
         self.dirs = []   # path parts
+        self.begun = False  # by an earlier run, whose finished files stay
 
     def add(self, top, folder):
         self.files.extend(self.nup.walk(folder, (top,)))
@@ -152,21 +153,44 @@ class Target:
     def size(self):
         return sum(self.nup.files[i][1] for _, i in self.files)
 
+    def resume(self, folder):
+        """Goes on with what an earlier run wrote in this target's folder,
+        without the files it had only begun."""
+        self.begun = True
+        for top, _subfolders, names in os.walk(folder):
+            for name in names:
+                if name.endswith(PART):
+                    os.remove(os.path.join(top, name))
+
+    def files_in(self, folder):
+        """(file index, its path in the folder, size, is it still to write) of
+        each file. A container can have an add-on twice, so what is written is
+        looked up only when the loop gets there."""
+        for parts, index in self.files:
+            path, size = host_path(folder, parts), self.nup.files[index][1]
+            yield index, path, size, not (self.begun and is_written(path, size))
+
+
+def code_folder(nup, package, base):
+    """The container's folder with the package's own code."""
+    if package.exefs == NO_DIR or nup.child(package.exefs, b"main.npdm") is None:
+        raise Error("no_code", "the %s has no exefs/main.npdm" % package.what())
+    return package.exefs
+
+
+def data_folder(nup, package, base):
+    """The container's folder with the RomFS the package runs on."""
+    for source in (package, base):
+        if source is not None and source.romfs != NO_DIR:
+            return source.romfs
+    raise Error("no_romfs", "the %s has no romfs, and no base game here has one" % package.what())
+
 
 def game_target(nup, package, base, only):
     target = Target(nup, package)
-    if only in (None, "exefs"):
-        if package.exefs == NO_DIR or nup.child(package.exefs, b"main.npdm") is None:
-            raise Error("no_code", "the %s has no exefs/main.npdm" % package.what())
-        target.add(b"exefs", package.exefs)
-    if only in (None, "romfs"):
-        romfs = package.romfs
-        if romfs == NO_DIR and base:
-            romfs = base.romfs
-        if romfs == NO_DIR:
-            raise Error("no_romfs", "the %s has no romfs, and no base game here has one"
-                        % package.what())
-        target.add(b"romfs", romfs)
+    for top, find in (("exefs", code_folder), ("romfs", data_folder)):
+        if only in (top, None):
+            target.add(top.encode(), find(nup, package, base))
     return target
 
 
@@ -194,34 +218,51 @@ def choose_targets(nup, version, title_id, only):
 
 # --- The marker and the files beside the dump -----------------------------------
 
-def load_marker(out):
-    """What an earlier run noted in this folder; {} if there is nothing to use."""
-    with contextlib.suppress(OSError, ValueError):
-        noted = json.loads(Path(out, MARKER).read_text(encoding="utf-8"))
-        if isinstance(noted, dict):
-            return noted
-    return {}
+class Marker:
+    """The note in the dump folder on the container it is written from: which
+    package folders were begun, and which exefs and romfs are finished."""
+
+    NAME = ".o2n-nup.json"  # stopped runs of older versions go on by it too
+
+    def __init__(self, nup, out):
+        self.path = os.path.join(out, self.NAME)
+        self.nup = {"size": len(nup.mm), "toc_sha256": nup.toc_sha}
+        noted = self.read(self.path)
+        if noted.get("nup") != self.nup:  # another container's: nothing of it counts
+            noted = {}
+        self.started = noted.get("started", [])
+        self.done = noted.get("done", [])
+
+    @staticmethod
+    def read(path):
+        """What is noted there; {} if there is nothing to use."""
+        with contextlib.suppress(OSError, ValueError):
+            noted = json.loads(Path(path).read_text(encoding="utf-8"))
+            if isinstance(noted, dict):
+                return noted
+        return {}
+
+    def begin(self, targets):
+        self.started = sorted({*self.started, *(target.rel for target in targets)})
+        self.save()
+
+    def finish(self, targets):
+        written = {target.rel + "/" + parts[0].decode()
+                   for target in targets for parts, _ in target.files}
+        self.done = sorted(self.done + [entry for entry in written if entry not in self.done])
+        self.save()
+
+    def save(self):
+        noted = {"nup": self.nup, "started": self.started, "done": self.done}
+        write_via_part(self.path, json.dumps(noted, indent=1, sort_keys=True).encode("ascii"))
 
 
-def save_marker(out, marker):
-    write_via_part(os.path.join(out, MARKER),
-                   json.dumps(marker, indent=1, sort_keys=True).encode("ascii"))
-
-
-def drop_parts(folder):
-    """Removes the unfinished files a stopped run left."""
-    for top, _subfolders, names in os.walk(folder):
-        for name in names:
-            if name.endswith(PART):
-                os.remove(os.path.join(top, name))
-
-
-def free_room(path):
-    """Free bytes where `path` is, or will be made."""
+def folder_above(path):
+    """The folder that `path` is, or the nearest one there is above it."""
     path = os.path.abspath(path)
     while not os.path.isdir(path) and os.path.dirname(path) != path:
         path = os.path.dirname(path)
-    return shutil.disk_usage(path).free
+    return path
 
 
 def write_via_part(path, data):
@@ -275,30 +316,33 @@ def save_control(out, k):
 
 def is_written(path, size):
     """Whether an earlier run finished this file (it only gets its name then)."""
-    try:
-        return os.path.getsize(path) == size and not os.path.islink(path)
-    except OSError:
-        return False
+    with contextlib.suppress(OSError):
+        there = os.lstat(path)
+        return stat.S_ISREG(there.st_mode) and there.st_size == size
+    return False
 
 
 class Progress:
     def __init__(self, total):
         self.total = total
         self.done = 0  # bytes of the finished files
-        self.last = 0.0
+        self.shown = 0.0
+
+    def show(self, more=0):
+        say("progress %d %d" % (self.done + more, self.total))
 
     def tick(self, more=0):
-        now = time.monotonic()
-        if now - self.last >= PROGRESS_EVERY:
-            say("progress %d %d" % (self.done + more, self.total))
-            self.last = now
+        """show(), but not more often than the app can use."""
+        waited = time.monotonic() - self.shown
+        if waited >= PROGRESS_EVERY:
+            self.show(more)
+            self.shown += waited
 
 
 def write_file(nup, index, path, when, progress):
     """One file of the container to `path`, dated `when`."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
     if not os.path.islink(path) and os.path.isdir(path):
-        raise Error("exists", "%s is a folder" % path)
+        raise Error("exists", path + " is a folder")
     unfinished = path + PART
     complete = False
     try:
@@ -309,13 +353,13 @@ def write_file(nup, index, path, when, progress):
         if not complete:
             with contextlib.suppress(OSError):
                 os.remove(unfinished)
+    os.utime(unfinished, ns=(when, when))
     os.replace(unfinished, path)
-    os.utime(path, ns=(when, when))
 
 
-def write_target(nup, target, folder, resume, when, progress):
-    """Writes one package folder; returns how many files it wrote. With resume,
-    files an earlier run finished are kept."""
+def write_target(nup, target, folder, when, progress):
+    """Writes one package folder, except for the files that are there from an
+    earlier run; returns how many it wrote."""
     say("%s, %s: %d files, %s -> %s"
         % (os.path.basename(nup.path), target.package.what(), len(target.files),
            gib(target.size()), folder))
@@ -325,10 +369,8 @@ def write_target(nup, target, folder, resume, when, progress):
             raise Error("exists", "%s is there and is no folder" % path)
         os.makedirs(path, exist_ok=True)
     written = 0
-    for parts, index in target.files:
-        size = nup.files[index][1]
-        path = host_path(folder, parts)
-        if not (resume and is_written(path, size)):
+    for index, path, size, missing in target.files_in(folder):
+        if missing:
             write_file(nup, index, path, when, progress)
             written += 1
         progress.done += size
@@ -337,65 +379,45 @@ def write_target(nup, target, folder, resume, when, progress):
 
 
 def extract(nup, out, version=None, title_id=None, only=None):
-    identity = {"size": len(nup.mm), "toc_sha256": nup.toc_sha}
-    marker = load_marker(out)
+    marker = Marker(nup, out)
     when = os.stat(nup.path).st_mtime_ns  # the files get the container's date
     package, targets = choose_targets(nup, version, title_id, only)
 
     # What this same container began here before may be continued.
-    same = marker.get("nup") == identity
-    begun = marker.get("started", []) if same else []
-    finished = marker.get("done", []) if same else []
+    begun = [target for target in targets if target.rel in marker.started]
     for target in targets:
         folder = os.path.join(out, target.rel)
-        if os.path.lexists(folder) and target.rel not in begun:
+        if os.path.lexists(folder) and target not in begun:
             raise Error("exists", "%s is there already and was not written from this NUP"
                         % folder)
+    for target in begun:
+        target.resume(os.path.join(out, target.rel))
 
-    total = sum(t.size() for t in targets)
-    left = 0
-    for target in targets:
-        folder = os.path.join(out, target.rel)
-        resume = target.rel in begun
-        if resume:
-            drop_parts(folder)
-        for parts, index in target.files:
-            size = nup.files[index][1]
-            if not (resume and is_written(host_path(folder, parts), size)):
-                left += size
-    room = free_room(out)
+    left = sum(size for target in targets
+               for _, _, size, missing in target.files_in(os.path.join(out, target.rel)) if missing)
+    room = shutil.disk_usage(folder_above(out)).free
     if left + ROOM_MARGIN > room:
         raise Error("no_room", "it needs %s in %s, %s is free" % (gib(left), out, gib(room)))
     os.makedirs(out, exist_ok=True)
-    marker = {"nup": identity, "started": sorted(set(begun) | {t.rel for t in targets}),
-              "done": finished}
-    save_marker(out, marker)
+    marker.begin(targets)
 
-    progress = Progress(total)
-    written = 0
-    addons = []
-    for target in targets:
-        written += write_target(nup, target, os.path.join(out, target.rel), target.rel in begun,
-                                when, progress)
-        for top in {parts[0].decode() for parts, _ in target.files}:
-            entry = target.rel + "/" + top
-            if entry not in marker["done"]:
-                marker["done"].append(entry)
-        if target.package.kind == ADDON:
-            addons.append("%016x" % target.package.title_id)
-    marker["done"].sort()
-    save_marker(out, marker)
+    progress = Progress(sum(target.size() for target in targets))
+    written = sum(write_target(nup, target, os.path.join(out, target.rel), when, progress)
+                  for target in targets)
+    marker.finish(targets)
+    addons = ["%016x" % target.package.title_id for target in targets
+              if target.package.kind == ADDON]
 
     main_package = None if only == "aoc" else package
     icon = save_icon(out, main_package)
     control = save_control(out, main_package)
     count = sum(len(t.files) for t in targets)
-    say("progress %d %d" % (total, total))
-    say("wrote %d of %d files, %s in all" % (written, count, gib(total)))
+    progress.show()
+    say("wrote %d of %d files, %s in all" % (written, count, gib(progress.total)))
     folder = os.path.join(out, package.rel())
     return {"folder": folder, "exefs": os.path.join(folder, "exefs"), "kind": KINDS[package.kind],
-            "version": package.version, "files": count, "written": written, "bytes": total,
-            "addons": addons, "icon": icon, "control": control}
+            "version": package.version, "files": count, "written": written,
+            "bytes": progress.total, "addons": addons, "icon": icon, "control": control}
 
 
 # --- info ------------------------------------------------------------------------
@@ -408,12 +430,6 @@ def package_info(package):
             "version": package.version, "standalone": bool(package.flags & STANDALONE),
             "exefs": package.exefs != NO_DIR, "romfs": package.romfs != NO_DIR,
             "bytes": package.bytes(), "empty": package.empty()}
-
-
-def info(nup):
-    name, display = nup.label()
-    return {"name": name, "display_version": display, "size": len(nup.mm),
-            "packages": [package_info(p) for p in nup.packages], "zstd": zstd is not None}
 
 
 def info_line(p):
@@ -434,7 +450,8 @@ def info_line(p):
 # --- Command line ------------------------------------------------------------------
 
 def parser():
-    ap = argparse.ArgumentParser(prog="o2n_nup.py", description=__doc__.split("\n\n")[0])
+    about, _, _ = __doc__.partition("\n\n")
+    ap = argparse.ArgumentParser(prog="o2n_nup.py", description=about)
     commands = ap.add_subparsers(dest="cmd", required=True)
 
     def command(name, text):
@@ -461,14 +478,17 @@ def parser():
 
 
 def cmd_info(nup, args, title_id):
-    found = info(nup)
+    """What the container holds: for people, or for the app as JSON, which
+    also says whether this Python can unpack all of it."""
+    name, display = nup.label()
+    size, packages = len(nup.mm), [package_info(package) for package in nup.packages]
     if args.json:
-        print(json.dumps(found), flush=True)
+        print(json.dumps({"name": name, "display_version": display, "size": size,
+                          "packages": packages, "zstd": zstd is not None}), flush=True)
         return
-    display = found["display_version"]
-    print("%s%s, %s" % (found["name"] or os.path.basename(args.file),
-                        " " + display if display else "", gib(found["size"])))
-    for package in found["packages"]:
+    print("%s%s, %s" % (name or os.path.basename(args.file), " " + display if display else "",
+                        gib(size)))
+    for package in packages:
         print(info_line(package))
 
 
