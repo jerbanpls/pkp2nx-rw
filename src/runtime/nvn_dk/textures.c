@@ -81,7 +81,8 @@ typedef struct {
 } KindRow;
 static struct {
     uint32_t n;       /* rows in use */
-    uint32_t changes; /* worth another report */
+    uint32_t changes; /* worth another report, */
+    uint32_t told;    /* and how many the last one had */
     KindRow row[NVN_TOP_KINDS];
 } g_kinds;
 
@@ -165,45 +166,51 @@ static void top_from(const KindRow *k, char *s, size_t n)
     }
 }
 
+/* What the textures of a kind hold. */
+typedef struct {
+    uint32_t row, made_n, live_n;
+    uint64_t made, live; /* bytes */
+} KindHolds;
+
+static KindHolds kind_holds(uint32_t i)
+{
+    const uint32_t gone_n = RLX(g_nvn_top.freed[i]);
+    const uint64_t gone = RLX(g_nvn_top.freed_bytes[i]);
+    KindHolds k = {.row = i, .made_n = g_kinds.row[i].count, .made = g_kinds.row[i].bytes};
+    k.live_n = k.made_n > gone_n ? k.made_n - gone_n : 0;
+    k.live = k.made > gone ? k.made - gone : 0;
+    return k;
+}
+
 /* The TOP_SHOWN kinds that hold the most now, if any changed since. */
 static void top_kinds_log(void)
 {
-    static uint32_t logged = ~0u;
-    const uint32_t n = g_kinds.n;
-    if (!n || logged == g_kinds.changes) {
+    if (g_kinds.told == g_kinds.changes) {
         return;
     }
-    logged = g_kinds.changes;
-    struct {
-        uint64_t made, live;
-        uint32_t count, nlive;
-        bool shown;
-    } s[NVN_TOP_KINDS];
-    for (uint32_t i = 0; i < n; i++) {
-        const uint32_t gone = RLX(g_nvn_top.freed[i]);
-        const uint64_t gone_bytes = RLX(g_nvn_top.freed_bytes[i]);
-        s[i].shown = false;
-        s[i].count = g_kinds.row[i].count;
-        s[i].made = g_kinds.row[i].bytes;
-        s[i].nlive = s[i].count > gone ? s[i].count - gone : 0;
-        s[i].live = s[i].made > gone_bytes ? s[i].made - gone_bytes : 0;
-    }
-    for (uint32_t rank = 1; rank <= n && rank <= TOP_SHOWN; rank++) {
-        uint32_t m = n;
-        for (uint32_t i = 0; i < n; i++) {
-            if (!s[i].shown && (m == n || s[i].live > s[m].live ||
-                                (s[i].live == s[m].live && s[i].made > s[m].made))) {
-                m = i;
-            }
+    g_kinds.told = g_kinds.changes;
+    KindHolds top[TOP_SHOWN + 1]; /* in order; the last is only to push one out */
+    uint32_t n = 0;
+    for (uint32_t row = 0; row < g_kinds.n; row++) {
+        const KindHolds k = kind_holds(row);
+        uint32_t at = n;
+        for (; at && (k.live > top[at - 1].live ||
+                      (k.live == top[at - 1].live && k.made > top[at - 1].made));
+             at--) {
+            top[at] = top[at - 1];
         }
-        s[m].shown = true;
-        const TexKind *const k = &g_kinds.row[m].is;
+        top[at] = k;
+        n += n < TOP_SHOWN;
+    }
+    for (const KindHolds *s = top; s < top + n; s++) {
+        const TexKind *const k = &g_kinds.row[s->row].is;
         char from[48 * (NVN_TEX_CALLERS + 1)];
-        top_from(&g_kinds.row[m], from, sizeof(from));
+        top_from(&g_kinds.row[s->row], from, sizeof(from));
         O2N_INFO("memory: textures #%u: %u live of %u made, %dx%dx%d, %d level(s), format 0x%x, "
                  "flags 0x%x, target %u, pool %u: %lu MiB live, %lu MiB made (first made from %s)",
-                 rank, s[m].nlive, s[m].count, k->w, k->h, k->d, k->levels, k->format, k->flags,
-                 k->target, k->pool, LU(s[m].live >> 20), LU(s[m].made >> 20), from);
+                 (uint32_t)(s - top) + 1, s->live_n, s->made_n, k->w, k->h, k->d, k->levels,
+                 k->format, k->flags, k->target, k->pool, LU(s->live >> 20), LU(s->made >> 20),
+                 from);
     }
 }
 
@@ -832,7 +839,7 @@ static uint32_t tex_init(NvnCall *c)
                  h->pool, LU(t->off), h->width, h->height, h->format);
     }
     if (!n.ph->state && (n.ph->flags & NVN_POOL_VIRTUAL)) {
-        pool_block(h->pool, false); /* for its address range */
+        pool_ready(h->pool); /* for its address range */
     }
     if (n.ph->virt.pool) {
         tex_image_virtual(&n, c);

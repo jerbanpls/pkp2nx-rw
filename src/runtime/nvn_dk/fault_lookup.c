@@ -464,17 +464,15 @@ static void space_what(const SpaceNote *s, char *out, size_t n)
             snprintf(out, n, "a deko3d block made by the runtime itself (in %s)", maker);
         }
         break;
-    case O2N_SPACE_XGENERIC:
-        snprintf(out, n, "pool %u's block-linear image mapping", s->slot);
-        break;
-    case O2N_SPACE_XDEPTH:
-        snprintf(out, n, "pool %u's depth image mapping", s->slot);
+    case O2N_SPACE_BLOCK_GONE:
+        snprintf(out, n, s->slot ? "a block of pool %u" : "a deko3d memory block", s->slot);
         break;
     case O2N_SPACE_XIMG_GONE:
         snprintf(out, n, "an image mapping of the runtime's");
         break;
     default:
-        snprintf(out, n, s->slot ? "a block of pool %u" : "a deko3d memory block", s->slot);
+        snprintf(out, n, "pool %u's %s image mapping", s->slot,
+                 s->kind == O2N_SPACE_XDEPTH ? "depth" : "block-linear");
     }
 }
 

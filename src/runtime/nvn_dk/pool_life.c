@@ -4,8 +4,6 @@
 
 /* --- the life of a pool's blocks and textures ----------------------------------- */
 
-static uint32_t pool_block(uint32_t slot, bool destroy);
-
 /* A slot's pool, in use or not; NULL for a number that is no slot. */
 static NvnPoolHost *pool_at(uint32_t slot)
 {
@@ -19,11 +17,13 @@ static void pool_state_set(NvnPoolHost *h, uint32_t state)
     __atomic_store_n(&h->state, state, __ATOMIC_RELEASE);
 }
 
-/* A block of pool slot goes, with the runtime's image mappings of it. */
+/* A block of pool slot goes, with the runtime's image mappings of it, if there
+   are any. */
 static void gpu_block_drop(uint32_t slot, DkMemBlock mb, uint64_t gpu, uint64_t size,
-                           struct NvnXImg *images)
+                           struct NvnXImg **images)
 {
-    o2n_nvn_ximg_destroy(images);
+    o2n_nvn_ximg_destroy(*images);
+    *images = NULL;
     g_nvn.pool_bytes -= size;
     /* Right before, or the destroy's wrap notes it too. */
     o2n_nvn_space_note(O2N_SPACE_BLOCK_GONE, slot, gpu, size, 0);
@@ -37,7 +37,7 @@ static void range_drop_all(uint32_t slot, NvnPoolHost *h)
     h->part.list = NULL;
     while (r) {
         NvnRange *const next = r->next;
-        gpu_block_drop(slot, r->mb, r->gpu, r->hi - r->lo, r->ximg);
+        gpu_block_drop(slot, r->mb, r->gpu, r->hi - r->lo, &r->ximg);
         free(r);
         r = next;
     }
@@ -148,92 +148,6 @@ typedef struct {
     uint32_t slot;
     uint64_t off, size;
 } PoolPart;
-
-/* The part's GPU address: in the block over the whole pool, else in a partial
-   one, made if needed. 0: not possible. A shader code pool's address only
-   names its shaders (nvn_priv.h NVN_SHADER_POOL_GPU); with data it is one the
-   GPU can read. */
-static uint64_t pool_part_gpu(PoolPart p, bool data)
-{
-    const NvnPoolHost *const h = pool_at(p.slot);
-    if (!h) {
-        return 0;
-    }
-    const uint32_t code = h->flags & NVN_POOL_SHADER_CODE;
-    if (!h->state && (code || (h->flags & NVN_POOL_VIRTUAL))) {
-        pool_block(p.slot, false); /* the name, or a virtual pool's address range */
-    }
-    early_settle(p.slot, true);
-    if (h->state != 1 || (data && code)) {
-        const NvnRange *r = range_get(p.slot, p.off, p.size);
-        return r ? r->gpu + (p.off - r->lo) : 0;
-    }
-    if (p.off >= h->size) {
-        return 0;
-    }
-    if (h->virt.pool) {
-        (void)o2n_nvn_vpool_ensure(p.slot, p.off, p.size); /* runs that wait for a first use */
-    }
-    return h->gpu + p.off;
-}
-
-/* The stand-in: one zeroed block for all buffers whose memory could not be
-   mapped (no room). With no address the game's commands would go to 0, which
-   fails the GPU channel, and everything after it is lost. So the GPU reads
-   zeros, or what another such buffer's commands wrote there; the CPU's
-   writes never get to it. */
-#define STANDIN_SIZE (8u << 20) /* and no larger buffer */
-static struct {
-    DkMemBlock mb;
-    bool tried;    /* once for a device */
-    uint32_t uses; /* buffers that got it */
-} g_standin;
-
-/* All of it; address 0 if there is no memory for it. */
-static DkBufExtents standin_buf(void)
-{
-    if (first_time(&g_standin.tried)) {
-        DkMemBlockMaker mk;
-        dkMemBlockMakerDefaults(&mk, g_nvn.dev, STANDIN_SIZE);
-        mk.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-        g_standin.mb = memblock_create(&mk);
-        if (g_standin.mb) {
-            memset(dkMemBlockGetCpuAddr(g_standin.mb), 0, STANDIN_SIZE);
-        } else {
-            O2N_ERR("NVN: no memory for the block that stands in for buffers without any");
-        }
-    }
-    return (DkBufExtents){g_standin.mb ? dkMemBlockGetGpuAddr(g_standin.mb) : 0, STANDIN_SIZE};
-}
-
-/* The device goes; the next one gets a new block when it needs it. */
-static void standin_drop(void)
-{
-    block_free(&g_standin.mb);
-    g_standin.tried = false;
-}
-
-/* The address for a buffer in a part of a pool that got none. */
-static uint64_t standin_gpu(PoolPart p)
-{
-    if (p.size > STANDIN_SIZE) {
-        ONCE("NVN: no GPU memory for a buffer of 0x%lx bytes, and the stand-in block is smaller: "
-             "it gets the address 0",
-             LU(p.size));
-        return 0;
-    }
-    const uint64_t gpu = standin_buf().addr;
-    if (gpu) {
-        const uint32_t n = ++g_standin.uses;
-        if (n <= 8 || !(n & (n - 1))) {
-            O2N_ERR("NVN: a buffer is bound without memory that the GPU has, number %u (pool %u, "
-                    "offset 0x%lx, 0x%lx bytes); it gets the block that all such share, and its "
-                    "draw comes out wrong",
-                    n, p.slot, LU(p.off), LU(p.size));
-        }
-    }
-    return gpu;
-}
 
 /* --- memory given back with its data ------------------------------------------- */
 
@@ -428,9 +342,8 @@ static void pool_close_code(NvnPoolHost *h)
 static void pool_close_whole(uint32_t slot, NvnPoolHost *h)
 {
     if (h->mb && h->state == 1) {
-        gpu_block_drop(slot, h->mb, h->gpu, h->size, h->ximg);
+        gpu_block_drop(slot, h->mb, h->gpu, h->size, &h->ximg);
     }
-    h->ximg = NULL;
     h->noimage = false;
 }
 
@@ -444,8 +357,12 @@ static void pool_close_memory(uint32_t slot, NvnPoolHost *h)
 }
 
 /* The pool is finalized: all the runtime has for it goes. */
-static void pool_close(uint32_t slot, NvnPoolHost *h)
+static uint32_t pool_close(uint32_t slot)
 {
+    NvnPoolHost *const h = pool_at(slot);
+    if (!h) {
+        return k_fail;
+    }
     early_settle(slot, false);
     pool_close_parts(slot, h);
     pool_close_code(h);
@@ -454,6 +371,7 @@ static void pool_close(uint32_t slot, NvnPoolHost *h)
     h->mb = NULL;
     h->gpu = 0;
     pool_state_set(h, 0);
+    return 0;
 }
 
 /* Pool slot has its GPU address, over all of it: other threads use it from
@@ -515,34 +433,23 @@ static uint32_t pool_open(uint32_t slot, NvnPoolHost *h)
     return 0;
 }
 
-/* Makes what stands for all of pool slot, if it has not been tried yet: 0 or
-   an error result. destroy: takes everything of the pool down again. */
-static uint32_t pool_block(uint32_t slot, bool destroy)
+/* What stands for all of pool slot is there: 0, or an error result. It is made
+   if that was not tried yet; a failure lasts. */
+static uint32_t pool_ready(uint32_t slot)
 {
     NvnPoolHost *const h = pool_at(slot);
-    if (!h) {
-        return k_fail;
+    if (!h || h->state) {
+        return h && h->state == 1 ? 0 : k_fail;
     }
-    if (destroy) {
-        pool_close(slot, h);
-        return 0;
-    }
-    if (h->state) {
-        return h->state == 1 ? 0 : k_fail;
-    }
+    uint32_t rc = 0;
     if (h->flags & NVN_POOL_SHADER_CODE) {
         pool_open_code(slot, h);
-        return 0;
-    }
-    if (!device_ready()) {
-        return k_fail;
-    }
-    if (h->flags & NVN_POOL_VIRTUAL) {
-        return o2n_nvn_vpool_reserve(slot);
-    }
-    const uint32_t rc = pool_open(slot, h);
-    if (rc) {
-        pool_state_set(h, 2); /* for good: it is not tried again */
+    } else if (!device_ready()) {
+        rc = k_fail; /* and may be asked again */
+    } else if (h->flags & NVN_POOL_VIRTUAL) {
+        rc = o2n_nvn_vpool_reserve(slot);
+    } else if ((rc = pool_open(slot, h)) != 0) {
+        pool_state_set(h, 2);
     }
     return rc;
 }
@@ -558,4 +465,92 @@ static void pool_publish_block(uint32_t slot, NvnPoolHost *h, DkMemBlock mb, uin
              "memory blocks and %lu MiB of lazy memory mapped",
              slot, LU(h->gpu), LU(h->size), h->flags, LU(g_nvn.pool_bytes >> 20),
              LU(o2n_commit_bytes(&g_o2n_commit) >> 20));
+}
+
+/* --- the GPU address of a part of a pool ------------------------------------------ */
+
+/* The part's GPU address: in the block over the whole pool, else in a partial
+   one, made if needed. 0: not possible. A shader code pool's address only
+   names its shaders (nvn_priv.h NVN_SHADER_POOL_GPU); with data it is one the
+   GPU can read. */
+static uint64_t pool_part_gpu(PoolPart p, bool data)
+{
+    const NvnPoolHost *const h = pool_at(p.slot);
+    if (!h) {
+        return 0;
+    }
+    const uint32_t code = h->flags & NVN_POOL_SHADER_CODE;
+    if (!h->state && (code || (h->flags & NVN_POOL_VIRTUAL))) {
+        pool_ready(p.slot); /* the name, or a virtual pool's address range */
+    }
+    early_settle(p.slot, true);
+    if (h->state != 1 || (data && code)) {
+        const NvnRange *r = range_get(p.slot, p.off, p.size);
+        return r ? r->gpu + (p.off - r->lo) : 0;
+    }
+    if (p.off >= h->size) {
+        return 0;
+    }
+    if (h->virt.pool) {
+        (void)o2n_nvn_vpool_ensure(p.slot, p.off, p.size); /* runs that wait for a first use */
+    }
+    return h->gpu + p.off;
+}
+
+/* The stand-in: one zeroed block for all buffers whose memory could not be
+   mapped (no room). With no address the game's commands would go to 0, which
+   fails the GPU channel, and everything after it is lost. So the GPU reads
+   zeros, or what another such buffer's commands wrote there; the CPU's
+   writes never get to it. */
+#define STANDIN_SIZE (8u << 20) /* and no larger buffer */
+static struct {
+    DkMemBlock mb;
+    bool tried;    /* once for a device */
+    uint32_t uses; /* buffers that got it */
+} g_standin;
+
+/* All of it; address 0 if there is no memory for it. */
+static DkBufExtents standin_buf(void)
+{
+    if (first_time(&g_standin.tried)) {
+        DkMemBlockMaker mk;
+        dkMemBlockMakerDefaults(&mk, g_nvn.dev, STANDIN_SIZE);
+        mk.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
+        g_standin.mb = memblock_create(&mk);
+        if (g_standin.mb) {
+            memset(dkMemBlockGetCpuAddr(g_standin.mb), 0, STANDIN_SIZE);
+        } else {
+            O2N_ERR("NVN: no memory for the block that stands in for buffers without any");
+        }
+    }
+    return (DkBufExtents){g_standin.mb ? dkMemBlockGetGpuAddr(g_standin.mb) : 0, STANDIN_SIZE};
+}
+
+/* The device goes; the next one gets a new block when it needs it. */
+static void standin_drop(void)
+{
+    block_free(&g_standin.mb);
+    g_standin.tried = false;
+}
+
+/* The address for a buffer in a part of a pool that got none. */
+static uint64_t standin_gpu(PoolPart p)
+{
+    if (p.size > STANDIN_SIZE) {
+        ONCE("NVN: no GPU memory for a buffer of 0x%lx bytes, and the stand-in block is smaller: "
+             "it gets the address 0",
+             LU(p.size));
+        return 0;
+    }
+    const uint64_t gpu = standin_buf().addr;
+    if (gpu) {
+        const uint32_t n = ++g_standin.uses;
+        if (n <= 8 || !(n & (n - 1))) {
+            O2N_ERR("NVN: a buffer is bound without memory that the GPU has, number %u (pool %u, "
+                    "offset 0x%lx, 0x%lx bytes); it gets the block that all such share, and its "
+                    "draw comes out wrong",
+                    n, p.slot, LU(p.off), LU(p.size));
+        }
+    }
+    return gpu;
 }
