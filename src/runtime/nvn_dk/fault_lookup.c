@@ -210,7 +210,7 @@ static void color_seen_log(uint64_t addr)
         if (s->view.format) {
             snprintf(as, sizeof(as), " as 0x%x", s->view.format);
         }
-        O2N_ERR("NVN:   written lately: texture %u (%ux%u format 0x%x%s L%u/%u) image "
+        O2N_ERR("NVN:   colour texture %u: %ux%u, format 0x%x%s, level %u, layer %u, image at "
                 "0x%lx+0x%lx %s, %s",
                 s->tex, was->w, was->h, was->format, as, s->view.level, s->view.layer,
                 LU(was->img), LU(was->bytes), rel, use);
@@ -390,7 +390,7 @@ static void wlog_dump(uint32_t qi, uint64_t lo, uint64_t addr)
     O2N_ERR("NVN: queue %u: it sent %u writes since record %lu%s%s", qi + 1, n, LU(lo),
             oldest && start == oldest ? " (more came before them, but the write log no longer has "
                                         "those)" : "",
-            n > WLOG_DUMP_MAX ? " (the first ones listed)" : "");
+            n > WLOG_DUMP_MAX ? "; the first of them:" : ":");
     uint32_t near = 0, left = WLOG_DUMP_MAX;
     for (uint64_t i = start; i < end && left; i++) {
         if (wlog_at(i)->queue == qi + 1) {

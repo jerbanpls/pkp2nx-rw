@@ -1730,7 +1730,7 @@ static void game_line(Reader *r, const char *key, char *val)
                        o2n_peek_parse_value(val, &gi->probe_values[gi->probe_values_count]),
                    O2N_BAD_PROBE_VALUES);
     } else if (!strcmp(key, "gpu_bisect")) {
-        if (!o2n_bisect_add_keys(val, gi->bisect, &gi->bisect_n, 256))
+        if (!o2n_bisect_add_keys(val, gi->bisect, &gi->bisect_n, O2N_BISECT_MAX))
             refuse(r, O2N_BAD_BISECT);
     } else if (!strcmp(key, "gpu_bisect_ms")) {
         if (val[0] != '+' && parse_num_in(val, 100, 60000, &n) && parse_dec(val, &n))

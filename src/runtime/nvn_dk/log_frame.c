@@ -550,8 +550,8 @@ static void fp_window_log(void)
              UL(w->hist[6]), lows);
     const SceneSummary scene = scene_summary_take();
     if (scene.frames) {
-        O2N_INFO("frame pacing: scene size (each frame's viewport with the most draws on render "
-                 "targets with colour and depth, at least 320 wide) in %u frames: smallest %ux%u, largest %ux%u, last %ux%u",
+        O2N_INFO("frame pacing: scene size (the viewport most draws went to) in %u frames: smallest "
+                 "%ux%u, largest %ux%u, last %ux%u",
                  scene.frames, scene.min.w, scene.min.h, scene.max.w, scene.max.h, scene.last.w,
                  scene.last.h);
     }

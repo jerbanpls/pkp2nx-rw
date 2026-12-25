@@ -76,7 +76,7 @@ static DkGpuAddr oq_start(NvnQueueHost *q, uint64_t key)
 static void oq_end(NvnQueueHost *q, DkGpuAddr end)
 {
     if (end) {
-        dkCmdBufBarrier(q->cb, DkBarrier_Primitives, 0); /* until the dispatch is done */
+        dkCmdBufBarrier(q->cb, DkBarrier_Primitives, 0);
         dkCmdBufReportCounter(q->cb, DkCounter_Timestamp, end);
     }
 }
@@ -256,7 +256,7 @@ static bool rb_landed(const volatile uint8_t *block, uint32_t k)
 static void rb_stall_entry(const char *what, uint32_t k)
 {
     const RbEnt *e = &g_rb.ent[k];
-    O2N_INFO("stall:   %s: entry %u of %u, pass %u %s tex %u (%ux%u fmt 0x%x, level %u "
+    O2N_INFO("stall:   %s: number %u of %u, pass %u, %s of texture %u (%ux%u, format 0x%x, level %u, "
              "layer %u)",
              what, k + 1, g_rb.n, e->pass, rb_kind(e->kind), e->tex, e->w, e->h, e->fmt, e->level,
              e->layer);

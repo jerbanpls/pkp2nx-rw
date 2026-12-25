@@ -273,7 +273,7 @@ void o2n_nvn_show_stall(void)
     NvnGuard guard;
     if (GUARD_TRY(&guard)) {
         g_ovl.drawing.failed = true; /* deko3d faulted: no overlay from here on */
-        guard_log("the overlay's stall present");
+        guard_log("the stall banner's present");
         return;
     }
     (void)present_frame(q, w, g_last_present.idx, ms, 0);
@@ -697,6 +697,8 @@ static const char *call_name(uint32_t op, const char *unnamed)
         [NC_GUARD_TEST] = "guard test",
         [NC_POOL_BLOCK] = "pool block",
         [NC_RANGE] = "pool range",
+        [NC_VMAP] = "virtual map",
+        [NC_SYNC_SIGNAL] = "sync signal",
         [NC_QUEUE_INIT] = "queue init",
         [NC_QUEUE_FINI] = "queue finalize",
         [NC_QUEUE_FENCE] = "queue fence",

@@ -192,7 +192,7 @@ static uint32_t win_fini(uint32_t slot)
     }
     block_free(&w->mem); /* only now: the swapchain names its images */
     O2N_INFO("NVN: window %u is closed; it had %lu presents", slot, LU(w->presents));
-    __atomic_store_n(&w->used, 0, __ATOMIC_RELEASE); /* the slot is free */
+    __atomic_store_n(&w->used, 0, __ATOMIC_RELEASE);
     return 0;
 }
 
@@ -291,7 +291,7 @@ static void probe_grid_log(void)
         }
     }
     if (!lit) {
-        O2N_INFO("NVN: present %lu: the game picture is black at all %u grid samples%s",
+        O2N_INFO("NVN: present %lu: the game picture is black at all %u grid samples read%s",
                  LU(g_probe.present), GRID_W * GRID_H - missing,
                  missing ? " (the rest were not copied)" : "");
         return;
@@ -333,8 +333,7 @@ static void texel_copy(DkCmdBuf cb, const DkImageView *v, uint32_t x, uint32_t y
 /* A block for the CPU to read copies from (CPU uncached, GPU cached). */
 static DkMemBlock probe_block(uint32_t size)
 {
-    DkMemBlockMaker mm;
-    dkMemBlockMakerDefaults(&mm, g_nvn.dev, size);
+    const DkMemBlockMaker mm = block_maker(size, MEM_COMMON);
     return memblock_create(&mm);
 }
 
@@ -447,7 +446,7 @@ static struct {
         uint32_t slot; /* the window texture, */
         Size2 size;    /* and its size */
         uint64_t present;
-        int32_t crop[4];
+        int32_t crop[4]; /* what the window showed of it */
         DkImageRect pane[SHOT_PANES]; /* what each shows of the texture */
     } dump;
 } g_shot;

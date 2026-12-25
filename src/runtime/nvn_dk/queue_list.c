@@ -455,7 +455,7 @@ static void replay_state_defaults(NvnReplayState *rs)
 {
     dkRasterizerStateDefaults(&rs->rast.state);
     const uint32_t straight = DkSwizzle_PositiveX | DkSwizzle_PositiveY << 8 |
-                              DkSwizzle_PositiveZ << 16 | (uint32_t)DkSwizzle_PositiveW << 24;
+                              DkSwizzle_PositiveZ << 16 | DkSwizzle_PositiveW << 24;
     for (uint32_t i = 0; i < 16; i++) {
         rs->view.port[i].far = 1.0f;
         rs->view.swizzle[i] = straight;
@@ -575,6 +575,6 @@ static uint32_t queue_fini(uint32_t slot)
     O2N_INFO("NVN: queue %u is closed after %lu submits with %lu records and %lu draws; %lu draws "
              "were skipped",
              slot, LU(q->submits), LU(q->records), LU(q->draws), LU(q->skipped_draws));
-    __atomic_store_n(&q->used, 0, __ATOMIC_RELEASE); /* last: the slot can be taken now */
+    __atomic_store_n(&q->used, 0, __ATOMIC_RELEASE);
     return 0;
 }

@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 /* parts of a profile with a parser of their own */
+#include "o2n/bisect.h" /* O2N_BISECT_MAX */
 #include "o2n/patch.h"  /* O2nPatch, O2nCode */
 #include "o2n/peek.h"   /* O2nPeek, O2nPeekCond */
 #include "o2n/pgate.h"  /* O2N_PGATE_KEEP_MAX */
@@ -354,7 +355,7 @@ typedef struct {
     bool dynamic_off;                    /* dynamic = off */
     uint32_t dither;                     /* O2N_DITHER_* */
     uint32_t timestamps;                 /* O2N_TS_* */
-    uint64_t bisect[256];                /* gpu_bisect shader keys */
+    uint64_t bisect[O2N_BISECT_MAX];     /* gpu_bisect shader keys */
     uint32_t bisect_n;                   /* how many */
     uint32_t bisect_ms;                  /* gpu_bisect_ms */
     uint64_t skip[64];                   /* gpu_skip shader keys */

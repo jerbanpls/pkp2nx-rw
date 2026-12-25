@@ -341,7 +341,7 @@ static __attribute__((noinline)) void op_copy_t2b(NvnQueueHost *q, const RecCopy
         O2N_INFO("NVN: the game reads a texture back: texture %u, region %d,%d,%d %dx%dx%d, into "
                  "a buffer with strides %ld/%ld",
                  r->src.tex, from->x, from->y, from->z, from->width, from->height, from->depth,
-                 (long)r->row, (long)r->image);
+                 r->row, r->image);
     }
 }
 
@@ -582,7 +582,7 @@ static __attribute__((noinline)) void op_unsupported(const RecWords *r)
         O2N_ERR("NVN: the Switch 1 has nothing for %s; the command is passed over",
                 unsupported_name(what));
     }
-    g_nvn.unsupported[OP_UNSUPPORTED]++;
+    g_nvn.unsupported[what]++;
 }
 
 /* The colour state is one word, as in the record. */

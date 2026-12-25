@@ -75,7 +75,7 @@ static void stall_flush(void)
     DkFence done;
     O2N_ERR("NVN: stall probe: a fence with a cache flush goes out on a queue of the runtime's own "
             "(without a line on how it ended, the driver or deko3d did not take it)");
-    o2n_logfile_pump();
+    o2n_logfile_pump(); /* on the card before the flush, which may not return */
     const uint64_t sent = armGetSystemTick();
     dkQueueSignalFence(g_stall_probe.q, &done, true);
     dkQueueFlush(g_stall_probe.q);
@@ -143,7 +143,7 @@ void o2n_nvn_stall_probe(void *arg)
 {
     (void)arg;
     stall_probe();
-    o2n_logfile_pump();
+    o2n_logfile_pump(); /* on the card, should nobody else write the log any more */
 }
 
 /* The totals the frame trace splits a replay's time by. */
@@ -393,7 +393,7 @@ static void prog_free(NvnProgHost *p)
 {
     prog_unload(p);
     p->tries = 0;
-    g_prog_gen++;
+    g_prog_gen++; /* queues that remember it look it up again */
     __atomic_store_n(&p->used, 0, __ATOMIC_RELEASE);
 }
 

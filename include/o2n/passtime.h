@@ -8,12 +8,13 @@
 #include <stdint.h>
 
 /* table sizes */
-#define O2N_PT_SHAPES 250u
-#define O2N_PT_PS 8u                 /* shaders listed per pass */
-#define O2N_PT_VP_BUCKETS 11u
-#define O2N_PT_FROM_UNSHOWN 0x80u
-#define O2N_DT_ENTRIES 512u          /* draw table */
-#define O2N_DT_NONE 0xFFFFu
+enum {
+    O2N_PT_SHAPES = 250,       /* entries for passes; one is named in a byte */
+    O2N_PT_PS = 8,             /* shaders of a sort kept for each */
+    O2N_PT_VP_BUCKETS = 11,    /* viewport widths: ten tenths of the target's, and all of it */
+    O2N_DT_ENTRIES = 512,      /* entries for draws */
+    O2N_DT_NONE = 0xFFFF       /* in place of a draw entry's number: none */
+};
 
 /* The entries of the pass table that stand for no shape; shapes are listed from
    O2N_PT_FIRST on. */
@@ -28,9 +29,9 @@ enum {
 enum {
     O2N_PT_CTR_VS = 0,
     O2N_PT_CTR_FS,
-    O2N_PT_CTR_VERTS,
+    O2N_PT_CTR_VERTS,   /* fed in */
     O2N_PT_CTR_PRIMS,
-    O2N_PT_CTR_CLIP_IN,
+    O2N_PT_CTR_CLIP_IN, /* primitives before and after clipping */
     O2N_PT_CTR_CLIP_OUT,
     O2N_PT_CTRS
 };
@@ -46,7 +47,8 @@ enum {
 enum {
     O2N_PT_FROM_SUBMIT = 0,
     O2N_PT_FROM_SPLIT = 1,
-    O2N_PT_FROM_RESUME = 2
+    O2N_PT_FROM_RESUME = 2,
+    O2N_PT_FROM_UNSHOWN = 0x80 /* with one of these: the frame was not shown yet */
 };
 
 /* counters read for a draw entry */
@@ -81,21 +83,23 @@ typedef struct {
     O2nPassShape shape;
     bool used;
     uint64_t last;                   /* frame it was last seen */
-    uint64_t ticks, binds, draws, dispatches, barriers, clears, copies; /* time and counts */
-    uint64_t ps_key[O2N_PT_PS], ps_n[O2N_PT_PS]; /* pixel shaders */
-    uint64_t vs_key[O2N_PT_PS], vs_n[O2N_PT_PS]; /* vertex shaders */
+    uint64_t ticks;                  /* GPU time */
+    uint64_t draws, dispatches, binds, clears, copies, barriers;
+    /* the shaders of most draws, and votes for each */
+    uint64_t ps_key[O2N_PT_PS], ps_n[O2N_PT_PS];
+    uint64_t vs_key[O2N_PT_PS], vs_n[O2N_PT_PS];
     uint8_t ps_hint, vs_hint;        /* where to look first */
     uint64_t groups;                 /* dispatched */
     uint64_t ctr[O2N_PT_CTRS];
     O2nExtentRange viewports;        /* seen */
-    uint32_t vp_hist[O2N_PT_VP_BUCKETS];
+    uint32_t vp_hist[O2N_PT_VP_BUCKETS]; /* draws by viewport width */
     O2nExtentRange sizes;            /* of the targets merged into it */
 } O2nPassEnt;
 
 typedef struct {
     /* the pass table */
+    uint64_t key[O2N_PT_SHAPES];     /* of each entry's shape, 0: free */
     O2nPassEnt e[O2N_PT_SHAPES];
-    uint64_t key[O2N_PT_SHAPES];
 } O2nPassTable;
 
 /* what makes two draws one entry: a pair of shaders in a pass */
@@ -174,29 +178,34 @@ typedef struct {
 
 /* ---- passes ---- */
 void o2n_pt_init(O2nPassTable *t);
+/* The entry of a pass, a new one if need be. For that an entry last seen before keep_after
+   may go; without room it is another size of the pass, or O2N_PT_OTHER. */
 uint32_t o2n_pt_find(O2nPassTable *t, const O2nPassShape *s,
                      uint64_t frame, uint64_t keep_after);
+/* One entry for passes that differ in size only, where the older one was last seen before
+   keep_after; how many went. */
 uint32_t o2n_pt_merge_sizes(O2nPassTable *t, uint64_t keep_after);
 /* count work in pass i */
-void o2n_pt_draw(O2nPassTable *t, uint32_t i, uint64_t key);
-void o2n_pt_draw_vs(O2nPassTable *t, uint32_t i, uint64_t key);
+void o2n_pt_draw(O2nPassTable *t, uint32_t i, uint64_t key);    /* a draw, with its pixel shader */
+void o2n_pt_draw_vs(O2nPassTable *t, uint32_t i, uint64_t key); /* the same draw's vertex shader */
+void o2n_pt_draw_vp(O2nPassTable *t, uint32_t i, uint32_t w, uint32_t h); /* and viewport */
 void o2n_pt_dispatch(O2nPassTable *t, uint32_t i, uint64_t groups);
-void o2n_pt_draw_vp(O2nPassTable *t, uint32_t i, uint32_t w, uint32_t h);
 /* Gives the time between stamps to passes. False, and nothing counted, while the last
    stamp is not written: ask again. */
 bool o2n_pt_charge(O2nPassTable *t, const O2nPassStamps *s, O2nPassTime *out);
 /* time not inside any pass */
 O2nPassGaps o2n_pt_gaps(const O2nPassStamps *s);
 uint32_t o2n_pt_order(const O2nPassTable *t, uint16_t *order, uint32_t max); /* most time first */
-void o2n_pt_reset(O2nPassTable *t);
+void o2n_pt_reset(O2nPassTable *t); /* the sums start again, the passes stay listed */
 
 /* ---- draws ---- */
 void o2n_dt_init(O2nDrawTable *t);
+/* The entry of such a draw, a new one if need be; O2N_DT_NONE: the table is full. */
 uint16_t o2n_dt_find(O2nDrawTable *t, const O2nDrawKind *kind, uint64_t frame);
 /* As o2n_pt_charge; the sums are in the table. */
 bool o2n_dt_charge(O2nDrawTable *t, const O2nDrawStamps *s);
 uint32_t o2n_dt_order(const O2nDrawTable *t, uint16_t *order, uint32_t max); /* most time first */
-void o2n_dt_reset(O2nDrawTable *t, uint64_t keep_after); /* drop old ones */
+void o2n_dt_reset(O2nDrawTable *t, uint64_t keep_after); /* entries seen before it are free again */
 void o2n_dt_by_pass(const O2nDrawTable *t, O2nDrawPasses *out);
 
 /* the GPU counts at 614.4 MHz: 625 ns are 384 ticks */

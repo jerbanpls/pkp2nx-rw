@@ -17,7 +17,7 @@ enum { ROW_STATUS, ROW_RATES, ROW_MEMORY, ROW_LOG, OVL_ROWS = 8 }; /* the log ha
 #define OVL_COLS (OVL_W / O2N_GLYPH_W)
 _Static_assert(OVL_H <= O2N_OUTPUT_HEIGHT, "the strip is on every picture");
 #define OVL_SLOT ((OVL_W * 4u * OVL_H + 0xfffu) & ~0xfffu) /* bytes of a buffer */
-#define OVL_STALL_NS 1000000000ull
+#define OVL_STALL_NS 1000000000ull /* no present for so long: the game stalls */
 #define OVL_RATE_NS 1000000000ull
 #define OVL_REDRAW_NS 250000000ull
 
@@ -134,7 +134,7 @@ static struct {
     /* Taken every OVL_RATE_NS: the counters then, and the rates since the
        time before (a 10 in the name: in tenths). */
     OvlCounts at;
-    uint32_t svc_s, ipc_s, fps10, draws10, rreads_s, rmb10_s;
+    uint32_t fps10, draws10, svc_s, ipc_s, rreads_s, rmb10_s;
     uint64_t rt_heap, rt_arena; /* the runtime's own heap and GPU arena */
     /* The process's memory at the last redraw, and the least that was free. */
     ProcMem mem;
@@ -427,8 +427,8 @@ static __attribute__((noinline)) bool upscale_run(const NvnUpWork *w, NvnUpFence
 {
     NvnGuard guard;
     if (GUARD_TRY(&guard)) {
-        o2n_up_failed();
         guard_log("the present upscaler");
+        o2n_up_failed();
         O2N_ERR("NVN: upscale: that error ends it: presents are stretched by the 2D engine");
         return false;
     }
@@ -460,7 +460,7 @@ static bool present_upscale(NvnQueueHost *q, const NvnWinHost *w, const NvnTexHo
     dkCmdBufSignalFence(q->cb, &fences.before, true);
     ring_submit(q);
     const bool ok = upscale_run(&work, &fences);
-    ring_begin(q); /* in either case: the present goes on */
+    ring_begin(q);
     if (ok) {
         dkCmdBufWaitFence(q->cb, &fences.done);
     }
@@ -527,7 +527,7 @@ static const DkImage *fg_frame(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost 
     if (!filled) {
         DkImageView hv;
         dkImageViewDefaults(&hv, hist);
-        DkImageRect dr = {0, 0, 0, w->width, w->height, 1};
+        const DkImageRect dr = {0, 0, 0, w->width, w->height, 1};
         dkCmdBufBlitImage(q->cb, sv, sr, &hv, &dr, DkBlitFlag_FilterLinear, 0);
     }
     dkCmdBufSignalFence(q->cb, &fg_before, true);

@@ -315,7 +315,7 @@ static void fp_feed_log(uint64_t n)
                  UL(win[3]), UL(win[4]), UL(win[5]));
     }
     uint64_t most = 0;
-    (void)o2n_nvn_feed_pick(&most); /* the sync for the frames to come */
+    (void)o2n_nvn_feed_pick(&most); /* the sync that the next summary is about */
 }
 
 /* The runtime's own threads by name, and the game's yields and sleeps. */
@@ -471,7 +471,7 @@ static void fp_cpu_log(uint64_t n)
     fp_busiest_log(n, game.uncounted);
 #define FW(k) o2n_fw_kind_name(k), TENTHS(ms10(fw_ticks[k], n)), TENTHS(fw_calls[k] * 10 / n)
     O2N_INFO("frame pacing: SVCs by the thread that presents, ms a frame (how many): %lu.%lu "
-             "(%lu.%lu); %s %lu.%lu (%lu.%lu), %s %lu.%lu (%lu.%lu), %s %lu.%lu (%lu.%lu)",
+             "(%lu.%lu); %s %lu.%lu (%lu.%lu), %s %lu.%lu (%lu.%lu), %s %lu.%lu (%lu.%lu) ...",
              TENTHS(ms10(fw_all, n)), TENTHS(fw_all_calls * 10 / n), FW(O2N_FW_CONDVAR),
              FW(O2N_FW_LOCK), FW(O2N_FW_SYNC));
     O2N_INFO("frame pacing: ... %s %lu.%lu (%lu.%lu), %s %lu.%lu (%lu.%lu), %s %lu.%lu (%lu.%lu), "
@@ -479,11 +479,11 @@ static void fp_cpu_log(uint64_t n)
              FW(O2N_FW_ADDRESS), FW(O2N_FW_SLEEP), FW(O2N_FW_IPC), FW(O2N_FW_OTHER),
              TENTHS(ms10(longest, 1)), o2n_gate_svc_name(longest_svc));
 #undef FW
-    char line[O2N_LOG_LINE_MAX];
+    char line[O2N_LOG_LONG_MAX - 256];
     Text t = text_in(line, sizeof(line));
     text_add(&t, "frame pacing:  ");
     text_callers(&t, call_at);
-    O2N_INFO("%s", line);
+    O2N_INFO_LONG("%s", line);
     if (longest_sleep) {
         /* What it asked for tells a sleep to a deadline (less when the frame
            took longer) from a fixed one (the frame's other waits come on top).
@@ -494,7 +494,7 @@ static void fp_cpu_log(uint64_t n)
                  TENTHS(ms10(longest_sleep, 1)),
                  (long)(sleep_asked > 0 ? sleep_asked / 1000 : sleep_asked));
         text_callers(&t, sleep_at);
-        O2N_INFO("%s", line);
+        O2N_INFO_LONG("%s", line);
     }
     fp_feed_log(n);
 }

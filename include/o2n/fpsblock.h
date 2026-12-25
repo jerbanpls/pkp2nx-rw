@@ -8,32 +8,40 @@
 #include <stdint.h>
 
 /* The block that the NX-FPS overlays look for in memory, kept up to date for them; and the arithmetic of the frame limit and present pacing. */
-#define O2N_FPS_MAGIC 0x465053u
-#define O2N_FPS_BLOCK_SIZE 174u
-#define O2N_FPS_TICKS 10u
+enum {
+    O2N_FPS_MAGIC = 0x465053, /* the block begins with it */
+    O2N_FPS_BLOCK_SIZE = 174,
+    O2N_FPS_API_NVN = 1 /* what the block calls the game's graphics API */
+};
 
 /* offsets of the fields in the block */
-#define O2N_FPS_OFF_FPS 4u
-#define O2N_FPS_OFF_AVG 5u
-#define O2N_FPS_OFF_ACTIVE 9u
-#define O2N_FPS_OFF_API 14u
-#define O2N_FPS_OFF_TICKS 15u
-#define O2N_FPS_OFF_DEPTHS 60u
-#define O2N_FPS_OFF_VIEWS 108u
-#define O2N_FPS_OFF_FRAME 165u
+enum {
+    O2N_FPS_OFF_FPS = 4,      /* u8: frames in the last second */
+    O2N_FPS_OFF_AVG = 5,      /* float: the same, smoothed */
+    O2N_FPS_OFF_ACTIVE = 9,   /* u8: somebody keeps the block up to date */
+    O2N_FPS_OFF_API = 14,     /* u8 */
+    O2N_FPS_OFF_TICKS = 15,   /* u32 each: the last frame times */
+    O2N_FPS_OFF_DEPTHS = 60,  /* O2nFpsRes each: sizes bound with a depth target */
+    O2N_FPS_OFF_VIEWS = 108,  /* and those of viewports and scissors */
+    O2N_FPS_OFF_FRAME = 165   /* u64: frame count */
+};
 
 /* render sizes reported */
-#define O2N_FPS_RES_SLOTS 8u
-#define O2N_FPS_RES_ASK 0xFFFFu
-#define O2N_FPS_API_NVN 1u
+enum {
+    O2N_FPS_TICKS = 10,       /* frame times in the block */
+    O2N_FPS_RES_SLOTS = 8,    /* rows of each of the two lists */
+    O2N_FPS_RES_ASK = 0xFFFF  /* as the first row's calls: an overlay asks for the lists */
+};
 
 /* present pacing: frames judged together, the wait aimed at, steps in microseconds */
-#define O2N_PACE_WINDOW 30u
-#define O2N_PACE_AIM_US 3000u
-#define O2N_PACE_LOW_US 1500u
-#define O2N_PACE_STEP_US 2000u
-#define O2N_PACE_HOLD 90u
-#define O2N_PACE_COOL 3u
+enum {
+    O2N_PACE_WINDOW = 30,
+    O2N_PACE_AIM_US = 3000,
+    O2N_PACE_LOW_US = 1500,   /* a shorter wait was nearly a late frame */
+    O2N_PACE_STEP_US = 2000,  /* the sleep grows by no more at a time */
+    O2N_PACE_HOLD = 90,       /* frames without growth after a late one */
+    O2N_PACE_COOL = 3         /* frames until it may be halved again */
+};
 
 /* a render size and how often it was bound */
 typedef struct {
@@ -109,7 +117,7 @@ static inline void o2n_pace_spare(O2nPace *p, uint32_t wait_us) {
     if (p->n < O2N_PACE_WINDOW)
         return;
     o2n_pace_restart(p);
-    if (!p->hold && p->min_us > O2N_PACE_AIM_US) {
+    if (p->hold == 0u && p->min_us > O2N_PACE_AIM_US) {
         const uint32_t half = (p->min_us - O2N_PACE_AIM_US) / 2u;
         p->d_us += half < O2N_PACE_STEP_US ? half : O2N_PACE_STEP_US;
     }
@@ -132,11 +140,15 @@ static inline uint32_t o2n_pace_step(O2nPace *p, bool has_wait, uint64_t wait_us
 }
 
 /* ---- the block ---- */
+/* Where it starts in len bytes at mem, looked for at every fourth byte; -1: not there. */
 long o2n_fps_find(const uint8_t *mem, size_t len);
-void o2n_fps_frame(uint8_t *block, O2nFpsState *st, uint64_t tick, uint64_t hz);
-void o2n_fps_bind(O2nFpsState *st, int has_color, uint32_t depth_w, uint32_t depth_h);
-void o2n_fps_viewport(O2nFpsState *st, float x, float y, float w, float h);
-void o2n_fps_scissor(O2nFpsState *st, int32_t x, int32_t y, int32_t w, int32_t h);
+/* The game bound targets of that size (color: how many of colour), or set a viewport or scissor. */
+void o2n_fps_bind(O2nFpsState *s, int color, uint32_t w, uint32_t h);
+void o2n_fps_viewport(O2nFpsState *s, float x, float y, float w, float h);
+void o2n_fps_scissor(O2nFpsState *s, int32_t x, int32_t y, int32_t w, int32_t h);
+/* A frame was shown at tick, of hz a second: brings the block up to date. */
+void o2n_fps_frame(uint8_t *block, O2nFpsState *s, uint64_t tick, uint64_t hz);
+
 /* ---- the game's own figures ---- */
 /* The graphics service counts, on its thread, while there is a block to show
    them in; without one nobody would see them. */

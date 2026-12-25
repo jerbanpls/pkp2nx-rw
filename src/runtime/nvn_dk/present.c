@@ -2,7 +2,10 @@
 /* Copyright (C) 2026 PKP2NX contributors */
 /* A part of nvn_dk.c, which includes it. */
 
-/* --- the scene GPU time (game.ini scene_gpu_time): service thread -------- */
+/* What each shown frame cost, for those who act on it: the scene GPU time a
+   resolution controller reads, the figures of the present gate, and the log's
+   report of long frames, from marks and counters the CPU reads back some
+   presents later. Then the graphics part of the stall report. */
 
 static uint64_t max_u64(uint64_t a, uint64_t b)
 {

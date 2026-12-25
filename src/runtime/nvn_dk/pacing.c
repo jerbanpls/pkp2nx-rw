@@ -44,7 +44,8 @@ enum {
 };
 _Static_assert(FP_PROBE_BACK < FP_RING - FP_LAG, "the ring still has the probes of the frames "
                                                  "before a long one");
-#define FP_REPORTS (1u + O2N_PT_CTRS) /* of each mark: the timestamp and the counters */
+/* The reports of a pass timestamp: the time, and each counter of o2n/passtime.h. */
+#define FP_REPORTS (1u + O2N_PT_CTRS)
 #define FP_PASS_LINES 32u             /* sets and compute shaders in a summary */
 #define FP_NO_SET 0xFFu /* the set of a mark in a frame without pass timestamps */
 
@@ -192,7 +193,7 @@ typedef struct FpFrame {
     uint64_t tick; /* its present on the CPU, when all below was noted */
     uint64_t tot[TOT_COUNT];
     uint64_t topc[FP_BUSIEST]; /* ticks those threads ran, 0: not readable */
-    uint32_t probe[O2N_PROBE_SLOTS]; /* the profile probes' hits so far */
+    uint32_t probe[O2N_PROBE_SLOTS]; /* each profile probe's hits so far */
     /* The longest since the present before: a service call, a memory callback.
        Ticks. */
     uint64_t wait_max, cb_max;
@@ -221,8 +222,8 @@ typedef struct {
     uint64_t tot[TOT_COUNT];
     uint64_t scpu, scpu_n; /* TOT_SCPU of groups that have it, and those groups */
     uint64_t cb_max;
-    uint64_t probe[O2N_PROBE_SLOTS];
-    uint32_t probe_frames[O2N_PROBE_SLOTS]; /* frames with a hit */
+    uint64_t probe[O2N_PROBE_SLOTS];        /* hits of the profile's probes, */
+    uint32_t probe_frames[O2N_PROBE_SLOTS]; /* and frames that had any */
     uint64_t busy;    /* GPU ticks */
     uint64_t late;    /* frames without readable timestamps */
     uint64_t untimed; /* submits without room for theirs */
@@ -650,7 +651,7 @@ static uint64_t gpu_ms100(uint64_t ticks, uint64_t n)
 /* In microseconds, 0 as long as the rate is not known. */
 static uint64_t fp_gpu_us(uint64_t ticks)
 {
-    return g_fp.tpm ? ticks * 1000u / g_fp.tpm : 0;
+    return g_fp.tpm ? ticks * 1000 / g_fp.tpm : 0;
 }
 
 /* A line put together from parts. What does not fit is cut off. */
