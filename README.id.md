@@ -1,4 +1,4 @@
-<!-- i18n source: 0298d36a462bae3e9364b117fd9c927e3aac5b0b2690e3c01af5ae2862b260e4 -->
+<!-- i18n source: d10fe98822cf792e7eaa156efac5bfe43a783e96d2667dcbc968a4a2d74a1349 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -72,7 +72,7 @@ dengan aplikasi desktop, agar save-mu bisa bertambah besar.
   penyalinannya tidak pernah selesai ([#2](../../issues/2)).
 - **Tab Testing** ([#4](../../issues/4)): Learn all moves juga membuka Jump,
   Dive, dan boost makanan; baris baru **Unlock emotes and photo styles** dan
-  **Complete the catalogue** (resep, Pokédex, habitat, memasak). Cadangkan
+  **Complete the catalog** (resep, Pokédex, habitat, memasak). Cadangkan
   save-mu dulu.
 - **Tautan komunitas** ke server Discord di kedua aplikasi.
 
@@ -107,7 +107,7 @@ aman. Tetap buat cadangan dengan **JKSV** dulu.
   bawaan**: nyalakan **Testing features** untuk melihatnya. Building time
   skip, Finish crafting now, Auto-stack, Weather, Text
   speed, Time of day, Faster walking, Complete item list, Learn all moves, Max
-  friendship, Unlock emotes and photo styles, Complete the catalogue, Longer days, dan Add an item. Buat cadangan dengan JKSV sebelum
+  friendship, Unlock emotes and photo styles, Complete the catalog, Longer days, dan Add an item. Buat cadangan dengan JKSV sebelum
   memakainya, dan kirim log-mu (`/switch/pkp2nx/games/pokopia/logs/last.log`)
   bersama laporan.
 - **Editor save:** roda jurus dan roda reaksi, Dive dan bonus makanan, serta

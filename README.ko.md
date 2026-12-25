@@ -1,4 +1,4 @@
-<!-- i18n source: 0298d36a462bae3e9364b117fd9c927e3aac5b0b2690e3c01af5ae2862b260e4 -->
+<!-- i18n source: d10fe98822cf792e7eaa156efac5bfe43a783e96d2667dcbc968a4a2d74a1349 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -67,7 +67,7 @@ PKP1.3.2은 Switch에서(PKP2NX 앱, **System → Updates**) 또는 데스크톱
 - **Copy to the console이 먼저 덤프를 확인하고**, 복사가 끝나지 않은 덤프는 거부합니다
   ([#2](../../issues/2)).
 - **Testing 탭** ([#4](../../issues/4)): Learn all moves가 Jump, Dive, 음식 부스트도 해제합니다.
-  새 항목 **Unlock emotes and photo styles**와 **Complete the catalogue**(레시피, 도감, 서식지, 요리).
+  새 항목 **Unlock emotes and photo styles**와 **Complete the catalog**(레시피, 도감, 서식지, 요리).
   먼저 세이브를 백업하세요.
 - 두 앱 모두에 Discord 서버 **커뮤니티 링크**.
 
@@ -102,7 +102,7 @@ PKP1.3에서는 세이브가 64 MiB에서 멈추지 않고 게임이 필요한 �
   꺼짐**입니다. **Testing features**를 켜야 보입니다. Building time skip,
   Finish crafting now, Auto-stack, Weather, Text speed,
   Time of day, Faster walking, Complete item list, Learn all moves, Max
-  friendship, Unlock emotes and photo styles, Complete the catalogue, Longer days, Add an item. 사용하기 전에 JKSV로 백업하고,
+  friendship, Unlock emotes and photo styles, Complete the catalog, Longer days, Add an item. 사용하기 전에 JKSV로 백업하고,
   신고할 때 로그(`/switch/pkp2nx/games/pokopia/logs/last.log`)를 함께
   보내 주세요.
 - **세이브 에디터:** 기술 휠과 리액션 휠, Dive와 음식 부스트, 도감 항목 개별

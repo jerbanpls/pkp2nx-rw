@@ -75,7 +75,7 @@ save can grow.
   finished copying ([#2](../../issues/2)).
 - **Testing tab** ([#4](../../issues/4)): Learn all moves also unlocks Jump,
   Dive and the food boosts; new rows **Unlock emotes and photo styles** and
-  **Complete the catalogue** (recipes, Pokedex, habitats, cooking). Back up
+  **Complete the catalog** (recipes, Pokedex, habitats, cooking). Back up
   your save first.
 - **Community link** to the Discord server in both apps.
 
@@ -104,15 +104,15 @@ again**. Your save is kept. Back it up with **JKSV** first anyway.
 - **Your save can grow** as the game needs (see above), and less memory is
   used while loading and saving.
 - **The Testing tab** in the game's own **Settings** stays, **off by default**:
-  switch on **Testing features** to see it. Building time skip, Finish
+  turn on **Testing features** to see it. It has Building time skip, Finish
   crafting now, Auto-stack, Weather, Text speed, Time of
-  day, Faster walking, Complete item list, Learn all moves, Max friendship, Unlock emotes and photo styles, Complete the catalogue,
+  day, Faster walking, Complete item list, Learn all moves, Max friendship, Unlock emotes and photo styles, Complete the catalog,
   Longer days and Add an item. Back up with JKSV before using them, and send
   your log (`/switch/pkp2nx/games/pokopia/logs/last.log`) with reports.
 - **Save editor:** move and reaction wheels, Dive and food boosts, and
-  unlocking single catalogue entries.
-- Fixes: Text speed, Faster walking and Longer days now built and switched on
-  correctly; Mac ffmpeg detection ([#3](../../issues/3)); FTP copies no longer
+  unlocking single catalog entries.
+- Fixes: Text speed, Faster walking and Longer days are now built in and
+  turn on correctly; Mac ffmpeg detection ([#3](../../issues/3)); FTP copies no longer
   stop on "File exists".
 
 Full list: [CHANGELOG.md](CHANGELOG.md#pkp13).
@@ -123,7 +123,7 @@ Full list: [CHANGELOG.md](CHANGELOG.md#pkp13).
 
 - **The game's own icon is used by itself.** If you have not chosen an icon,
   your dump's own icon is used when you build the title, so the home screen no
-  longer shows a grey "?". A picture you choose yourself always wins.
+  longer shows a gray "?". A picture you choose yourself always wins.
 - **The desktop app updates itself.** It checks for a new version when it
   starts (turn this off in Settings, **Check at start**), asks first, then
   installs it and starts again. Your settings and games stay, and the previous
@@ -139,10 +139,10 @@ Full list: [CHANGELOG.md](CHANGELOG.md#pkp13).
   title (with its small settings app), for example after choosing a new icon,
   without touching the packs on the console.
 
-**Do I need it?** Update if your game shows a grey "?" on the Switch home
+**Do I need it?** Update if your game shows a gray "?" on the Switch home
 screen, if you want the desktop app to update itself from now on, or if you are
 new to PKP2NX. You can skip it if your game already shows its picture and
-everything works. The game itself did not change. Steps to fix the grey "?" are
+everything works. The game itself did not change. Steps to fix the gray "?" are
 in the [release notes](../../releases/latest).
 
 **What's next:** With these bugs out of the way, the next updates will focus
@@ -176,7 +176,7 @@ up that needs fixing first.
   it was on (issue #1). Every switch now shows what it is set to.
 - **A clear message when the game files on the SD card are incomplete.** A
   copy that stopped part way used to give a black screen and a return to the
-  Home menu (issue #2). Now the Switch says how many game files are missing
+  HOME menu (issue #2). Now the Switch says how many game files are missing
   and asks you to run **Copy to the console** again.
 - **Frame generation (experimental): less stutter.** Each frame waited about
   27 ms for the graphics chip; that wait should be gone. Not yet tested on a
@@ -269,8 +269,8 @@ included): [docs/language-packs.md](docs/language-packs.md).
 1. Download `PKP2NX-windows-x86_64.zip` from [Releases](../../releases) and
    extract it to a simple ASCII-only path (for example `C:\PKP2NX`, avoiding
    spaces or non-ASCII characters in the path).
-2. Run `bin\pkp2nx-gui.exe`. If Windows Defender SmartScreen warns on an
-   unsigned app, click **More info** -> **Run anyway**.
+2. Run `bin\pkp2nx-gui.exe`. If Windows Defender SmartScreen warns about
+   an unsigned app, click **More info** -> **Run anyway**.
 3. Use **FTP**, **USB (MTP)**, or an **SD card folder** in **Console**.
 
 </details>
@@ -315,7 +315,7 @@ chmod +x PKP2NX-x86_64.AppImage
 > build machine free. Nobody has reported on a real Mac yet: reports are welcome.
 
 1. Download `PKP2NX-macos-arm64.zip` from [Releases](../../releases) and unzip
-   it (moves `PKP2NX.app` into `~/Downloads` or `/Applications`).
+   it (put `PKP2NX.app` into `~/Downloads` or `/Applications`).
 2. Because the app uses ad-hoc signing only, clear macOS quarantine once in
    Terminal before opening it the first time:
 
@@ -388,7 +388,7 @@ The earlier survey, on both consoles:
 | Overclock (Horizon OC 2.6.2) | CPU stock, GPU governor on, RAM 1833/1866 MHz | CPU stock, GPU governor on, RAM 2000 MHz |
 
 **Settings used:** render 1280x720, Upscaling Sharp, FPS limit 30, dynamic
-resolution on (down to 704x396), texture size 512, texture detail 256 colour,
+resolution on (down to 704x396), texture size 512, texture detail 256 color,
 RAM compression on, fourth core: service. Firmware 22.5.0, Atmosphère 1.12.3.
 
 <picture>
@@ -485,7 +485,7 @@ JKSV, then update and rebuild the title as above.
 you press **Keep this update**. If the settings app does not start at all,
 open the separate **PKP2NX Rescue** app in the homebrew menu.
 
-**The game shows a black screen and goes back to the Home menu.**
+**The game shows a black screen and goes back to the HOME menu.**
 From PKP1.2.1, the Switch tells you when game files on the SD card are
 missing: run **Copy to the console** in the desktop app again. If the screen
 just stays black, the console has no shader pack yet: build it and copy it.
@@ -537,7 +537,7 @@ More answers: [Help and FAQ on the website](https://pkp2nx.com/help) and
 - [docs/performance.md](docs/performance.md): measured frame rates, frame times and GPU load, with the settings used
 - [docs/faq.md](docs/faq.md): questions and answers
 - [docs/testing.md](docs/testing.md): how to test a build and report what you find
-- [docs/licences.md](docs/licences.md): third-party licences
+- [docs/licences.md](docs/licences.md): third-party licenses
 
 ## Building from source
 
@@ -596,8 +596,8 @@ no game art.
 <details>
 <summary><strong>Projects PKP2NX builds on</strong></summary>
 
-- [nxnative](https://github.com/seedds/nxnative): how the video decoder is spoken
-  to, how Switch 2 shaders are decoded, the design of the shader extractor, and
+- [nxnative](https://github.com/seedds/nxnative): how to talk to the video decoder,
+  how Switch 2 shaders are decoded, the design of the shader extractor, and
   reading CRA archives
 - Ryujinx: the library that translates the shaders
 - [devkitPro](https://devkitpro.org/) with
@@ -626,7 +626,7 @@ no game art.
   the [AppImage runtime](https://github.com/AppImage/type2-runtime): so that nobody
   has to install anything else
 
-Licence texts: [docs/licences.md](docs/licences.md).
+License texts: [docs/licences.md](docs/licences.md).
 
 </details>
 

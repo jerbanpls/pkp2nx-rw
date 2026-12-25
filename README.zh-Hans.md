@@ -1,4 +1,4 @@
-<!-- i18n source: 0298d36a462bae3e9364b117fd9c927e3aac5b0b2690e3c01af5ae2862b260e4 -->
+<!-- i18n source: d10fe98822cf792e7eaa156efac5bfe43a783e96d2667dcbc968a4a2d74a1349 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -64,7 +64,7 @@ PKP1.3.2 可以在 Switch 上安装（PKP2NX 应用，**System → Updates**）�
 - **用你自己的礼物文件领取 Mystery Gift**（需开启 Online events）。PKP2NX 不包含任何礼物。
 - **Copy to the console 会先检查转储**，拒绝没有复制完成的转储（[#2](../../issues/2)）。
 - **Testing 标签页**（[#4](../../issues/4)）：Learn all moves 还会解锁 Jump、Dive 和食物加成；
-  新增 **Unlock emotes and photo styles** 和 **Complete the catalogue**（食谱、图鉴、栖息地、料理）。
+  新增 **Unlock emotes and photo styles** 和 **Complete the catalog**（食谱、图鉴、栖息地、料理）。
   请先备份存档。
 - 两个应用里都有 Discord 服务器的**社区链接**。
 
@@ -94,7 +94,7 @@ PKP1.3 让你的存档可以按游戏需要变大，而不是停在 64 MiB——
 - 游戏自带 **Settings** 里的 **Testing 标签页**保留，**默认关闭**：打开
   **Testing features** 才能看到。包括 Building time skip、Finish crafting
   now、Auto-stack、Weather、Text speed、Time of day、
-  Faster walking、Complete item list、Learn all moves、Max friendship、Unlock emotes and photo styles、Complete the catalogue、
+  Faster walking、Complete item list、Learn all moves、Max friendship、Unlock emotes and photo styles、Complete the catalog、
   Longer days 和 Add an item。使用前请用 JKSV 备份，报告问题时请附上日志
   （`/switch/pkp2nx/games/pokopia/logs/last.log`）。
 - **存档编辑器**：招式轮盘和反应轮盘、Dive 和食物加成，以及单独解锁图鉴条目。

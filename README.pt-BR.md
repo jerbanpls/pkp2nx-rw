@@ -1,4 +1,4 @@
-<!-- i18n source: 0298d36a462bae3e9364b117fd9c927e3aac5b0b2690e3c01af5ae2862b260e4 -->
+<!-- i18n source: d10fe98822cf792e7eaa156efac5bfe43a783e96d2667dcbc968a4a2d74a1349 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -72,7 +72,7 @@ app de desktop, para que seu save possa crescer.
   nunca terminou ([#2](../../issues/2)).
 - **Aba Testing** ([#4](../../issues/4)): Learn all moves também desbloqueia
   Jump, Dive e os bônus de comida; linhas novas **Unlock emotes and photo
-  styles** e **Complete the catalogue** (receitas, Pokédex, habitats,
+  styles** e **Complete the catalog** (receitas, Pokédex, habitats,
   culinária). Faça backup do seu save antes.
 - **Link da comunidade** para o servidor do Discord nos dois apps.
 
@@ -106,7 +106,7 @@ backup com o **JKSV** antes.
 - **A aba Testing** no próprio **Settings** do jogo continua, **desligada por
   padrão**: ative **Testing features** para vê-la. Building time skip, Finish
   crafting now, Auto-stack, Weather, Text speed, Time of
-  day, Faster walking, Complete item list, Learn all moves, Max friendship, Unlock emotes and photo styles, Complete the catalogue,
+  day, Faster walking, Complete item list, Learn all moves, Max friendship, Unlock emotes and photo styles, Complete the catalog,
   Longer days e Add an item. Faça backup com o JKSV antes de usar, e envie
   seu log (`/switch/pkp2nx/games/pokopia/logs/last.log`) junto com os relatos.
 - **Editor de saves:** rodas de golpes e de reações, Dive e bônus de comida, e
