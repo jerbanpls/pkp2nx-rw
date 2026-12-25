@@ -507,7 +507,7 @@ static inline void op_targets(NvnQueueHost *q, const RecRenderTargets *r)
         g_cs_bound = true;
     }
     targets_sizes(r, n, has_depth);
-    fp_bind(q, r, n, has_depth);
+    fp_bind(q, n, n ? r->color[0].tex : 0, has_depth ? r->depth.tex : 0);
 }
 
 static inline void op_viewports(NvnQueueHost *q, const RecFloats *r)
@@ -586,7 +586,7 @@ static inline void op_clear_color(NvnQueueHost *q, const RecClearColor *r)
 {
     const uint32_t mask = r->mask & 0xF;
     q->rs.rt.written = 1;
-    fp_note(q, false);
+    fp_clear(q);
     const uint32_t values[7] = {1,          r->index,   mask,      r->rgba[0],
                                 r->rgba[1], r->rgba[2], r->rgba[3]};
     if (!cs_repeat(&q->rs, values, 7)) {
@@ -599,7 +599,7 @@ static inline void op_clear_ds(NvnQueueHost *q, const RecClearDs *r)
     const bool depth = r->depth_mask != 0;
     const uint8_t stencil = (uint8_t)r->stencil, smask = (uint8_t)r->stencil_mask;
     q->rs.rt.written = 1;
-    fp_note(q, false);
+    fp_clear(q);
     uint32_t values[5] = {2, 0, depth, stencil, smask};
     memcpy(&values[1], &r->depth, sizeof(values[1]));
     if (!cs_repeat(&q->rs, values, 5)) {

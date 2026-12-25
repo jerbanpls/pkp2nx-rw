@@ -347,7 +347,7 @@ void o2n_nvn_fault_report_wait(uint32_t ms)
 /* A CPU fault in a service call, back at the guard: the call is over. */
 static void service_guard_hit(NvnCall *c)
 {
-    guard_log(c->op < NC_OPS && k_nc_names[c->op] ? k_nc_names[c->op] : "service call");
+    guard_log(call_name(c->op, "service call"));
     if (c->op == NC_SUBMIT) {
         /* The jump went past replay_list's end: without this every later list
            would be refused as one replayed inside another. */
@@ -506,8 +506,7 @@ static void post_note_waiting(void)
    before it. */
 static bool post_run(NvnCall *c)
 {
-    if (c->op == NC_PRESENT && g_nvn_present_game && (pp_any() || !o2n_gfx_image_wait(0)) &&
-        pp_add(c)) {
+    if (c->op == NC_PRESENT && pp_put(c)) {
         return false;
     }
     o2n_nvn_service(c);
@@ -529,8 +528,7 @@ static void sync_fence_done(uint32_t sync)
    image, or the oldest call. False: there is none. */
 bool o2n_nvn_post_step(void)
 {
-    if (pp_ready()) {
-        pp_run();
+    if (pp_step()) {
         return true;
     }
     NvnPost *const post = &g_nvn_post;
@@ -541,10 +539,10 @@ bool o2n_nvn_post_step(void)
     post_note_waiting();
     NvnPostEntry *const e = &post->e[n % NVN_POST_SLOTS];
     NvnCall c = e->c;
-    if (e->need && pp_any()) {
+    if (e->need) {
         /* Queued by a thread that has a window texture again before the
            present that frees it ran: that present comes first. */
-        pp_flush(e->need);
+        pp_show_to(e->need);
     }
     if (c.op == NC_SUBMIT) {
         c.p[0] = e->handles; /* in post->ctl, the game's until ctl_tail passes them */
@@ -620,7 +618,7 @@ static bool tex_init_waits(const NvnCall *c, uint32_t seq)
 /* The early answer to a sync wait; false: not yet. */
 static bool sync_early(NvnCall *c, uint32_t seq)
 {
-    const uint32_t r = sync_poll((uint32_t)c->a[0], 0, c->a[2] != 0);
+    const uint32_t r = sync_poll(c, 0);
     if (r == NVN_SYNC_TIMEOUT_EXPIRED && c->a[1]) {
         /* A timed wait goes on, unless it is the one that let later work run
            (sync_wait_defer) and its time is up. */
