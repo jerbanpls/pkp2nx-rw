@@ -61,7 +61,12 @@ bool same_totals(const uint8_t* a, const uint8_t* b, uint32_t count) {
 
 bool sort(::Ctx* c, uint64_t base, const box_tabs::BoxStorage& storage, const box_tabs::Tabs& tabs) {
     const uint32_t n = static_cast<uint32_t>(tabs.count) * storage.slots;
-    if (!n || n > kMaxSlots) return false;
+    if (!n) return false;
+    if (n > kMaxSlots) {
+        NXLOG_W(kTag, "storage box tabs: %d tabs of %u slots are more than the game sorts at once (%u): only the tab on screen is sorted",
+                tabs.count, storage.slots, kMaxSlots);
+        return false;
+    }
     const auto slot = [&](uint32_t i) { return storage.payload(tabs.ids[i / storage.slots], i % storage.slots); };
     for (uint32_t i = 0; i < n; ++i)
         std::memcpy(g_run + i * items::kSlotSize, reinterpret_cast<const void*>(slot(i) - items::kSlotPayload), items::kSlotSize);
