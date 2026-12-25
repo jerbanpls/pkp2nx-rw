@@ -19,25 +19,26 @@
 
 extern uint64_t g_o2n_zstack_top;
 
+/* The faulting thread counts here, one at a time; commit_status.c logs it. */
 O2nPinStat g_o2n_pin_stat;
 
-/* What a helper is asked to do: to handle the fault, or to log why the game stops. */
-enum { HANDLE, LOG_NOT_OURS, LOG_FAILED };
-
-/* The one fault at a time that is asked about: the kernel lets in no second one.
-   The faulting thread writes it and then a new seq; a helper that gets `taken` up
-   to seq has the job, and writes rc and then done = seq. */
+/* The one fault at a time that is asked about: the kernel lets in no second one. */
 static struct {
-    uint64_t far;
-    uint64_t pc;
-    uint64_t lr;
+    uint64_t far, pc, lr;
     uint32_t esr;
-    uint32_t task;
-    uint32_t seq, taken, done;
-    uint32_t rc;
-} g_req;
+} g_fault;
 
-static bool g_on; /* the helpers run */
+/* What a helper is asked to do: to handle the fault, or to log why the game stops. */
+typedef enum { HANDLE, LOG_NOT_OURS, LOG_FAILED } Task;
+
+/* How it is handed over. The faulting thread writes the fault, the task and then
+   a new seq; a helper that gets `taken` up to seq has the job, and writes rc and
+   then done = seq. */
+static struct {
+    bool open; /* the helpers run */
+    Task task;
+    uint32_t seq, taken, done, rc;
+} g_job;
 
 /* The last address handled and how often in a row it came back. */
 static struct {
@@ -52,7 +53,7 @@ static uint32_t map_wait(O2nCommit *c, uint64_t chunk) {
     for (uint32_t waited = 0u; waited < O2N_COMMIT_OOM_TRIES && o2n_commit_rc_waits(rc);
          rc = c->map(chunk, size))
         waited += o2n_commit_oom_wait(c) ? 1u : 0u;
-    if (rc != 0u)
+    if (rc != 0u) /* still, or it failed for another reason */
         o2n_commit_note_fail(c, chunk, rc);
     return rc;
 }
@@ -76,11 +77,9 @@ static uint32_t handle_mapped(O2nCommit *c, uint64_t idx, uint64_t chunk) {
     if (hole)
         __atomic_fetch_and(word, ~bit, __ATOMIC_ACQ_REL);
     const uint32_t rc = map_wait(c, chunk);
-    if (rc == 0u)
-        return PIN_RETRY;
-    if (hole)
+    if (rc != 0u && hole)
         __atomic_fetch_or(word, bit, __ATOMIC_ACQ_REL);
-    return rc;
+    return rc != 0u ? rc : PIN_RETRY;
 }
 
 /* 0: the chunk was mapped. PIN_RETRY: the access may work now. Else a failure. */
@@ -107,16 +106,16 @@ static uint32_t handle(uint64_t far, uint32_t esr) {
 
 static void log_end(const char *why) {
     O2N_ERR("lazy memory: a fault at 0x%lx (esr 0x%x, pc 0x%lx, lr 0x%lx) inside an SDK critical section was not handled (%s); the game stops",
-            (unsigned long)g_req.far, g_req.esr,
-            (unsigned long)g_req.pc, (unsigned long)g_req.lr, why);
+            (unsigned long)g_fault.far, g_fault.esr, (unsigned long)g_fault.pc,
+            (unsigned long)g_fault.lr, why);
     o2n_logfile_pump();
 }
 
-/* What was asked, by a helper that has taken the request. */
+/* What was asked, by a helper that has taken the job. */
 static uint32_t serve(void) {
-    switch (g_req.task) {
+    switch (g_job.task) {
     case HANDLE:
-        return handle(g_req.far, g_req.esr);
+        return handle(g_fault.far, g_fault.esr);
     case LOG_NOT_OURS:
         log_end("outside the lazy heap");
         break;
@@ -127,66 +126,64 @@ static uint32_t serve(void) {
     return 0u;
 }
 
-/* Whether this helper has a request now, and its number. False: there is none, or
-   another helper was faster. */
-static bool take(uint32_t *mine) {
-    *mine = __atomic_load_n(&g_req.seq, __ATOMIC_ACQUIRE);
-    uint32_t taken = __atomic_load_n(&g_req.taken, __ATOMIC_ACQUIRE);
-    return taken != *mine && __atomic_compare_exchange_n(&g_req.taken, &taken, *mine, false,
-                                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+/* Waits until this helper gets a job, and answers its number. It looks every
+   O2N_PIN_POLL_NS, as the faulting thread cannot wake it. */
+static uint32_t next_job(void) {
+    for (;; svcSleepThread(O2N_PIN_POLL_NS)) {
+        const uint32_t seq = __atomic_load_n(&g_job.seq, __ATOMIC_ACQUIRE);
+        uint32_t taken = __atomic_load_n(&g_job.taken, __ATOMIC_ACQUIRE);
+        /* Refused: another helper was faster. */
+        if (taken != seq && __atomic_compare_exchange_n(&g_job.taken, &taken, seq, false,
+                                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            return seq;
+    }
 }
 
 static void helper_main(void *arg) {
     (void)arg;
-    uint32_t mine;
     for (;;) {
-        while (!take(&mine))
-            svcSleepThread((s64)O2N_PIN_POLL_NS);
-        __atomic_store_n(&g_req.rc, serve(), __ATOMIC_RELAXED);
-        __atomic_store_n(&g_req.done, mine, __ATOMIC_RELEASE);
+        const uint32_t mine = next_job();
+        __atomic_store_n(&g_job.rc, serve(), __ATOMIC_RELAXED);
+        __atomic_store_n(&g_job.done, mine, __ATOMIC_RELEASE);
     }
 }
 
-/* Waits for the answer to request `mine`, without an SVC: this is the faulting thread,
-   which may be pinned to its core. False: none in most_ns. *ns: how long it took,
-   from the tick `from` on. */
-static bool answered(uint32_t mine, uint64_t from, uint64_t most_ns, uint64_t *ns) {
+typedef struct {
+    bool came;
+    uint32_t rc;
+    uint64_t ns; /* it took */
+} Answer;
+
+/* Has a helper do `task` with g_fault, and waits for it up to most_ns: without an
+   SVC, as this is the faulting thread, which may be pinned to its core. */
+static Answer ask(Task task, uint64_t most_ns) {
+    const uint64_t from = armGetSystemTick();
+    uint32_t before = g_job.seq;
+    const uint32_t mine = before + 1u;
+    g_job.task = task;
+    __atomic_store_n(&g_job.seq, mine, __ATOMIC_RELEASE); /* all else is written by now */
+    Answer a = {0};
     for (;;) {
         /* The clock is read last: an answer that came just in time counts. */
-        const bool done = __atomic_load_n(&g_req.done, __ATOMIC_ACQUIRE) == mine;
-        *ns = armTicksToNs(armGetSystemTick() - from);
-        if (done || *ns > most_ns)
-            return done;
+        a.came = __atomic_load_n(&g_job.done, __ATOMIC_ACQUIRE) == mine;
+        a.ns = armTicksToNs(armGetSystemTick() - from);
+        if (a.came || a.ns > most_ns)
+            break;
         __asm__ volatile("yield");
     }
-}
-
-/* Has a helper do `task` with the fault in g_req. False: none did in most_ns. */
-static bool ask(uint32_t task, uint64_t most_ns, uint32_t *rc) {
-    const uint64_t from = armGetSystemTick();
-    uint32_t before = g_req.seq;
-    const uint32_t mine = before + 1u;
-    uint64_t ns;
-    g_req.task = task;
-    __atomic_store_n(&g_req.seq, mine, __ATOMIC_RELEASE); /* all of g_req is written by now */
-    if (!answered(mine, from, most_ns, &ns)) {
-        /* So that no helper takes it later, when it means nothing any more. */
-        __atomic_compare_exchange_n(&g_req.taken, &before, mine, false,
-                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
-        return false;
-    }
-    *rc = __atomic_load_n(&g_req.rc, __ATOMIC_RELAXED);
-    if (task == HANDLE && ns > g_o2n_pin_stat.longest_ns)
-        g_o2n_pin_stat.longest_ns = ns;
-    return true;
+    if (a.came)
+        a.rc = __atomic_load_n(&g_job.rc, __ATOMIC_RELAXED);
+    else /* no helper is to take it later, when it means nothing any more */
+        __atomic_compare_exchange_n(&g_job.taken, &before, mine, false, __ATOMIC_ACQ_REL,
+                                    __ATOMIC_ACQUIRE);
+    return a;
 }
 
 /* The game stops: first a helper logs why, as this thread may not. */
-static uint32_t give_up(uint64_t *counter, uint32_t log) {
-    uint32_t unused;
+static uint32_t give_up(uint64_t *counter, Task log) {
     ++*counter;
-    if (__atomic_load_n(&g_on, __ATOMIC_ACQUIRE))
-        (void)ask(log, PIN_REPORT_NS, &unused);
+    if (__atomic_load_n(&g_job.open, __ATOMIC_ACQUIRE))
+        (void)ask(log, PIN_REPORT_NS);
     return 1u;
 }
 
@@ -207,22 +204,26 @@ static uint64_t saved(const uint8_t *frame, uint32_t at) {
 uint32_t o2n_pinned_fault(const uint8_t *frame, uint32_t esr) {
     const uint64_t far = saved(frame, 0x70u);
     g_o2n_pin_stat.last_far = far;
-    g_req.lr = saved(frame, 0x48u);
-    g_req.pc = saved(frame, 0x58u);
-    g_req.esr = esr;
-    g_req.far = far;
+    g_fault.far = far;
+    g_fault.esr = esr;
+    g_fault.pc = saved(frame, 0x58u);
+    g_fault.lr = saved(frame, 0x48u);
 
     const O2nCommit *c = &g_o2n_commit;
-    const bool ours = __atomic_load_n(&g_on, __ATOMIC_ACQUIRE) &&
+    const bool ours = __atomic_load_n(&g_job.open, __ATOMIC_ACQUIRE) &&
                       __atomic_load_n(&c->enabled, __ATOMIC_ACQUIRE) &&
                       o2n_commit_inside(c, far);
     if (!ours)
         return give_up(&g_o2n_pin_stat.refused, LOG_NOT_OURS);
 
-    uint32_t rc = 1u;
-    if (stuck_at(far) || !ask(HANDLE, PIN_WAIT_NS, &rc) || (rc != 0u && rc != PIN_RETRY))
+    Answer a = {0};
+    if (!stuck_at(far))
+        a = ask(HANDLE, PIN_WAIT_NS);
+    if (a.came && a.ns > g_o2n_pin_stat.longest_ns)
+        g_o2n_pin_stat.longest_ns = a.ns;
+    if (!a.came || (a.rc != 0u && a.rc != PIN_RETRY))
         return give_up(&g_o2n_pin_stat.gave_up, LOG_FAILED);
-    if (rc != PIN_RETRY) {
+    if (a.rc == 0u) {
         g_o2n_pin_stat.faults++;
         g_repeat.far = 0u;
         g_repeat.run = 0u;
@@ -257,20 +258,20 @@ bool o2n_pin_start(void) {
         O2N_ERR("lazy memory: no stack for critical-section faults; they end the game as before");
         return false;
     }
-    for (int k = 0; k < O2N_PIN_HELPERS; k++) {
+    for (unsigned k = 0u; k < O2N_PIN_HELPERS; k++) {
         Thread *t = &helpers[k].thread;
         Result rc = threadCreate(t, helper_main, NULL, NULL, PIN_STACK, 0x1c, helpers[k].core);
         if (rc == 0u)
             rc = threadStart(t);
         if (rc != 0u) {
-            O2N_ERR("lazy memory: critical-section fault helper %d: 0x%x; such faults end the game as before",
+            O2N_ERR("lazy memory: critical-section fault helper %u: 0x%x; such faults end the game as before",
                     k, rc);
             return false;
         }
         o2n_gate_note_own_thread(helpers[k].name, t->handle);
     }
 
-    __atomic_store_n(&g_on, true, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_job.open, true, __ATOMIC_RELEASE); /* now that all of them run */
     O2N_INFO("lazy memory: faults inside SDK critical sections go to %d helper threads (cores 0, 1 and 3, polled every %llu ms)",
              O2N_PIN_HELPERS, (unsigned long long)(O2N_PIN_POLL_NS / 1000000ull));
     return true;
