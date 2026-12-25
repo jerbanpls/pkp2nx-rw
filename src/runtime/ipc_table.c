@@ -42,12 +42,12 @@ static O2nSpin g_lock = O2N_SPIN_INIT;
    process's handle table, and g_hint has the slot last found for them. */
 static uint32_t g_handle[SESS_MAX]; /* 0: a free slot */
 static uint16_t g_hint[SESS_MAX];
-static Sess g_sess[SESS_MAX];
+static Sess g_sess[SESS_MAX]; /* the slots of g_handle */
 static uint32_t g_domains;
 static Obj g_objs[OBJ_MAX];
 static uint32_t g_locals;
 static uint32_t g_seen[SEEN_MAX], g_seen_n;
-static Key g_keys[KEY_MAX];
+static Key g_keys[KEY_MAX]; /* open addressing by the key's low bits */
 static uint32_t g_key_n;
 static uint64_t g_calls, g_fails;
 
@@ -139,6 +139,7 @@ void o2n_ipc_opened(uint32_t handle, const char *name)
     lock();
     Sess *s = sess_make(handle);
     if (s) {
+        /* Known already: its close was not seen, and this is another session. */
         o2n_memset(s, 0, sizeof(*s));
         o2n_strlcpy(s->name, name, sizeof(s->name));
         s->svc = svc_of(s->name);
@@ -251,7 +252,7 @@ uint32_t ipc_domain_make(uint32_t handle)
     Sess *s = sess_make(handle);
     if (s) {
         if (!s->name[0]) {
-            o2n_snprintf(s->name, sizeof(s->name), "h%x", handle);
+            o2n_snprintf(s->name, sizeof(s->name), "h%x", handle); /* as ipc_sess_get */
         }
         if (!s->domain) {
             s->domain = ++g_domains;
@@ -390,7 +391,7 @@ static uint32_t census(char *out, size_t size)
     return all;
 }
 
-/* --- domain objects -------------------------------------------------------- */
+/* --- objects --------------------------------------------------------------- */
 
 bool ipc_local_id(uint32_t id)
 {
@@ -433,7 +434,9 @@ void ipc_obj_set(uint32_t handle, uint32_t id, O2nIface iface, uint8_t tag)
     }
     unlock();
     if (domain && !o) {
-        O2N_ERR("ipc: object table full; object %u (%s) is not followed", id,
+        O2N_ERR("ipc: all %u places for domain objects are taken; object %u (%s) is not followed, "
+                "and Switch 2 commands to it go out unchanged",
+                OBJ_MAX, id,
                 o2n_iface(iface)->name);
     }
 }
@@ -597,11 +600,12 @@ static void log_busiest(void)
     }
     unlock();
     if (!total) {
-        O2N_INFO("ipc: no calls since the last status line");
+        O2N_INFO("status: the game sent no service requests since the last line");
         return;
     }
-    O2N_INFO("ipc: %u calls since the last status line; busiest: %s x%u, %s x%u, %s x%u", total,
-             top[0].label, top[0].n, top[1].n ? top[1].label : "-", top[1].n,
+    O2N_INFO("status: %u service requests since the last line, most of them: %s (%u), %s (%u), "
+             "%s (%u)",
+             total, top[0].label, top[0].n, top[1].n ? top[1].label : "-", top[1].n,
              top[2].n ? top[2].label : "-", top[2].n);
 }
 
@@ -621,8 +625,8 @@ void o2n_ipc_log_status(void)
     const uint32_t longest = ipc_fs_take_longest();
     if (t.fs_sent != sent0) {
         sent0 = t.fs_sent;
-        O2N_INFO("status: game fsp-srv: %lu requests on its one session, %lu sent "
-                 "while another was in flight (longest of those %u us since the "
+        O2N_INFO("status: file system session: %lu requests so far, %lu of them had to queue "
+                 "behind another one (the longest of those took %u us since the "
                  "last line)",
                  (unsigned long)t.fs_sent, (unsigned long)t.fs_queued, longest);
     }

@@ -108,7 +108,7 @@ bool ipc_buf(const void *msg, size_t cap, const IpcShape *s, unsigned kind, unsi
 }
 
 int ipc_walk(const void *msg, size_t cap, unsigned first, unsigned last,
-             void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx)
+             O2nIpcBufferFn *fn, void *ctx)
 {
     IpcShape s;
     int found = 0;
@@ -130,8 +130,7 @@ int ipc_walk(const void *msg, size_t cap, unsigned first, unsigned last,
     return found;
 }
 
-int o2n_ipc_buffers(const void *msg, size_t cap,
-                    void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx)
+int o2n_ipc_buffers(const void *msg, size_t cap, O2nIpcBufferFn *fn, void *ctx)
 {
     return ipc_walk(msg, cap, IPC_X, IPC_C, fn, ctx);
 }
