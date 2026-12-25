@@ -11,7 +11,6 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/stat.h>
 
 #include "o2n/budget.h"
 #include "o2n/commit.h"
@@ -101,7 +100,7 @@ static void undo_boot(void)
     if (R_FAILED(rc)) {
         O2N_ERR("cleanup: SetHeapSize back to the launcher's own: 0x%x; the heap stays large", rc);
     }
-    o2n_gate_reset(); /* last: the unmaps go by its state */
+    o2n_logfile_pump();
 }
 
 /* --- mapped -------------------------------------------------------------------- */
@@ -123,7 +122,7 @@ static bool protect_code(void)
         }
     }
     if (R_SUCCEEDED(rc)) {
-        o2n_logfile_pump();
+        O2N_INFO("mapped %-8s at 0x%lx", "patches", LU(g_boot.dst + lay->patch_offset));
         rc = svcSetProcessMemoryPermission(g_boot.self, g_boot.dst + lay->patch_offset,
                                            lay->patch_size, Perm_Rx);
     }
@@ -167,7 +166,7 @@ static bool map_game(void)
     if (!protect_code() || !map_stack()) {
         return false;
     }
-    o2n_gate_reset();
+    o2n_gate_reset(); /* what the self-test left there */
     boot_apply_ipc();
     boot_apply_profile();
     boot_apply_gate();
@@ -244,18 +243,17 @@ static bool start_lazy_memory(const O2nGameInfo *gi)
 {
     uint32_t chunk_log2 = 10;
     if (gi->memory != O2N_MEMORY_LAZY) {
-        O2N_INFO("memory = real: the game gets the real heap");
+        O2N_INFO("lazy memory: not used, %s has memory = real", O2N_GAME_INFO_NAME);
         return false;
     }
     for (uint32_t kib = gi->lazy_chunk_kib; kib > 1; kib = (kib + 1) / 2) {
         chunk_log2++;
     }
     if (!o2n_commit_start((uint64_t)gi->lazy_heap_mib << 20, chunk_log2, gi->lazy_alias)) {
-        O2N_ERR("lazy memory is not available; the game gets the real heap");
+        O2N_ERR("lazy memory: it could not be set up, so the game gets the kernel's plain heap");
         return false;
     }
     o2n_reclaim_own();
-    o2n_pin_start();
     return true;
 }
 
@@ -263,7 +261,7 @@ static void start_heap(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
     if (gi->bad_line[O2N_BAD_MEMORY]) {
-        O2N_ERR("game.ini line %u: invalid memory setting; the default is used",
+        O2N_ERR("%s line %u: memory must be lazy or real; the default is used", O2N_GAME_INFO_NAME,
                 gi->bad_line[O2N_BAD_MEMORY]);
     }
     if (!start_lazy_memory(gi)) {
@@ -274,14 +272,14 @@ static void start_heap(void)
         g_boot.cfg->ram_compression ? o2n_zram_start(gi->zram_hot_backoff) : O2N_ZRAM_OFF;
     if (zram != O2N_ZRAM_OFF) {
         if (zram == O2N_ZRAM_BACKOFF) {
-            O2N_INFO("memory: RAM compression keeps chunks the game brings back again "
-                     "out for 4 to 64 laps, longer each time, at most 8 while a game "
-                     "thread waits for memory (zram_hot_backoff)");
+            O2N_INFO("RAM compression: a chunk that is touched soon after it was packed stays out "
+                     "for longer each time (zram_hot_backoff)");
         }
         if (g_boot.cfg->diagnostics) {
             o2n_zram_self_test();
         }
     }
+    o2n_pin_start(); /* after RAM compression, whose stack it can share */
 }
 
 /* --- entry ------------------------------------------------------------------------ */
@@ -305,8 +303,8 @@ static Handle make_thread(void)
     boot.thread_handle = thread;
     svcGetThreadId(&id, thread);
     o2n_stall_set_main(id);
-    O2N_INFO("entering %s at 0x%lx (thread handle 0x%x, id %lu, prio %d, core %d), uptime %lu "
-             "ms",
+    O2N_INFO("game main thread: %s at 0x%lx, handle 0x%x, id %lu, priority %d on core %d; "
+             "the console has been up for %lu ms",
              first->name, LU(boot.entry), thread, LU(id), prio, core,
              LU(armTicksToNs(armGetSystemTick()) / 1000000));
     return thread;
@@ -325,7 +323,7 @@ static void test_graphics(void)
    end itself at its first call. */
 static bool start_graphics(void (*release_display)(void))
 {
-    o2n_logfile_set_mirror(NULL);
+    o2n_logfile_pump(); /* the last lines that the boot console can show */
     if (release_display) {
         release_display();
     }
@@ -373,7 +371,7 @@ static void last_calls(void)
 {
     g_o2n_fps.block = o2n_saltynx_find();
     boot_handheld_clocks();
-    o2n_nvn_clocks_open();
+    o2n_logfile_pump(); /* a step from here on may not come back */
 }
 
 static void close_applet(void)
@@ -417,15 +415,15 @@ static void NX_NORETURN run_game(Handle thread)
 {
     boot_watch_step("starting the game thread");
     o2n_gate_note_thread(thread);
-    o2n_stall_arm(); /* before its first instruction */
+    o2n_stall_arm();
     const Result rc = svcStartThread(thread);
     boot_watch_stop();
     if (R_SUCCEEDED(rc)) {
         boot_supervise(thread);
     }
     /* Too late to undo: the launcher has no applet any more. */
-    O2N_ERR("start game main thread: 0x%x", rc);
-    o2n_summary_write("Could not start the game thread; see last.log.");
+    O2N_ERR("the game's main thread did not start: 0x%x", rc);
+    o2n_summary_write("Could not start the game's main thread. See last.log.");
     boot_leave();
 }
 
@@ -470,8 +468,6 @@ static int log_level(void)
 static bool open_log(O2nLogPrint mirror)
 {
     const int level = log_level();
-    mkdir(O2N_SD_ROOT, 0777);
-    mkdir(O2N_LOG_DIR, 0777);
     /* log_level off: no last.log, and the older ones stay. The summary for the
        settings app is written all the same. */
     if (!o2n_log_begin(g_boot.game, level != O2N_LOG_OFF)) {
@@ -489,7 +485,7 @@ static bool open_log(O2nLogPrint mirror)
                  "detail is %s and stays so in the settings",
                  o2n_setting_word(O2N_WORDS_LOG_LEVEL, g_boot.cfg->log_level));
     }
-    o2n_logfile_pump(); /* the header is on the card, whatever comes */
+    o2n_logfile_pump();
     return true;
 }
 
@@ -538,8 +534,8 @@ static int enter_game(const O2nBootHooks *hooks)
         return finish_failed();
     }
     /* What the user reads if the game never comes back here; the app knows the text. */
-    o2n_summary_write("Game entered but the runtime did not write a final report "
-                      "(hang, or the app was closed). See last.log.");
+    o2n_summary_write("Game entered but the runtime did not write a final report. It was closed "
+                      "from outside, or it hung. See last.log.");
     o2n_logfile_pump();
     if (!start_graphics(hooks->release_display)) {
         svcCloseHandle(thread); /* it never ran */

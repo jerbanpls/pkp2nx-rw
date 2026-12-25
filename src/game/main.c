@@ -168,7 +168,7 @@ static void start_game(const char *folder, const O2nGameInfo *profile)
     const int result = o2n_boot(&job, why, sizeof why);
 
     /* back here: something failed, or boot_stop said to end early */
-    char title[200], message[400];
+    char title[300], message[400];
     snprintf(title, sizeof title, "%s - PKP2NX %s",
              profile->name[0] ? profile->name : folder, O2N_VERSION);
     if (result)
@@ -206,7 +206,7 @@ int main(void)
     svcGetInfo(&title_id, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0);
 
     static O2nGameInfo profile; /* too big for the stack */
-    char folder[O2N_NAME_MAX];
+    char folder[256]; /* any name the card can have */
     if (find_game(title_id, &profile, folder, sizeof folder))
         start_game(folder, &profile);
     else

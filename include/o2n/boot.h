@@ -37,6 +37,8 @@ int o2n_boot(const O2nBootJob *job, char *err, size_t errsz);
 
 /* Where the boot and the memory reclaim are right now: text for a hang report. */
 extern const char *volatile g_o2n_step, *volatile g_o2n_reclaim_step;
+/* 1 while a background reclaim pass has the supervisor below the game's threads; the
+   run watchdog makes it 2 to end that for good (reclaim.c). */
 extern volatile uint32_t g_o2n_reclaim_low;
 
 /* ---- Log files ---- */
@@ -68,4 +70,6 @@ void o2n_summary_ids(const char **build, const char **attempt);
 /* Keeps O2N_RUNTIME_VERSION_FILE (o2n/version.h) at this version and build. */
 void o2n_version_note(const char *version, const char *build);
 
+/* What the settings app shows of this run: replaces the text before it, and is on the
+   card when the call returns. */
 void o2n_summary_write(const char *text);
