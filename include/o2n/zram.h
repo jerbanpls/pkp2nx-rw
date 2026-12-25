@@ -1,50 +1,78 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 PKP2NX contributors */
 
-/* RAM compression for the lazy heap: chunks that lie idle are packed into a store and their memory is returned; a touch brings them back. */
+/* RAM compression for the lazy heap: chunks that lie idle are packed into a
+   store and their memory is returned; a touch brings them back. Which chunks,
+   and when, is for reclaim.c to say. */
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "o2n/commit.h"
+/* ---- set-up ---- */
 
-/* size of the address range kept for the store */
-#define O2N_ZRAM_STORE_SIZE (1024ULL << 20)
+typedef enum {
+    O2N_ZRAM_OFF,
+    O2N_ZRAM_ON,
+    O2N_ZRAM_BACKOFF, /* on, and a chunk that comes back again and again stays out for longer */
+} O2nZramMode;
 
-/* ---- on and off ---- */
-bool o2n_zram_start(void);
-bool o2n_zram_on(void);
-/* leave chunks alone that come back soon */
-void o2n_zram_set_hot_backoff(bool on);
-bool o2n_zram_hot_backoff(void);
-void o2n_zram_back_totals(uint64_t *n, uint64_t *ns); /* chunks brought back */
-void o2n_zram_self_test(void);       /* at start */
-/* ---- bringing back ---- */
+/* Once, when lazy memory is up; backoff: wanted, but it runs without if need be. */
+O2nZramMode o2n_zram_start(bool backoff);
+O2nZramMode o2n_zram_mode(void);
+void o2n_zram_self_test(void); /* before the game runs; a failure turns it off */
+
+/* ---- choosing chunks ---- */
+
+/* A chunk that was chosen, and its packed copy in the store (0: it has none).
+   Whoever takes the copy leaves 0 here, so no copy is used or freed twice. */
+typedef struct {
+    uint64_t addr;
+    uint32_t copy;
+} O2nZramPick;
+
+/* Whether the chunk at addr is all there and was not left alone for a while. */
+bool o2n_zram_may_pick(uint64_t addr);
+
+/* How badly memory is needed. */
+typedef enum { O2N_ZRAM_CALM, O2N_ZRAM_SHORT, O2N_ZRAM_WAITED_FOR } O2nZramNeed;
+/* After each search over the heap; few: it did not find all it could take. When
+   enough time went by a new lap begins, and what was left alone may go again. */
+void o2n_zram_searched(O2nZramNeed need, bool few);
+
+/* Too many came back in a short time: nothing should be packed now that can wait. */
+bool o2n_zram_on_hold(void);
+
+/* ---- with the game paused to give back ---- */
+
+void o2n_zram_pack(O2nZramPick *pick);     /* while it runs */
+uint64_t o2n_zram_give(O2nZramPick *pick); /* paused; the bytes saved, 0: it stays */
+void o2n_zram_drop_copy(O2nZramPick *pick);
+
+/* ---- without a pause: only with a heap that is shown as an alias ---- */
+
+/* On probation: hidden from the game, with their memory, to see who wants them back. */
+void o2n_zram_probe(const O2nZramPick *picks, uint32_t n);
+uint32_t o2n_zram_probing(void);
+/* Those longest on it, for min_age_ns at least; how many there were. */
+uint32_t o2n_zram_cold(O2nZramPick *picks, uint32_t room, uint64_t min_age_ns);
+/* Such a one is read (false: it is wanted back), what was read packed, and the
+   chunk given up for its copy; without a copy the game gets it back. */
+bool o2n_zram_read_cold(const O2nZramPick *pick);
+void o2n_zram_pack_read(O2nZramPick *pick);
+uint64_t o2n_zram_evict(O2nZramPick *pick);
+
+/* All at once, for a thread that waits for memory; fresh: not from probation. */
+uint64_t o2n_zram_squeeze(uint64_t addr, bool fresh);
+/* That may use memory set aside for it, which is made free again here. */
+void o2n_zram_reserve_tidy(void);
+
+/* ---- others ---- */
+
+/* A touch of a chunk that is not there, by its number: 0 it is back, 1 another
+   thread is at it, else why not. The exception entry calls this. */
 uint32_t o2n_zram_fault(uint64_t idx);
-/* ---- packing ---- */
-bool o2n_zram_candidate(uint64_t idx);
-/* prepare returns a record, commit gives the memory up */
-uint32_t o2n_zram_prepare(uint64_t addr);
-uint64_t o2n_zram_commit(uint64_t addr, uint32_t rec, const O2nReclaimOps *ops);
-uint64_t o2n_zram_commit_live(uint64_t addr, uint32_t rec);
-uint64_t o2n_zram_squeeze(uint64_t addr, bool fresh); /* both at once */
-bool o2n_zram_in_store(uint64_t addr, uint64_t size); /* part of the store? */
-void o2n_zram_reserve_tidy(void);    /* spare memory */
-/* probation: unmapped first, packed only if not touched */
-bool o2n_zram_probe(uint64_t addr);
-/* idle for long enough */
-uint32_t o2n_zram_cold(uint64_t *addrs, uint32_t max, uint64_t min_age_ns);
-/* copy now, pack later */
-bool o2n_zram_copy_cold(uint64_t addr);
-uint32_t o2n_zram_pack_copied(uint64_t addr);
-uint64_t o2n_zram_evict(uint64_t addr, uint32_t rec); /* give up a record */
-uint32_t o2n_zram_probing(void);     /* on probation now */
-/* ---- pacing and reports ---- */
-bool o2n_zram_may_give(bool urgent);
-/* the chunk of a record was dropped */
-void o2n_zram_forget(uint32_t rec);
-/* one round of the background thread */
-void o2n_zram_lap(bool waiting);
-void o2n_zram_log_status(bool final); /* counts */
-void o2n_zram_log_recent(uint64_t now);
+bool o2n_zram_in_store(uint64_t addr, uint64_t size); /* a part of the store? */
+void o2n_zram_back_totals(uint64_t *n, uint64_t *ns); /* how many came back, in what time */
+void o2n_zram_log_status(bool final);
+void o2n_zram_log_recent(uint64_t now); /* for a crash report: the last to come back */
