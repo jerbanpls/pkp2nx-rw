@@ -145,6 +145,7 @@ def script(name, file):
 
 
 def profile_mod():
+    """The reader of the profiles, the same one that the scripts use."""
     return script("o2n_profile", "o2n_profile.py")
 
 
@@ -259,12 +260,17 @@ def under(path, folder):
     return path == folder or path.startswith(folder + os.sep)
 
 
-def listing(names):
+def listing(names, word="and"):
     """a, b and c"""
     names = list(names)
     if len(names) < 2:
         return "".join(names)
-    return "%s and %s" % (", ".join(names[:-1]), names[-1])
+    return "%s %s %s" % (", ".join(names[:-1]), word, names[-1])
+
+
+def not_there(path, then="Refresh"):
+    """The message for a chosen file or folder that cannot be found."""
+    return "%s is not there. If it is on another drive, connect it, then %s." % (path, then)
 
 
 # --- what this checkout is --------------------------------------------------

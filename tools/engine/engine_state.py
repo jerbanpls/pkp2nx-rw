@@ -12,6 +12,7 @@ import engine_movies as movie
 import engine_packs as packs
 import engine_profiles as profiles
 import engine_remove as removal
+import engine_shaders as shader_job
 import engine_work as work
 
 # What the game's page says before a copy; neither warning stops one.
@@ -82,7 +83,7 @@ def _title_step(steps, info):
         detail = icon_problem or "Not built yet."
     steps.add("nsp", "Build the game's title (NSP)", done,
               detail + profiles.icon_line(icon, info.get("dump_icon", "")),
-              needs=("keys", "runtime", "hacbrewpack", "switch_tools"))
+              ("keys", "runtime", "hacbrewpack", "switch_tools"))
 
 
 def _steps_of(folder, info, checks):
@@ -100,10 +101,11 @@ def _steps_of(folder, info, checks):
 
 
 def _warnings(folder, info, movies):
-    """What the game needs that is not there yet. A pack to build again (other
-    dump, new compiler) is the step's own message: the game still has one."""
+    """What the game needs to run right and does not have. A shader pack to
+    build again (other dump, new compiler) is the step's own message: the game
+    still has one. A movie pack that lacks movies is told here too."""
     found = []
-    pack = os.path.expanduser(info["local"].get("shader_pack") or "")
+    pack = profiles.local_path(info, "shader_pack")
     if not (pack and os.path.isfile(pack)) and not record.on_console(folder, "pack", info):
         found.append({"id": "shaders", "text": _NO_SHADERS})
     text = None
@@ -112,7 +114,7 @@ def _warnings(folder, info, movies):
         movies.update(status="complete", text=packs.ON_CONSOLE % "movie pack")
     elif movies["status"] == "missing":
         text = "The game needs its movie pack: %s to run properly." % movies["text"][:-1]
-    elif movies["status"] in ("incomplete", "no_file"):
+    elif movies["status"] in ("no_file", "incomplete"):
         text = movies["text"] + " The game needs its movie pack to run properly."
     if text:
         found.append({"id": "movies", "text": text})
@@ -128,7 +130,7 @@ def cmd_state(args):
     job = work.read_job(folder, work.job_version(folder))
     good, detail, failed = packs.pack_state(info, folder)
     shaders = steps.add("shaders", "Build the shader pack", good, detail,
-                        needs=("shader_tools", "dotnet", "shader_python"))
+                        shader_job.BUILD_NEEDS)
     shaders["failed"] = failed
     shaders["waits"] = ["modules"] if modules_missing else []  # shaders refuses without
     upcoming = steps.next()

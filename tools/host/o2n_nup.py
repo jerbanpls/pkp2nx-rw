@@ -57,7 +57,7 @@ PROGRESS_EVERY = 0.25  # seconds
 
 
 def say(text):
-    print("o2n_nup: " + text, flush=True)
+    print("o2n_nup:", text, flush=True)
 
 
 def gib(count):
@@ -378,7 +378,9 @@ def write_target(nup, target, folder, when, progress):
     return written
 
 
-def extract(nup, out, version=None, title_id=None, only=None):
+def extract(nup, out, version, title_id, only):
+    """Writes what the options choose into the dump folder `out`; returns the
+    result line for the app."""
     marker = Marker(nup, out)
     when = os.stat(nup.path).st_mtime_ns  # the files get the container's date
     package, targets = choose_targets(nup, version, title_id, only)
@@ -396,8 +398,9 @@ def extract(nup, out, version=None, title_id=None, only=None):
     left = sum(size for target in targets
                for _, _, size, missing in target.files_in(os.path.join(out, target.rel)) if missing)
     room = shutil.disk_usage(folder_above(out)).free
-    if left + ROOM_MARGIN > room:
-        raise Error("no_room", "it needs %s in %s, %s is free" % (gib(left), out, gib(room)))
+    if room < left + ROOM_MARGIN:
+        raise Error("no_room", "%s more would go to %s, whose drive has %s free"
+                    % (gib(left), out, gib(room)))
     os.makedirs(out, exist_ok=True)
     marker.begin(targets)
 
@@ -530,7 +533,7 @@ def chosen_title(args):
     try:
         return int(digits, 16) if digits else None
     except ValueError:
-        raise Error("usage", "--title-id takes 16 hex digits") from None
+        raise Error("usage", "--title-id is a hexadecimal number, not %r" % digits) from None
 
 
 def main(argv=None):

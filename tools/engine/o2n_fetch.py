@@ -202,11 +202,11 @@ class scratch_dir:
 # --- GitHub over HTTP ---------------------------------------------------------
 
 def api_base():
-    return os.environ.get("O2N_GITHUB_API", "https://api.github.com").rstrip("/")
+    return (os.environ.get("O2N_GITHUB_API") or "https://api.github.com").rstrip("/")
 
 
 def codeload_base():
-    return os.environ.get("O2N_GITHUB_CODELOAD", "https://codeload.github.com").rstrip("/")
+    return (os.environ.get("O2N_GITHUB_CODELOAD") or "https://codeload.github.com").rstrip("/")
 
 
 def http_failure(err, url):
@@ -389,7 +389,7 @@ def install_source(archive, about, target, work, what):
 def read_manifest(zf, asset):
     try:
         return json.loads(zf.read("manifest.json").decode("utf-8"))
-    except (KeyError, ValueError):
+    except (KeyError, ValueError, zipfile.BadZipFile):
         raise Failure("bad_toolkit", "%s has no readable manifest.json." % asset)
 
 
@@ -529,11 +529,11 @@ def payload_file(payload, doc, key):
     """The path of the payload's file `key`, once its hash matched."""
     name = doc.get(key)
     if not isinstance(name, str) or not PLAIN_NAME_RE.fullmatch(name):
-        raise Failure("bad_payload", "%s names no %s." % (PAYLOAD_FILE, key))
+        raise Failure("bad_payload", "%s does not name its %s file." % (PAYLOAD_FILE, key))
     path = os.path.join(payload, name)
     if not os.path.isfile(path) or file_sha256(path) != doc.get(key + "_sha256"):
         raise Failure("hash_mismatch", "%s does not match %s." % (name, PAYLOAD_FILE),
-                      "Download the app again.")
+                      "The app is damaged: download it again.")
     return path
 
 
@@ -893,7 +893,7 @@ COMMANDS = {
 def run(argv):
     name, given = (argv[0], argv[1:]) if argv else (None, [])
     if name not in COMMANDS:
-        raise Failure("usage", "commands: " + ", ".join(COMMANDS))
+        raise Failure("usage", "Give one of these commands: %s." % ", ".join(COMMANDS))
     command, wants = COMMANDS[name]
     options = {}
     if "[--testing]" in wants:

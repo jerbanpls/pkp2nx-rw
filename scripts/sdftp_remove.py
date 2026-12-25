@@ -14,7 +14,7 @@ TITLES = {"romfs": "Game data", "code": "Game code", "pack": "Shader pack",
           "fix": "Shader fix pack", "movies": "Movie pack", "logs": "Logs",
           "settings": "Settings", "title": "Title (NSP)", "all": "Uninstall game"}
 PARTS = tuple(p for p in TITLES if p != "all")  # in the order they go
-TITLE_NOTE = "Delete the title in System Settings > Data Management."
+TITLE_NOTE = "The title is still on the console: delete it in System Settings > Data Management."
 
 # Per part: what lies in each update's folder, what lies in the game's folder.
 # Files that are copied may also have left a <name>.part.
@@ -119,5 +119,5 @@ def parts_from(words):
         if part not in TITLES:
             die("%s: a part is one of %s, or all" % (part, " ".join(PARTS)))
     if len(parts) > 1 and "all" in parts:
-        die("all is the whole game: give it alone")
+        die("all is every part, so no other part can stand beside it")
     return parts

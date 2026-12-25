@@ -127,9 +127,9 @@ def options_and_patches(lines):
             value = " ".join(value.split())  # a label may hold " #"
             m = OPTION.fullmatch(value)
             if not m:
-                die("%s: option must be '<name> on|off <label>' (name: letters, "
-                    "digits, '_', one ':' between a group and a value, at most 15; label at "
-                    "most 63 characters)" % at)
+                die("%s: option must be '<name> <on|off> <label>': a name of up to 15 letters, digits "
+                    "and _, or two such parts with a : between them, and a label of up to 63 plain "
+                    "characters" % at)
             if m["name"] in names_of(options):
                 die("%s: option %s is declared twice" % (at, m["name"]))
             group, member, _ = m["name"].partition(":")
@@ -145,9 +145,9 @@ def options_and_patches(lines):
                 name, _, words = value[1:].partition(" ")
                 declared(at, key, name, options)
             if not on_word(PATCH.fullmatch(words)):
-                die("%s: patch must be '[@<option>] <module>+0x<offset> 0x<old> "
-                    "0x<new>|b:<module>+0x<offset>|bl:<module>+0x<offset> [note]' with "
-                    "4-aligned offsets" % at)
+                die("%s: patch must be '[@<option>] <module>+0x<offset> 0x<old word> <new word> "
+                    "[note]': a 4-aligned offset, a new word that is 0x<hex> or b:/bl:<module>+0x<offset>, "
+                    "and a note of up to 63 plain characters" % at)
             patches.append(value)
     lines.at_most(512, patches, "patches")
     lines.at_most(48, options, "options")
@@ -174,16 +174,15 @@ def option_extras(lines, options):
                 die("%s: note must be '<option> <text>', the text under %d bytes" %
                     (at, NOTE_BYTES))
             if name in names_of(notes):
-                die("%s: option %s already has a note" % (at, name))
+                die("%s: option %s has a note already" % (at, name))
             notes.append(value)
         elif key == "upscale":
             words = value.split()
             fits = upscale is None and len(words) in (1, 2) and \
                 any(s.startswith(words[0] + ":") for s in seen)
             if not fits or (len(words) == 2 and ":".join(words) not in seen):
-                die("%s: upscale must be one '<group> [<value>]' line naming an "
-                    "option group declared above, and with a value its member "
-                    "<group>:<value> (used when upscaling is none)" % at)
+                die("%s: upscale must be one line '<group> [<choice>]', below the option lines of that "
+                    "group and with one of its choices" % at)
             upscale = value
         else:
             if value != "on" or key in switched_on:
@@ -199,8 +198,8 @@ def cave_code(lines):
     for at, _, value in lines.of("code"):
         m = CODE.fullmatch(value)
         if not on_word(m):
-            die("%s: code must be 'cave+0x<offset> <word> ...' (0x<hex> or "
-                "b:/bl:<module>+0x<offset>, 1 to 16 words, a 4-aligned offset)" % at)
+            die("%s: code must be 'cave+0x<offset> <word> ...', with a 4-aligned offset and 1 to 16 "
+                "words, each 0x<hex> or b:/bl:<module>+0x<offset>" % at)
         words = m["words"].split()
         for place, word in enumerate(words, int(m["at"], 16) // 4):
             if place >= 0x1000 or place in used:
@@ -221,8 +220,8 @@ def shader_swaps(lines, options):
     for at, key, value in lines.of("shader_swap"):
         m = SWAP.fullmatch(value)
         if not m or m["old"].lower() == m["new"].lower():
-            die("%s: shader_swap must be '[@<option>] <key> <key> [note]' with two "
-                "different keys of 16 hex digits" % at)
+            die("%s: shader_swap must be '[@<option>] <key> <new key> [note]', with two different "
+                "keys of 16 hex digits" % at)
         if m["option"]:
             declared(at, key, m["option"], options)
         out.append(value)
@@ -235,7 +234,7 @@ def depth_off(lines, options):
     for at, key, value in lines.of("shader_depth_off"):
         m = DEPTH_OFF.fullmatch(value)
         if not m:
-            die("%s: shader_depth_off must be '[@<option>] <key> [note]' with a key of 16 "
+            die("%s: shader_depth_off must be '[@<option>] <key> [note]', with a key of 16 "
                 "hex digits" % at)
         if m["option"]:
             declared(at, key, m["option"], options)
@@ -298,9 +297,9 @@ def scene_sizes(lines):
     step, sites = None, []
     for at, key, value in lines.of("size", "size_step", "scene_size"):
         if key == "size":
-            die("%s: size lines are gone: render sizes are settings now (render, "
-                "upscaling, dynamic, dynamic_floor). Delete the size lines and their "
-                "options (docs/profile.md)" % at)
+            die("%s: the runtime no longer takes size lines. The player chooses the render size; "
+                "delete the size lines of the profile and the options that "
+                "belonged to them (docs/profile.md)" % at)
         elif key == "size_step":
             m = re.fullmatch("([0-9]{1,3})x([0-9]{1,3})", value)
             if step or not m or not all(1 <= int(n) <= 512 for n in m.groups()):
@@ -310,11 +309,12 @@ def scene_sizes(lines):
             m = SCENE.fullmatch(value)
             if not on_word(m) or not scene_ranks_fit(m["kind"], m["rank"], m["ranks"]) or \
                     not scene_word_fits(m["kind"], m["new"]):
-                die("%s: scene_size must be '<module>+0x<offset> 0x<old> 0x<new> "
-                    "fixed|dyn|fps[f]|floor.lo|floor.hi|live.lo|live.hi|interval|handheld.w|"
-                    "handheld.h|docked.w|docked.h[f][-<rank>/<ranks>] [note]' (4-aligned; "
-                    "the new word a movz shifted by 0, or by 16 with f, a movk for a size, "
-                    "or 0 for a data word; for floor.lo/hi a movz or movk shifted by 0/16; "
+                die("%s: scene_size must be '<module>+0x<offset> 0x<old word> <new word> "
+                    "<kind>[-<rank>/<ranks>] [note]' (a 4-aligned offset; kind fixed, dyn, fps[f], "
+                    "interval, handheld.w/.h[f], docked.w/.h[f], floor.lo/.hi or live.lo/.hi; "
+                    "new word: any for fixed and dyn; for sizes, fps and interval 0 or the movz or "
+                    "movk that takes the value; for floor.lo/hi a movz or movk with that half's "
+                    "shift; "
                     "for live.lo/hi 0 (a data word); or b:/bl:<module>+0x.. on "
                     "fixed and dyn; ranks only on sizes, rank 0..ranks, ranks 1..%d)" %
                     (at, SCENE_RANKS))
@@ -354,7 +354,7 @@ def max_anisotropy(lines, options):
             name, _, value = value[1:].partition(" ")
             declared(at, key, name, options)
         if value not in ("1", "2", "4", "8", "16"):
-            die("%s: gpu_max_anisotropy must be [@<option>] 1, 2, 4, 8 or 16" % at)
+            die("%s: gpu_max_anisotropy must be '[@<option>] <n>', with n 1, 2, 4, 8 or 16" % at)
         if name:
             with_option[name] = "@%s %s" % (name, value)
         else:
@@ -411,9 +411,9 @@ def scene_gpu_time(lines):
         over, under, hold = (int(m[i]) * 10 + int(m[i + 1] or 0) for i in (2, 5, 8))
         fits = 10 <= under < hold < over <= 3000 and all(1 <= int(m[i]) <= 255 for i in (4, 7))
     if not fits:
-        die("%s: scene_gpu_time must be '<module>+0x<offset> 0x<word there> x<n> "
-            "[over <p>/<n> under <p>/<n> hold <p>] [note]' with a 4-aligned offset, x0 to "
-            "x15, percents 1 to 300 with at most one decimal, under < hold < over, and "
+        die("%s: scene_gpu_time must be '<module>+0x<offset> 0x<word there> x<n> [over <percent>/"
+            "<count> under <percent>/<count> hold <percent>] [note]' with a 4-aligned offset, "
+            "n 0 to 15, percents from 1 to 300 of which under < hold < over, and "
             "counts 1 to 255" % found[0])
     return found[1]
 
@@ -426,8 +426,8 @@ def stall_dumps(lines):
         m = STALL_DUMP.fullmatch(value)
         size = int(m["size"], 16) if on_word(m) else 0
         if size % 8 or not 8 <= size <= 0x100000:
-            die("%s: stall_dump must be '<module>+0x<offset> <x0..x30 or sp><steps>:0x<size>'"
-                " (steps '+0x<n>', '-0x<n>' or '>'; size 8..0x100000, a multiple of 8)" % at)
+            die("%s: stall_dump must be '<module>+0x<offset> <register><steps>:0x<size>' with a "
+                "4-aligned offset and a size of 0x8 to 0x100000 that 8 divides" % at)
         out.append(value)
     return lines.at_most(16, out, "stall_dump lines")
 
@@ -455,7 +455,7 @@ def game_logs(lines):
     out = []
     for at, _, value in lines.of("game_log"):
         if not on_word(WORD_THERE.fullmatch(value)):
-            die("%s: game_log must be '<module>+0x<offset> 0x<first word> [note]' with a "
+            die("%s: game_log must be '<module>+0x<offset> 0x<word there> [note]' with a "
                 "4-aligned offset" % at)
         out.append(value)
     return lines.at_most(4, out, "game_log lines")
@@ -527,7 +527,7 @@ def hidden_files(lines, romfs):
             continue
         value = plain(value)  # spaces inside a name count
         if len(value.encode()) >= HIDE_BYTES or {"", ".", ".."} & set(value.split("/")):
-            die("%s: romfs_hide must be 'dir/file' relative to the romfs folder "
+            die("%s: romfs_hide must be the path of a file or folder inside romfs "
                 "(no leading or trailing '/', no '.' or '..'), under %d bytes" % (at, HIDE_BYTES))
         if not os.path.exists(os.path.join(romfs(), value)):
             die("%s: romfs_hide %s is not in %s" % (at, value, romfs()))

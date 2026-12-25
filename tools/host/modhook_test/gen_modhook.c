@@ -8,23 +8,20 @@ uint32_t g_nmods;
 const char *o2n_probe_unmovable(uint32_t insn)
 {
     const uint32_t top = insn >> 24;
-    switch (top & 0x1Cu) {
-    case 0x08: /* loads and stores of the exclusive kind, or of pairs */
-        return (top & 0x3Fu) == 0x08 ? "an exclusive load or store (the probe would clear the monitor)"
-                                     : NULL;
-    case 0x10: /* with an immediate */
-        return (top & 3u) == 0 ? "adr/adrp uses the pc" : NULL;
-    case 0x14: /* branches, exceptions, system registers */
-        if (top == 0xD4) {
-            return "a svc or other exception";
-        }
-        return !(top & 0x40u) || (top & 0xFEu) == 0x54 || (top & 0xFEu) == 0xD6 ? "a branch" : NULL;
-    case 0x18: /* loads and stores of one register */
-    case 0x1C:
-        return (top & 0x23u) == 0 ? "a literal load uses the pc" : NULL;
-    default:
-        return NULL;
+    const char *why = NULL;
+    if (top == 0xD4) {
+        why = "a svc or other exception";
+    } else if ((top & 0x7C) == 0x14 || (top & 0x7E) == 0x34 || (top & 0x7E) == 0x36 ||
+               top == 0x54 || top == 0x55 || top == 0xD6 || top == 0xD7) {
+        why = "a branch";
+    } else if ((top & 0x1F) == 0x10) {
+        why = "adr/adrp uses the pc";
+    } else if ((top & 0x3B) == 0x18) {
+        why = "a literal load uses the pc";
+    } else if ((top & 0x3F) == 0x08) {
+        why = "an exclusive load or store (the probe would clear the monitor)";
     }
+    return why;
 }
 
 static bool is_b_or_bl(uint32_t insn) {

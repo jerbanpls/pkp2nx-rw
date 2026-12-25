@@ -15,14 +15,15 @@ import engine_work as work
 
 # Parts on the card (sdftp.py rm-game, as the settings app's Remove) and their
 # names for the player.
-REMOVE_TITLES = (("romfs", "Game data"), ("code", "Game code"), ("pack", "Shader pack"),
-                 ("fix", "Shader fix pack"), ("movies", "Movie pack"), ("logs", "Logs"),
-                 ("settings", "Settings"), ("title", "Title (NSP)"))
+REMOVE_TITLES = (("title", "Title (NSP)"), ("code", "Game code"), ("romfs", "Game data"),
+                 ("pack", "Shader pack"), ("fix", "Shader fix pack"), ("movies", "Movie pack"),
+                 ("settings", "Settings"), ("logs", "Logs"))
 # What each takes off the copy record. The pack's record holds its fix pack.
-REMOVE_RECORDS = {"romfs": ("romfs",), "code": ("code",), "pack": ("pack",), "fix": ("pack",),
-                  "movies": ("movies",), "logs": (), "settings": (), "title": ("title",),
+REMOVE_RECORDS = {"title": ("title",), "code": ("code",), "romfs": ("romfs",),
+                  "pack": ("pack",), "fix": ("pack",), "movies": ("movies",),
+                  "settings": (), "logs": (),
                   "all": record.COPY_PARTS}
-LOCAL_TITLES = {"nsp": "Title (NSP)", "pack": "Shader pack", "work": "Shader work files",
+LOCAL_TITLES = {"nsp": "Title (NSP)", "pack": "Shader pack", "work": "Shader build files",
                 "movies": "Movie pack"}
 LOCAL_PARTS = tuple(LOCAL_TITLES)  # never the dump, its modules or the profile
 PACK_FILES = ["shaders.pack", *("shaders.%d.pack" % k for k in range(1, 8)),
@@ -111,7 +112,7 @@ def _nsp_files(folder, info, versions):
 
 def _own_packs(folder, info, versions):
     for version in versions:
-        built = ((work.read_job_file(folder, version) or {}).get("built") or {}).get("pack")
+        built = work.read_built(folder, version).get("pack")
         homes = {work.job_dir(folder, version)}
         if built:
             homes.add(os.path.dirname(os.path.abspath(built)))

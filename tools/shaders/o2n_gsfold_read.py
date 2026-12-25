@@ -12,14 +12,16 @@ for a vertex's data, which may only be copied. Its type ("int", "uint",
 import re
 import struct
 
-GSFOLD_BANKS = 18  # O2N_GSFOLD_BANKS
-FLAG_MASK, FLAG_LAYER, FLAG_RELATIVE = 1, 2, 4
-# Steps (O2N_GSF_*)
+# The steps of the stack code, by their numbers in the table (o2n_gsfold.py).
 CONST, LOAD, ADD, SUB, MUL, SHL, SHR, SAR, AND, OR, XOR, F2I, F2U = range(1, 14)
+FLAG_MASK, FLAG_LAYER, FLAG_RELATIVE = 1, 2, 4
+# A recipe can load from the constant banks below this one.
+GSFOLD_BANKS = 18
 M32 = 0xFFFFFFFF
 
 # Infix operators, loosest binding first, as in C.
 LEVELS = (("|",), ("^",), ("&",), ("==", "!="), ("<<", ">>"), ("+", "-"), ("*", "/", "%"))
+# ">>" is not here: its step depends on the sign of the type.
 BINARY = {"+": ADD, "-": SUB, "*": MUL, "<<": SHL, "&": AND, "|": OR, "^": XOR}
 FOLD = {
     ADD: lambda x, y: x + y,
@@ -36,7 +38,8 @@ NEGATED = {"eq0": "ne0", "ne0": "eq0"}
 COMPONENT = {"x": 0, "y": 1, "z": 2, "w": 3}
 CASTS = ("floatBitsToInt", "floatBitsToUint", "intBitsToFloat", "uintBitsToFloat", "int", "uint",
          "trunc")
-BUFFER = re.compile(r"gp_c([0-9]+)$")
+BUFFER = re.compile(r"gp_c(\d+)\Z")
+OUTPUT = re.compile("out_attr[0-9]+")
 COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 # Hex, decimal float, exponent float, integer; a name; an operator.
 TOKEN = re.compile(
@@ -66,7 +69,7 @@ def binary(step, a, b):
         return (step, a, b)
     x, y = a[1], b[1]
     if y >= 32 and step in (SHL, SHR, SAR):
-        raise NoRecipe("a shift by %d" % y)
+        raise NoRecipe("a shift by %d bits" % y)
     return const(FOLD[step](x, y))
 
 
@@ -76,7 +79,7 @@ def check_value(value, what):
     if head == "input":
         raise NoRecipe("the %s comes from a vertex (%s)" % (what, value[1]))
     if head == "trunc":
-        raise NoRecipe("the %s uses trunc() other than inside int() or uint()" % what)
+        raise NoRecipe("the %s has a trunc() that no int() or uint() follows" % what)
     for operand in value[1:]:
         if isinstance(operand, tuple):
             check_value(operand, what)
@@ -126,7 +129,7 @@ def combine(op, left, right):
     if op == ">>":
         return binary(SHR if kind == "uint" else SAR, a, b), kind
     if op != "<<" and kind != other:
-        raise NoRecipe("%s of an int and a uint" % op)
+        raise NoRecipe("%s between %s and %s" % (op, kind, other))
     return binary(BINARY[op], a, b), kind
 
 
@@ -139,7 +142,7 @@ def word_offset(row, column):
             raise NoRecipe("component %d" % column[1])
         return binary(ADD, base, const(column[1] * 4))
     if column[0] != AND or column[2] != const(3):
-        raise NoRecipe("a component index that may pass 3")
+        raise NoRecipe("a component picked by something other than '& 3'")
     word = column[1]
     if row[0] in (SHR, SAR) and row[1] == word and row[2] == const(2):
         return binary(SHL, word, const(2))
@@ -206,9 +209,9 @@ class Reader:
             return self.primary()
         value, kind = self.prefixed()
         if kind != "bool":
-            raise NoRecipe("! of a number")
+            raise NoRecipe("! of a %s" % kind)
         if value[0] not in NEGATED:
-            raise NoRecipe("! of a condition the reader does not know")
+            raise NoRecipe("! of a condition that is no comparison with 0 (%s)" % value[0])
         return (NEGATED[value[0]], value[1]), "bool"
 
     def primary(self):
@@ -227,11 +230,11 @@ class Reader:
         if token == "gl_ViewportMask":
             self.first_mask_word()
             if self.mask is None:
-                raise NoRecipe("the mask read before it is written")
+                raise NoRecipe("the mask is read before it is set")
             return self.mask
         if token == "gl_Layer":
             if self.layer is None:
-                raise NoRecipe("the layer read before it is written")
+                raise NoRecipe("the layer is read before it is set")
             return self.layer
         if token in self.values:
             return self.values[token]
@@ -242,7 +245,7 @@ class Reader:
     def first_mask_word(self):
         self.take("[")
         if self.take() != "0":
-            raise NoRecipe("gl_ViewportMask past [0]")
+            raise NoRecipe("a word of the mask other than the first")
         self.take("]")
 
     def vertex(self, token):
@@ -255,11 +258,11 @@ class Reader:
             name = "%s.%s" % (token, name)
         elif name == "gl_Position":
             self.take(".")
-            name = "gl_Position." + self.take()
+            name += "." + self.take()
         else:
             raise NoRecipe("gl_in[].%s is read" % name)
         if not index.isdigit():
-            raise NoRecipe("a vertex index that is not a number")
+            raise NoRecipe("a vertex with a computed number")
         return ("input", "%s of vertex %s" % (name, index)), "float"
 
     def index(self):
@@ -271,7 +274,7 @@ class Reader:
     def uniform(self, bank):
         """gp_c<bank>.data[i].c or gp_c<bank>.data[i][j]."""
         if bank >= GSFOLD_BANKS:
-            raise NoRecipe("constant bank %d" % bank)
+            raise NoRecipe("constant bank %d, past the last one a recipe can load from" % bank)
         self.skip(".", "data", "[")
         row = self.index()
         if self.accept("."):
@@ -287,7 +290,7 @@ class Reader:
 
     def call(self, name):
         if name not in CASTS:
-            raise NoRecipe("%s() is called" % name)
+            raise NoRecipe("a call of %s()" % name)
         self.take("(")
         arguments = [self.expression()]
         while self.accept(","):
@@ -305,7 +308,7 @@ class Reader:
             return value, "float"
         if name == "trunc":
             if kind != "float":
-                raise NoRecipe("%s() is called" % name)
+                raise NoRecipe("trunc() of a %s" % kind)
             return ("trunc", value), "float"
         if kind != "float":
             need_integer(kind, name + "()")
@@ -323,7 +326,7 @@ class Reader:
     def statement(self, nested):
         token = self.peek()
         if self.ended and token != "return":
-            raise NoRecipe("statements after EndPrimitive()")
+            raise NoRecipe("%s after EndPrimitive()" % token)
         if self.accept("precise"):
             token = self.peek()
         if token in ("float", "int", "uint", "bool"):
@@ -333,7 +336,7 @@ class Reader:
         elif token == "return":
             self.skip("return", ";")
             if self.peek() not in (None, "}"):
-                raise NoRecipe("statements after return")
+                raise NoRecipe("code behind a return")
         elif token == "if":
             self.condition(nested)
         elif token in ("EmitVertex", "EndPrimitive"):
@@ -353,7 +356,7 @@ class Reader:
         self.take(")")
         if (kind != "bool" or test[0] != "ne0" or self.mask is None
                 or test[1] != self.mask[0]):
-            raise NoRecipe("an if that is not \"the mask is not 0\"")
+            raise NoRecipe("an if that asks for something other than a mask that is not 0")
         self.take("{")
         self.block(True)
         self.take("}")
@@ -373,12 +376,12 @@ class Reader:
         elif name == "gl_Layer":
             self.layer = self.assigned()
             need_integer(self.layer[1], "the layer")
-        elif name == "gl_Position" or re.fullmatch(r"out_attr[0-9]+", name):
+        elif name == "gl_Position" or OUTPUT.fullmatch(name):
             self.copy(name)
         elif name in self.declared:
             self.values[name] = self.assigned()
         else:
-            raise NoRecipe("%s is written" % name)
+            raise NoRecipe("%s is set" % name)
         self.take(";")
 
     def copy(self, name):
@@ -394,7 +397,7 @@ class Reader:
     def emit(self):
         vertex = len(self.emits)
         if vertex > 2:
-            raise NoRecipe("more than 3 vertices")
+            raise NoRecipe("more than three vertices")
         if set(self.copied.values()) - {vertex}:
             raise NoRecipe("vertex %d copies another vertex's input" % vertex)
         if any("gl_Position." + c not in self.copied for c in "xyzw"):
@@ -412,27 +415,27 @@ def recipe(glsl, meta=None):
     geometry shader; `meta` is its .json. Raises NoRecipe."""
     if meta is not None:
         if not meta.get("gs_passthrough"):
-            raise NoRecipe("not a pass-through geometry shader")
+            raise NoRecipe("it is no pass-through shader")
         if meta.get("gs_input") != "triangles":
-            raise NoRecipe("its input is %s" % meta.get("gs_input"))
+            raise NoRecipe("it takes %s, not triangles" % meta.get("gs_input"))
     head, found, body = glsl.partition("void main()")
     if not found:
         raise NoRecipe("no main()")
     if not layout(r"invocations\s*=\s*1\s*,\s*triangles\s*\)\s*in\s*", head):
-        raise NoRecipe("not one invocation of a triangle")
+        raise NoRecipe("its input is not one invocation for each triangle")
     if not layout(r"triangle_strip\s*,\s*max_vertices\s*=\s*3\s*\)\s*out\s*", head):
-        raise NoRecipe("not a strip of 3 vertices out")
+        raise NoRecipe("its output is not a strip of three vertices")
     relative = layout(r"viewport_relative\s*\)\s*out\s+(?:highp\s+)?int\s+gl_Layer\s*", head)
     if meta is not None and relative != bool(meta.get("gs_viewport_relative")):
-        raise NoRecipe("its build data and its GLSL disagree on the relative layer")
+        raise NoRecipe("the GLSL and its notes disagree on viewport_relative")
     if re.search(r"\bgl_(?:ViewportIndex|PrimitiveID|InvocationID)\b", body):
-        raise NoRecipe("it uses the viewport index, primitive or invocation")
+        raise NoRecipe("it uses the primitive, invocation or viewport number")
     reader = Reader(tokens(body))
     reader.take("{")
     reader.block()
     reader.take("}")
     if reader.peek() is not None:
-        raise NoRecipe("text after main()")
+        raise NoRecipe("code behind main()")
     if len(reader.emits) != 3:
         raise NoRecipe("%d vertices" % len(reader.emits))
     if not reader.ended:
@@ -440,11 +443,11 @@ def recipe(glsl, meta=None):
     mask, layer, outputs = reader.emits[0]
     for other_mask, other_layer, other_outputs in reader.emits[1:]:
         if (other_mask, other_layer) != (mask, layer):
-            raise NoRecipe("the vertices have other masks or layers")
+            raise NoRecipe("the mask or layer changes between vertices")
         if other_outputs != outputs:
-            raise NoRecipe("the vertices copy other outputs")
+            raise NoRecipe("not every vertex gets the same outputs")
     if mask is None and layer is None:
-        raise NoRecipe("it writes neither a mask nor a layer")
+        raise NoRecipe("it sets neither mask nor layer")
     flags = FLAG_RELATIVE if relative else 0
     values = []
     for written, bit, what in ((mask, FLAG_MASK, "mask"), (layer, FLAG_LAYER, "layer")):

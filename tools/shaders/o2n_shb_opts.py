@@ -8,6 +8,7 @@ import re
 import sys
 
 from o2n_shb_files import die
+from o2n_shb_store import KEY
 from o2n_shb_tools import ROOT, uam_path
 
 sys.path.insert(0, os.path.join(ROOT, "tools", "host"))
@@ -16,7 +17,6 @@ from o2n_guard import Guard, NoRoom, default_jobs, step_back  # noqa: E402,F401
 # The translator step the second version goes without.
 HOIST_OFF = "QueryHostConditionalHoist"
 SWAP_LINE = re.compile(r"(?:@(\S+) )?([0-9a-fA-F]{16}) ([0-9a-fA-F]{16})(?: .*)?")
-CAP_KEY = re.compile(r"[0-9a-f]{16}")
 
 FLAGS = {
     "--no-profile": ("no_profile", True),
@@ -47,7 +47,7 @@ def read_maxregs(path):
             fields = text.partition("#")[0].split()
             if not fields:
                 continue
-            good = (len(fields) == 2 and CAP_KEY.fullmatch(fields[0]) and
+            good = (len(fields) == 2 and KEY.fullmatch(fields[0]) and
                     fields[1].isdigit() and 16 <= int(fields[1]) <= 254)
             if not good:
                 die("%s line %d: want '<16-hex-digit key> <registers 16..254>'" % (path, number))
@@ -90,7 +90,7 @@ def profile_swaps(profile):
             absent.add(source)
         swaps[new] = ([old], source)
     if absent:
-        die("the profile's shader_swap replacement source(s) %s are missing" %
+        die("the profile's shader_swap lines need these files, which are missing: %s" %
             ", ".join(sorted(absent)))
     return swaps
 
@@ -151,18 +151,18 @@ class Opts:
 
     def _check(self):
         if self.profile and self.no_profile:
-            die("--profile and --no-profile do not go together")
+            die("--profile and --no-profile contradict each other: give one of them")
         if not (self.profile or self.no_profile):
-            die("pass --profile games/<folder>: the game's shader_swap replacements are part "
-                "of its pack (or --no-profile for a test build without them)")
+            die("give --profile games/<folder>, whose shader_swap lines belong in the pack, "
+                "or --no-profile for a test build without them")
         self.swaps = profile_swaps(self.profile) if self.profile else {}
         self.host_answers = read_host(self.host) if self.host else {}
         # With the step off already there is nothing to build a second way.
-        if self.host_answers.get(HOIST_OFF, True) is False:
+        if self.host_answers.get(HOIST_OFF) is False:
             self.second = False
         self.uam = uam_path(ROOT, self.uam)
         for what, path in (("uam", self.uam), ("the translator", self.xlate)):
             if not os.path.exists(path):
-                die("%s not found at %s (scripts/build-shader-tools.sh builds it)" % (what, path))
+                die("%s is not there (%s). 'make shader-tools' builds it" % (what, path))
         self.guard = Guard(self.j, self.mem, self.work,
                            lambda text: print("o2n_shbuild: " + text, flush=True))

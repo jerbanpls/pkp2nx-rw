@@ -67,10 +67,11 @@ class Report:
     def summary(self, opts, unknown, picked, image_notes):
         lines = []
         if unknown:
-            lines.append("listed keys not in the extraction: %d" % len(unknown))
+            lines.append("not in this extraction: %d of the listed keys (%s)" % (
+                len(unknown), " ".join(unknown[:20])))
         for stage in sorted(self.by_stage):
             count = self.by_stage[stage]
-            lines.append("%s: %d, ok %d, translation failed %d, uam failed %d" % (
+            lines.append("%s: %d, ok %d, not translated %d, not compiled %d" % (
                 stage, sum(count.values()), count["ok"], count["translate_failed"],
                 count["uam_failed"]))
         lines.append("all: %d, ok %d, failed %d (failed.txt)" % (
@@ -79,13 +80,13 @@ class Report:
             why = collections.Counter(picked.values())
             differ, built = opts.second_stats
             listed = ", ".join("%s %d" % (reason, why[reason]) for reason in REASONS)
-            lines.append("second version (without the predicated block step): %d of %d shaders "
+            lines.append("second version: %d of %d shaders "
                          "differ; taken for %d (%s)" % (differ, built, len(picked), listed))
         if self.no_precise:
-            lines.append("compiled without 'precise' after a uam crash or timeout: %d (%s)" % (
+            lines.append("built without 'precise': %d (%s)" % (
                 len(self.no_precise), " ".join(self.no_precise[:20])))
         if image_notes:
-            lines.append("image formats:")
+            lines.append("notes on image formats:")
             lines.extend("  " + note for note in image_notes)
         for title, classes in (("translation failures:", self.translate_classes),
                                ("uam failures:", self.uam_classes)):

@@ -191,7 +191,7 @@ sealed class HalfLaneTest
         public int Depth() => 1 + _random.Next(5);
     }
 
-    static ushort HalfBits(float f) => BitConverter.HalfToUInt16Bits((Half)f);
+    static ushort HalfBits(float value) => BitConverter.HalfToUInt16Bits((Half)value);
 
     static bool IsNaN(ushort half) => (half & 0x7c00) == 0x7c00 && (half & 0x3ff) != 0;
 

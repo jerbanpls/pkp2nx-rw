@@ -207,7 +207,7 @@ def add_words(ini, lines, options, patches):
 def add_clocks(ini, prof):
     # The first choice is what a game.ini without the line means.
     clocks = prof.get("handheld_clocks")
-    if clocks != o2n_profile.CLOCKS[0]:
+    if clocks and clocks != o2n_profile.CLOCKS[0]:
         ini.single("The clocks the runtime asks for in handheld mode, from local.ini\n" + DOCS,
                    "handheld_clocks", clocks)
 
@@ -324,5 +324,5 @@ def nothing_lost(lines, ini):
             lost.setdefault(key, at)
     if lost:
         it = "it" if len(lost) == 1 else "them"
-        die("game.ini would leave out %s: scripts/sdftp.py does not write %s; add %s to "
+        die("game.ini would come out without %s. Correct %s in the profile, or write %s in "
             "ini_text" % (", ".join("%s (%s)" % found for found in sorted(lost.items())), it, it))

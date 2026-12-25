@@ -2,7 +2,8 @@
 # Copyright (C) 2026 PKP2NX contributors
 """Builds the shader pack of a game for the Switch 1 GPU from an extraction.
 
-usage: o2n_shbuild.py --profile <profile> [options] <extract dir> <work dir>
+usage: o2n_shbuild.py --profile games/<folder> [options] <extract dir> <work dir>
+       o2n_shbuild.py --no-profile [options] <extract dir> <work dir>
 
 <extract dir> is what o2n_shextract.py wrote. <work dir> receives store/
 (o2n_shb_store.py), results.tsv, summary.txt and failed.txt; run the same command
@@ -85,20 +86,20 @@ def read_extraction(opts):
     keys, unknown = wanted(opts, rows)
     if unknown:
         first, count = unknown[0], len(unknown)
-        print("o2n_shbuild: %d listed key(s) are not in the extraction (first: %s)" % (
+        print("o2n_shbuild: %d listed key(s) are not in this extraction, the first is %s" % (
             count, first), flush=True)
     opts.image_lines, added = known_images(opts, rows)
     if opts.image_lines:
-        print("o2n_shbuild: %d image format line(s) known for this extraction (%d new; "
+        print("o2n_shbuild: %d line(s) say what images the game binds (%d new, all kept in "
               "%s)" % (len(opts.image_lines), added,
                        os.path.join(opts.extract, "shader-images.txt")), flush=True)
     opts.gs_masks, programs = gs_programs(opts, rows)
     if programs is None:
-        print("o2n_shbuild: no programs.tsv in the extraction (made before it was written): "
-              "pass-through geometry shaders copy all 32 attributes; extract again",
+        print("o2n_shbuild: this extraction is from before programs.tsv, so pass-through "
+              "geometry shaders copy every attribute. Extracting again makes them cheaper",
               flush=True)
     elif opts.gs_masks:
-        print("o2n_shbuild: %d pass-through geometry shader(s) forward what %d program(s) of "
+        print("o2n_shbuild: %d pass-through geometry shader(s) copy only what the %d program(s) in "
               "programs.tsv pass on" % (len(opts.gs_masks), programs), flush=True)
     return make_jobs(opts, rows, keys), unknown
 
@@ -134,10 +135,10 @@ def translate_new(opts, jobs):
     chosen, fails, resumed = translation_plan(
         opts.work, jobs, xlate, before.get("xlate"), fails, missing)
     if resumed:
-        print("o2n_shbuild: going on with the translation a stopped build began (%d shaders "
+        print("o2n_shbuild: going on with the translation that was stopped (%d shaders already "
               "done)" % resumed, flush=True)
     elif changed and before:
-        print("o2n_shbuild: the translator changed since this work dir was built: every "
+        print("o2n_shbuild: this work dir was built with another translator, so every "
               "shader is translated again", flush=True)
     announce_uam(opts, before)
     print("o2n_shbuild: %d shaders, %d to translate" % (len(jobs), len(chosen)), flush=True)

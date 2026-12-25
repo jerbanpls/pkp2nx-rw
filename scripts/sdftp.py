@@ -294,7 +294,8 @@ def cmd_stage_romfs(_card, *words):
     check_tmp(tmpdir)
     words, full = take_flag(words, "--full")
     if len(words) != 2:
-        die("usage: stage-romfs <profile> <card folder | usb | URI> [--full] [--tmp DIR]")
+        die("usage: stage-romfs <profile> <WAY> [--full] [--tmp DIR] (WAY: the folder the card is "
+            "mounted at, usb, or a URI such as mtp://...)")
     profile, way = words
     sdftp_game.check_dump(profile, read_profile(profile))
     on_card(way, tmpdir or TMPDIR, cmd_push_romfs, [profile] + ["--full"] * full)
@@ -316,7 +317,8 @@ def cmd_push_settings(card, *_words):
 @command("set")
 def cmd_set(card, *words):
     if len(words) < 2 or not all("=" in w for w in words[1:]):
-        die("usage: set <profile> <key>=<value> ... (option.<name>=on|off for an option)")
+        die("usage: set <profile> <key>=<value> ... (an option of the profile is written "
+            "option.<name>=on or option.<name>=off)")
     path = game_folder(card, read_profile(words[0])) + "/settings.ini"
     options, _ = options_and_patches(Lines(words[0]))
     edits = sdftp_edit.edits_from(words[1:], options)
@@ -327,12 +329,12 @@ def cmd_set(card, *words):
 def cmd_draw_dump(card, *words):
     text = sdftp_edit.draw_dump_text(words[1:])
     if not text:
-        die("usage: draw-dump <profile> <after M presents> <for N presents> | kept <N> | "
-            "shader <16 hex digits> <N> | size <W>x<H> <N> | sticks <N>; the last four may "
-            "end in 'after <M>'")
+        die("usage: draw-dump <profile> <M> <N>\n"
+            "       draw-dump <profile> kept|sticks <N> [after <M>]\n"
+            "       draw-dump <profile> shader <key>|size <W>x<H> <N> [after <M>]")
     path = "%s/%s" % (game_folder(card, read_profile(words[0])), DRAWDUMP_NAME)
     card.put_bytes(text.encode(), path)
-    print("  wrote %s (a title built before each game had its own logs reads %s/%s: "
+    print("  the game reads %s at its next start (a title of an old release reads %s/%s: then "
           "build the title again)" % (path, card.home, DRAWDUMP_NAME))
 
 
@@ -370,7 +372,7 @@ def cmd_pull_settings(card, _profile, prof, dest):
     for name in "settings.ini", "game.ini":
         path, local = "%s/%s" % (folder, name), os.path.join(dest, name)
         if card.size(path) is None:
-            print("  absent   %s" % path)
+            print("  %s is not on the card" % path)
         else:
             card.get(path, local)
             sdftp_fetch.say_file(local)
@@ -414,7 +416,7 @@ def cmd_rm(card, path):
     if path == card.home:
         die("refusing to remove %s itself" % path)
     if path in (card.home + "/PKP2NX.nro", card.home + "/card-id"):
-        die("refusing to remove %s: the settings app and the card's ID stay" % path)
+        die("refusing to remove %s: PKP2NX cannot do without it" % path)
     there = card.size(path) is not None
     if there:
         card.remove(path)
@@ -455,14 +457,14 @@ def on_card(way, tmpdir, run, words):
             run(card, words)
         finally:
             card.close()
-    except o2n_card.CardError as e:
+    except (o2n_card.CardError, OSError) as e:
         die(str(e))
 
 
 def check_tmp(folder):
     """What --tmp gave has to be there. None: it was not given."""
     if folder is not None and not os.path.isdir(folder):
-        die("--tmp needs a folder")
+        die("--tmp: there is no folder %s" % folder)
 
 
 def main():

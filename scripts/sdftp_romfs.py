@@ -38,7 +38,7 @@ def pieces(folder, cut):
         folders.sort()
         for name in sorted(files + folders):
             if name.endswith(PARTS_SUFFIX):
-                die("%s ends in %s, which the runtime reads as a file in parts" %
+                die("%s: the runtime takes a name that ends in %s for the parts of a big file" %
                     (os.path.join(where, name), PARTS_SUFFIX))
         for local in (os.path.join(where, name) for name in sorted(files)):
             name = os.path.relpath(local, folder).replace(os.sep, "/")
@@ -88,7 +88,7 @@ def push_base(card, prof, dest, full, pack, cut, repo):
     or as a pack beside that folder. repo: the checkout with the packer."""
     src = beside_exefs(prof, "romfs")
     if not os.path.isdir(src):
-        die("no romfs folder next to the profile's exefs (%s)" % src)
+        die("there is no romfs folder at %s" % src)
     count = entries(src)
     if count > FOLDER_LIMIT and not pack:
         say("RomFS: %d files and empty folders, more than the %d a RomFS folder on the card "
@@ -152,7 +152,7 @@ def push_packed(card, src, dest, full, repo):
     try:
         sizes, new = packer.Pack(local, log=say).update(src)
     except (packer.Error, OSError) as e:
-        die("packing %s: %s" % (src, e))
+        die("cannot pack the RomFS: %s" % e)
     if not new:
         say("romfs pack: %s is up to date" % local)
 

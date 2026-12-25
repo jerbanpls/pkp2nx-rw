@@ -24,7 +24,7 @@ def nso_image(path):
     with open(path, "rb") as f:
         data = f.read()
     if len(data) < 0x100 or data[:4] != b"NSO0":
-        raise ValueError("%s is not an NSO" % path)
+        raise ValueError("%s is not an NSO file. The dump needs the game's own main." % path)
 
     def broken(what, *values):
         return ValueError("%s is %s. Copy the dump again." % (path, what % values))
@@ -135,7 +135,7 @@ def run_job(job):
     except Exception as e:
         # The error travels back pickled, and not all can be (lz4's own names
         # a module that does not import): send its text.
-        raise RuntimeError("%s: %s" % (label, e)) from None
+        raise RuntimeError("%s: %s: %s" % (label, type(e).__name__, e)) from None
     finally:
         out.close()
     return label, part, out.index, out.skipped, out.programs
@@ -158,9 +158,9 @@ def plan(main_nso, modules, romfs, workers, skipped):
         if head == o2n_cra.MAGIC:
             split = camelot.jobs(path, label, modules)
             if split is None:
-                skipped["CRA archive with no module that holds its file table"] += 1
-                print("o2n_shextract: %s: a CRA archive, and no module holds its file table: "
-                      "start the game once on the console, then copy the modules it saved "
+                skipped["CRA archive (no module with its file table)"] += 1
+                print("o2n_shextract: %s: its list of files is in a module that the game loads, and "
+                      "none of the modules here has it. Get them from the console "
                       "with scripts/sdftp.py pull-modules <profile>" % label, file=sys.stderr)
             else:
                 jobs += split

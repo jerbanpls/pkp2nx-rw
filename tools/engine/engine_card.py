@@ -15,14 +15,15 @@ import engine_tools as tools
 PUSH = {name: "cmd_push_" + name
         for name in ("game", "ini", "nsp", "fix", "movies", "romfs", "pack", "code")}
 # The parts each one records as copied. The pack's record holds the fix pack
-# with it, so fix alone records nothing.
-PUSH_RECORDS = {"game": ("title", "code", "ini", "pack", "movies"), "nsp": ("title",),
-                "ini": ("ini",), "movies": ("movies",), "romfs": ("romfs",), "fix": (),
+# with it, so fix alone records nothing. The game data is a push of its own.
+PUSH_RECORDS = {"game": tuple(part for part in record.COPY_PARTS if part != "romfs"),
+                "nsp": ("title",), "ini": ("ini",), "fix": (),
+                "romfs": ("romfs",), "movies": ("movies",),
                 "pack": ("pack",), "code": ("code",)}
 # push changed: (part, the push that sends it), in the order sent.
 _CHANGED_ORDER = (("code", "code"), ("title", "nsp"), ("ini", "ini"), ("pack", "pack"),
                   ("movies", "movies"), ("romfs", "romfs"))
-PULL = {"modules": "cmd_pull_modules"}
+PULL = ("modules",)  # what the console gives back for a game
 LOADING_SCREENS = ("light", "dark", "ditto", "off")
 _MODULES_FIX = ("Install the title on the console, start the game and let it run for a minute "
                 "(without a shader pack it draws nothing), then fetch again. If it ran and none "
@@ -110,7 +111,7 @@ def _parts_there(sd, card, profile, here):
         names = card.list("%s/games/%s" % (sd.ROOT, folder))
         if "game.ini" in names:
             have.add("ini")
-        if "shaders.pack" not in names:
+        if "shaders.pack" not in names:  # what lies beside a pack is of no use alone
             have.discard("pack")
     return have
 
@@ -238,9 +239,9 @@ class _Push:
         self.check_card(sd, card)
         send = card.send
 
-        def counted(local, base, size, part, progress):
+        def counted(local, start, size, part, progress):
             self.sent.append(part)
-            return send(local, base, size, part, progress)
+            return send(local, start, size, part, progress)
 
         card.send = counted
         for push in self.todo:
@@ -277,7 +278,7 @@ class _Push:
                 "first_title": title and old is None,
                 # The settings app on the console can install the title.
                 "installable": record.title_installable(self.folder),
-                # The home menu keeps the old icon until its cache is emptied.
+                # The home screen goes on showing the icon it knows.
                 "icon_changed": title and old is not None and
                 old.get("icon") != record.title_icon(self.info)}
 
@@ -343,21 +344,13 @@ def cmd_pull(args, via):
     folder, what = args
     place = profiles.profile_dir(folder)
     info = profiles.game_info(folder)
-    modules = what == "modules"
-    if modules:
-        good, detail = profiles.dump_check(info)
-        if not good:
-            raise core.Failure("no_dump", detail,
-                               "Choose the dump first: the modules go next to it.")
+    good, detail = profiles.dump_check(info)
+    if not good:
+        raise core.Failure("no_dump", detail, "Choose the dump first: the modules go next to it.")
 
     def fetch(sd, card):
-        count = None
-        if modules:
-            count = _pull_modules(sd, card, place)
-        else:
-            getattr(sd, PULL[what])(card, [place])
-        return {"pulled": what, "game": folder, "count": count,
-                "dir": profiles.dump_paths(info)[2] if modules else None}
+        return {"pulled": what, "game": folder, "count": _pull_modules(sd, card, place),
+                "dir": profiles.dump_paths(info)[2]}
 
     return with_card(via, fetch)
 

@@ -69,7 +69,7 @@ class Collector:
         self.part_path = part_path
         self._part = None
         self.index = {}                    # key -> (stage, offset, control length, code length, where)
-        self.programs = set()              # (vs, hs, ds, gs, ps) keys, "-" for none
+        self.programs = set()              # a key or "-" for each stage of GRAPHICS
         self.skipped = collections.Counter()
 
     def close(self):

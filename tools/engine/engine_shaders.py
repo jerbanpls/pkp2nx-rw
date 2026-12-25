@@ -27,6 +27,8 @@ LOG_KEEP = 20 << 20  # a longer job log becomes job.log.1 at the next build
 # chosen while it gets going.
 JOB_DUMP_ENV = "O2N_JOB_EXEFS"
 START_WAIT = 30
+# Checks of doctor that a build cannot start without.
+BUILD_NEEDS = ("shader_tools", "dotnet", "shader_python")
 LOCK_WAIT = 1.0
 COMPILE_EARLY = "largest shaders first, so the count starts slowly and speeds up later"
 _ALREADY = "The shader pack is being built already."
@@ -41,7 +43,7 @@ def _step_pattern(said):
 # o2n_shbuild's, without one translator step.
 PROGRESS = (
     (re.compile(r"o2n_shextract: (\d+)/(\d+) files"), "extract", "files",
-     "Part 1 of 3, finding the shaders"),
+     "Part 1 of 3, looking for shaders"),
     (re.compile(r"o2n_shbuild: carried over (\d+) of (\d+)"), "carry", "shaders",
      "Putting the finished shaders into fewer files (once)"),
     (_step_pattern(r"o2n_shbuild: translated (\d+) of (\d+)"), "translate", "shaders",
@@ -94,6 +96,11 @@ def build_options():
 
 # --- starting it ------------------------------------------------------------------
 
+def _log_end(log):
+    """Where the next line of the job log will start."""
+    return os.path.getsize(log) if os.path.isfile(log) else 0
+
+
 def job_failure_from_log(log, start):
     """What the job said last, from where this run's log begins."""
     try:
@@ -110,15 +117,6 @@ def job_failure_from_log(log, start):
         if said.get("t") == "error":
             return said.get("text") or _ENDED
     return (lines and lines[-1]) or _ENDED
-
-
-def _require_tools():
-    checks = {c["id"]: c for c in doctor.doctor_checks()}
-    missing = [checks[i]["title"] for i in ("shader_tools", "dotnet", "shader_python")
-               if checks[i]["status"] != "ok"]
-    if missing:
-        raise core.Failure("no_tools", "Missing: %s." % ", ".join(missing),
-                           "Set them up under Setup.")
 
 
 def _detach(argv, out):
@@ -172,16 +170,16 @@ def cmd_shaders(args):
         raise core.Failure("no_modules", "This game loads code at run time, and some of its "
                            "shaders are in that code.",
                            "Fetch the modules first (the step above).")
-    if not os.environ.get("O2N_SHBUILD"):
-        _require_tools()
+    if not os.environ.get("O2N_SHBUILD"):  # a stand-in needs none of them
+        doctor.require(BUILD_NEEDS, "Get what is missing under Setup, then build again.")
     home = work.job_dir(folder)
     os.makedirs(home, exist_ok=True)
     free = work.free_bytes(home)
     log = os.path.join(home, work.JOB_LOG)
-    if os.path.isfile(log) and os.path.getsize(log) > LOG_KEEP:
+    if _log_end(log) > LOG_KEEP:
         os.replace(log, log + ".1")
-    start = os.path.getsize(log) if os.path.isfile(log) else 0
-    run_id = "%x-%x" % (int(time.time() * 1000), os.getpid())
+    start = _log_end(log)
+    run_id = os.urandom(8).hex()
     argv = core.python_argv(sys.executable, core.ENTRY, "--repo", core.REPO, "job-run",
                             "shaders", folder, run_id)
     with open(log, "ab") as out:
@@ -313,7 +311,7 @@ def _shaders_found(extract_dir):
 
 def _count_failed(build_dir):
     try:
-        with open(os.path.join(build_dir, "failed.txt")) as f:
+        with open(os.path.join(build_dir, "failed.txt"), encoding="utf-8") as f:
             return sum(1 for line in f if line.strip())
     except OSError:
         return 0
@@ -337,7 +335,7 @@ def _build(folder, info):
     work.write_job(folder, skipped=sum(count for count, _why in skipped))
     if _shaders_found(extract_dir) <= 0:
         raise core.Failure("no_shaders", "The extractor found no shaders in the dump.",
-                           "It does not read this game's shader files yet.")
+                           "Is it a whole dump of this game? Choose or extract it again.")
     builder = tool_paths()[1]
     run_tool(folder, "build", core.python_argv(
         sys.executable, builder, "--profile", profiles.profile_dir(folder), "--pack", pack,
@@ -372,8 +370,8 @@ def cmd_job_run(args):
         log = os.path.join(home, work.JOB_LOG)
         work.write_job(folder, id=run_id, kind="shaders", state="running", pid=os.getpid(),
                        started=time.time(), ended=None,
-                       log_from=os.path.getsize(log) if os.path.isfile(log) else 0,
-                       step="start", error="", fix=None, failed=None, skipped=0, pack="")
+                       log_from=_log_end(log), step="start", error="", fix=None, failed=None,
+                       skipped=0, pack="")
         core.emit("log", level="info", text="work folder: %s bytes free" % work.free_bytes(home))
         info = profiles.game_info(folder)
         if os.environ.get(JOB_DUMP_ENV):
@@ -449,7 +447,7 @@ def cmd_job_watch(args):
                            job.get("fix") or core.SEE_ACTIVITY)
     if job.get("state") == "stopped":
         raise core.Failure("job_stopped", "The build was stopped before it ended.",
-                           "Build again: it continues where it stopped.")
+                           "Start it again: it goes on from what is finished.")
     return {"job": job}
 
 

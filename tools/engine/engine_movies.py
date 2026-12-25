@@ -68,7 +68,7 @@ def movies_check_path(folder):
 
 def movies_check_key(info):
     """The chosen pack, the dump and its modules, the options and the tool."""
-    pack = os.path.expanduser(info["local"].get("movie_pack") or "")
+    pack = profiles.local_path(info, "movie_pack")
     if pack:
         pack = os.path.abspath(pack)
     romfs = profiles.dump_paths(info)[1]
@@ -84,6 +84,7 @@ def _checked(movies, wanted):
 
 
 def save_movies_check(folder, info, result):
+    """Keeps the answer of a check for movies_state."""
     path = movies_check_path(folder)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     core.write_json(path, {"key": movies_check_key(info), "result": result})
@@ -122,10 +123,9 @@ def movies_state(info, folder):
     movies or made for another dump), missing (needed, none chosen),
     not_needed, no_file (the chosen pack is gone), unknown (movies-check has
     not seen this pack and dump; "check" names what a check would hold for)."""
-    pack = os.path.expanduser(info["local"].get("movie_pack") or "")
+    pack = profiles.local_path(info, "movie_pack")
     if pack and not os.path.isfile(pack):
-        return _answer("no_file", None, None, "%s is not there. If it is on another drive, "
-                       "connect it, then Refresh." % pack)
+        return _answer("no_file", None, None, core.not_there(pack))
     result, key = _last_check(info, folder)
     if not isinstance(result, dict):
         # A front end checks again when this changes.
@@ -147,7 +147,7 @@ def movies_state(info, folder):
                        "that need re-encoding: re-encode it." % (lacking, wanted))
     # A check finds the movies, not how they were made: the app's record
     # beside the pack does. Without one the pack is taken as it is.
-    made = info.get("movie_pack_made")
+    made = profiles.movie_pack_made(pack)
     if made and made != movie_options():
         return _answer("incomplete", wanted, 0, _made_differently(made))
     return _answer("complete", wanted, 0,
@@ -293,7 +293,7 @@ def cmd_movies_check(args):
     if not tools.which_any("ffprobe"):
         raise core.Failure("no_ffmpeg", "ffmpeg with VP9: ffprobe not found.",
                            tools.fix_for("ffmpeg"))
-    pack = os.path.expanduser(info["local"].get("movie_pack") or "")
+    pack = profiles.local_path(info, "movie_pack")
     if pack and not os.path.isfile(pack):
         return movies_state(info, folder)
     store = _work(folder, "check")

@@ -19,7 +19,8 @@ sealed partial class Accessor
     // uam's nvc0 backend flushes denormal inputs of float comparisons in graphics stages.
     public bool QueryHostFlushesGraphicsCompareDenormals() => Answer(Glsl);
 
-    // uam's patched GLSL front end keeps !(a < b) unordered, and its != is unordered (TGSI FSNE).
+    // GLSL says that !(a < b) is true for a NaN. Mesa made a >= b of it, which is not; o2n-uam.patch ends that, so
+    // the library can write the short form.
     public bool QueryHostNegatedFloatCompareIsUnordered() => Answer(Glsl);
 
     // uam's GLSL has no separate textures and samplers, but GL_ARB_bindless_texture; the runtime binds the

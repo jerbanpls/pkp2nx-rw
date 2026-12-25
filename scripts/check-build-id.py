@@ -63,11 +63,11 @@ def main():
     address, offset = note_place(elf)
     below = end - NOTE - address
     if address % 4 or not 0 <= below <= SEARCHED:
-        fail("the note is at 0x%x, __relro_start at 0x%x: outside the runtime's search"
+        fail("the build ID note at 0x%x is not within the 0x1000 bytes below __relro_start (0x%x)"
              % (address, end))
     note = read_at(elf, offset, NOTE)
     if not note.startswith(HEAD):
-        fail("the note does not start with a 20-byte GNU build ID")
+        fail("%s has a note that is not a GNU build ID of 20 bytes" % elf)
     logged = note[len(HEAD):][:SHOWN]
     module = read_at(nso, MODULE_ID, SHOWN)
     if logged != module:

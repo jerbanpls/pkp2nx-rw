@@ -9,8 +9,10 @@ from o2n_shb_files import read_glsl, read_note
 from o2n_shb_jobs import save_jobs
 from o2n_shb_translate import translate
 
-TXQ_NAME = re.compile(r"textureSize\((\w+_t_tcb_([0-9A-Fa-f]+))")
+# A size query on a texture of the bank with the handles; the name has the handle in hex.
+TXQ_HANDLE = re.compile(r"textureSize\(\w*_tcb_([0-9A-Fa-f]+)")
 SWIZZLE = re.compile(r"0:(\d+)\(\d+\): error: invalid swizzle")
+# From Mesa's message about a binding past the last storage buffer.
 SBUF_LIMIT = "exceeds the maximum number of SSBO binding points"
 
 
@@ -42,7 +44,7 @@ def retype(opts, job, error):
     changed = False
     for row in rows:
         text = source[row] if row < len(source) else ""
-        for _name, digits in TXQ_NAME.findall(text):
+        for digits in TXQ_HANDLE.findall(text):
             handle = str(int(digits, 16))
             kind = images.get(handle, "Texture3D")
             if kind.startswith("Texture2D") and "Array" not in kind:
@@ -67,7 +69,7 @@ def txq_retry(opts, jobs, comp, fails, rounds=4):
             break
         built = again(opts, jobs, comp, fails, chosen)
         tried.update(job["key"] for job in chosen)
-        print("o2n_shbuild: textureSize retry %d: %d translated again, %d compile now" % (
+        print("o2n_shbuild: 3D size queries, round %d: %d shader(s) tried again, %d now build" % (
             number, len(chosen), built), flush=True)
     return tried
 
@@ -89,6 +91,6 @@ def sbuf_retry(opts, jobs, comp, fails):
         for job in chosen:
             job["ubo_table_cbuf"] = True
         built = again(opts, jobs, comp, fails, chosen)
-        print("o2n_shbuild: storage binding retry: %d translated again, %d compile now" % (
+        print("o2n_shbuild: too many storage buffers: %d shader(s) tried again, %d now build" % (
             len(chosen), built), flush=True)
     return {job["key"] for job in chosen}

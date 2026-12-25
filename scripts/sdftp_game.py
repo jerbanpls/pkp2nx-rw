@@ -37,7 +37,7 @@ def check_dump(profile, prof):
     for name in sorted(os.listdir(exefs)) if os.path.isdir(exefs) else []:
         cut = o2n_profile.nso_cut_short(os.path.join(exefs, name))
         if cut:
-            die("%s in %s is cut short: %d of %d bytes. Copy the dump again." %
+            die("%s in %s is cut short: it has %d of %d bytes. Dump or extract the game again" %
                 (name, exefs, *cut))
     try:
         other = o2n_profile.dump_mismatch(profile, exefs)
@@ -111,10 +111,10 @@ def park_updates(card, profile, prof):
 def push_exefs(card, exefs, game, sub):
     """The dump's code modules to an update's folder of the game `game`."""
     if game in (".", "..") or not re.fullmatch(r"[\w .()-]+", game, re.ASCII):
-        die("game name may only use letters, digits, space and ._()-")
+        die("%r cannot be the name of a game's folder" % game)
     found = [name for name in MODULES if os.path.isfile(os.path.join(exefs, name))]
     if not {"main", "main.npdm"} <= set(found):
-        die("%s does not look like an ExeFS (main and main.npdm required)" % exefs)
+        die("%s is not an exefs folder: it needs main and main.npdm" % exefs)
     folder = "%s/games/%s/%s/exefs" % (card.home, game, sub)
     print("ExeFS -> " + folder)
     for name in found:
@@ -139,7 +139,7 @@ def pack_parts(pack):
 def need_pack(path):
     with open(path, "rb") as f:
         if f.read(len(PACK_MAGIC)) != PACK_MAGIC:
-            die("%s is not a shader pack (tools/host/o2n_shpack.py)" % path)
+            die("%s is not a shader pack" % path)
 
 
 def pack_keys(path):
@@ -148,11 +148,11 @@ def pack_keys(path):
     with open(path, "rb") as f:
         head = f.read(16)
         if len(head) < 16 or not head.startswith(PACK_MAGIC):
-            die("%s is not a shader pack (tools/host/o2n_shpack.py)" % path)
+            die("%s is not a shader pack" % path)
         count, = struct.unpack("<8xI4x", head)
         index = f.read(count * 16)
     if len(index) < count * 16:
-        die("%s: its index is cut short" % path)
+        die("%s is cut short: it ends inside its index" % path)
     return {key for key, in struct.iter_unpack("<Q8x", index)}
 
 
@@ -178,8 +178,8 @@ def check_swap_targets(profile):
             missing.add("%s (%s)" % (m["new"].lower(), "@" + m["option"] if m["option"] else
                                      "always"))
     if missing:
-        die("shader_swap replacement(s) %s are in neither the shader pack nor %s in %s; "
-            "build the pack with tools/shaders/o2n_shbuild.py --profile %s (docs/usage.md)" %
+        die("shader_swap names shaders that are in no pack: %s. Without them the option does nothing. "
+            "Build them into %s in %s, or take their lines out of %s" %
             (", ".join(sorted(missing)), PACK_FIX_NAME, folder, profile))
 
 
@@ -225,12 +225,12 @@ def push_fix(card, prof, required=False):
         # Checked in full: one shader made again leaves the size as it was.
         card.put(path, target, full=True)
     elif card.remove(target):
-        print("  removed stale %s" % PACK_FIX_NAME)
+        print("  removed  %s (this computer has none)" % target)
 
 
 def push_pack(card, prof):
     """The shader pack with all that belongs to it."""
-    parts = pack_parts(os.path.expanduser(prof["shader_pack"]))
+    parts = pack_parts(os.path.expanduser(local_path(prof, "shader_pack")))
     names = [PACK_NAME] + [PACK_PART_FMT % n for n in range(1, PACK_PARTS)]
     folder = game_folder(card, prof)
     for path, name in zip(parts, names):
@@ -277,8 +277,9 @@ def receipt_text(title):
         sha = digest(f, 0, size)
     try:
         with open(path + ".json", encoding="utf-8") as f:
-            version = str(json.load(f).get("version") or "")
-    except (OSError, ValueError, AttributeError):
+            note = json.load(f)
+        version = str(note.get("version") or "") if isinstance(note, dict) else ""
+    except (OSError, ValueError):
         version = ""  # packed before versions were noted
     return ("# With this file, the PKP2NX app on the console can install the title beside it.\n"
             "file = %s.nsp\nsize = %d\nsha256 = %s\ntitle_id = %016x\nversion = %s\n"

@@ -48,7 +48,8 @@ def fetcher():
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("sums", type=Path)
     ap.add_argument("--tag", required=True, help="the release's tag, such as vPKP1.2.3")
     ap.add_argument("--seed", type=Path, default=ROOT / "private/swupd/prod.seed")

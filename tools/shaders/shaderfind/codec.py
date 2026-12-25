@@ -66,4 +66,4 @@ except ImportError:
 else:
     def lz4_block(src, size):
         """An LZ4 block that unpacks to size bytes."""
-        return _lz4.decompress(bytes(src), uncompressed_size=size)
+        return _lz4.decompress(src, uncompressed_size=size)

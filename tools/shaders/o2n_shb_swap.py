@@ -17,7 +17,7 @@ def swap_bindings(opts, new, olds):
     first, rest = listed[0], listed[1:]
     for kind in ("textures", "images", "sbufs"):
         if any(other.get(kind) != first.get(kind) for other in rest):
-            die("shader_swap replacement %s replaces shaders with other %s (%s); one module "
+            die("shader_swap replacement %s: the %s of %s differ, and one source "
                 "takes the same bindings in all of them" % (new, kind, " ".join(olds)))
     if rest and "cbufs" in first:
         first["cbufs"] = [c for c in first["cbufs"]
@@ -34,7 +34,7 @@ def build_swaps(opts, jobs, comp, fails):
     for new in sorted(opts.swaps):
         olds, source = opts.swaps[new]
         if new in stage_of:
-            die("shader_swap replacement %s is the key of one of the game's own shaders; "
+            die("shader_swap replacement %s has the key of a shader of the game: "
                 "give it another" % new)
         here = sorted(old for old in olds if old in stage_of)
         if not here:
@@ -55,7 +55,7 @@ def build_swaps(opts, jobs, comp, fails):
                              GLSL: pack_glsl(slurp(source))})
         ready.append(job)
     if absent:
-        print("o2n_shbuild: %d shader_swap replacement(s) left out: the shaders they replace "
+        print("o2n_shbuild: %d shader_swap replacement(s) left out, as the shaders they replace "
               "are not in this build (%s)" % (len(absent), " ".join(absent)), flush=True)
     if ready:
         print("o2n_shbuild: %d shader_swap replacement(s) from the profile" % len(ready),

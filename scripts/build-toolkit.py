@@ -278,7 +278,7 @@ def build(args, system, machine):
         die("the Windows toolkit targets x86_64")
     commit = args.commit or head_of(ROOT)
     if not re.fullmatch("[0-9a-f]{40}", commit):
-        die("no commit (give --commit SHA)")
+        die("--commit takes the whole ID of a commit, 40 digits in lower case (got %r)" % commit)
     out = Path(args.out).absolute()
 
     contents = collect(system, Path(args.switch_build))
@@ -296,7 +296,7 @@ def build(args, system, machine):
     toolkit = out / ("pkp2nx-toolkit-%s-%s.zip" % (system, machine))
     write_zip(toolkit, contents.files, {
         "commit": commit, "os": system, "arch": machine,
-        "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "files": {name: sha256(file) for name, file in contents.files},
         "sources": sources})
     note_sums(out, (toolkit.name, source_zip))

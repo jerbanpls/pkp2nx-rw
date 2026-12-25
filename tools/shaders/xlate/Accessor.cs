@@ -9,12 +9,15 @@ using Ryujinx.Graphics.Shader.Translation;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 
 sealed partial class Accessor : IGpuAccessor
 {
-    public static readonly string[] GsInputNames = { "points", "lines", "lines_adjacency", "triangles", "triangles_adjacency" };
+    // The input primitives as jobs and descriptions spell them: GLSL's names, in InputTopology's order.
+    public static readonly string[] GsInputNames =
+        Enum.GetValues<InputTopology>().Select(topology => topology.GlslString).ToArray();
 
     readonly byte[] _code;
     readonly byte[] _constants;
@@ -43,6 +46,7 @@ sealed partial class Accessor : IGpuAccessor
         _constants = _job.Bytes("c1");
     }
 
+    // The library's own remarks go into the shader's description.
     public void Log(string message) => Notes.Add(message);
 
     public ReadOnlySpan<ulong> GetCode(ulong address, int minimumSize)
@@ -172,11 +176,13 @@ sealed partial class Accessor : IGpuAccessor
     public TextureFormat QueryTextureFormat(int handle, int cbufSlot = -1) =>
         cbufSlot < 0 ? _job.ByHandle("image_formats", handle, TextureFormat.R8G8B8A8Unorm) : TextureFormat.R8G8B8A8Unorm;
 
+    // A combined handle has 20 bits for the texture and 12 for the sampler: the pools are as long as those reach.
+    public int QueryTextureArrayLengthFromPool() => 1 << 20;
+
     public int QuerySamplerArrayLengthFromPool() => 1 << 12;
 
+    // An indexed run of handles in a constant buffer: as many as uam binds for one stage.
     public int QueryTextureArrayLengthFromBuffer(int slot) => 32;
-
-    public int QueryTextureArrayLengthFromPool() => 1 << 20;
 
     // Bindings: descriptor set 0 everywhere
 

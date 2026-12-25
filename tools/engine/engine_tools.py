@@ -46,25 +46,25 @@ HELP = {
     "shader_tools": _RELEASE + "build them with 'make shader-tools' (needs meson, a C++ "
                                "compiler, Python's mako and the .NET 10 SDK)",
     "dotnet": {
-        "linux": "The .NET 10 runtime: your package manager, or dot.net",
+        "linux": _DOTNET + ", or your system's package manager",
         "windows": _DOTNET,
         "macos": _DOTNET,
     },
     "shader_python": "Set it up: a Python of its own with the packages in "
-                     "tools/shaders/requirements.txt (downloaded with pip)",
+                     "tools/shaders/requirements.txt",
     "memory": "Shader packs build best with 16 GB of memory. With less it takes longer, and the "
               "build pauses when other programs need the memory",
     "work": "A game of 130,000 shaders needs about 17 GB while its pack is built: choose a work "
             "folder on a larger drive",
     "output": "Choose a folder outside the checkout, or its private folder",
     "ffmpeg": {
-        "linux": "ffmpeg with libvpx (VP9): your package manager",
-        "macos": "ffmpeg with libvpx (VP9): 'brew install ffmpeg'",
+        "linux": "Install ffmpeg with your system's package manager; it needs libvpx (VP9)",
+        "macos": "Install ffmpeg with Homebrew (brew install ffmpeg) or MacPorts",
         "windows": "The Windows app brings its own ffmpeg: under Setup, press Use it at this app's "
                    "version. If that button is not there, put ffmpeg with libvpx (VP9) on the PATH",
     },
     "usb": {
-        "linux": "Install glib2 and gvfs-mtp (gio) for copies over USB; FTP needs nothing",
+        "linux": "Install gio (part of GLib) and gvfs with its MTP support, or use FTP",
         "windows": "Install the Windows toolkit or run ./scripts/build-mtp.sh in MSYS2 UCRT64",
         "any": "Use FTP or a card reader on this system",
     },
@@ -185,10 +185,10 @@ def ffmpeg_check():
     try:
         encoders = core.captured([ffmpeg, "-hide_banner", "-encoders"], timeout=20).stdout
     except (OSError, subprocess.SubprocessError) as e:
-        return None, "%s does not run (%s)" % (ffmpeg, e)
+        return None, "%s does not start (%s)" % (ffmpeg, e)
     if "libvpx-vp9" in encoders:
         return ffmpeg, None
-    return None, "%s has no libvpx-vp9 encoder" % ffmpeg
+    return None, "%s cannot write VP9 (it has no libvpx-vp9)" % ffmpeg
 
 
 # --- the Python of the shader extractor and of zstd ---------------------------
@@ -233,7 +233,7 @@ def shader_python_problem(python):
         return False, "not set up yet"
     try:
         tried = core.captured(core.python_argv(python, "-c", SHADER_IMPORTS), timeout=60)
-    except (OSError, subprocess.TimeoutExpired) as e:
+    except (OSError, subprocess.SubprocessError) as e:
         return False, "%s does not start (%s)" % (python, e)
     if tried.returncode == 0:
         return True, python

@@ -7,7 +7,7 @@ import os
 import re
 
 from o2n_shb_files import put_text, read_glsl, read_note
-from o2n_shb_jobs import KEY
+from o2n_shb_store import KEY
 
 # A translator format name is a channel layout and a component type; its GLSL
 # qualifier follows from the two. NVN numbers each layout's types in one run

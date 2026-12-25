@@ -26,14 +26,14 @@ def entries(data):
     """(offset, stored length, length, flags) of each entry that could hold a
     shader. ValueError when the file table cannot be read."""
     if len(data) < 16:
-        raise ValueError("KPKA archive cut short")
+        raise ValueError("KPKA archive shorter than its header")
     _, major, minor, features, count, _ = struct.unpack_from("<4sBBHII", data)
     if major != 4:
-        raise ValueError("KPKA archive of version %d.%d" % (major, minor))
+        raise ValueError("KPKA archive of version %d.%d (only 4 is read)" % (major, minor))
     if features & 8:
         raise ValueError("KPKA archive with an encrypted file table")
     if 16 + count * ENTRY.size > len(data):
-        raise ValueError("KPKA archive with its file table cut short")
+        raise ValueError("KPKA archive whose file table is cut short")
     found = []
     for number in range(count):
         _, _, at, stored, length, flags, _ = ENTRY.unpack_from(data, 16 + number * ENTRY.size)
@@ -58,7 +58,7 @@ def _unpack(data, first, at, stored, flags, out):
         if method == 1:
             return zlib.decompress(raw, -15)
         plain = zstd_decompress(raw)
-    except Exception:  # zlib.error, zstd's ZstdError
+    except Exception:  # each unpacker has its own
         out.skipped["KPKA entry (decompression failed)"] += 1
         return None
     if plain is None:

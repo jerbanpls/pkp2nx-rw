@@ -7,6 +7,7 @@ import sys
 
 import engine_copied as record
 import engine_core as core
+import engine_profiles as profiles
 import engine_work as work
 
 PACK_CHECK_NAME = "pack-check.json"  # in the work folder: the check of a pack chosen by hand
@@ -33,7 +34,7 @@ def keep_built_uam(folder, build_dir):
     """A finished pack from before its uam was recorded gets it now, while
     tools.json still names it: the next build rewrites that file first, and
     may stop."""
-    built = (work.read_job_file(folder) or {}).get("built") or {}
+    built = work.read_built(folder)
     if not built or built.get("uam"):
         return
     uam, uam_id = read_tools_stamp(build_dir)
@@ -54,7 +55,7 @@ def uam_changed(folder, built):
         return False
     try:
         reaches = core.shbuild_mod().uam_reaches(uam, old, old_id)
-    except Exception:  # a broken checkout: no advice rather than no state
+    except Exception:  # not to be told: the pack stays as it is
         return False
     return bool(reaches)
 
@@ -104,10 +105,10 @@ def chosen_pack_advice(folder, pack):
         old, old_id = builder.read_uam_record(pack)
         if old:
             if os.path.isfile(uam) and builder.uam_reaches(uam, old, old_id):
-                return "The shader compiler changed since this pack was built: build it again."
+                return "Built with an older shader compiler, whose shaders differ: build it again."
             return None
         count = _old_shaders(folder, pack)
-    except Exception:  # an unreadable pack or a broken checkout: no advice
+    except Exception:  # only advice, which must not stop the state command
         return None
     if not count:
         return None
@@ -117,16 +118,15 @@ def chosen_pack_advice(folder, pack):
 
 def pack_state(info, folder):
     """(good, what to show, shaders that failed) for the game's shader pack."""
-    pack = os.path.expanduser(info["local"].get("shader_pack") or "")
+    pack = profiles.local_path(info, "shader_pack")
     if not pack:
         return False, "Not built yet.", 0
     if not os.path.isfile(pack):
         # A deleted work folder, say: the console keeps the earlier copy.
         if record.on_console(folder, "pack", info):
             return True, ON_CONSOLE % "shader pack", 0
-        return False, ("%s is not there. If it is on another drive, connect it, then "
-                       "Refresh." % pack), 0
-    built = (work.read_job_file(folder) or {}).get("built") or {}
+        return False, core.not_there(pack), 0
+    built = work.read_built(folder)
     if not built.get("pack") or os.path.abspath(built["pack"]) != os.path.abspath(pack):
         advice = chosen_pack_advice(folder, pack)
         return (False, advice, 0) if advice else (True, pack, 0)

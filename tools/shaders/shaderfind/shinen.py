@@ -19,18 +19,18 @@ TO_DATA, TO_CODE = -1, 1
 
 def _blocks(data):
     if len(data) < 0x38:
-        raise ValueError("header cut short")
+        raise ValueError("the header is cut short")
     words = struct.unpack_from("<13I", data, 4)
     blocks = []
     # Each block's header fields start with offset, stored length and length.
     for first in (0, 5, 8):
         at, stored, length = words[first:first + 3]
         if at + stored > len(data):
-            raise ValueError("a block outside the file")
+            raise ValueError("a block lies outside the file")
         raw = data[at:at + stored]
         block = bytes(raw) if stored == length else lz4_block(raw, length)
         if len(block) != length:
-            raise ValueError("a block shorter than its header says")
+            raise ValueError("a block unpacks to another size")
         blocks.append(block)
     return blocks
 

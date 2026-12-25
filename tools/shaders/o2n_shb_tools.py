@@ -15,10 +15,10 @@ from o2n_shb_files import put_text
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 UAM_CHANGES = os.path.join(ROOT, "tools", "shaders", "uam", "changes.json")
-UAM_RECORD = "shaders.uam.json"  # tools/host/o2n_shpack.py RECORD_NAME
-HEX16 = re.compile(r"[0-9a-f]{16}")
+UAM_RECORD = "shaders.uam.json"  # beside a pack; tools/host/o2n_shpack.py removes it
+HEX16 = re.compile("[0-9a-f]{16}")
 # Files a translator published with its own .NET runtime has beside it.
-RUNTIME_MARKS = ("libcoreclr.so", "coreclr.dll", "libcoreclr.dylib")
+RUNTIME_MARKS = ("libcoreclr.so", "libcoreclr.dylib", "coreclr.dll")
 
 
 def is_id(value):
@@ -157,7 +157,7 @@ def read_uam_record(pack):
             found = json.load(stream)
         binary = str(found["uam"])
         source = str(found.get("uam_id") or "")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
         return None, None
     return binary or None, source or None
 
@@ -194,14 +194,14 @@ class UamChanges:
     needs a rule, and no rule may reach the shader. Saved results are not
     rewritten, so each is judged from the version that really made it."""
 
-    def __init__(self, uam, new_id, path=None, known=None):
+    def __init__(self, uam, new_id, known=None):
         """known: the work folder's uam_ids, consulted after changes.json and
         the history this computer's builds of uam left beside it."""
         self.new_id = new_id
         # Names found for results that have none of their own.
         self.learned = {}
         self.order, self.rules, self.binaries = {}, [], {}
-        self._load(path or UAM_CHANGES)
+        self._load(UAM_CHANGES)
         try:
             with open(uam + ".history") as stream:
                 for fields in map(str.split, stream):
@@ -222,7 +222,7 @@ class UamChanges:
                 self.rules.append(parse_rule(change.get("rule")))
             named = listing.get("binaries", {}).items()
             self.binaries = {str(b): str(i) for b, i in named}
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, re.error):
+        except (OSError, ValueError, LookupError, TypeError, AttributeError, re.error):
             # An unusable list keeps nothing.
             self.order, self.rules = {}, []
 

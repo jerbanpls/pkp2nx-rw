@@ -3,7 +3,7 @@
 # Copyright (C) 2026 PKP2NX contributors
 """Turns a profile's cave code into lines of its patches (docs/profile.md).
 
-usage: o2n_cave.py [--check] games/<folder>/asm/<name>.s ...
+usage: scripts/o2n_cave.py [--check] <.../asm/name.s> [...]
 
 The cave is a piece of read-only memory for code that a profile adds to its
 game. Such code is written in asm/<name>.s; this script writes it as `code`
@@ -95,7 +95,7 @@ class ObjectFile:
                           for i in range(count)]
         self._names = [self._string(self._sections[names], s[0]) for s in self._sections]
         if ".text" not in self._names:
-            raise Fail("no .text section")
+            raise Fail("the assembler wrote a file without a .text section")
         self._text = self._names.index(".text")
         for i, (name, section) in enumerate(zip(self._names, self._sections)):
             flags, size = section[2], section[5]
@@ -132,7 +132,8 @@ class ObjectFile:
                     name, _kind, where, _value = self._symbols[info >> 32]
                     found.append((at, info & 0xFFFFFFFF, name, where, addend))
             elif kind in (SHT_RELA, SHT_REL) and size and target != self._text:
-                raise Fail("relocations outside .text")
+                raise Fail("%s has addresses in it that only a linker could fill in, and there is none here"
+                           % self._names[target])
         return found
 
 
@@ -144,7 +145,7 @@ def read_directives(src):
         if mark == "//!":
             (bases if BASE_LINE.fullmatch(text) else copied).append((number, text))
     if not bases:
-        raise Fail("%s: no '//! base = 0x<offset>' line" % src)
+        raise Fail("%s: a line '//! base = 0x<offset>' has to say where in the cave the code goes" % src)
     (number, text), *more = bases
     base = int(BASE_LINE.fullmatch(text).group(1), 16)
     if base % 16 or base >= CAVE_SIZE:
@@ -205,7 +206,7 @@ def generate(src, asm):
     made = assemble(src, asm)
     size = len(made.code)
     if not size or size % 4:
-        raise Fail("%s: .text is empty or not whole words" % src)
+        raise Fail("%s: %d bytes of code; it takes one instruction or more, of 4 bytes each" % (src, size))
     if base + size > CAVE_SIZE:
         raise Fail("%s: the code runs past the cave (0x%x bytes at most)" % (src, CAVE_SIZE))
     words = code_words(src, made)
@@ -242,7 +243,7 @@ def compare(src, out, text):
 def write(_src, out, text):
     os.makedirs(os.path.dirname(out), exist_ok=True)  # the first patch of a version
     Path(out).write_text(text)
-    print("%s: %d code line(s)" % (out, text.count("\ncode = ")))
+    print("o2n_cave: wrote " + out)
 
 
 def failure(src, command, finish):

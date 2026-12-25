@@ -94,7 +94,7 @@ def dump_choices(info):
     """For a profile of several versions, [{version, exefs}] of each one the
     chosen dump's folder holds."""
     root = profiles.dump_root(info["local"].get("exefs") or "")
-    if not root or not info["several_versions"]:
+    if not (root and info["several_versions"]):
         return []
     pm = core.profile_mod()
     place = profiles.profile_dir(info["folder"])
@@ -174,8 +174,7 @@ def cmd_dump_root(args):
     if os.path.isfile(path):
         raise core.Failure("no_dump", profiles.exefs_check(info, path)[1])
     if not os.path.isdir(path):
-        raise core.Failure("no_dump", "%s is not there. If it is on another drive, connect it, "
-                           "then try again." % path)
+        raise core.Failure("no_dump", core.not_there(path, "choose it again"))
     root, candidates, named = scan_dump(info, path)
     chosen = _pick(info, candidates, named)
     packed = [] if chosen or candidates else _nups_in(path)

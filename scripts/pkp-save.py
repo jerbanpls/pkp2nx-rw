@@ -351,7 +351,7 @@ def cmd_pull(args):
             got, damaged = pull_backups(card, jksv, Path(out).expanduser())
         finally:
             card.close()
-    except o2n_card.CardError as e:
+    except (o2n_card.CardError, OSError) as e:
         die(str(e))
     print("%d zip(s) copied to %s" % (got, out))
     if damaged:
