@@ -63,6 +63,8 @@ static void tell_player(const char *title, const char *message)
 {
     if (!screen)
         screen = consoleInit(NULL);
+    if (!screen) /* no graphics; the settings app has the reason, in the run's summary */
+        return;
     consoleClear();
     printf("%s\n==============================================================================\n",
            title);

@@ -319,20 +319,24 @@ static void test_graphics(void)
 }
 
 /* The boot console shares the window with the graphics service, which needs the
-   applet and sm: so it starts between the ends of the two. */
-static void start_graphics(void (*release_display)(void))
+   applet and sm: so it starts between the ends of the two. False: a game would
+   end itself at its first call. */
+static bool start_graphics(void (*release_display)(void))
 {
     o2n_logfile_set_mirror(NULL);
     if (release_display) {
         release_display();
     }
     boot_apply_display();
-    if (o2n_gfx_service_start()) {
-        test_graphics();
+    if (!o2n_gfx_service_start()) {
+        return boot_fail("The console's graphics could not be started. Restart the console and "
+                         "try again.");
     }
+    test_graphics();
     if (g_boot.cfg->diagnostics) {
         o2n_stall_relief_self_test();
     }
+    return true;
 }
 
 /* libnx: 0 keeps an NSO's applet open until the process ends, 2 lets
@@ -535,7 +539,10 @@ static int enter_game(const O2nBootHooks *hooks)
     o2n_summary_write("Game entered but the runtime did not write a final report "
                       "(hang, or the app was closed). See last.log.");
     o2n_logfile_pump();
-    start_graphics(hooks->release_display);
+    if (!start_graphics(hooks->release_display)) {
+        svcCloseHandle(thread); /* it never ran */
+        return finish_failed();
+    }
     hand_over();
     run_game(thread);
 }
