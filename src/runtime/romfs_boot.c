@@ -179,7 +179,7 @@ static bool open_in_parts(Mount *m, FsFileSystem *sd, const char *root, const O2
 /* Every file is a stretch of the parts put end to end, but for those of the
    language pack, which are not opened here. */
 static bool open_pack(Mount *m, FsFileSystem *sd, const char *dir, const O2nRomfsList *list) {
-    const O2nRomfsPackIndex *const ix = &list->pack;
+    const O2nRomfsPack *const ix = &list->pack;
     for (uint32_t k = 0; k < ix->parts; k++) {
         char path[FS_MAX_PATH];
         uint64_t size;
@@ -506,7 +506,7 @@ static void game_tell(bool packed, uint32_t late, uint64_t ms) {
                      late, O2N_ROMFS_LATE_OPEN);
     }
     O2N_INFO("romfs: %u files, %u directories, image 0x%lx bytes (metadata 0x%x at 0x%lx), %u files open%s, %lu ms; served for fsp-srv 200",
-             img->file_count, img->dir_count, UL(img->size), img->meta_size, UL(img->meta_offset),
+             img->file_count, img->dir_count, UL(img->size), img->meta_size, UL(img->size - img->meta_size),
              g_game.opened, how, UL(ms));
 }
 
@@ -575,15 +575,16 @@ static const O2nRomfsFile *file_by_name(const char *name) {
 static bool overlay_fits(const O2nRovlEntry *r, const O2nRomfsFile *f, uint8_t *buf) {
     if (f->size != r->file_size) {
         O2N_ERR("romfs: %s: %s is 0x%lx bytes, the pack was made for 0x%lx; its range at +0x%lx is left out",
-                O2N_ROVL_NAME, r->path, UL(f->size), UL(r->file_size), UL(r->offset));
+                O2N_ROVL_NAME, r->path, UL(f->size), UL(r->file_size), UL(r->range.offset));
         return false;
     }
-    const size_t n = r->length < O2N_ROVL_CHECK ? (size_t)r->length : O2N_ROVL_CHECK;
-    const uint32_t rc = o2n_romfs_io_probe(f->entry, r->offset, buf, n);
+    const uint64_t at = r->range.offset, length = r->range.length;
+    const size_t n = length < O2N_ROVL_CHECK ? (size_t)length : O2N_ROVL_CHECK;
+    const uint32_t rc = o2n_romfs_io_probe(f->entry, at, buf, n);
     if (rc == 0u && o2n_fnv64(O2N_FNV64_INIT, buf, n) == r->check)
         return true;
     O2N_ERR("romfs: %s: the bytes of %s at +0x%lx are not the ones the pack was made over (read 0x%x); the range is left out",
-            O2N_ROVL_NAME, r->path, UL(r->offset), rc);
+            O2N_ROVL_NAME, r->path, UL(at), rc);
     return false;
 }
 
@@ -598,20 +599,22 @@ static int overlay_order(const void *a, const void *b) {
 /* The ranges in the pack's table that fit, to g_overlay. Returns their number;
    *listed: how many the table has. Negative: *listed is not known, see why. */
 static int overlay_ranges(uint64_t pack_size, O2nRovlEntry *all, uint8_t *buf, size_t table,
-                          int *listed, char *why, size_t why_size) {
+                          int *listed, const char **why) {
     u64 got = 0;
     if (R_FAILED(fsFileRead(&g_overlay_file, 0, buf, table, FsReadOption_None, &got)) ||
         got != table)
         return -1;
-    *listed = o2n_rovl_parse(buf, table, pack_size, all, O2N_ROVL_MAX, why, why_size);
+    *listed = o2n_rovl_parse(buf, table, pack_size, all, O2N_ROVL_MAX, why);
     int kept = 0;
     for (const O2nRovlEntry *r = all; r < all + *listed; r++) {
         const O2nRomfsFile *const f = file_by_name(r->path);
         if (!f)
             O2N_ERR("romfs: %s names %s, which the RomFS does not have; left out", O2N_ROVL_NAME,
                     r->path);
-        else if (overlay_fits(r, f, buf))
-            g_overlay[kept++] = (O2nRovl){f->entry, r->offset, r->length, r->data};
+        else if (overlay_fits(r, f, buf + table)) {
+            g_overlay[kept] = r->range;
+            g_overlay[kept++].entry = f->entry;
+        }
     }
     qsort(g_overlay, (size_t)kept, sizeof(*g_overlay), overlay_order);
     return *listed < 0 ? -1 : kept;
@@ -637,13 +640,14 @@ static void overlay_start(const char *path) {
     }
     const size_t longest = O2N_ROVL_HEADER + (size_t)O2N_ROVL_MAX * O2N_ROVL_ENTRY;
     const size_t table = (uint64_t)size < longest ? (size_t)size : longest;
-    uint8_t *const buf = malloc(table < O2N_ROVL_CHECK ? O2N_ROVL_CHECK : table);
+    /* the table, which the paths point into, and behind it the bytes of a check */
+    uint8_t *const buf = malloc(table + O2N_ROVL_CHECK);
     O2nRovlEntry *const all = calloc(O2N_ROVL_MAX, sizeof(*all));
     g_overlay = calloc(O2N_ROVL_MAX, sizeof(*g_overlay));
-    char why[160] = "cannot read its entry table";
+    const char *why = "cannot read its entry table";
     int listed = -1, kept = -1;
     if (buf && all && g_overlay)
-        kept = overlay_ranges((uint64_t)size, all, buf, table, &listed, why, sizeof(why));
+        kept = overlay_ranges((uint64_t)size, all, buf, table, &listed, &why);
     free(all);
     free(buf);
     if (kept < 0)

@@ -11,9 +11,10 @@
 #include "o2n/util.h" /* o2n_fnv64 for the overlay's checks */
 
 /* ---- the RomFS layout ---- */
-#define O2N_ROMFS_HEADER_SIZE 0x50u
-#define O2N_ROMFS_PARTITION 0x200u
-#define O2N_ROMFS_EMPTY 0xFFFFFFFFu
+enum {
+    O2N_ROMFS_HEADER_SIZE = 0x50, /* the header, at the start of the image */
+    O2N_ROMFS_PARTITION = 0x200   /* where the data area starts */
+};
 /* ---- files cut in parts, and packs of files ---- */
 #define O2N_ROMFS_PATH_MAX 0x300u
 #define O2N_ROMFS_PARTS_SUFFIX ".o2n-parts"
@@ -32,13 +33,6 @@
 #define O2N_ROVL_CHECK 4096u
 #define O2N_ROVL_MAX 256u
 
-/* what a stretch of the image comes from */
-enum {
-    O2N_ROMFS_SPAN_MEM = 0,
-    O2N_ROMFS_SPAN_ZERO = 1,
-    O2N_ROMFS_SPAN_FILE = 2
-};
-
 typedef struct {
     const char *path;                /* in the image */
     uint64_t size;                   /* bytes */
@@ -54,21 +48,20 @@ typedef struct {
 typedef struct {
     uint8_t header[O2N_ROMFS_HEADER_SIZE]; /* first bytes of the image */
     uint8_t *meta;                   /* directory and file tables */
-    uint64_t meta_offset;            /* where they sit in the image */
-    uint32_t meta_size;              /* their length */
+    uint32_t meta_size;              /* their length; they end the image */
     O2nRomfsFile *files;             /* by data offset */
     uint32_t file_count;             /* files */
     uint32_t dir_count;              /* directories */
-    uint64_t data_end;               /* end of the file data */
     uint64_t size;                   /* of the whole image */
 } O2nRomfsImage;
 
+/* A stretch of the image that comes from one place: from memory, from a file,
+   or, with neither, zeros between files. */
 typedef struct {
-    int kind;                        /* O2N_ROMFS_SPAN_* */
     uint64_t len;                    /* bytes of this stretch */
-    const uint8_t *mem;              /* for MEM */
-    uint32_t file;                   /* for FILE: which */
-    uint64_t file_off;               /* and from where */
+    const uint8_t *mem;              /* in memory */
+    const O2nRomfsFile *file;        /* in this file */
+    uint64_t file_off;               /* from here */
 } O2nRomfsSpan;
 
 /* where a byte of a file in parts is */
@@ -79,15 +72,6 @@ typedef struct {
 } O2nRomfsPartSpot;
 
 typedef struct {
-    uint32_t count;                  /* items */
-    uint32_t parts;                  /* data files */
-    uint64_t data_size;              /* their sum */
-    uint64_t sizes[O2N_ROMFS_PART_MAX]; /* of each */
-    size_t next;                     /* read position */
-    uint32_t taken;                  /* items read */
-} O2nRomfsPackIndex;
-
-typedef struct {
     uint64_t offset;                 /* in the pack's data */
     uint64_t size;                   /* bytes */
     bool dir;                        /* a directory */
@@ -95,14 +79,18 @@ typedef struct {
     uint32_t path_len;               /* its length */
 } O2nRomfsPackItem;
 
+/* A pack's index in memory while its items are read, one after another. */
 typedef struct {
-    char path[O2N_ROVL_PATH];        /* file concerned */
-    uint64_t file_size;              /* size it must have */
-    uint64_t offset;                 /* first byte replaced */
-    uint64_t length;                 /* how many */
-    uint64_t data;                   /* where the new ones are */
-    uint64_t check;                  /* checksum of the old */
-} O2nRovlEntry;
+    const uint8_t *index;
+    size_t len;
+    const char *wrong;               /* why it is no good; NULL: nothing yet */
+    uint32_t count;                  /* items */
+    uint32_t parts;                  /* data files */
+    uint64_t data_size;              /* their sum */
+    uint64_t sizes[O2N_ROMFS_PART_MAX]; /* of each */
+    size_t next;                     /* read position */
+    uint32_t taken;                  /* items read */
+} O2nRomfsPack;
 
 typedef struct {
     uint32_t entry;                  /* a matched entry */
@@ -111,28 +99,39 @@ typedef struct {
     uint64_t data;                   /* in the overlay pack */
 } O2nRovl;
 
+/* A range as the overlay's table has it. */
+typedef struct {
+    const char *path;                /* file concerned, in the table */
+    uint64_t file_size;              /* size it must have */
+    uint64_t check;                  /* checksum of the old bytes */
+    O2nRovl range;                   /* its entry is the reader's to find */
+} O2nRovlEntry;
+
 /* ---- building the image ---- */
 int o2n_romfs_build(const O2nRomfsEntry *entries, uint32_t count,
                     O2nRomfsImage *img, char *err, size_t errsz);
 void o2n_romfs_free(O2nRomfsImage *img);
-/* the tables' hash */
-uint32_t o2n_romfs_hash(uint32_t parent, const char *name, size_t len);
-uint32_t o2n_romfs_buckets(uint32_t n);
 /* ---- reading it ---- */
 bool o2n_romfs_span(const O2nRomfsImage *img, uint64_t off, uint64_t len,
                     O2nRomfsSpan *s);
 /* ---- split files ---- */
-size_t o2n_romfs_parts_base(const char *name);
-int o2n_romfs_part_index(const char *name);
+/* Where the name of a folder of parts goes on after that of its file; NULL: it
+   is none. */
+char *o2n_romfs_parts_suffix(const char *name);
+/* Adds the number of the part of that name to the set *seen, a bit for each;
+   false: it is no name of a part. */
+bool o2n_romfs_part_seen(uint64_t *seen, const char *name);
 bool o2n_romfs_part_at(const uint64_t *sizes, uint32_t n, uint64_t off, O2nRomfsPartSpot *spot);
 /* ---- packs ---- */
-int o2n_romfs_pack_open(const uint8_t *d, size_t len, O2nRomfsPackIndex *ix,
-                        char *err, size_t errsz);
-int o2n_romfs_pack_next(const uint8_t *d, size_t len, O2nRomfsPackIndex *ix,
-                        O2nRomfsPackItem *it, char *err, size_t errsz);
+/* False: it is no index, see pack->wrong. */
+bool o2n_romfs_pack_begin(O2nRomfsPack *pack, const uint8_t *index, size_t len);
+/* The next item; false: there is no more, or pack->wrong says what is bad. */
+bool o2n_romfs_pack_item(O2nRomfsPack *pack, O2nRomfsPackItem *item);
 /* ---- overlays ---- */
+/* The ranges of the table at d, of a pack of pack_size bytes: their number, or
+   -1 with *wrong. */
 int o2n_rovl_parse(const uint8_t *d, size_t n, uint64_t pack_size,
-                   O2nRovlEntry *out, uint32_t max, char *err, size_t errsz);
+                   O2nRovlEntry *out, uint32_t max, const char **wrong);
 /* the next replaced piece in a range */
 uint64_t o2n_rovl_piece(const O2nRovl *ov, uint32_t n, uint32_t entry,
                         uint64_t off, uint64_t len, uint64_t *pack,

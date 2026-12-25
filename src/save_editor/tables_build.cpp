@@ -651,23 +651,21 @@ PackSource::PackSource(std::string pack_folder) : folder_(std::move(pack_folder)
     }
     std::vector<uint8_t> ix(static_cast<size_t>(n));
     f.read(O2N_ROMFS_PACK_INDEX, 0, ix.data(), ix.size());
-    O2nRomfsPackIndex pi;
-    char err[160];
-    if (o2n_romfs_pack_open(ix.data(), ix.size(), &pi, err, sizeof err) != 0) {
-        fail(std::string("The packed RomFS cannot be read: ") + err);
+    O2nRomfsPack pi;
+    if (!o2n_romfs_pack_begin(&pi, ix.data(), ix.size())) {
+        fail(std::string("The packed RomFS cannot be read: ") + pi.wrong);
     }
     parts_.assign(pi.sizes, pi.sizes + pi.parts);
     O2nRomfsPackItem it;
-    int rc;
-    while ((rc = o2n_romfs_pack_next(ix.data(), ix.size(), &pi, &it, err, sizeof err)) == 1) {
+    while (o2n_romfs_pack_item(&pi, &it)) {
         std::string path(it.path, it.path_len);
         File* dst = path == "LI_C0_R.IDX" ? &idx_ : path == "LD_C0_R.BIN" ? &ld_ : nullptr;
         if (dst && !it.dir) {
             *dst = File{ it.offset, it.size, true };
         }
     }
-    if (rc < 0) {
-        fail(std::string("The packed RomFS cannot be read: ") + err);
+    if (pi.wrong) {
+        fail(std::string("The packed RomFS cannot be read: ") + pi.wrong);
     }
 }
 

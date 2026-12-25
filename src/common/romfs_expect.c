@@ -80,7 +80,7 @@ static int tally_dir(const char *path, int depth, uint32_t *files, uint64_t *byt
             rc = -1;
             break;
         }
-        if (S_ISDIR(st.st_mode) && o2n_romfs_parts_base(de->d_name)) {
+        if (S_ISDIR(st.st_mode) && o2n_romfs_parts_suffix(de->d_name)) {
             /* One file in parts: count it once, add up the parts there are. */
             uint32_t ignored = 0;
             uint64_t sum = 0;

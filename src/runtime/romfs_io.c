@@ -414,7 +414,7 @@ typedef enum { FOR_ADD_ON, FOR_GAME, AHEAD_OF_GAME } Reader;
 static void count_file(const O2nRomfsImage *img, const O2nRomfsSpan *s) {
     if (!GAME.note)
         return;
-    const O2nRomfsFile *const f = &img->files[s->file];
+    const O2nRomfsFile *const f = s->file;
     O2nRomfsNote *const n = &GAME.note[f->entry];
     __atomic_fetch_add(&n->reads, 1u, __ATOMIC_RELAXED);
     __atomic_fetch_add(&n->bytes, s->len, __ATOMIC_RELAXED);
@@ -448,8 +448,8 @@ static uint32_t image_read(uint32_t slot, const O2nRomfsImage *img, Reader who, 
             return O2N_FS_RC_OUT_OF_RANGE;
         }
         void *const to = (void *)(uintptr_t)addr;
-        if (s.kind == O2N_ROMFS_SPAN_FILE) {
-            const uint32_t entry = img->files[s.file].entry;
+        if (s.file) {
+            const uint32_t entry = s.file->entry;
             if (who == FOR_GAME)
                 count_file(img, &s);
             if (who == FOR_ADD_ON)
@@ -458,11 +458,11 @@ static uint32_t image_read(uint32_t slot, const O2nRomfsImage *img, Reader who, 
                 rc = overlaid_read(entry, s.file_off, addr, s.len);
             continue;
         }
-        if (!have && s.kind == O2N_ROMFS_SPAN_MEM)
+        if (!have && s.mem)
             o2n_memcpy(to, s.mem, s.len);
         else if (!have)
             o2n_memset(to, 0, s.len);
-        if (s.kind == O2N_ROMFS_SPAN_ZERO && who == FOR_GAME && off >= O2N_ROMFS_PARTITION &&
+        if (!s.mem && who == FOR_GAME && off >= O2N_ROMFS_PARTITION &&
             few(&pad_told))
             O2N_INFO("romfs: a read of [0x%lx, +0x%lx) covers 0x%lx padding bytes at 0x%lx (after %s)",
                      UL(start), UL(size), UL(s.len), UL(off), name_before(img, off));
@@ -605,11 +605,11 @@ static bool recent_get(uint32_t n, struct Recent *r) {
 
 static void log_recent(const O2nRomfsImage *img, const char *why, uint32_t ago, const struct Recent *r) {
     const unsigned long to = r->addr, end = r->addr + r->size;
-    O2nRomfsSpan s = {.kind = -1};
+    O2nRomfsSpan s = {0};
     o2n_romfs_span(img, r->off, r->size + !r->size, &s);
-    if (s.kind == O2N_ROMFS_SPAN_FILE)
+    if (s.file)
         O2N_INFO("romfs: %s read %u reads ago: 0x%x bytes of %s at +0x%lx into 0x%lx..0x%lx", why,
-                 ago, r->size, name_of(img->files[s.file].entry), UL(s.file_off), to, end);
+                 ago, r->size, name_of(s.file->entry), UL(s.file_off), to, end);
     else
         O2N_INFO("romfs: %s read %u reads ago: 0x%x bytes at image 0x%lx (not file data) into 0x%lx..0x%lx",
                  why, ago, r->size, UL(r->off), to, end);
