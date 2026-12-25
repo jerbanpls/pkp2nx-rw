@@ -64,7 +64,9 @@ static Result kick_ask(u32 fd, uint32_t request, KickArg *a, const nvioctl_gpfif
 }
 
 /* The driver answered "not now" (rc, in *a) to the request `first`: asks
-   until it takes it or has had its two seconds. */
+   until it takes it or has had its two seconds. The clock runs on while the
+   console sleeps, so it has to have been asked this often, too. */
+#define KICK_ASKED_LEAST 2000u
 static Result kick_retry(u32 fd, KickArg *a, const KickArg *first,
                          const nvioctl_gpfifo_entry *entries, Result rc)
 {
@@ -89,7 +91,7 @@ static Result kick_retry(u32 fd, KickArg *a, const KickArg *first,
             rc = kick_ask(fd, KICK_SUBMIT, a, entries, first->num_entries);
         }
         ticks = armGetSystemTick() - start;
-    } while (kick_busy(rc, a->flags) && ticks < patience);
+    } while (kick_busy(rc, a->flags) && (ticks < patience || asked < KICK_ASKED_LEAST));
     g_kick_busy_ticks += ticks;
     const uint32_t n = ++g_kick_busy;
     const bool taken = R_SUCCEEDED(rc) && (a->flags < 1 || a->flags > 3);
@@ -289,21 +291,18 @@ static bool driver_full(void)
 static bool g_premap_on;
 static bool g_premap_making; /* a block is made ahead: it may fail */
 
-/* Asks deko3d for the block, a second time if giving up blocks made ahead that
-   nobody has used yet may have left room for it. False: deko3d raised an
-   error, which says why itself; *mb is not set then. */
-static __attribute__((noinline)) bool memblock_ask(const DkMemBlockMaker *mk, DkMemBlock *mb)
+/* Asks deko3d for the block. NULL: it raised an error, which says why itself
+   (no memory is one, too). */
+static __attribute__((noinline)) DkMemBlock memblock_ask(const DkMemBlockMaker *mk)
 {
     NvnGuard guard;
     if (GUARD_TRY(&guard)) {
         guard_log("dkMemBlockCreate");
-        return false;
+        return NULL;
     }
-    DkMemBlock got = dkMemBlockCreate(mk);
-    const bool again = !got && !g_premap_making && early_trim(0, 0);
-    *mb = again ? dkMemBlockCreate(mk) : got;
+    const DkMemBlock got = dkMemBlockCreate(mk);
     GUARD_END(&guard);
-    return true;
+    return got;
 }
 
 /* dkMemBlockCreate, but NULL for a failure, as its prototype has it. For the
@@ -324,9 +323,10 @@ static __attribute__((noinline)) DkMemBlock memblock_make(const DkMemBlockMaker 
                 mk->size, who);
         return NULL;
     }
-    DkMemBlock mb;
-    if (!memblock_ask(mk, &mb)) {
-        return NULL;
+    DkMemBlock mb = memblock_ask(mk);
+    /* Giving up blocks made ahead that nobody has used yet may leave room. */
+    if (!mb && !g_premap_making && early_trim(0, 0)) {
+        mb = memblock_ask(mk);
     }
     if (mb) {
         o2n_nvn_space_note(O2N_SPACE_BLOCK, pool, dkMemBlockGetGpuAddr(mb), dkMemBlockGetSize(mb),

@@ -654,6 +654,8 @@ typedef struct NvnProgHost {
     uint64_t   key[NVN_STAGES];    /* what each one's translation is found by */
     uint8_t    keyed[NVN_STAGES];  /* it has a key */
     uint32_t   state;
+    uint32_t   tries;              /* loads that failed, but may work later; */
+    uint64_t   again;              /* no other before this tick */
     uint32_t   dk_mask;
     NvnShader *sh[NVN_STAGES];     /* once loaded */
     uint64_t   c1[NVN_STAGES];     /* where the CPU finds their constants, */

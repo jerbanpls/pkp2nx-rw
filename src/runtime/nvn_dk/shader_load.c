@@ -169,6 +169,10 @@ static const O2nPackIndex *load_find(uint64_t key, uint64_t *src, PackPart **par
     return ix;
 }
 
+/* Set when a load fails for a reason that may pass: the card did not give the
+   bytes, or there was no memory. */
+static bool g_load_passing;
+
 /* The bytes of a pack entry, read ahead or now. */
 static uint8_t *load_read(uint64_t src, const O2nPackIndex *ix, FILE *f)
 {
@@ -183,6 +187,7 @@ static uint8_t *load_read(uint64_t src, const O2nPackIndex *ix, FILE *f)
         }
     }
     g_loads.read_ticks += armGetSystemTick() - start;
+    g_load_passing |= !buf;
     return buf;
 }
 
@@ -290,6 +295,7 @@ static bool load_code(NvnShader *s, uint64_t key, const uint8_t *mod, const O2nD
 {
     const CodePlace at = code_place(dh->code_size);
     if (!at.mb) {
+        g_load_passing = true;
         return false;
     }
     memcpy((uint8_t *)dkMemBlockGetCpuAddr(at.mb) + at.off, mod + dh->control_size, dh->code_size);
@@ -342,6 +348,7 @@ static NvnShader *load_make(uint64_t key, uint8_t *buf, uint32_t size)
         load_depth_off(key, mod, dh);
     }
     NvnShader *const s = calloc(1, sizeof(*s) + e->nc2tex * sizeof(s->c2tex[0]));
+    g_load_passing |= !s;
     if (!s || !load_code(s, key, mod, dh)) {
         free(s);
         return NULL;
@@ -647,8 +654,27 @@ static bool prog_load_stage(NvnProgHost *p, uint32_t i)
     return p->sh[i] != NULL;
 }
 
+/* A load failed for a reason that may pass: the program is tried again at a
+   bind later on, each time after a longer wait, but not for ever. */
+#define PROG_TRIES 8u
+static void prog_later(NvnProgHost *p)
+{
+    static uint32_t told;
+    const uint32_t n = ++p->tries, ms = n * 500;
+    if (told < 32) {
+        told++;
+        O2N_ERR("NVN: a program's shaders could not be loaded now (the first is %016lx); %s "
+                "(failed %u times)",
+                LU(p->key[0]), n < PROG_TRIES ? "it is tried again" : "it is given up", n);
+    }
+    if (n < PROG_TRIES) {
+        prog_unload(p);
+        p->again = armGetSystemTick() + armNsToTicks(ms * 1000000ull);
+    }
+}
+
 /* Loads the program's shaders, in the game's order of stages. The first that
-   fails ends it for good, and the ones before it stay. */
+   fails ends it, and the ones before it stay. */
 static __attribute__((noinline)) void prog_try(NvnProgHost *p)
 {
     /* As after a failure from here on, also if an error of deko3d's jumps out
@@ -664,6 +690,7 @@ static __attribute__((noinline)) void prog_try(NvnProgHost *p)
         return;
     }
     uint32_t mask = 0;
+    g_load_passing = false;
     for (good = 0; good < p->n && prog_load_stage(p, good); good++) {
         mask |= 1u << p->sh[good]->dk_stage; /* the pack knows the stage */
     }
@@ -672,14 +699,16 @@ static __attribute__((noinline)) void prog_try(NvnProgHost *p)
         p->pg_keep = 0;
         p->state = PROG_LOADED;
         g_prog_gen++;
+    } else if (g_load_passing) {
+        prog_later(p);
     }
 }
 
 /* Whether the program has all its shaders; they are loaded if that was not
-   tried before. At each bind of a program. */
+   tried before, or may work now. At each bind of a program. */
 static inline bool prog_load(NvnProgHost *p)
 {
-    if (p->state == PROG_NOT_TRIED) {
+    if (p->state == PROG_NOT_TRIED && (!p->tries || armGetSystemTick() >= p->again)) {
         prog_try(p);
     }
     return p->state == PROG_LOADED;

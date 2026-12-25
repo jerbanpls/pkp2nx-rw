@@ -29,6 +29,8 @@
 #define BIG_SLICE (16u << 10) /* a dispatch's commands, all its bindings too */
 #define BIG_SLICES 16u
 #define BIG_IDLE_PRESENTS 600u /* presents without a dispatch until a queue goes */
+#define BIG_AGAIN_PRESENTS 300u /* from a queue that could not be made to the next try */
+#define BIG_TRIES 20u           /* in a row, as a failed one may cost some memory */
 
 typedef struct {
     /* What goes with the deko3d queue; all 0: there is none. */
@@ -53,6 +55,8 @@ typedef struct {
     } around[NVN_MAX_QUEUES];
     uint64_t dispatches, last_present; /* so far; the present of the last */
     uint32_t released;                 /* how often it was given back */
+    uint32_t tries;                    /* to make it that failed since the last that did not */
+    uint64_t again;                    /* no other before this present */
 } BigQueue;
 
 /* One for each tier, and the most scratch per warp each is for. */
@@ -166,6 +170,9 @@ static bool big_ready(BigQueue *b, const NvnShader *cs)
     if (b->dk.q || b->failed) {
         return !b->failed;
     }
+    if (b->tries && g_pres.seen < b->again) {
+        return false;
+    }
     /* Without a queue it has no memory either (big_release, big_abandon). */
     DkCmdBufMaker recorder;
     DkQueueMaker want;
@@ -183,12 +190,18 @@ static bool big_ready(BigQueue *b, const NvnShader *cs)
         g_side.making = -1;
     }
     if (!b->dk.q) {
-        b->failed = true;
+        /* Mostly for want of memory, which may be there again later. */
+        big_close(b);
+        b->failed = ++b->tries == BIG_TRIES;
+        b->again = g_pres.seen + BIG_AGAIN_PRESENTS;
         O2N_ERR("NVN: no big-scratch queue for up to 0x%x per warp (about %u MiB) could be made: "
-                "compute shader %016lx and all others of its tier are not dispatched",
-                big_limit(b), mib, LU(cs->key));
+                "compute shader %016lx and all others of its tier are not dispatched; %s (failed "
+                "%u times)",
+                big_limit(b), mib, LU(cs->key),
+                b->failed ? "it is given up" : "it is tried again later", b->tries);
         return false;
     }
+    b->tries = 0;
     const char *const place = g_side.mapped[tier]
                                   ? "in the side range (goes back with the release)"
                                   : "in the GPU arena";

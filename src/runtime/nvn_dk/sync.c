@@ -651,6 +651,7 @@ static void device_drop(void)
     ovl_fini();
     device_loading_drop();
     own_queues(false);
+    o2n_lsfg_off();
     o2n_up_fini();
     device_diag_drop();
 

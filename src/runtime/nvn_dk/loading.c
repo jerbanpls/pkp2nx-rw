@@ -44,6 +44,7 @@ static struct {
     uint64_t strip_ms, strip_at; /* its own time, and the start's when that was set */
     uint8_t *work;
     uint64_t first, presents, look_ms;
+    uint32_t after_error; /* presents since */
 } g_load;
 
 static void grid_fini(GridLook *l)
@@ -265,6 +266,7 @@ static bool strip_start(uint64_t now)
                     DkMemBlockFlags_Image | DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached);
     if (dkImageLayoutGetSize(&layout) > STRIP_SLOT || !(g_strip.mem = memblock_create(&block)) ||
         !o2n_striprec_start()) {
+        block_free(&g_strip.mem);
         O2N_ERR("NVN: loading strip: no memory; it is not recorded in this run");
         return false;
     }
@@ -427,6 +429,19 @@ static bool lscr_over(const NvnTexHost *t)
            (g_strip.on || o2n_strip_wanted());
 }
 
+/* A present after an error ended it. Its commands may have been cut off before
+   their fence, so its memory waits for many presents as well. */
+static void lscr_failed(void)
+{
+    enum { PRESENTS = 600 };
+    if (g_load.after_error < PRESENTS) {
+        g_load.after_error++;
+    } else if ((g_load.mem || g_load.look.mem) && lscr_idle(0) && lscr_idle(1)) {
+        lscr_fini();
+        o2n_strip_drop();
+    }
+}
+
 /* In q's commands after the game's picture t (NULL: it has none). An error ends
    the loading screen, or the recording of the strip, and not the present. */
 static void lscr_record(NvnQueueHost *q, const DkImageView *screen, const NvnWinHost *w,
@@ -434,6 +449,7 @@ static void lscr_record(NvnQueueHost *q, const DkImageView *screen, const NvnWin
 {
     LscrPresent now = {q, screen, w, t};
     if (g_load.failed) {
+        lscr_failed();
         return;
     }
     if (g_load.started && g_load.state.over) {

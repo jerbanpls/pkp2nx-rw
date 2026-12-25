@@ -534,7 +534,7 @@ static uint32_t queue_init(uint32_t slot, uint32_t flags)
         q->cb = dkCmdBufCreate(&recorder);
     }
     if (q->cb) {
-        q->q = dkQueueCreate(&want);
+        q->q = queue_try(&want, "dkQueueCreate");
     }
     if (!q->q) {
         O2N_ERR("NVN: deko3d did not make queue %u", slot);

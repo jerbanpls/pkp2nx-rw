@@ -65,6 +65,7 @@ static struct {
    their way to the GPU may still name the ones it had before, so those stay
    until the queue closes. */
 #define SIDE_KEPT 8u
+#define QUEUE_BLOCK_AHEAD MIB(16) /* no block is made this large before it is needed */
 typedef struct {
     uint32_t size, n;                 /* bytes of blocks[0]; blocks in all */
     DkMemBlock blocks[1 + SIDE_KEPT]; /* [0]: the one in use */
@@ -127,7 +128,16 @@ static bool queue_block_grow(QueueBlock *b, uint64_t size, const char *what)
     if (size > UINT32_MAX) {
         return false; /* more than a deko3d block can have */
     }
-    const DkMemBlock mem = queue_mem((uint32_t)size, MEM_COMMON | DkMemBlockFlags_Image);
+    /* Twice the last one, if there is memory for that: the places are few. */
+    const uint64_t twice = 2ull * b->size;
+    DkMemBlock mem = NULL;
+    if (twice > size && twice <= QUEUE_BLOCK_AHEAD) {
+        mem = queue_mem((uint32_t)twice, MEM_COMMON | DkMemBlockFlags_Image);
+        size = mem ? twice : size;
+    }
+    if (!mem) {
+        mem = queue_mem((uint32_t)size, MEM_COMMON | DkMemBlockFlags_Image);
+    }
     if (!mem) {
         ONCE("NVN: %s: could not allocate %lu KiB", what, LU(size >> 10));
         return false;

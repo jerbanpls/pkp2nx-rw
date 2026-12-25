@@ -185,6 +185,10 @@ static Dispatch dispatch_indirect(NvnQueueHost *q, uint64_t args)
         return DISPATCH_SKIPPED;
     }
     dispatch_bind(q, cs, NULL);
+    if (q->rs.sbuf_missing & NVN_DIRTY_COMPUTE) {
+        sbuf_skip(q, "indirect dispatch");
+        return DISPATCH_LEFT_OUT;
+    }
     const uint64_t key = cs ? cs->key : 0;
     compute_before_dispatch(q, key);
     c0_copy_groups(q->cb, cs, args);
