@@ -37,7 +37,7 @@ enum {
 
 /* ---- limits ---- */
 
-#define O2N_RO_PAGE         0x1000ull
+#define O2N_RO_PAGE         0x1000ull       /* what all sizes are multiples of */
 #define O2N_RO_MAX_NRO      64              /* modules loaded at once */
 #define O2N_RO_MAX_NRR      64              /* hash lists at once */
 #define O2N_RO_MAX_IDS      32              /* build IDs remembered */
@@ -111,7 +111,7 @@ typedef struct {
 /* All that the loader keeps. */
 typedef struct {
     O2nRoRange lists[O2N_RO_MAX_NRR]; /* the registered NRRs, in the game's memory */
-    O2nRoModule mod[O2N_RO_MAX_NRO];
+    O2nRoModule mod[O2N_RO_MAX_NRO];  /* those loaded; base 0: a free place */
     uint8_t ids[O2N_RO_MAX_IDS][32];  /* build IDs seen */
     uint32_t nids;                    /* how many */
     O2nRoPlan plan;
