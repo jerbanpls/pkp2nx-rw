@@ -64,7 +64,7 @@ python3 scripts/pkp-save.py find
 
 ```text
 1  Eden               last changed 2026-12-17 09:12  ~/.local/share/eden/nand/user/save/...
-2  Ryujinx (copy 0)   last changed 2026-12-10 21:40  ~/.config/Ryujinx/bis/user/save/...
+2  Ryujinx            last changed 2026-12-10 21:40  ~/.config/Ryujinx/bis/user/save/...
 ```
 
 Then build the zip, with your save (its number, a folder or a zip) and the
@@ -101,7 +101,9 @@ python3 scripts/pkp-save.py find
 python3 scripts/pkp-save.py to-emulator "~/pkp-saves/Pokopia/Player - 2026-12-17_10-00-00.zip" "~/.local/share/eden/nand/user/save/0000000000000000/0123456789ABCDEF0123456789ABCDEF/0100000000000000"
 ```
 
-Replace the second path with the folder `find` listed for your emulator.
+Replace the second path with the folder `find` listed for your emulator. Ryujinx
+keeps each save twice, in folders named `0` and `1`: use `0`, because it makes
+`1` again from it at each start.
 
 For a PC build, take plain folders without the JKSV header:
 

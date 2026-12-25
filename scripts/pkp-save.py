@@ -135,12 +135,12 @@ def find_saves():
                         continue  # a save this tool set aside
                     if is_save(t) and has_game_files(t):
                         found.append((emu, t))
-        else:  # <data>/bis/user/save/<save id>/0 (and a second copy in 1)
+        else:  # <data>/bis/user/save/<save id>/0; 1 is the copy the emulator works on
             for sid in subdirs(root / "bis/user/save"):
-                for slot in ("0", "1"):
-                    t = sid / slot
+                for t in (sid / "0", sid / "1"):
                     if is_save(t) and has_game_files(t):
-                        found.append(("%s (copy %s)" % (emu, slot), t))
+                        found.append((emu, t))
+                        break
     found.sort(key=lambda e: newest(e[1]), reverse=True)
     return found
 
@@ -305,6 +305,9 @@ def cmd_to_emulator(args):
     if not dst.is_dir():
         die("%s is not a folder; run the game once in the emulator, then pass the folder "
             "`find` lists" % dst)
+    kept = dst.resolve().with_name("0")
+    if dst.resolve().name == "1" and kept.is_dir():
+        die("Ryujinx makes %s again from %s at each start; give that folder instead" % (dst, kept))
     with tempfile.TemporaryDirectory() as tmp:
         src = materialize(args[0], tmp)
         if src.resolve() == dst.resolve():

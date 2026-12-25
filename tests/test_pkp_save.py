@@ -138,6 +138,22 @@ class Choosing(Case):
         self.assertEqual((emulator / GAME_FILES[0]).read_bytes(), before)
         self.assertEqual([p.name for p in self.tmp.glob("emulator*")], ["emulator"])
 
+    def test_ryujinx_reads_its_save_from_0(self):
+        saves = "home/.config/Ryujinx/bis/user/save/"
+        for n, name in enumerate(("01/0", "01/1", "02/1")):
+            self.save(saves + name, n)
+        code, said = self.run_tool("find")
+        listed = [line.rsplit("save", 1)[1] for line in said.splitlines()]
+        self.assertEqual((code, sorted(listed)), (0, ["/01/0", "/02/1"]), said)
+        mine, copy = self.save("mine", 5), self.tmp / saves / "01/1"
+        before = (copy / GAME_FILES[0]).read_bytes()
+        code, said = self.run_tool("to-emulator", mine, copy)
+        self.assertEqual((code, (copy / GAME_FILES[0]).read_bytes()), (1, before), said)
+        self.assertIn(str(copy.parent / "0"), said)
+        code, said = self.run_tool("to-emulator", mine, copy.parent / "0")
+        self.assertEqual((code, (copy.parent / "0" / GAME_FILES[0]).read_bytes()),
+                         (0, (mine / GAME_FILES[0]).read_bytes()), said)
+
     def test_one_of_several_is_never_picked(self):
         one, two = self.save("players/1/save", 1), self.save("players/2/save", 2)
         code, said = self.make(self.tmp / "players")
