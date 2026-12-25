@@ -39,27 +39,40 @@ assert ENTRY.size == 128
 SIGNS = {ADD: "+", SUB: "-", MUL: "*", SHL: "<<", SHR: ">>", SAR: ">>s", AND: "&",
          OR: "|", XOR: "^"}
 
+# The kinds of value that the code has a step for: the step, and how --show
+# writes the value with its number and its operands put in.
+STEPS = {"const": (struct.Struct("<BI"), CONST, "0x%x"),
+         "load": (struct.Struct("<BB"), LOAD, "c%d[%s]"),
+         "f2i": (struct.Struct("<B"), F2I, "int(%s)"),
+         "f2u": (struct.Struct("<B"), F2U, "uint(%s)")}
+STEPS.update((step, (struct.Struct("<B"), step, "(%s " + sign + " %s)"))
+             for step, sign in SIGNS.items())
+
+
+def taken_apart(value):
+    """(the numbers, the operands) of a value; an operand is a value too."""
+    numbers = [part for part in value[1:] if not isinstance(part, tuple)]
+    return numbers, value[1 + len(numbers):]
+
 
 def compile_value(value):
     """(stack code of a value, deepest the stack gets)."""
-    kind = value[0]
-    if kind == "const":
-        return struct.pack("<BI", CONST, value[1]), 1
-    if kind == "load":
-        offset, depth = compile_value(value[2])
-        return offset + bytes((LOAD, value[1])), depth
-    if kind in ("f2i", "f2u"):
-        inner, depth = compile_value(value[1])
-        return inner + bytes((F2I if kind == "f2i" else F2U,)), depth
-    if not isinstance(kind, int):
-        raise NoRecipe("a value the code cannot hold (%s)" % kind)
-    left, first = compile_value(value[1])
-    right, second = compile_value(value[2])
-    return left + right + bytes((kind,)), max(first, second + 1)
+    if value[0] not in STEPS:
+        raise NoRecipe("a value the code cannot hold (%s)" % value[0])
+    layout, step, _text = STEPS[value[0]]
+    numbers, operands = taken_apart(value)
+    code, depth = b"", 1
+    for waiting, operand in enumerate(operands):  # those before it wait on the stack
+        its_code, its_depth = compile_value(operand)
+        code += its_code
+        depth = max(depth, waiting + its_depth)
+    return code + layout.pack(step, *numbers), depth
 
 
-def entry(key, flags, mask, layer):
-    """The 128 bytes of one shader; NoRecipe if its code does not fit."""
+def entry(key, folded):
+    """The 128 bytes of one shader with this recipe; NoRecipe if its code does
+    not fit."""
+    flags, mask, layer = folded
     codes, depth = [], 0
     for value in (mask, layer):
         code, needs = compile_value(value) if value else (b"", 0)
@@ -75,36 +88,31 @@ def entry(key, flags, mask, layer):
 
 
 def show_value(value):
-    kind = value[0]
-    if kind == "const":
-        return "0x%x" % value[1]
-    if kind == "load":
-        return "c%d[%s]" % (value[1], show_value(value[2]))
-    if kind in ("f2i", "f2u"):
-        cast = "int" if kind == "f2i" else "uint"
-        return "%s(%s)" % (cast, show_value(value[1]))
-    return "(%s %s %s)" % (show_value(value[1]), SIGNS[kind], show_value(value[2]))
+    if value[0] not in STEPS:
+        raise TypeError("not a value of the code: %r" % (value,))
+    numbers, operands = taken_apart(value)
+    return STEPS[value[0]][2] % (*numbers, *map(show_value, operands))
 
 
-def describe(flags, mask, layer):
-    parts = ["mask " + show_value(mask) if mask else "no mask (viewport 0)",
-             "layer " + (show_value(layer) if layer else "0")]
-    return ", ".join(parts + ["plus the viewport"] * bool(flags & FLAG_RELATIVE))
+def describe(folded):
+    """A recipe in words, for --show."""
+    flags, mask, layer = folded
+    said = "mask " + show_value(mask) if mask else "no mask (viewport 0)"
+    said += ", layer " + (show_value(layer) if layer else "0")
+    return said + ", plus the viewport" if flags & FLAG_RELATIVE else said
 
 
-def read_text(path):
-    opener = gzip.open if path.endswith(".gz") else open
-    with opener(path, "rb") as stream:
-        return stream.read().decode("utf-8", errors="replace")
+def glsl_text(data, packed):
+    """The text in a GLSL file's bytes, which may be packed with gzip."""
+    return (gzip.decompress(data) if packed else data).decode("utf-8", errors="replace")
 
 
 def fold_shader(store, key, meta):
     """The entry of one shader of a store."""
-    packed = store.get(key, GLSL)
-    if packed is None:
+    glsl = store.get(key, GLSL)
+    if glsl is None:
         raise NoRecipe("no GLSL")
-    text = gzip.decompress(packed).decode("utf-8", errors="replace")
-    return entry(int(key, 16), *recipe(text, meta))
+    return entry(int(key, 16), recipe(glsl_text(glsl, packed=True), meta))
 
 
 def passthrough_shaders(folder):
@@ -116,7 +124,7 @@ def passthrough_shaders(folder):
                 yield store, key, meta
 
 
-def folds(dirs, log=sys.stderr):
+def folds(dirs):
     """{key number: entry} over the folders' pass-through shaders; None for
     one without a recipe."""
     table = {}
@@ -127,7 +135,7 @@ def folds(dirs, log=sys.stderr):
                 table[number] = fold_shader(store, key, meta)
             except NoRecipe as why:
                 table.setdefault(number)
-                print("gsfold: %s keeps its geometry stage: %s" % (key, why), file=log)
+                print("gsfold: %s keeps its geometry stage: %s" % (key, why), file=sys.stderr)
     return table
 
 
@@ -143,8 +151,12 @@ def write_table(path, table):
     return len(rows)
 
 
-def read_entries(data):
-    """{key number: entry} of a table file's bytes."""
+def read_table(path):
+    """{key number: entry} of a table file; nothing where there is none."""
+    if not os.path.exists(path):
+        return {}
+    with open(path, "rb") as stream:
+        data = stream.read()
     if data[:8] != GSFOLD_MAGIC or len(data) < HEADER.size:
         raise ValueError("this is no table of folded geometry shaders")
     count, rows = HEADER.unpack_from(data)[1], data[HEADER.size:]
@@ -154,27 +166,25 @@ def read_entries(data):
             for at in range(0, len(rows), ENTRY.size)}
 
 
-def update_table(path, dirs, log=sys.stderr):
+def update_table(path, dirs):
     """Rewrites the table from the folders, keeping what it had for shaders
     not in them; returns the number of entries."""
-    fresh = folds(dirs, log)
-    kept = {}
-    if os.path.isfile(path):
-        with open(path, "rb") as stream:
-            kept = read_entries(stream.read())
-    return write_table(path, {**kept, **fresh})
+    fresh = folds(dirs)
+    return write_table(path, {**read_table(path), **fresh})
 
 
 def show(paths):
     for path in paths:
         try:
-            print("%s: %s" % (path, describe(*recipe(read_text(path)))))
+            with open(path, "rb") as stream:
+                text = glsl_text(stream.read(), packed=path.endswith(".gz"))
+            print("%s: %s" % (path, describe(recipe(text))))
         except NoRecipe as why:
             print("%s: no recipe: %s" % (path, why))
 
 
-def main(argv):
-    command, rest = (argv[0], argv[1:]) if argv else ("", [])
+def main():
+    command, *rest = sys.argv[1:] or [""]
     if command == "--show" and rest:
         show(rest)
         return 0
@@ -190,4 +200,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())
