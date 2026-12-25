@@ -272,18 +272,21 @@ static void bsd_log_reply(const O2nIpcCall *c, const O2nIpcMsg *resp, uint32_t r
 
 /* The Switch 2 SDK registers its socket client with command 36. On a Switch 1
    that is a stub which returns 0: the client has no buffers and SendTo fails
-   with EMSGSIZE. So the first 36 is preceded by the Switch 1's own
+   with EMSGSIZE. So a session's first 36 is preceded by the Switch 1's own
    RegisterClient (0) on the same object, as a Switch 1 game sends it: private
    transfer memory, so that a fixed UDP port does not collide with the
-   system's sockets. The game's 36 then goes out unchanged. */
+   system's sockets. The game's 36 then goes out unchanged. A refused one is
+   tried again at the next 36, and so is one for a new session once that of the
+   registered client is closed: the memory is only one client's at a time. */
 static void bsd_register(const O2nIpcCall *c, void *msg, size_t cap)
 {
-    static uint32_t done;
+    static uint32_t client; /* the domain that is registered; 0: none */
+    const uint32_t domain_id = ipc_sess_domain(c->handle);
     O2nIpcMsg m;
     IpcShape s;
-    if (c->req.cmd != 36 || (__atomic_load_n(&done, __ATOMIC_RELAXED) & 1) || !c->by.send ||
-        cap < 0x80 || !ipc_args(msg, cap, &m, 0) || !m.send_pid || !ipc_shape(msg, cap, &s) ||
-        m.num_in_objects || !ipc_once(&done, 1)) {
+    if (c->req.cmd != 36 || !c->by.send || cap < 0x80 || !ipc_args(msg, cap, &m, 0) ||
+        !m.send_pid || !ipc_shape(msg, cap, &s) || m.num_in_objects ||
+        ipc_domain_open(__atomic_load_n(&client, __ATOMIC_RELAXED))) {
         return;
     }
     const uint32_t version = m.payload_size >= 4 ? o2n_rd32(m.payload) : 0;
@@ -318,6 +321,7 @@ static void bsd_register(const O2nIpcCall *c, void *msg, size_t cap)
     const uint32_t out = rc != NO_ANSWER && r.payload_size >= 4 ? o2n_rd32(r.payload) : NO_ANSWER;
     restore_msg(&game, msg);
     if (!kernel && !rc && !out) {
+        __atomic_store_n(&client, domain_id, __ATOMIC_RELAXED);
         O2N_INFO("ipc %s: socket client registered with Switch 1 command 0 (config version "
                  "%u, own transfer memory 0x%lx bytes)",
                  c->name, version, LU(g_bsd_tmem_size));
