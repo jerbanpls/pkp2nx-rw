@@ -296,12 +296,9 @@ def cmd_stage_romfs(_card, *words):
     on_card(way, tmpdir or TMPDIR, cmd_push_romfs, [profile] + ["--full"] * full)
 
 
-@command("push-exefs")
-def cmd_push_exefs(card, *words):
-    if len(words) < 2:
-        die("usage: push-exefs <exefs dir> <game name> [update version]")
-    update = int(words[2]) if words[2:] else 0
-    sdftp_game.push_exefs(card, words[0], words[1], sdftp_game.version_sub(update))
+@command("push-exefs", "<exefs dir> <game name> [update version]", range(2, 100))
+def cmd_push_exefs(card, exefs, game, update=0, *_more):
+    sdftp_game.push_exefs(card, exefs, game, sdftp_game.version_sub(int(update)))
 
 
 @command("push-settings")
