@@ -4,47 +4,51 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Only this implementation reads the synthetic desktop environment. */
+/* The made-up console: each answer stands in an environment variable, and one
+ * that is empty counts as not there. */
+static const char *told(const char *name, const char *otherwise)
+{
+    const char *value = getenv(name);
+    return value && value[0] ? value : otherwise;
+}
+
+static const char RUNNING[] = "O2N_UI_APP_TID"; /* title ID in hex */
+
 const char *o2n_ui_root(void)
 {
-    const char *root = getenv("O2N_SD_ROOT");
-    return root && root[0] ? root : "./sd";
+    return told("O2N_SD_ROOT", "./sd");
 }
 
-void o2n_ui_running_app(O2nUiApp *out)
+O2nUiApp o2n_ui_running_app(void)
 {
-    const char *title = getenv("O2N_UI_APP_TID");
-    *out = (O2nUiApp){0};
-    if (!title || !title[0]) {
-        out->rc = 0x10f;
-        return;
-    }
-    out->pid = 81;
-    out->tid = strtoull(title, NULL, 16);
+    const char *title = told(RUNNING, NULL);
+    if (!title)
+        return (O2nUiApp){ .rc = 0x10f };
+    return (O2nUiApp){ .pid = 81, .tid = strtoull(title, NULL, 16) };
 }
 
-uint32_t o2n_ui_end_app(uint64_t pid)
+/* Whoever is asked for: only one can run. */
+uint32_t o2n_ui_end_app(const O2nUiApp *app)
 {
-    (void)pid;
+    (void)app;
 #ifdef _WIN32
-    _putenv_s("O2N_UI_APP_TID", "");
+    _putenv_s(RUNNING, "");
 #else
-    unsetenv("O2N_UI_APP_TID");
+    unsetenv(RUNNING);
 #endif
     return 0;
 }
 
-uint32_t o2n_ui_icon_compare(uint64_t tid, O2nUiIcon *out)
+/* All games have the same two icons. */
+O2nUiIcon o2n_ui_icon_compare(uint64_t tid)
 {
     (void)tid;
-    const char *scenario = getenv("O2N_UI_ICON");
-    bool mismatch = scenario && strcmp(scenario, "different") == 0;
-    *out = (O2nUiIcon){
-        .cache_bytes = 19498,
-        .storage_bytes = mismatch ? 20864 : 19498,
-        .same = !mismatch
-    };
-    return 0;
+    O2nUiIcon icon = { .menu.bytes = 19498, .installed.bytes = 19498, .same = true };
+    if (!strcmp(told("O2N_UI_ICON", ""), "different")) {
+        icon.installed.bytes = 20864;
+        icon.same = false;
+    }
+    return icon;
 }
 
 uint32_t o2n_ui_icon_cache_clear(void)

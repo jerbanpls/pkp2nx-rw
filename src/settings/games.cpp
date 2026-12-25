@@ -4,6 +4,8 @@
 extern "C" {
 #include "o2n/dump.h"
 }
+#include <algorithm>
+#include <cinttypes>
 #include <cstdio>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -11,10 +13,12 @@ extern "C" {
 #include <direct.h>
 #endif
 
-namespace o2n::ui
-{
+// Defined by their full names: what does not match the header does not compile.
+using namespace o2n::ui;
+
 namespace
 {
+constexpr int MOST_GAMES=32;
 std::vector<Game> listed;
 O2nUiApp active{};
 
@@ -64,41 +68,42 @@ int clearFiles(const std::string& path)
 }
 }
 
-std::string root()
+Game::Game(const std::string& name) : folder(name), dir(onCard("games/"+name))
 {
-    return o2n_ui_root();
-}
-
-std::string logDir()
-{
-    return root()+"/logs";
+    auto read=std::make_shared<O2nGameInfo>();
+    if(o2n_game_info_load(read.get(),(dir+"/"+O2N_GAME_INFO_NAME).c_str()))info=read;
 }
 
 std::string Game::displayName() const
 {
-    return hasInfo && info && info->name[0] ? info->name : folder;
-}
-
-std::string Game::dir() const
-{
-    return root()+"/games/"+folder;
+    return info && info->name[0] ? info->name : folder;
 }
 
 std::string Game::settingsPath() const
 {
-    return dir()+"/"+O2N_SETTINGS_NAME;
+    return dir+"/"+O2N_SETTINGS_NAME;
 }
 
 std::string Game::logDir() const
 {
-    return dir()+"/"+O2N_GAME_LOG_DIR;
+    return dir+"/"+O2N_GAME_LOG_DIR;
 }
 
-std::string readText(const std::string& path,size_t limit)
+std::string o2n::ui::onCard(const std::string& below)
+{
+    return std::string(o2n_ui_root())+"/"+below;
+}
+
+std::string o2n::ui::logDir()
+{
+    return onCard("logs");
+}
+
+std::string o2n::ui::readText(const std::string& path,size_t most)
 {
     FILE *file=std::fopen(path.c_str(),"rb");
     if(!file)return {};
-    std::string text(limit,'\0');
+    std::string text(most,'\0');
     text.resize(std::fread(text.data(),1,text.size(),file));
     std::fclose(file);
     while(!text.empty()){
@@ -109,7 +114,7 @@ std::string readText(const std::string& path,size_t limit)
     return text;
 }
 
-bool lastRun(std::string& summary,std::string& dir,std::string& game)
+bool o2n::ui::lastRun(std::string& summary,std::string& dir,std::string& game)
 {
     struct Candidate {
         std::string path, name;
@@ -128,11 +133,12 @@ bool lastRun(std::string& summary,std::string& dir,std::string& game)
     if(!mostRecent.exists)return false;
     dir=mostRecent.path;
     game=mostRecent.name;
+    // the runtime writes a line or two; more is not one of its files
     summary=readText(dir+"/last-summary.txt",600);
     return true;
 }
 
-uint64_t folderBytes(const std::string& dir,int depth)
+uint64_t o2n::ui::folderBytes(const std::string& dir,int depth)
 {
     DIR *stream=opendir(dir.c_str());
     if(!stream)return 0;
@@ -149,7 +155,7 @@ uint64_t folderBytes(const std::string& dir,int depth)
     return bytes;
 }
 
-std::string sizeText(uint64_t bytes)
+std::string o2n::ui::sizeText(uint64_t bytes)
 {
     constexpr uint64_t kb=1024,mb=kb*1024,gb=mb*1024;
     char buffer[64];
@@ -159,61 +165,54 @@ std::string sizeText(uint64_t bytes)
     return buffer;
 }
 
-int deleteLogs()
+// Each folder of logs, not what is in folders below it.
+int o2n::ui::deleteLogs()
 {
-    int failures=clearFiles(logDir());
-    for(const Game& item:listed)failures+=clearFiles(item.logDir());
-    return failures;
+    int left=clearFiles(logDir());
+    for(const Game& item:listed)left+=clearFiles(item.logDir());
+    return left;
 }
 
-void loadGames()
+void o2n::ui::loadGames()
 {
-    std::string folder=root()+"/games";
-    ensureDirectory(root());
+    const std::string folder=onCard("games");
+    ensureDirectory(o2n_ui_root());
     ensureDirectory(folder);
-    char names[32][O2N_NAME_MAX];
-    int count=o2n_dump_list(folder.c_str(),names,32);
+    char names[MOST_GAMES][O2N_NAME_MAX];
+    const int found=o2n_dump_list(folder.c_str(),names,MOST_GAMES);
+
     std::vector<Game> next;
-    for(int i=0;i<count;i++){
-        Game item;
-        item.folder=names[i];
-        item.info=std::make_unique<O2nGameInfo>();
-        std::string profile=item.dir()+"/"+O2N_GAME_INFO_NAME;
-        item.hasInfo=o2n_game_info_load(item.info.get(),profile.c_str());
-        next.push_back(std::move(item));
-    }
-    listed.swap(next);
+    for(int i=0;i<found;++i)next.emplace_back(names[i]);
+    listed=std::move(next);
 }
 
-std::vector<Game>& games()
+const std::vector<Game>& o2n::ui::games()
 {
     return listed;
 }
 
-const O2nUiApp& runningApp()
+void o2n::ui::refreshApp()
+{
+    active=o2n_ui_running_app();
+}
+
+const O2nUiApp& o2n::ui::runningApp()
 {
     return active;
 }
 
-void refreshApp()
+const Game* o2n::ui::runningGame()
 {
-    o2n_ui_running_app(&active);
+    if(active.rc || !active.pid)return nullptr;
+    // of two folders with the same title the last one counts
+    const auto runs=[](const Game& item){return item.info && item.info->title_id==active.tid;};
+    const auto found=std::find_if(listed.rbegin(),listed.rend(),runs);
+    return found==listed.rend()?nullptr:&*found;
 }
 
-int runningGame()
+std::string o2n::ui::hex16(uint64_t number)
 {
-    if(active.rc || !active.pid)return -1;
-    for(size_t i=listed.size();i>0;i--){
-        auto const& item=listed[i-1];
-        if(item.hasInfo && item.info && item.info->title_id==active.tid)return static_cast<int>(i-1);
-    }
-    return -1;
-}
-
-std::string hex16(uint64_t v)
-{
-    char buffer[17];
-    std::snprintf(buffer,sizeof buffer,"%016llX",(unsigned long long)v);
-    return buffer;
-}
+    char digits[17];
+    std::snprintf(digits,sizeof digits,"%016" PRIX64,number);
+    return digits;
 }

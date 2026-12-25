@@ -1,306 +1,251 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
+//
+// Deletes parts of a game, or all of it. Which files belong to a part, and what may be deleted at
+// all, is decided in o2n/remove.h; here the player is asked and told.
 
 #include "games.hpp"
 #include "kit.hpp"
 #include "screens.hpp"
 
 #include <atomic>
-#include <deque>
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 extern "C" {
 #include "o2n/remove.h"
 }
 
-namespace o2n::ui
-{
+// Defined by their full names: what does not match the header does not compile.
+using namespace o2n::ui;
+
 namespace
 {
 
-std::string gameTitleName(const Game& game)
+// A path as it is shown: from the game's folder on, else from the PKP2NX folder on.
+std::string shortPath(const Game& game, const std::string& full)
 {
-    if (!game.hasInfo || !game.info)
-        return {};
-    char buf[O2N_NAME_MAX] = {};
-    o2n_title_file_name(game.info->name, game.folder.c_str(), buf, sizeof(buf));
-    return buf;
-}
-
-std::string shortenPath(const Game& game, const std::string& full)
-{
-    std::string gdir = game.dir() + "/";
-    if (full.compare(0, gdir.size(), gdir) == 0)
-        return full.substr(gdir.size());
-    std::string rdir = root() + "/";
-    if (full.compare(0, rdir.size(), rdir) == 0)
-        return full.substr(rdir.size());
+    for (const std::string& start : {game.dir + "/", onCard("")})
+        if (full.compare(0, start.size(), start) == 0)
+            return full.substr(start.size());
     return full;
 }
 
-std::string formatPartNote(const Game& game, const O2nRemovePlan& plan)
+// Some files of a game that are to go. Large (a plan is about 80 KiB), so there is only one,
+// shared by the question, the thread that deletes and the dialog that counts.
+struct Job
 {
-    std::string out;
-    uint32_t limit = plan.count < 4 ? plan.count : 4;
-    for (uint32_t i = 0; i < limit; ++i)
+    explicit Job(const Game& of)
+        : game(of), root(o2n_ui_root()), title(of.info ? titleOf(of) : "")
     {
-        if (i > 0)
-            out += ", ";
-        out += shortenPath(game, plan.t[i].path);
     }
-    if (plan.count > 4)
-        out += " and " + std::to_string(plan.count - 4) + " more";
-    return out;
-}
 
-std::string formatUninstallList(const Game& game, const O2nRemovePlan& plan)
-{
-    if (plan.count == 0)
-        return "games/" + game.folder;
-    std::string out;
-    for (uint32_t i = 0; i < plan.count; ++i)
+    // Finds the files of these parts. False, with the reason in `problem`, when it cannot.
+    bool find(uint32_t parts)
     {
-        if (i > 0)
-            out += " and ";
-        out += shortenPath(game, plan.t[i].path);
+        const O2nRemoveGame whose = target();
+        return o2n_remove_plan(&whose, parts, &plan, problem, sizeof(problem)) == 0;
     }
-    return out;
-}
 
-// A plan is about 80 KiB: it stays off the stack and is shared, not copied.
-using PlanPtr = std::shared_ptr<O2nRemovePlan>;
+    // Deletes them; on the background thread.
+    bool run()
+    {
+        const O2nRemoveGame whose = target();
+        const auto count          = [](void* job, uint32_t gone) {
+            static_cast<Job*>(job)->removed = gone;
+        };
+        return o2n_remove_run(&whose, &plan, count, this, problem, sizeof(problem)) == 0;
+    }
 
-struct ProgressCtx
-{
+    // The first `most` files in words, with this between them.
+    std::string list(const char* between, uint32_t most) const
+    {
+        std::string out;
+        for (uint32_t i = 0; i < plan.count && i < most; ++i)
+            out += (i ? between : "") + shortPath(game, plan.t[i].path);
+        return out;
+    }
+
+    const Game game;
+    O2nRemovePlan plan{};
+    char problem[O2N_PATH_MAX + 64] = {};
+    // Written while deleting, read by the dialog.
     std::atomic<uint32_t> removed{0};
     std::atomic<bool> done{false};
+
+  private:
+    const std::string root;  // of the card, as it was when the job was made
+    const std::string title; // the name its files in install/ have
+
+    static std::string titleOf(const Game& game)
+    {
+        char name[O2N_NAME_MAX] = {};
+        o2n_title_file_name(game.info->name, game.folder.c_str(), name, sizeof(name));
+        return name;
+    }
+
+    // Points into this job's own strings.
+    O2nRemoveGame target() const
+    {
+        return {root.c_str(), game.folder.c_str(), title.c_str()};
+    }
 };
 
-void onRemoveProgress(void* ctx, uint32_t removed)
-{
-    static_cast<ProgressCtx*>(ctx)->removed.store(removed);
-}
+using JobPtr = std::shared_ptr<Job>;
 
 // The count on the dialog, refreshed on the UI thread until the job is done.
 // It must not wait inside brls::async: borealis has one thread for those
 // tasks, and the removal itself needs it.
-void showProgress(std::shared_ptr<ProgressCtx> progress, brls::Label* status)
+void keepCounting(const JobPtr& job, brls::Label* status)
 {
-    brls::delay(200, [progress, status]() {
-        if (progress->done.load())
+    brls::delay(200, [job, status] {
+        if (job->done)
             return; // the dialog and its label may be gone
-        status->setText("Removing (" + std::to_string(progress->removed.load()) + ")");
-        showProgress(progress, status);
+        status->setText("Removing (" + std::to_string(job->removed) + ")");
+        keepCounting(job, status);
     });
 }
 
-void executeRemoval(const std::string& rootDir, const std::string& folder, const std::string& title,
-                    PlanPtr plan, std::function<void(bool, std::string)> onDone)
+// Deletes behind a dialog that cannot be closed, then calls `after` with whether all went.
+void carryOut(const JobPtr& job, std::function<void(bool)> after)
 {
-    auto* box = column();
-    box->setPadding(40.0f);
-    auto* statusLbl = text("Removing", 22.0f);
-    box->addView(statusLbl);
+    brls::Label* const status = text("Removing", 22.0f);
+    brls::Box* const inside   = column({status});
+    inside->setPadding(40.0f);
 
-    auto* dlg = new brls::Dialog(box);
-    dlg->setCancelable(false);
-    dlg->open();
+    auto* dialog = new brls::Dialog(inside);
+    dialog->setCancelable(false);
+    dialog->open();
 
-    auto progress = std::make_shared<ProgressCtx>();
-    brls::async([progress, dlg, rootDir, folder, title, plan, onDone]() {
-        char err[O2N_PATH_MAX + 64] = {};
-        const O2nRemoveGame target = { rootDir.c_str(), folder.c_str(), title.c_str() };
-        bool ok = o2n_remove_run(&target, plan.get(), onRemoveProgress, progress.get(), err,
-                                 sizeof(err)) == 0;
-        progress->done.store(true); // before the dialog closes
-        std::string errMsg(err);
-        brls::sync([dlg, ok, errMsg, onDone]() {
-            dlg->close([ok, errMsg, onDone]() {
-                if (onDone)
-                    onDone(ok, errMsg);
-            });
-        });
+    brls::async([job, dialog, after] {
+        const bool all = job->run();
+        job->done      = true; // before the dialog closes
+        brls::sync([dialog, all, after] { dialog->close([all, after] { after(all); }); });
     });
-    showProgress(progress, statusLbl);
+    keepCounting(job, status);
 }
 
+// The page behind "Remove files": a switch for each part that is there.
 class RemovePage : public Page
 {
   public:
-    explicit RemovePage(int index) : gameIndex(index)
+    RemovePage(const Game& of, int itsTab) : game(of), tab(itsTab)
     {
-        Game& game   = games()[gameIndex];
-        folderName   = game.folder;
-        displayTitle = game.displayName();
-        titleName    = gameTitleName(game);
-        rootDir      = root();
+        add({section("On the SD card")});
 
-        content->addView(section("On the SD card"));
-
-        auto partPlan     = std::make_shared<O2nRemovePlan>();
-        uint32_t rowCount = 0;
+        const auto look = std::make_shared<Job>(game);
         for (unsigned part = 0; part < O2N_RM_PARTS; ++part)
         {
-            char err[256] = {};
-            const O2nRemoveGame target = removeTarget();
-            if (o2n_remove_plan(&target, O2N_RM_BIT(part), partPlan.get(), err, sizeof(err)) != 0)
+            if (!look->find(O2N_RM_BIT(part)))
             {
-                content->addView(text(err, 19.0f));
+                add({text(look->problem, 19.0f)});
                 return;
             }
-            if (partPlan->count == 0)
-                continue;
-
-            ++rowCount;
-            Setting& s = rows.emplace_back();
-            auto* cell = new brls::BooleanCell();
-            cell->init(o2n_remove_title(part), false, [this, part](bool on) {
-                uint32_t bit = O2N_RM_BIT(part);
-                if (on)
-                    selectedBits |= bit;
-                else
-                    selectedBits &= ~bit;
-            });
-            s.cell = cell;
-            addSetting(content, s);
-            setNote(s, formatPartNote(game, *partPlan));
+            if (look->plan.count > 0)
+                addPart(part, *look);
         }
-
-        if (rowCount == 0)
-        {
-            content->addView(note("Nothing to remove", 17.0f));
-            return;
-        }
-
-        auto* r = row();
-        r->setMarginTop(24.0f);
-        auto* btn = button("Remove", ButtonKind::Danger, [this]() { onRemoveClicked(); });
-        btn->setWidth(240.0f);
-        r->addView(btn);
-        content->addView(r);
+        if (switches.empty())
+            add({note("Nothing to remove", 17.0f)});
+        else
+            add({spaced(24.0f, row({button("Remove", ButtonKind::Danger, [this] { ask(); },
+                                           240.0f)}))});
     }
 
   private:
-    int gameIndex = 0;
-    std::string rootDir;
-    std::string folderName;
-    std::string displayTitle;
-    std::string titleName;
-    uint32_t selectedBits = 0;
-    std::deque<Setting> rows;
+    const Game game;
+    const int tab;
+    std::vector<std::pair<unsigned, brls::BooleanCell*>> switches; // by part
 
-    // Points into this page's own strings.
-    O2nRemoveGame removeTarget() const
+    void addPart(unsigned part, const Job& found)
     {
-        return { rootDir.c_str(), folderName.c_str(), titleName.c_str() };
+        constexpr uint32_t SHOWN = 4;
+
+        auto* cell = new brls::BooleanCell();
+        cell->init(o2n_remove_title(part), false, [](bool) {}); // read when "Remove" is pressed
+        switches.emplace_back(part, cell);
+
+        auto* setting     = new Setting(cell);
+        std::string files = found.list(", ", SHOWN);
+        if (found.plan.count > SHOWN)
+            files += " and " + std::to_string(found.plan.count - SHOWN) + " more";
+        setting->say(files);
+        add({setting});
     }
 
-    void onRemoveClicked()
+    void ask()
     {
-        if (selectedBits == 0)
+        uint32_t parts = 0;
+        std::string names;
+        for (const auto& [part, cell] : switches)
         {
-            toast("Choose what to remove");
-            return;
+            if (!cell->isOn())
+                continue;
+            parts |= O2N_RM_BIT(part);
+            names += std::string("\n") + o2n_remove_title(part);
         }
+        if (parts == 0)
+            return toast("Choose what to remove");
+        confirm("Remove from " + game.displayName() + "?\n" + names, "Remove",
+                [this, parts] { begin(parts); });
+    }
 
-        std::string msg = "Remove from " + displayTitle + "?\n";
-        for (unsigned part = 0; part < O2N_RM_PARTS; ++part)
-        {
-            if (selectedBits & O2N_RM_BIT(part))
-                msg += std::string("\n") + o2n_remove_title(part);
-        }
-
-        confirm(msg, "Remove",
-                [this]() {
-                    auto plan = std::make_shared<O2nRemovePlan>();
-                    char err[O2N_PATH_MAX + 64] = {};
-                    const O2nRemoveGame target = removeTarget();
-                    if (o2n_remove_plan(&target, selectedBits, plan.get(), err, sizeof(err)) != 0)
-                    {
-                        alert("Couldn't remove", err);
-                        return;
-                    }
-                    int idx = gameIndex;
-                    executeRemoval(rootDir, folderName, titleName, plan,
-                                   [idx](bool ok, const std::string& runErr) {
-                                       brls::Application::popActivity(
-                                           brls::TransitionAnimation::FADE,
-                                           [idx, ok, runErr]() {
-                                               reloadTabs(idx);
-                                               if (ok)
-                                                   toast("Removed");
-                                               else
-                                                   alert("Couldn't remove everything",
-                                                         runErr + "\n\nRemove again to go on.");
-                                           });
-                                   });
-                });
+    void begin(uint32_t parts)
+    {
+        const auto job = std::make_shared<Job>(game);
+        if (!job->find(parts))
+            return alert("Couldn't remove", job->problem);
+        carryOut(job, [job, tab = tab](bool all) {
+            // This page is gone from here on.
+            brls::Application::popActivity(brls::TransitionAnimation::FADE, [job, tab, all] {
+                reloadTabs(tab);
+                if (all)
+                    toast("Removed");
+                else
+                    alert("Couldn't remove everything",
+                          std::string(job->problem) + "\n\nRemove again to go on.");
+            });
+        });
     }
 };
 
-void startUninstall(int index)
+void uninstall(const Game& game, int tab)
 {
-    Game& game          = games()[index];
-    std::string rootDir = root();
-    std::string folder  = game.folder;
-    std::string title   = gameTitleName(game);
-    std::string display = game.displayName();
+    const auto job = std::make_shared<Job>(game);
+    if (!job->find(O2N_RM_BIT(O2N_RM_GAME)))
+        return alert("Couldn't uninstall", job->problem);
 
-    auto plan           = std::make_shared<O2nRemovePlan>();
-    char err[O2N_PATH_MAX + 64] = {};
-    const O2nRemoveGame target = { rootDir.c_str(), folder.c_str(), title.c_str() };
-    if (o2n_remove_plan(&target, O2N_RM_BIT(O2N_RM_GAME), plan.get(), err, sizeof(err)) != 0)
-    {
-        alert("Couldn't uninstall", err);
-        return;
-    }
-
-    std::string what = formatUninstallList(game, *plan);
-    std::string msg  = "Uninstall " + display + "?\n\nDeletes " + what + " on the SD card.";
-    confirm(msg, "Uninstall",
-            [index, rootDir, folder, title, plan]() {
-                executeRemoval(rootDir, folder, title, plan,
-                               [index](bool ok, const std::string& runErr) {
-                                   reloadTabs(index);
-                                   if (ok)
-                                       alert("Uninstalled",
-                                             "Delete the title in System Settings > Data "
-                                             "Management.");
-                                   else
-                                       alert("Couldn't uninstall everything",
-                                             runErr + "\n\nUninstall again to go on.");
-                               });
-            });
+    std::string what = job->list(" and ", O2N_RM_TARGET_MAX);
+    if (what.empty())
+        what = "games/" + game.folder;
+    const auto after = [job, tab](bool all) {
+        reloadTabs(tab);
+        if (all)
+            alert("Uninstalled", "Delete the title in System Settings > Data Management.");
+        else
+            alert("Couldn't uninstall everything",
+                  std::string(job->problem) + "\n\nUninstall again to go on.");
+    };
+    confirm("Uninstall " + game.displayName() + "?\n\nDeletes " + what + " on the SD card.",
+            "Uninstall", [job, after] { carryOut(job, after); });
 }
 
 } // namespace
 
-brls::View* removeCard(int index)
+brls::View* o2n::ui::removeCard(const Game& game, int tab)
 {
-    auto* c = card();
-    c->addView(note("Delete this game's files on the SD card", 17.0f));
-
-    auto* r = row();
-    r->setMarginTop(14.0f);
-
-    auto* rmBtn = button("Remove files", ButtonKind::Plain, [index]() {
-        auto* frame = new brls::AppletFrame(new RemovePage(index));
-        frame->setTitle("Remove from " + games()[index].displayName());
+    const auto openPage = [game, tab] {
+        auto* frame = new brls::AppletFrame(new RemovePage(game, tab));
+        frame->setTitle("Remove from " + game.displayName());
         brls::Application::pushActivity(new brls::Activity(frame));
+    };
+    brls::Button* const all = button("Uninstall game", ButtonKind::Danger,
+                                     [game, tab] { uninstall(game, tab); }, 240.0f);
+    all->setMarginLeft(16.0f);
+    return card({
+        note("Delete this game's files on the SD card", 17.0f),
+        spaced(14.0f, row({button("Remove files", ButtonKind::Plain, openPage, 240.0f), all})),
     });
-    rmBtn->setWidth(240.0f);
-    r->addView(rmBtn);
-
-    auto* unBtn = button("Uninstall game", ButtonKind::Danger, [index]() { startUninstall(index); });
-    unBtn->setWidth(240.0f);
-    unBtn->setMarginLeft(16.0f);
-    r->addView(unBtn);
-
-    c->addView(r);
-    return c;
 }
-
-} // namespace o2n::ui

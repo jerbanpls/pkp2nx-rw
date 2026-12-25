@@ -1,5 +1,7 @@
-// The settings app's pages: the activity around them, its tabs, and the cards
-// and views that other files build for them.
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+//
+// The settings app's pages: the activity around them, and what other files build for its tabs.
 #pragma once
 
 #include <borealis.hpp>
@@ -7,7 +9,9 @@
 
 namespace o2n::ui
 {
-// ---- The screen ----
+struct Game;
+
+// ---- The screen (console_tab.cpp) ----
 
 // The one activity: header, tabs at the left, footer.
 brls::Activity* mainActivity();
@@ -15,17 +19,12 @@ brls::Activity* mainActivity();
 // with the focus on tab `focus` (or on the last game's).
 void reloadTabs(int focus);
 
-// ---- Tabs ----
+// ---- A game's tab ----
 
-brls::View* makeNoGamesTab();
-brls::View* makeGameTab(int index);
-brls::View* makeConsoleTab();
-brls::View* makeAboutTab();
-
-// ---- A game tab's cards ----
-
-// Remove files and Uninstall game (remove_page.cpp).
-brls::View* removeCard(int index);
+// Everything about one game. `tab` is where it stands, for reloadTabs.
+brls::View* makeGameTab(const Game& game, int tab);
+// Its last card: Remove files and Uninstall game (remove_page.cpp).
+brls::View* removeCard(const Game& game, int tab);
 
 // ---- The save editor (save_tab.cpp) ----
 
@@ -35,4 +34,4 @@ brls::View* makeSaveEditorTab(const std::string& gameDir);
 brls::View* saveReaderCard(const std::string& gameDir);
 // The editor's page for the game in gameDir.
 void openSaveEditor(const std::string& gameDir);
-}
+} // namespace o2n::ui

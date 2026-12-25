@@ -8,84 +8,45 @@
 #include <string_view>
 #include <utility>
 
-namespace o2n::ui
-{
-namespace color
-{
-NVGcolor background()
-{
-    return nvgRGB(17, 21, 27);
-}
-NVGcolor card()
-{
-    return nvgRGB(24, 30, 38);
-}
-NVGcolor raised()
-{
-    return nvgRGB(32, 40, 52);
-}
-NVGcolor stroke()
-{
-    return nvgRGB(39, 49, 63);
-}
-NVGcolor text()
-{
-    return nvgRGB(237, 241, 245);
-}
-NVGcolor secondary()
-{
-    return nvgRGBA(237, 241, 245, 165);
-}
-NVGcolor accent()
-{
-    return nvgRGB(56, 189, 248);
-}
-NVGcolor good()
-{
-    return nvgRGB(52, 211, 153);
-}
-NVGcolor warn()
-{
-    return nvgRGB(251, 191, 36);
-}
-NVGcolor bad()
-{
-    return nvgRGB(248, 113, 113);
-}
-} // namespace color
+// The functions of the header are defined by their full name: one that does not match its
+// declaration does not compile.
+using namespace o2n::ui;
 
 namespace
 {
 
-NVGcolor withAlpha(NVGcolor c, float a)
-{
-    c.a = a;
-    return c;
-}
-
 // A flat button of one fill. The ones that cannot be pressed share the label's grey.
 brls::ButtonStyle flatStyle(const char* fill, const char* label, const char* dimmed)
 {
-    return {
-        .shadowType              = brls::ShadowType::NONE,
-        .hideHighlightBackground = true,
-        .highlightPadding        = "brls/button/primary_highlight_padding",
-        .borderThickness         = "o2n/button/border_thickness",
-        .enabledBackgroundColor  = fill,
-        .enabledLabelColor       = label,
-        .enabledBorderColor      = fill,
-        .disabledBackgroundColor = dimmed,
-        .disabledLabelColor      = "brls/text_disabled",
-        .disabledBorderColor     = dimmed,
-    };
+    // The highlight is that of borealis' main button.
+    brls::ButtonStyle style = brls::BUTTONSTYLE_PRIMARY;
+    style.shadowType        = brls::ShadowType::NONE;
+    style.borderThickness   = "o2n/button/border_thickness";
+
+    style.enabledBackgroundColor = style.enabledBorderColor = fill;
+    style.enabledLabelColor                                 = label;
+
+    style.disabledBackgroundColor = style.disabledBorderColor = dimmed;
+    style.disabledLabelColor                                  = "brls/text_disabled";
+    return style;
 }
 
-// In the order of ButtonKind.
+// In the order of ButtonKind. borealis keeps pointers to them.
 const brls::ButtonStyle STYLES[] = {
     flatStyle("o2n/accent", "o2n/on_accent", "o2n/tonal"),
     flatStyle("o2n/tonal", "brls/text", "o2n/raised"),
     flatStyle("o2n/danger_bg", "o2n/danger_fg", "o2n/raised"),
 };
+
+// A box along this axis with these views in it.
+brls::Box* boxOf(brls::Axis axis, brls::AlignItems across, Views inside)
+{
+    auto* box = new brls::Box(axis);
+    box->setAlignItems(across);
+    for (brls::View* view : inside)
+        box->addView(view);
+    return box;
+}
 
 // Gives a box a surface with a line around it.
 brls::Box* framed(brls::Box* box, float radius, NVGcolor surface, NVGcolor line, float thickness)
@@ -99,50 +60,50 @@ brls::Box* framed(brls::Box* box, float radius, NVGcolor surface, NVGcolor line,
 
 // Every colour that is not borealis' own, by the name it has in the theme.
 const std::pair<const char*, NVGcolor> PALETTE[] = {
-    {"o2n/accent", color::accent()},
+    {"o2n/accent", color.accent},
     {"o2n/on_accent", nvgRGB(9, 24, 36)},
-    {"o2n/raised", color::raised()},
+    {"o2n/raised", color.raised},
     {"o2n/tonal", nvgRGB(38, 49, 64)},
-    {"o2n/stroke", color::stroke()},
+    {"o2n/stroke", color.stroke},
     {"o2n/danger", nvgRGBA(248, 113, 113, 220)},
     {"o2n/danger_bg", nvgRGBA(248, 113, 113, 42)},
-    {"o2n/danger_fg", color::bad()},
-    {"brls/clear", color::background()},
-    {"brls/background", color::card()},
-    {"brls/text", color::text()},
+    {"o2n/danger_fg", color.bad},
+    {"brls/clear", color.background},
+    {"brls/background", color.card},
+    {"brls/text", color.text},
     {"brls/text_disabled", nvgRGBA(237, 241, 245, 80)},
     {"brls/backdrop", nvgRGBA(0, 0, 0, 190)},
-    {"brls/accent", color::accent()},
+    {"brls/accent", color.accent},
     {"brls/click_pulse", nvgRGBA(56, 189, 248, 40)},
-    {"brls/highlight/background", color::raised()},
-    {"brls/highlight/color1", color::accent()},
+    {"brls/highlight/background", color.raised},
+    {"brls/highlight/color1", color.accent},
     {"brls/highlight/color2", nvgRGB(125, 211, 252)},
-    {"brls/applet_frame/separator", color::stroke()},
+    {"brls/applet_frame/separator", color.stroke},
     {"brls/sidebar/background", nvgRGB(13, 17, 22)},
-    {"brls/sidebar/active_item", color::accent()},
-    {"brls/sidebar/separator", color::stroke()},
-    {"brls/header/border", color::stroke()},
-    {"brls/header/rectangle", color::accent()},
-    {"brls/header/subtitle", color::secondary()},
-    {"brls/button/primary_enabled_background", color::accent()},
+    {"brls/sidebar/active_item", color.accent},
+    {"brls/sidebar/separator", color.stroke},
+    {"brls/header/border", color.stroke},
+    {"brls/header/rectangle", color.accent},
+    {"brls/header/subtitle", color.secondary},
+    {"brls/button/primary_enabled_background", color.accent},
     {"brls/button/primary_enabled_text", nvgRGB(9, 24, 36)},
-    {"brls/button/default_enabled_background", color::raised()},
-    {"brls/button/default_enabled_text", color::text()},
-    {"brls/button/enabled_border_color", color::stroke()},
-    {"brls/list/listItem_value_color", color::accent()},
-    {"brls/spinner/bar_color", color::accent()},
+    {"brls/button/default_enabled_background", color.raised},
+    {"brls/button/default_enabled_text", color.text},
+    {"brls/button/enabled_border_color", color.stroke},
+    {"brls/list/listItem_value_color", color.accent},
+    {"brls/spinner/bar_color", color.accent},
 };
 
 } // namespace
 
-void readArguments(int argc, char* argv[])
+void o2n::ui::readArguments(int argc, char* argv[])
 {
     const std::string_view more = "-d";
     if (std::find(argv, argv + argc, more) != argv + argc)
         brls::Logger::setLogLevel(brls::LogLevel::LOG_DEBUG);
 }
 
-bool openWindow(const std::string& locale)
+bool o2n::ui::openWindow(const std::string& locale)
 {
     brls::Platform::APP_LOCALE_DEFAULT = locale;
     if (!brls::Application::init())
@@ -154,7 +115,7 @@ bool openWindow(const std::string& locale)
     return true;
 }
 
-void applyStyle()
+void o2n::ui::applyStyle()
 {
     brls::Style st = brls::getStyle();
     st.addMetric("brls/button/corner_radius", 24.0f);
@@ -176,93 +137,94 @@ void applyStyle()
     brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
 }
 
-brls::Box* column()
+brls::Box* o2n::ui::column(Views inside)
 {
-    auto* box = new brls::Box(brls::Axis::COLUMN);
-    box->setAlignItems(brls::AlignItems::STRETCH);
-    return box;
+    return boxOf(brls::Axis::COLUMN, brls::AlignItems::STRETCH, inside);
 }
 
-brls::Box* row()
+brls::Box* o2n::ui::row(Views inside)
 {
-    auto* box = new brls::Box(brls::Axis::ROW);
-    box->setAlignItems(brls::AlignItems::CENTER);
-    return box;
+    return boxOf(brls::Axis::ROW, brls::AlignItems::CENTER, inside);
 }
 
-brls::Label* text(const std::string& value, float size, NVGcolor c)
+brls::Box* o2n::ui::card(Views inside)
 {
-    auto* lbl = new brls::Label();
-    lbl->setText(value);
-    lbl->setFontSize(size);
-    lbl->setTextColor(c);
-    return lbl;
-}
-
-brls::Label* note(const std::string& value, float size)
-{
-    auto* lbl = text(value, size, color::secondary());
-    lbl->setIsWrapping(true);
-    return lbl;
-}
-
-brls::Box* card()
-{
-    auto* box = framed(column(), 14.0f, color::card(), color::stroke(), 1.0f);
+    brls::Box* box = framed(column(inside), 14.0f, color.card, color.stroke, 1.0f);
     box->setPadding(18.0f, INSET, 18.0f, INSET);
     return box;
 }
 
-brls::Box* pill(const std::string& value, NVGcolor c)
+brls::Label* o2n::ui::text(const std::string& words, float size, const NVGcolor& ink)
 {
-    auto* box = framed(row(), 13.0f, withAlpha(c, 0.16f), c, 1.5f);
+    auto* label = new brls::Label();
+    label->setFontSize(size);
+    label->setTextColor(ink);
+    label->setText(words);
+    return label;
+}
+
+brls::Label* o2n::ui::note(const std::string& words, float size)
+{
+    brls::Label* label = text(words, size, color.secondary);
+    label->setIsWrapping(true);
+    return label;
+}
+
+brls::Header* o2n::ui::section(const std::string& title)
+{
+    auto* header = spaced(28.0f, new brls::Header());
+    header->setTitle(title);
+    return header;
+}
+
+brls::Box* o2n::ui::pill(const std::string& words, const NVGcolor& ink)
+{
+    NVGcolor tint = ink;
+    tint.a        = 0.16f;
+
+    brls::Box* box = framed(row({text(words, 15.0f, ink)}), 13.0f, tint, ink, 1.5f);
     box->setPadding(4.0f, 12.0f, 4.0f, 12.0f);
-    box->addView(text(value, 15.0f, c));
     return box;
 }
 
-brls::Header* section(const std::string& title)
+brls::Button* o2n::ui::button(const std::string& label, ButtonKind kind,
+                              std::function<void()> onClick, float width)
 {
-    auto* hdr = new brls::Header();
-    hdr->setTitle(title);
-    hdr->setMarginTop(28.0f);
-    return hdr;
-}
-
-brls::Button* button(const std::string& label, ButtonKind kind, std::function<void()> onClick)
-{
-    auto* btn = new brls::Button();
-    btn->setText(label);
-    btn->setHeight(48.0f);
-    btn->setStyle(&STYLES[static_cast<int>(kind)]);
-    btn->registerClickAction([onClick](brls::View*) {
+    auto* made = new brls::Button();
+    made->setStyle(&STYLES[static_cast<int>(kind)]);
+    made->setText(label);
+    made->setHeight(48.0f);
+    if (width != brls::View::AUTO)
+        made->setWidth(width);
+    made->registerClickAction([onClick](brls::View*) {
         if (onClick)
             onClick();
         return true;
     });
-    return btn;
+    return made;
 }
 
 Page::Page()
 {
-    content = column();
     content->setPadding(24.0f, SIDE, 40.0f, SIDE);
     setContentView(content);
 
-    // The page itself can take the focus, for one with nothing to select; it is not seen.
-    setFocusable(true);
-    setHideClickAnimation(true);
+    // borealis lets a scrolling frame take the focus itself, which a page with nothing to select
+    // needs to be scrolled. It is not seen.
     setHideHighlight(true);
     setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
 
-    // Up and down scroll: no hints for them, and they repeat while held.
-    const auto onVertical = [this](brls::ControllerButton pressed, brls::FocusDirection towards) {
+    // No hints for these two, and they repeat while held.
+    for (const bool down : {false, true})
         registerAction(
-            "", pressed, [this, towards](brls::View*) { return handleVertical(towards); }, true,
-            true);
-    };
-    onVertical(brls::BUTTON_NAV_UP, brls::FocusDirection::UP);
-    onVertical(brls::BUTTON_NAV_DOWN, brls::FocusDirection::DOWN);
+            "", down ? brls::BUTTON_NAV_DOWN : brls::BUTTON_NAV_UP,
+            [this, down](brls::View*) { return goVertically(down); }, true, true);
+}
+
+void Page::add(Views views)
+{
+    for (brls::View* view : views)
+        content->addView(view);
 }
 
 brls::View* Page::getDefaultFocus()
@@ -274,30 +236,38 @@ brls::View* Page::getDefaultFocus()
     return content->getHeight() > getVisibleFrame().getHeight() + 1.0f ? this : nullptr;
 }
 
-brls::View* Page::getNextFocus(brls::FocusDirection direction, brls::View* currentView)
+// Where the focus goes when nothing in the content is left on that side.
+brls::View* Page::getNextFocus(brls::FocusDirection towards, brls::View* from)
 {
-    const bool vertical = direction == brls::FocusDirection::UP || direction == brls::FocusDirection::DOWN;
-    if (asking && vertical && (currentView == content || currentView == this))
-        return nullptr;
-    // Out of the page: from its content past what a scrolling frame does with that, and from the
-    // page, which is no part of itself, straight to what is around it.
-    if (vertical && currentView == content)
-        return brls::Box::getNextFocus(direction, currentView);
-    if (currentView == this)
-        return hasParent() ? getParent()->getNextFocus(direction, this) : nullptr;
-    return brls::ScrollingFrame::getNextFocus(direction, currentView);
+    // The page is no part of itself: with the focus on it, what is around it is asked.
+    if (from == this)
+        return getParent()->getNextFocus(towards, this);
+    // A scrolling frame would first take the focus itself to scroll on. That is done in
+    // goVertically, so here it is a plain box.
+    return Box::getNextFocus(towards, from);
 }
 
-bool Page::hasNeighbour(brls::View* view, brls::FocusDirection direction)
+// Whether up or down leads from here to another view of the content. borealis would go on
+// asking outside the page.
+bool Page::hasNeighbour(brls::View* from, bool down)
 {
-    asking           = true;
-    const bool found = view->getNextFocus(direction, view) != nullptr;
-    asking           = false;
-    return found;
+    for (brls::View* at = from; at && at != content && at != this; at = at->getParent())
+    {
+        brls::Box* const around = at->getParent();
+        if (!around || around->getAxis() != brls::Axis::COLUMN)
+            continue;
+        const auto& all    = around->getChildren();
+        const auto here    = std::find(all.begin(), all.end(), at);
+        const auto selects = [](brls::View* other) { return other->getDefaultFocus() != nullptr; };
+        if (down ? std::any_of(std::next(here), all.end(), selects)
+                 : std::any_of(all.begin(), here, selects))
+            return true;
+    }
+    return false;
 }
 
 // True when it scrolled. Else borealis moves the focus, inside the page or out of it.
-bool Page::handleVertical(brls::FocusDirection direction)
+bool Page::goVertically(bool down)
 {
     brls::View* const focused = brls::Application::getCurrentFocus();
     if (!focused)
@@ -305,82 +275,73 @@ bool Page::handleVertical(brls::FocusDirection direction)
     // A row scrolled out of sight on this side is not gone on from: first it has to come back.
     // Both frames are on the screen; getVisibleFrame counts from the content's top. The page
     // itself with the focus has no neighbour, and scrolls.
-    const bool down       = direction == brls::FocusDirection::DOWN;
     const brls::Rect page = getFrame(), row = focused->getFrame();
     const bool inSight    = down ? row.getMinY() < page.getMaxY() : row.getMaxY() > page.getMinY();
-    if (inSight && hasNeighbour(focused, direction))
+    if (inSight && hasNeighbour(focused, down))
         return false;
-    return stepScroll(down ? 1 : -1);
+    return scroll(down);
 }
 
-// By a third of what is seen, up (-1) or down (1). False at the end.
-bool Page::stepScroll(int sign)
+// By a third of what is seen. False at the end.
+bool Page::scroll(bool down)
 {
     const float seen = getVisibleFrame().getHeight(), now = getContentOffsetY();
     const float last = std::max(0.0f, content->getHeight() - seen);
-    const float next = std::clamp(now + sign * (seen / 3.0f), 0.0f, last);
+    const float step = seen / 3.0f;
+    const float next = std::clamp(down ? now + step : now - step, 0.0f, last);
     if (std::fabs(next - now) < 0.5f)
         return false;
     setContentOffsetY(next, true);
     return true;
 }
 
-void addSetting(brls::Box* box, Setting& s)
+Setting::Setting(brls::DetailCell* cell) : brls::Box(brls::Axis::COLUMN), remark(note(""))
 {
-    s.cell->setHeight(64.0f);
-    s.cell->setLineBottom(0.0f);
+    setAlignItems(brls::AlignItems::STRETCH);
+    // The line goes below the note, not between the two.
+    setLineBottom(1.0f);
+    setLineColor(color.stroke);
 
-    // The line under a setting goes below its note, not between the two.
-    s.noteLabel = note("");
-    s.noteLabel->setLineHeight(1.35f);
-    s.noteLabel->setMargins(8.0f, INSET, 16.0f, INSET);
+    cell->setHeight(64.0f);
+    cell->setLineBottom(0.0f);
+    addView(cell);
 
-    auto* both = column();
-    both->setLineBottom(1.0f);
-    both->setLineColor(color::stroke());
-    both->addView(s.cell);
-    both->addView(s.noteLabel);
-    box->addView(both);
+    remark->setLineHeight(1.35f);
+    remark->setMargins(8.0f, INSET, 16.0f, INSET);
+    addView(remark);
 }
 
-void setNote(Setting& s, const std::string& value, NVGcolor c)
+void Setting::say(const std::string& words, const NVGcolor& ink)
 {
-    brls::Label* const under = s.noteLabel;
-    if (!under)
-        return;
-    // Nothing to say takes no room either.
-    under->setVisibility(value.empty() ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
-    under->setTextColor(c);
-    under->setText(value);
+    remark->setVisibility(words.empty() ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
+    remark->setTextColor(ink);
+    remark->setText(words);
 }
-
-void toast(const std::string& message) { brls::Application::notify(message); }
 
 namespace
 {
-// A dialog with its first button, which only closes it.
-brls::Dialog* dialogWith(const std::string& body, const char* dismiss)
+// Opens a dialog. Its first button only closes it; the second one, if there is any, also acts.
+void ask(const std::string& body, const char* dismiss, const std::string& yes = "",
+         std::function<void()> onYes = nullptr)
 {
-    auto* box = new brls::Dialog(body);
-    box->addButton(dismiss, [] {});
-    return box;
+    auto* dialog = new brls::Dialog(body);
+    dialog->addButton(dismiss, [] {});
+    if (!yes.empty())
+        dialog->addButton(yes, onYes ? onYes : [] {});
+    dialog->open();
 }
 } // namespace
 
-void alert(const std::string& title, const std::string& message)
+void o2n::ui::alert(const std::string& title, const std::string& message)
 {
     // borealis' dialog has no title of its own.
-    dialogWith(title.empty() ? message : title + "\n\n" + message, "OK")->open();
+    ask(title.empty() ? message : title + "\n\n" + message, "OK");
 }
 
-void confirm(const std::string& message, const std::string& yes, std::function<void()> onYes)
+void o2n::ui::confirm(const std::string& message, const std::string& yes,
+                      std::function<void()> onYes)
 {
-    auto* question = dialogWith(message, "Cancel");
-    question->addButton(yes, [onYes] {
-        if (onYes)
-            onYes();
-    });
-    question->open();
+    ask(message, "Cancel", yes, std::move(onYes));
 }
 
-} // namespace o2n::ui
+void o2n::ui::toast(const std::string& message) { brls::Application::notify(message); }
