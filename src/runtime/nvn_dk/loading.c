@@ -467,7 +467,7 @@ static void present_probes(NvnQueueHost *q, const NvnWinHost *w, const DkImageVi
 /* One picture on the screen: window texture idx (dark grey if it has no
    image) with the strip over it, and for a present of the game the
    diagnostics that go with one. stall_ms: 0, or how long the game has not
-   presented (o2n_nvn_idle). hold: the gated frames it ends (0: none). */
+   presented (o2n_nvn_show_stall). hold: the gated frames it ends (0: none). */
 static Shown present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_t stall_ms,
                            uint32_t hold)
 {
@@ -512,7 +512,7 @@ static void present_crop(const NvnCall *c, int32_t crop[4])
     memcpy(crop, &c->a[4], 4 * sizeof(crop[0]));
 }
 
-/* For the stall banner (o2n_nvn_idle): what is on the screen, since when. */
+/* For the stall banner (o2n_nvn_show_stall): what is on the screen, since when. */
 static void ovl_present_seen(uint32_t qslot, uint32_t wslot, uint32_t idx, uint64_t now)
 {
     g_ovl.first_present = g_ovl.first_present ? g_ovl.first_present : now;

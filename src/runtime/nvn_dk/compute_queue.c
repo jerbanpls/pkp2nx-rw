@@ -306,12 +306,13 @@ static uint32_t sgt_fps_now(void)
 
 /* The timers and counters of the frame pacing summary, which come later in
    the file: a queue's draws, dispatches, binds, barriers and copies, */
-static void fp_bind(NvnQueueHost *q, const RecRenderTargets *r, uint32_t n, bool has_depth);
-static void fp_count(const NvnQueueHost *q, bool barrier, uint32_t bits);
+static void fp_bind(NvnQueueHost *q, uint32_t n, uint32_t colour_slot, uint32_t depth_slot);
+static void fp_barrier(const NvnQueueHost *q, uint32_t bits);
+static void fp_clear(NvnQueueHost *q);
+static void fp_copy(NvnQueueHost *q);
 static void fp_dispatch(NvnQueueHost *q, uint64_t key, const uint32_t groups[3]);
 static void fp_draw(NvnQueueHost *q);
-static void fp_note(NvnQueueHost *q, bool copy);
 /* and the compute work of queues that do not present. */
 static void oq_big(void);
-static void oq_end(NvnQueueHost *q);
-static bool oq_start(NvnQueueHost *q, uint64_t key);
+static void oq_end(NvnQueueHost *q, DkGpuAddr end);
+static DkGpuAddr oq_start(NvnQueueHost *q, uint64_t key);

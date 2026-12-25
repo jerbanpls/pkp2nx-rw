@@ -8,7 +8,7 @@
  * rates, memory, the end of the log. It is drawn by the CPU with libnx's
  * console font, into two buffers in turn, and copied by the GPU onto the
  * swapchain image once the game's picture is there. If no present comes for
- * OVL_STALL_NS, o2n_nvn_idle presents the old picture once more from the
+ * OVL_STALL_NS, o2n_nvn_show_stall presents the old picture once more from the
  * service thread, now with a banner that says the game has stalled. */
 #define OVL_LINES 8u
 #define OVL_LOG_LINES (OVL_LINES - 3u) /* below the status, rates and memory lines */

@@ -682,7 +682,7 @@ static uint64_t g_co_cs;      /* dispatches into an open stretch: they may overl
 static uint64_t g_co_key[CO_KEYS], g_co_cskey[CO_KEYS]; /* logged: before a draw, a dispatch */
 static uint32_t g_co_nkey, g_co_ncskey;
 
-static uint64_t fp_stage_key(const NvnQueueHost *q, uint32_t st);
+static uint64_t prog_stage_key(const NvnProgHost *p, uint32_t stage);
 
 static uint32_t compute_gap(const NvnQueueHost *q)
 {
@@ -714,6 +714,7 @@ static void compute_order(NvnQueueHost *q)
     }
     q->compute.open = false; /* compute_gap reads the bits only */
     const uint32_t gap = compute_gap(q);
+    const NvnProgHost *const vertex = nvn_prog_host(q->rs.prog.gfx[DkStage_Vertex]);
     g_co_open[gap]++;
     for (uint32_t j = 0; j < q->compute.nkeys; j++) {
         const uint64_t key = q->compute.keys[j];
@@ -722,7 +723,7 @@ static void compute_order(NvnQueueHost *q)
                           "shader %016lx) with %s in between; it is number %u of the %u shaders "
                           "since the last barrier that waited for compute work (line %u of at "
                           "most %u about such shaders)",
-                          queue_index(q) + 1, LU(key), LU(fp_stage_key(q, DkStage_Vertex)),
+                          queue_index(q) + 1, LU(key), LU(prog_stage_key(vertex, DkStage_Vertex)),
                           k_co_gap[gap], j + 1, (unsigned)q->compute.nkeys, g_co_nkey, CO_KEYS);
         }
     }
