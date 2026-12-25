@@ -12,6 +12,7 @@
 // it back on placement / close. Two stacks merge when their packed words are equal and the count stays within the max stack
 // (layout::kMaxStack, one value for every item).
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <string>
 
@@ -33,6 +34,11 @@ constexpr uint64_t with_count(uint64_t p, uint32_t n) { return (p & ~kCountMask)
 constexpr uint64_t kMoved = uint64_t{0x7fffffff} | kCountMask;
 constexpr uint64_t moved_of(uint64_t p) { return p & kMoved; }
 constexpr uint64_t moved_into(uint64_t dst, uint64_t src) { return (dst & ~kMoved) | (src & kMoved); }
+
+// How many of the bag's slots the player has unlocked: the first ones. An item in a later slot is out of reach.
+inline uint32_t bag_open_slots(::Ctx* c, uint64_t base) {
+    return std::min<uint32_t>(guest::call(c, base + layout::kBagCapacity, 0) & 0xff, layout::kBagSlots);
+}
 
 // An item's record in the item table (the table at +0 while the manager does not hold it yet, pkp_tables.h); 0 if none.
 inline uint64_t record(::Ctx* c, uint64_t base, uint32_t id) {

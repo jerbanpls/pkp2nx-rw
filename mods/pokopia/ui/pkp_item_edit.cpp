@@ -7,7 +7,7 @@
 //  * Offline the bag is 120 slots at save common + layout::kBagOffline; every slot holds the slot vtable. A bag whose slots do not is not
 //    read at all, so a save that is not loaded, or another layout, shows no stacks instead of a guess.
 //  * set_count writes only the count byte of a slot that already holds an item, the same 8-byte store the game's own sort does when it
-//    merges stacks. add_item ("add any item") also fills empty slots: the packed word's bits above the id (13..30,
+//    merges stacks. add_item ("add any item") also fills empty slots the player has unlocked: the packed word's bits above the id (13..30,
 //    per-item data, pkp_items.h) are copied from a stack of the same item when the bag has one, else left 0. Whether 0 is right for
 //    every item is not known; a console test should add an item the bag does not hold and use it.
 //  * The count stays within 1 and the game's max stack (layout::kMaxStack), the range the game's own stacking keeps.
@@ -161,6 +161,7 @@ uint32_t add_item(::Ctx* c, uint32_t id, uint32_t count, bool on) {
         return 0;
     }
     if (count > mx * layout::kBagSlots) count = mx * layout::kBagSlots;
+    const uint32_t open = items::bag_open_slots(c, g.base);
     uint32_t left = count;
     uint64_t templ = 0;   // the packed word of a stack of this item, when there is one
     for (uint32_t i = 0; i < layout::kBagSlots && left; ++i) {   // top up the stacks of this item
@@ -174,7 +175,7 @@ uint32_t add_item(::Ctx* c, uint32_t id, uint32_t count, bool on) {
         wr<uint64_t>(at, items::with_count(p, have + put));
         left -= put;
     }
-    for (uint32_t i = 0; i < layout::kBagSlots && left; ++i) {   // then the empty slots, first first
+    for (uint32_t i = 0; i < open && left; ++i) {   // then the empty slots the player has unlocked, first first
         const uint64_t at = arr + i * items::kSlotSize + items::kSlotPayload;
         const uint64_t p = rd<uint64_t>(at);
         if (items::id_of(p) || items::count_of(p)) continue;
@@ -183,7 +184,8 @@ uint32_t add_item(::Ctx* c, uint32_t id, uint32_t count, bool on) {
         wr<uint64_t>(at, items::moved_into(p, items::with_count(word, put)));
         left -= put;
     }
-    NXLOG_I(kTag, "item editor: add item 0x%x x%u -> %u added%s", id, count, count - left, left ? " (the bag is full)" : "");
+    NXLOG_I(kTag, "item editor: add item 0x%x x%u -> %u added%s (%u of %u slots unlocked)", id, count, count - left,
+            left ? ", the bag is full" : "", open, layout::kBagSlots);
     return count - left;
 }
 

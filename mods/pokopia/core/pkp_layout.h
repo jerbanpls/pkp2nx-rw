@@ -184,6 +184,7 @@ constexpr uint64_t kSavePlayTime = V300(0x4b1d38ull, 0x4a5418ull);   // double: 
 constexpr uint64_t kSaveCommon = V300(0x1401df0ull, 0x13d4920ull);    // the common block
 constexpr uint64_t kBagOffline = 0x830;          // common block: the bag's slots while offline (m_useItemInventoryOffline)
 constexpr uint32_t kBagSlots = 120;
+constexpr uint64_t kBagCapacity = M(0x317ac8);     // () -> u8: how many of them the player has unlocked
 constexpr uint64_t kBagOnline = 0x10;           // common block: the bag's slots in a Link Play visit and on Cloud Island (R+0x13d4930)
 constexpr uint32_t kBagWholeSlots = 130;        // a whole bag: the 120 slots, then inventory kind 4's 10 (bag + 0x780); 0x820 bytes, as
                                                 // the game copies one (its per-user table, the host's visitor mirror)
