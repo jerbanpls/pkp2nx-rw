@@ -352,7 +352,6 @@ static void rb_arm(uint64_t frame)
     g_rb_state = 1; /* the frame's passes are copied */
 }
 
-static bool target_view(const RecTarget *t, DkImageView *v);
 
 /* Copies cw x ch texels at x, y to gpu, rows without gaps. */
 static void rb_copy(NvnQueueHost *q, const DkImageView *v, uint32_t x, uint32_t y, uint32_t cw,

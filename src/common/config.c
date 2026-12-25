@@ -62,22 +62,14 @@ const char *o2n_level_name(int level)
 
 /* Profile keys that are gone: the line is refused at boot, and the message
    says what took over. */
-static const struct {
-    const char *key;
-    const char *why;
-} k_gone_keys[] = {
+static const O2nGoneKey k_gone_keys[] = {
     {"reclaim_own", "the runtime now hands back on its own what the game maps for itself"},
     {"gpu_compute_order", "the runtime no longer inserts those barriers"},
 };
-#define GONE_COUNT ((uint32_t)(sizeof k_gone_keys / sizeof k_gone_keys[0]))
 
-const char *o2n_config_gone(uint32_t key, const char **why)
+const O2nGoneKey *o2n_config_gone(uint32_t key)
 {
-    if (key >= GONE_COUNT)
-        key = 0;
-    if (why)
-        *why = k_gone_keys[key].why;
-    return k_gone_keys[key].key;
+    return k_gone_keys + (key < O2N_ARRAY_SIZE(k_gone_keys) ? key : 0);
 }
 
 /* ---------------------------------------------------------------------- */
@@ -364,11 +356,36 @@ bool o2n_config_set_option(O2nConfig *cfg, const char *name, bool on)
     return true;
 }
 
+/* A size the player may ask for; one that is not good changes nothing. */
+static bool take_size(const char *val, uint16_t *w, uint16_t *h)
+{
+    uint32_t wide, high;
+    const bool good = parse_size(val, 16, 4096, &wide, &high);
+    if (good) {
+        *w = (uint16_t)wide;
+        *h = (uint16_t)high;
+    }
+    return good;
+}
+
+/* The upscaler by its name, which the profile may bring; "none" is kept as no name. */
+static void take_upscaling(O2nConfig *cfg, const char *val)
+{
+    size_t n = 0;
+    while (is_alnum(val[n]) || val[n] == '_')
+        n++;
+    if (!n || val[n] || n >= sizeof cfg->upscaling)
+        return;
+    const bool none = !strcmp(val, "none");
+    o2n_strlcpy(cfg->upscaling, none ? "" : val, sizeof cfg->upscaling);
+    cfg->upscaling_set = true;
+}
+
 static void settings_line(O2nConfig *cfg, const char *key, char *val)
 {
     int c;
     bool b;
-    uint32_t n, w, h;
+    uint32_t n;
 
     if (!strcmp(key, "log_level")) {
         if (!strcmp(val, "off"))
@@ -407,37 +424,16 @@ static void settings_line(O2nConfig *cfg, const char *key, char *val)
         else if (parse_num_in(val, O2N_FPS_LIMIT_MIN, O2N_FPS_LIMIT_MAX, &n))
             cfg->fps_limit = n;
     } else if (!strcmp(key, "render")) {
-        if (parse_size(val, 16, 4096, &w, &h)) {
-            cfg->render_w = (uint16_t)w;
-            cfg->render_h = (uint16_t)h;
-            cfg->render_set = true;
-        }
+        cfg->render_set |= take_size(val, &cfg->render_w, &cfg->render_h);
     } else if (!strcmp(key, "upscaling")) {
-        if (!strcmp(val, "none")) {
-            cfg->upscaling[0] = 0;
-            cfg->upscaling_set = true;
-        } else if (*val && strlen(val) < sizeof cfg->upscaling) {
-            bool ok = true;
-            for (const char *p = val; *p; p++) {
-                if (!is_alnum(*p) && *p != '_')
-                    ok = false;
-            }
-            if (ok) {
-                o2n_strlcpy(cfg->upscaling, val, sizeof cfg->upscaling);
-                cfg->upscaling_set = true;
-            }
-        }
+        take_upscaling(cfg, val);
     } else if (!strcmp(key, "dynamic")) {
         if (parse_onoff(val, &b)) {
             cfg->dynamic = b;
             cfg->dynamic_set = true;
         }
     } else if (!strcmp(key, "dynamic_floor")) {
-        if (parse_size(val, 16, 4096, &w, &h)) {
-            cfg->floor_w = (uint16_t)w;
-            cfg->floor_h = (uint16_t)h;
-            cfg->floor_set = true;
-        }
+        cfg->floor_set |= take_size(val, &cfg->floor_w, &cfg->floor_h);
     } else if (!strcmp(key, "texture_size")) {
         if (!strcmp(val, "full")) {
             cfg->texture_size = 0;
@@ -1573,19 +1569,11 @@ static void game_line(Reader *r, const char *key, char *val)
                 MARK_BAD(r, texture_size_bad_line);
         }
     } else if (!strcmp(key, "render")) {
-        if (parse_size(val, 16, 4096, &w, &h)) {
-            gi->render_w = (uint16_t)w;
-            gi->render_h = (uint16_t)h;
-        } else {
+        if (!take_size(val, &gi->render_w, &gi->render_h))
             MARK_BAD(r, render_bad_line);
-        }
     } else if (!strcmp(key, "dynamic_floor")) {
-        if (parse_size(val, 16, 4096, &w, &h)) {
-            gi->floor_w = (uint16_t)w;
-            gi->floor_h = (uint16_t)h;
-        } else {
+        if (!take_size(val, &gi->floor_w, &gi->floor_h))
             MARK_BAD(r, floor_bad_line);
-        }
     } else if (!strcmp(key, "gpu_swapchain_images")) {
         static const char *const names[] = {"game", "2", "3", "4"};
         int i = find_choice(val, names, 4);
@@ -1669,8 +1657,8 @@ static void game_line(Reader *r, const char *key, char *val)
     } else if (!strcmp(key, "scene_fxaa")) {
         fxaa_line(r, val);
     } else {
-        for (uint32_t i = 0; i < GONE_COUNT; i++) {
-            if (!strcmp(key, k_gone_keys[i].key) && !gi->gone_line) {
+        for (uint32_t i = 0; i < O2N_ARRAY_SIZE(k_gone_keys); i++) {
+            if (!strcmp(key, k_gone_keys[i].name) && !gi->gone_line) {
                 gi->gone_line = r->line;
                 gi->gone_key = i;
             }
@@ -1727,57 +1715,55 @@ static int plain_member(const O2nGameInfo *gi)
     return gi->upscale_plain[0] ? gi_option_index(gi, gi->upscale_plain) : -1;
 }
 
-bool o2n_option_on(const O2nGameInfo *gi, const O2nConfig *cfg, uint32_t k, bool *chosen)
+/* What the player's line for this option says, or else otherwise. */
+static O2nOptionState own_line(const O2nConfig *cfg, const char *name, bool otherwise)
 {
-    bool made = false;
-    bool on;
-    if (k >= gi->option_count) {
-        if (chosen)
-            *chosen = false;
-        return false;
-    }
-    const O2nOption *opt = &gi->option[k];
-    on = opt->default_on;
-    if (value_in_group(opt->name, gi->upscale_group)) {
-        int m = o2n_upscaling_member(gi, cfg);
-        if (m < 0)
-            m = plain_member(gi);
-        on = (int)k == m;
-        made = cfg && cfg->upscaling_set;
-    } else if (cfg) {
-        if (o2n_option_group_len(opt->name)) {
-            /* A choice for any member of the group decides for all of it: the
-               first member (in the profile's order) chosen on is on. */
-            int first_on = -1;
-            for (uint32_t i = 0; i < gi->option_count; i++) {
-                if (!o2n_option_same_group(gi->option[i].name, opt->name))
-                    continue;
-                int c = cfg_option_index(cfg, gi->option[i].name);
-                if (c < 0)
-                    continue;
-                made = true;
-                if (cfg->option_on[c] && first_on < 0)
-                    first_on = (int)i;
-            }
-            if (made)
-                on = (int)k == first_on;
-        } else {
-            int c = cfg_option_index(cfg, opt->name);
-            if (c >= 0) {
-                made = true;
-                on = cfg->option_on[c];
-            }
-        }
-    }
-    if (chosen)
-        *chosen = made;
-    return on;
+    const int line = cfg ? cfg_option_index(cfg, name) : -1;
+    if (line < 0)
+        return (O2nOptionState){.on = otherwise};
+    return (O2nOptionState){.on = cfg->option_on[line], .chosen = true};
 }
 
+/* Of a group one member is on: the first, in the profile's order, that a line turns on.
+   Lines that turn members off leave none; only without any line the defaults count. */
+static O2nOptionState in_group(const O2nGameInfo *gi, const O2nConfig *cfg, const O2nOption *opt)
+{
+    O2nOptionState state = {.on = opt->default_on};
+    for (const O2nOption *mate = gi->option; mate != gi->option + gi->option_count; mate++) {
+        if (!o2n_option_same_group(mate->name, opt->name))
+            continue;
+        const O2nOptionState line = own_line(cfg, mate->name, false);
+        if (line.on)
+            return (O2nOptionState){.on = mate == opt, .chosen = true};
+        if (line.chosen)
+            state = line;
+    }
+    return state;
+}
+
+O2nOptionState o2n_option_state(const O2nGameInfo *gi, const O2nConfig *cfg, uint32_t k)
+{
+    if (k >= gi->option_count)
+        return (O2nOptionState){0};
+    const O2nOption *const opt = &gi->option[k];
+    if (value_in_group(opt->name, gi->upscale_group)) {
+        /* The upscaling setting decides, not an option line. */
+        const int named = o2n_upscaling_member(gi, cfg);
+        const int member = named < 0 ? plain_member(gi) : named;
+        return (O2nOptionState){.on = member == (int)k, .chosen = cfg && cfg->upscaling_set};
+    }
+    if (o2n_option_group_len(opt->name))
+        return in_group(gi, cfg, opt);
+    return own_line(cfg, opt->name, opt->default_on);
+}
+
+/* The sizes on offer are all 16 to 9: so many times 32 x 18. */
+#define WIDE(n) {(n) * 32, (n) * 18}
 static const O2nSize k_sizes[O2N_RENDER_SIZE_MAX] = {
-    {1280, 720}, {1152, 648}, {1024, 576}, {960, 540}, {864, 486}, {768, 432},
-    {704, 396},  {640, 360},  {576, 324},  {512, 288}, {448, 252}, {416, 234},
+    WIDE(40), WIDE(36), WIDE(32), WIDE(30), WIDE(27), WIDE(24),
+    WIDE(22), WIDE(20), WIDE(18), WIDE(16), WIDE(14), WIDE(13),
 };
+#undef WIDE
 
 /* A size the game's scene can be drawn at: the same whole number of its steps below the
    largest in width and height. A game without steps has the largest only. */
@@ -1830,7 +1816,7 @@ bool o2n_scene_fxaa(const O2nGameInfo *gi, const O2nConfig *cfg)
 {
     if (!gi->scene_fxaa)
         return false;
-    return gi->scene_fxaa_opt == 0 || o2n_option_on(gi, cfg, gi->scene_fxaa_opt - 1, NULL);
+    return gi->scene_fxaa_opt == 0 || o2n_option_on(gi, cfg, gi->scene_fxaa_opt - 1);
 }
 
 /* What the profile's scene_size lines write: a bit for each O2N_SCENE_*, and one for
@@ -1970,18 +1956,6 @@ bool o2n_scene_choice(const O2nGameInfo *gi, const O2nConfig *cfg, O2nSceneChoic
     return true;
 }
 
-/* The text for a caller that wants one. */
-static void explain(char *err, size_t errsz, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
-static void explain(char *err, size_t errsz, const char *fmt, ...)
-{
-    if (!err)
-        return;
-    va_list ap;
-    va_start(ap, fmt);
-    o2n_vsnprintf(err, errsz, fmt, ap);
-    va_end(ap);
-}
-
 /* The immediate of a mov wide word, replaced. */
 static uint32_t with_imm(uint32_t word, uint32_t imm)
 {
@@ -1996,113 +1970,102 @@ static uint32_t float_bits(float f)
     return u;
 }
 
-/* The new word of a site that carries a number (a whole one, or a float);
-   false, with err, when the number does not fit the site's word. */
-static bool encode_site(const O2nSceneSite *s, uint32_t whole, float real, uint32_t sixteen,
-                        bool use_sixteen, uint32_t *word, char *err, size_t errsz)
+/* A site's word with a number in it, a whole one or a float, as the site has it. A word that
+   is all number has room for any; an instruction has 16 bits of it. */
+static int number_word(const O2nSceneSite *s, uint32_t whole, float real, uint32_t *word,
+                       char *err, size_t errsz)
 {
-    uint32_t w = s->site.new_word;
-    uint32_t bits = s->as_float ? float_bits(real) : whole;
-    if (use_sixteen) {
-        *word = with_imm(w, sixteen);
-        return true;
-    }
-    if (w == 0) {
+    const O2nPatch *const site = &s->site;
+    const uint32_t bits = s->as_float ? float_bits(real) : whole;
+    if (!site->new_word) {
         *word = bits;
-        return true;
+        return 0;
     }
-    uint32_t imm = bits;
-    if (s->as_float) {
-        /* The immediate holds a float's high half. A frame budget (33.33 ms at 30 fps) rounds
-           down to fit, a hair short of the full frame; a size has to fit exactly. */
-        if (s->mode == O2N_SCENE_FPS)
-            bits &= ~0xffffu;
-        if (bits & 0xffffu) {
-            explain(err, errsz, "scene_size %s+0x%x: float bits 0x%08x exceed a single immediate",
-                    s->site.module, (unsigned)s->site.offset, (unsigned)bits);
-            return false;
-        }
-        imm = bits >> 16;
-    } else if (whole > 0xffffu) {
-        explain(err, errsz, "scene_size %s+0x%x: %u does not fit an immediate",
-                s->site.module, (unsigned)s->site.offset, (unsigned)whole);
-        return false;
+    if (!s->as_float) {
+        if (whole > 0xffffu)
+            return o2n_refuse(err, errsz, "scene_size %s+0x%x: %u does not fit an immediate",
+                              site->module, (unsigned)site->offset, (unsigned)whole);
+        *word = with_imm(site->new_word, whole);
+        return 0;
     }
-    *word = with_imm(w, imm);
-    return true;
+    /* The immediate holds a float's high half. A frame budget (33.33 ms at 30 fps) rounds
+       down to fit, a hair short of the full frame; a size has to fit exactly. */
+    if (s->mode != O2N_SCENE_FPS && bits << 16)
+        return o2n_refuse(err, errsz,
+                          "scene_size %s+0x%x: float bits 0x%08x exceed a single immediate",
+                          site->module, (unsigned)site->offset, (unsigned)bits);
+    *word = with_imm(site->new_word, bits >> 16);
+    return 0;
+}
+
+/* The width or height that stands at a site: the picture's, or with ranks the one that far
+   on the way from the scene's size down to the floor, on the nearest step. */
+static uint32_t site_side(const O2nGameInfo *gi, const O2nSceneChoice *choice,
+                          const O2nSceneSite *s)
+{
+    if (!s->ranks)
+        return s->height ? choice->ph : choice->pw;
+    const uint32_t down = choice->dyn ? steps_between(gi, choice->rw, choice->fw) : 0;
+    const uint32_t steps = (down * s->rank * 2u + s->ranks) / (2u * s->ranks);
+    return s->height ? choice->rh - steps * gi->scene_step_h
+                     : choice->rw - steps * gi->scene_step_w;
+}
+
+/* The word to write at a site for this choice; -1, with err, when it cannot hold it. */
+static int site_word(const O2nGameInfo *gi, const O2nSceneChoice *choice, const O2nSceneSite *s,
+                     uint32_t *word, char *err, size_t errsz)
+{
+    const uint32_t fps = choice->fps;
+    switch (s->mode) {
+    case O2N_SCENE_HANDHELD:
+    case O2N_SCENE_DOCKED: {
+        const uint32_t side = site_side(gi, choice, s);
+        return number_word(s, side, (float)side, word, err, errsz);
+    }
+    case O2N_SCENE_FPS:
+        return number_word(s, fps, choice->fps_budget, word, err, errsz);
+    case O2N_SCENE_INTERVAL: {
+        /* how many refreshes of 60 a frame stays, rounded up */
+        const uint32_t refreshes = fps ? (60u + fps - 1u) / fps : 1u;
+        return number_word(s, refreshes, (float)refreshes, word, err, errsz);
+    }
+    case O2N_SCENE_FLOOR: {
+        /* one of the two instructions that load the lowest scale */
+        const uint32_t scale = float_bits((float)choice->fw / (float)choice->rw);
+        *word = with_imm(s->site.new_word, s->half ? scale >> 16 : scale & 0xffffu);
+        return 0;
+    }
+    case O2N_SCENE_LIVE:
+        *word = (uint32_t)(scene_size_address >> (s->half ? 32 : 0));
+        return 0;
+    default: /* fixed, dyn: as written in the profile */
+        *word = s->site.new_word;
+        return 0;
+    }
 }
 
 int o2n_scene_patches(const O2nGameInfo *gi, const O2nConfig *cfg, O2nSceneChoice *choice,
                       O2nPatch *out, uint32_t cap, char *err, size_t errsz)
 {
+    if (err && errsz)
+        *err = 0;
     o2n_scene_choice(gi, cfg, choice);
-    explain(err, errsz, "%s", "");
-    uint32_t n = 0;
-    uint32_t interval = choice->fps ? (60u + choice->fps - 1u) / choice->fps : 1u;
-    const uint32_t steps_to_floor = steps_between(gi, choice->rw, choice->fw);
-    for (uint32_t i = 0; i < gi->scene_site_count; i++) {
-        const O2nSceneSite *s = &gi->scene_site[i];
-        bool needs_dyn = s->mode == O2N_SCENE_DYN || s->mode == O2N_SCENE_FPS ||
-                         s->mode == O2N_SCENE_FLOOR;
-        if (needs_dyn && !choice->dyn)
+    const uint32_t left_out =
+        choice->dyn ? 0 : WRITES(O2N_SCENE_DYN) | WRITES(O2N_SCENE_FPS) | WRITES(O2N_SCENE_FLOOR);
+    uint32_t used = 0;
+    for (const O2nSceneSite *s = gi->scene_site; s != gi->scene_site + gi->scene_site_count; s++) {
+        if (left_out & WRITES(s->mode))
             continue;
-        if (n >= cap) {
-            explain(err, errsz, "scene patch table full at %s+0x%x (capacity %u)",
-                    s->site.module, (unsigned)s->site.offset, (unsigned)cap);
-            return -1;
-        }
-        O2nPatch p = s->site;
-        uint32_t whole = 0, sixteen = 0;
-        float real = 0.0f;
-        bool use16 = false;
-        switch (s->mode) {
-        case O2N_SCENE_HANDHELD:
-        case O2N_SCENE_DOCKED: {
-            uint32_t full = s->height ? choice->ph : choice->pw;
-            uint32_t step = s->height ? gi->scene_step_h : gi->scene_step_w;
-            if (s->ranks) {
-                uint32_t base = s->height ? choice->rh : choice->rw;
-                uint32_t k = 0;
-                if (choice->dyn)
-                    k = (steps_to_floor * s->rank * 2u + s->ranks) / (2u * s->ranks);
-                whole = base - k * step;
-            } else {
-                whole = full;
-            }
-            real = (float)whole;
-            break;
-        }
-        case O2N_SCENE_FPS:
-            whole = choice->fps;
-            real = choice->fps_budget;
-            break;
-        case O2N_SCENE_FLOOR: {
-            uint32_t bits = float_bits((float)choice->fw / (float)choice->rw);
-            sixteen = s->half ? bits >> 16 : bits & 0xffffu;
-            use16 = true;
-            break;
-        }
-        case O2N_SCENE_LIVE:
-            whole = s->half ? (uint32_t)(scene_size_address >> 32) : (uint32_t)scene_size_address;
-            p.new_word = 0;
-            break;
-        case O2N_SCENE_INTERVAL:
-            whole = interval;
-            real = (float)interval;
-            break;
-        default: /* fixed, dyn: the word as written */
-            out[n++] = p;
-            continue;
-        }
+        if (used == cap)
+            return o2n_refuse(err, errsz, "scene patch table full at %s+0x%x (capacity %u)",
+                              s->site.module, (unsigned)s->site.offset, (unsigned)cap);
         uint32_t word;
-        if (s->mode == O2N_SCENE_LIVE)
-            word = whole;
-        else if (!encode_site(s, whole, real, sixteen, use16, &word, err, errsz))
+        if (site_word(gi, choice, s, &word, err, errsz) < 0)
             return -1;
-        p.new_word = word;
-        out[n++] = p;
+        out[used] = s->site;
+        out[used++].new_word = word;
     }
-    return (int)n;
+    return (int)used;
 }
 
 /* The first patch whose place a later one writes too, or NULL. */
@@ -2124,12 +2087,11 @@ int o2n_patch_plan(const O2nGameInfo *gi, const O2nConfig *cfg, O2nSceneChoice *
     uint32_t used = 0;
     *scene_words = 0;
     for (const O2nPatch *p = gi->patch; p != gi->patch + gi->patch_count; p++) {
-        if (p->option && !o2n_option_on(gi, cfg, p->option - 1u, NULL))
+        if (p->option && !o2n_option_on(gi, cfg, p->option - 1u))
             continue;
-        if (used == cap) {
-            explain(err, errsz, "patch %s+0x%x: no room for it", p->module, (unsigned)p->offset);
-            return -1;
-        }
+        if (used == cap)
+            return o2n_refuse(err, errsz, "patch %s+0x%x: no room for it", p->module,
+                              (unsigned)p->offset);
         out[used++] = *p;
     }
     const int scene = o2n_scene_patches(gi, cfg, choice, out + used, cap - used, err, errsz);
@@ -2139,9 +2101,8 @@ int o2n_patch_plan(const O2nGameInfo *gi, const O2nConfig *cfg, O2nSceneChoice *
     used += (uint32_t)scene;
 
     const O2nPatch *twice = written_twice(out, used);
-    if (twice) {
-        explain(err, errsz, "%s+0x%x is patched twice", twice->module, (unsigned)twice->offset);
-        return -1;
-    }
+    if (twice)
+        return o2n_refuse(err, errsz, "%s+0x%x is patched twice", twice->module,
+                          (unsigned)twice->offset);
     return (int)used;
 }

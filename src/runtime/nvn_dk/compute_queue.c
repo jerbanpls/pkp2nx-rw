@@ -26,38 +26,60 @@
  * waiting submit is processed, so a pair used by all queues could by then
  * stand for a newer dispatch of another queue, and if that one waits for
  * something after this wait, neither would ever run. */
-#define BIG_SLICES 16u
 #define BIG_SLICE (16u << 10) /* a dispatch's commands, all its bindings too */
-#define BIG_CMDMEM (BIG_SLICES * BIG_SLICE)
+#define BIG_SLICES 16u
 #define BIG_IDLE_PRESENTS 600u /* presents without a dispatch until a queue goes */
 
 typedef struct {
-    uint32_t limit; /* the most scratch per warp it is for */
-    bool failed;    /* given up: its dispatches are skipped */
-    DkQueue q;
-    DkCmdBuf cb;
-    DkMemBlock mem;
-    DkFence before[NVN_MAX_QUEUES], done[NVN_MAX_QUEUES];
-    /* The command memory goes round in slices, each free again after its
-       dispatch: the service thread waits only with BIG_SLICES of them in
-       flight, and never for the one it just sent. */
-    uint32_t next_slice;
-    bool slice_armed[BIG_SLICES];
-    DkFence slice_done[BIG_SLICES];
-    uint64_t dispatches, last_present; /* so far; g_presents_seen at the last */
-    uint32_t released;
+    /* What goes with the deko3d queue; all 0: there is none. */
+    struct {
+        DkQueue q;
+        DkCmdBuf cb;
+        DkMemBlock mem; /* BIG_SLICES slices for its commands */
+        /* They go round, each free again after its dispatch: the service
+           thread waits only with all of them in flight, and never for the
+           one it just sent. */
+        uint32_t next;
+        struct {
+            DkFence done;
+            bool in_flight;
+        } slice[BIG_SLICES];
+    } dk;
+    bool failed; /* given up: its dispatches are skipped */
+    /* The two fences around a dispatch, of each game queue. They outlast the
+       deko3d queue: a list that was not sent yet can wait for `done`. */
+    struct {
+        DkFence before, done;
+    } around[NVN_MAX_QUEUES];
+    uint64_t dispatches, last_present; /* so far; the present of the last */
+    uint32_t released;                 /* how often it was given back */
 } BigQueue;
 
-static BigQueue g_big[2] = {{.limit = BIG_SCRATCH_MID}, {.limit = BIG_SCRATCH_MAX}};
+/* One for each tier, and the most scratch per warp each is for. */
+static BigQueue g_big[2];
+static const uint32_t k_big_limit[2] = {BIG_SCRATCH_MID, BIG_SCRATCH_MAX};
+
+static uint32_t big_limit(const BigQueue *b)
+{
+    return k_big_limit[b - g_big];
+}
 
 /* A guard caught deko3d in the middle of something: nothing of the queue can
    be trusted, or waited for, any more. It is leaked. */
 static void big_abandon(BigQueue *b)
 {
+    memset(&b->dk, 0, sizeof(b->dk));
     b->failed = true;
-    b->q = NULL;
-    b->cb = NULL;
-    b->mem = NULL;
+}
+
+/* Frees what there is of the queue: without one, what was made for it. */
+static void big_close(BigQueue *b)
+{
+    if (b->dk.q) {
+        dkQueueWaitIdle(b->dk.q); /* deko3d still has its last submit */
+    }
+    queue_drop(&b->dk.q, &b->dk.cb);
+    block_free(&b->dk.mem); /* the commands were in it */
 }
 
 /* Gives back an idle queue with its memory; the next dispatch makes a new
@@ -71,28 +93,25 @@ static bool big_release(BigQueue *b)
         big_abandon(b);
         return false;
     }
-    dkQueueWaitIdle(b->q); /* deko3d still has its last submit */
-    queue_drop(&b->q, &b->cb);
-    block_free(&b->mem); /* the commands were in it */
+    big_close(b);
     GUARD_END(&guard);
-    /* The next queue starts with free slices. */
-    b->next_slice = 0;
-    memset(b->slice_armed, 0, sizeof(b->slice_armed));
+    memset(&b->dk, 0, sizeof(b->dk)); /* the next queue starts with free slices */
     b->released++;
     O2N_INFO("NVN: no dispatch in %u presents: the big-scratch queue (up to 0x%x per warp) is "
              "given back after %lu dispatches (%u times so far)",
-             BIG_IDLE_PRESENTS, b->limit, LU(b->dispatches), b->released);
+             BIG_IDLE_PRESENTS, big_limit(b), LU(b->dispatches), b->released);
     return true;
 }
 
-/* At a present: gives the queues back that had nothing to do for long. */
-static void big_idle(uint64_t presents)
+/* At a present: gives the queues back that had nothing to do for long. One
+   that was given up stays until big_fini. */
+static void big_idle(uint64_t present)
 {
-    uint32_t freed = 0;
-    for (uint32_t i = 0; i < 2; i++) {
-        BigQueue *const b = &g_big[i];
-        if (b->q && !b->failed && presents >= b->last_present + BIG_IDLE_PRESENTS) {
-            freed += big_release(b);
+    bool freed = false;
+    for (BigQueue *b = g_big; b < g_big + 2; b++) {
+        /* Another window's count may be behind last_present. */
+        if (b->dk.q && !b->failed && present >= b->last_present + BIG_IDLE_PRESENTS) {
+            freed |= big_release(b);
         }
     }
     if (freed) {
@@ -100,16 +119,13 @@ static void big_idle(uint64_t presents)
     }
 }
 
+/* The device closes: all goes, and what was given up may be tried again. */
 static void big_fini(void)
 {
     for (BigQueue *b = g_big; b < g_big + 2; b++) {
-        if (b->q) {
-            dkQueueWaitIdle(b->q);
-        }
-        queue_drop(&b->q, &b->cb);
-        block_free(&b->mem);
-        *b = (BigQueue){.limit = b->limit};
+        big_close(b);
     }
+    memset(g_big, 0, sizeof(g_big));
 }
 
 /* Whether the GPU faulted on b: its done fences may then never come, and a
@@ -118,15 +134,16 @@ static void big_fini(void)
    dispatch; from the first one on, dispatches are skipped. */
 static bool big_faulted(BigQueue *b, const NvnShader *cs, const char *when)
 {
-    const bool fault = b->q && (dkQueueIsInErrorState(b->q) || gpu_channel_signalled(b->q));
-    if (fault) {
-        O2N_ERR("NVN: a GPU fault: the big-scratch queue (up to 0x%x) is in its error state, seen "
-                "with compute shader %016lx %s, after %lu dispatches there. It gets no more of them",
-                b->limit, LU(cs->key), when, LU(b->dispatches));
-        gpu_channel_log("the big-scratch queue", b->q);
-        b->failed = true;
+    const DkQueue dq = b->dk.q;
+    if (!dq || !(dkQueueIsInErrorState(dq) || gpu_channel_signalled(dq))) {
+        return false;
     }
-    return fault;
+    O2N_ERR("NVN: a GPU fault: the big-scratch queue (up to 0x%x) is in its error state, seen "
+            "with compute shader %016lx %s, after %lu dispatches there. It gets no more of them",
+            big_limit(b), LU(cs->key), when, LU(b->dispatches));
+    gpu_channel_log("the big-scratch queue", dq);
+    b->failed = true;
+    return true;
 }
 
 /* The scratch for each warp a queue of tier b is made with. deko3d takes it x
@@ -136,7 +153,7 @@ static uint32_t big_scratch(const BigQueue *b, uint32_t *mib)
 {
     const uint32_t sms = g_gpu_sms ? g_gpu_sms : 2, warps = g_gpu_warps ? g_gpu_warps : 128;
     const uint32_t unit = DK_PER_WARP_SCRATCH_MEM_ALIGNMENT;
-    const uint32_t share = (b->limit + sms - 1) / sms;
+    const uint32_t share = (big_limit(b) + sms - 1) / sms;
     const uint32_t each = (share + unit - 1) / unit * unit;
     *mib = (uint32_t)((uint64_t)each * warps * sms >> 20);
     return each;
@@ -146,7 +163,7 @@ static uint32_t big_scratch(const BigQueue *b, uint32_t *mib)
    its dispatches are skipped. */
 static bool big_ready(BigQueue *b, const NvnShader *cs)
 {
-    if (b->q || b->failed) {
+    if (b->dk.q || b->failed) {
         return !b->failed;
     }
     /* Without a queue it has no memory either (big_release, big_abandon). */
@@ -157,42 +174,42 @@ static bool big_ready(BigQueue *b, const NvnShader *cs)
     dkQueueMakerDefaults(&want, g_nvn.dev);
     want.perWarpScratchMemorySize = big_scratch(b, &mib);
     want.flags = DkQueueFlags_Compute | DkQueueFlags_MediumPrio;
-    b->mem = queue_mem(BIG_CMDMEM, 0);
-    b->cb = b->mem ? dkCmdBufCreate(&recorder) : NULL;
+    b->dk.mem = queue_mem(BIG_SLICES * BIG_SLICE, MEM_COMMON);
+    b->dk.cb = b->dk.mem ? dkCmdBufCreate(&recorder) : NULL;
     const int32_t tier = (int32_t)(b - g_big);
-    if (b->cb) {
+    if (b->dk.cb) {
         g_side.making = tier; /* where side_alloc puts its scratch */
-        b->q = queue_try(&want, "dkQueueCreate (big-scratch queue)");
+        b->dk.q = queue_try(&want, "dkQueueCreate (big-scratch queue)");
         g_side.making = -1;
     }
-    if (!b->q) {
+    if (!b->dk.q) {
         b->failed = true;
         O2N_ERR("NVN: no big-scratch queue for up to 0x%x per warp (about %u MiB) could be made: "
                 "compute shader %016lx and all others of its tier are not dispatched",
-                b->limit, mib, LU(cs->key));
+                big_limit(b), mib, LU(cs->key));
         return false;
     }
+    const char *const place = g_side.mapped[tier]
+                                  ? "in the side range (goes back with the release)"
+                                  : "in the GPU arena";
     O2N_INFO("NVN: compute shader %016lx needs 0x%x of scratch per warp: made the big-scratch queue "
              "for up to 0x%x per warp (about %u MiB, %s). Its dispatches run on one SM. The GPU "
              "arena has %lu MiB",
-             LU(cs->key), cs->scratch, b->limit, mib,
-             g_side.mapped[tier] ? "in the side range (goes back with the release)"
-                                 : "in the GPU arena",
-             LU(arena_size() >> 20));
+             LU(cs->key), cs->scratch, big_limit(b), mib, place, LU(arena_size() >> 20));
     return true;
 }
 
-/* The commands of a dispatch of cs for game queue qi in slice s, sent. In a
-   guard of the caller's. */
+/* Records a dispatch of cs for game queue qi, with its bindings, and sends
+   it. In a guard of the caller's. */
 static void big_send(BigQueue *b, uint32_t s, NvnReplayState *rs, uint32_t qi,
                      const NvnShader *cs, const uint32_t groups[3])
 {
-    DkCmdBuf cb = b->cb;
+    const DkCmdBuf cb = b->dk.cb;
     dkCmdBufClear(cb);
-    dkCmdBufAddMemory(cb, b->mem, s * BIG_SLICE, BIG_SLICE);
+    dkCmdBufAddMemory(cb, b->dk.mem, s * BIG_SLICE, BIG_SLICE);
+    dkCmdBufWaitFence(cb, &b->around[qi].before);
     const uint64_t *const tex = rs->bound.tex_pool; /* address, count */
     const uint64_t *const samp = rs->bound.samp_pool;
-    dkCmdBufWaitFence(cb, &b->before[qi]);
     if (tex[0]) {
         dkCmdBufBindImageDescriptorSet(cb, tex[0], (uint32_t)tex[1]);
     }
@@ -201,26 +218,26 @@ static void big_send(BigQueue *b, uint32_t s, NvnReplayState *rs, uint32_t qi,
     }
     const DkShader *shader = &cs->shader;
     dkCmdBufBindShaders(cb, DkStageFlag_Compute, &shader, 1);
-    g_ring.owner = qi;
-    emit_compute(cb, rs, NVN_MAX_QUEUES);
+    g_ring.owner = qi; /* its next list waits for this one */
+    emit_compute(cb, rs, NULL);
     cs_binds(CS_NO_QUEUE); /* no game queue has these bindings */
     dkCmdBufDispatchCompute(cb, groups[0], groups[1], groups[2]);
     dkCmdBufBarrier(cb, DkBarrier_Primitives, 0); /* the fences need it: compute_wait */
-    dkCmdBufSignalFence(cb, &b->done[qi], true);
-    dkCmdBufSignalFence(cb, &b->slice_done[s], false);
-    dkQueueSubmitCommands(b->q, dkCmdBufFinishList(cb));
-    dkQueueFlush(b->q);
+    dkCmdBufSignalFence(cb, &b->around[qi].done, true);
+    dkCmdBufSignalFence(cb, &b->dk.slice[s].done, false);
+    dkQueueSubmitCommands(b->dk.q, dkCmdBufFinishList(cb));
+    dkQueueFlush(b->dk.q);
 }
 
 /* The next command slice of b, once the GPU is past its last use. */
 static uint32_t big_slice(BigQueue *b)
 {
-    const uint32_t s = b->next_slice;
-    if (b->slice_armed[s]) {
-        dkFenceWait(&b->slice_done[s], -1);
-        b->slice_armed[s] = false;
+    const uint32_t s = b->dk.next;
+    if (b->dk.slice[s].in_flight) {
+        dkFenceWait(&b->dk.slice[s].done, -1);
+        b->dk.slice[s].in_flight = false;
     }
-    b->next_slice = s + 1 < BIG_SLICES ? s + 1 : 0;
+    b->dk.next = (s + 1) % BIG_SLICES;
     return s;
 }
 
@@ -234,15 +251,15 @@ static bool big_sent(BigQueue *b, uint32_t s, NvnQueueHost *q, const NvnShader *
     NvnGuard guard;
     if (GUARD_TRY(&guard)) {
         guard_log("compute work with big scratch");
-        if (b->q && dkQueueIsInErrorState(b->q)) {
-            gpu_channel_log("the big-scratch queue", b->q);
+        if (b->dk.q && dkQueueIsInErrorState(b->dk.q)) {
+            gpu_channel_log("the big-scratch queue", b->dk.q);
         }
         big_abandon(b);
         return false;
     }
     big_send(b, s, &q->rs, queue_index(q), cs, groups);
     GUARD_END(&guard);
-    b->slice_armed[s] = true;
+    b->dk.slice[s].in_flight = true;
     return !big_faulted(b, cs, "just submitted");
 }
 
@@ -256,7 +273,7 @@ static bool big_dispatch(NvnQueueHost *q, const NvnShader *cs, const uint32_t gr
     }
     const uint32_t qi = queue_index(q), s = big_slice(b);
     /* What q recorded so far goes first. */
-    dkCmdBufSignalFence(q->cb, &b->before[qi], true);
+    dkCmdBufSignalFence(q->cb, &b->around[qi].before, true);
     ring_submit(q);
     const bool sent = big_sent(b, s, q, cs, groups);
     ring_begin(q);
@@ -265,10 +282,9 @@ static bool big_dispatch(NvnQueueHost *q, const NvnShader *cs, const uint32_t gr
     }
     /* What follows on q comes after the dispatch, and reads what it wrote from
        memory. */
-    dkCmdBufWaitFence(q->cb, &b->done[qi]);
-    dkCmdBufBarrier(q->cb, (g_l2_wait & 1) ? DkBarrier_Full : DkBarrier_None,
-                    DkInvalidateFlags_L2Cache | DkInvalidateFlags_Shader | DkInvalidateFlags_Image);
-    b->last_present = g_presents_seen;
+    dkCmdBufWaitFence(q->cb, &b->around[qi].done);
+    l2_barrier(q->cb, DkInvalidateFlags_Shader | DkInvalidateFlags_Image);
+    b->last_present = g_pres.seen;
     if (b->dispatches++ < 4) {
         O2N_INFO("NVN: queue %u: %ux%ux%u groups of compute shader %016lx went to the big-scratch "
                  "queue",
@@ -276,42 +292,3 @@ static bool big_dispatch(NvnQueueHost *q, const NvnShader *cs, const uint32_t gr
     }
     return true;
 }
-
-/* The present gate (o2n/pgate.h): the control of its k, fed with the shown
-   frames' timing (pgate_note); submits of frames it did not show, and the
-   records their replay left out; shown frames by group size since the last
-   summary. */
-static O2nPgateCtl g_pg_ctl;
-static bool g_pg_ctl_up;
-static uint64_t g_pg_unshown, g_pg_dropped;
-static uint64_t g_pg_groups[O2N_PGATE_KMAX + 1];
-
-/* The scene GPU time given to the game (nvn.c g_sgt_*), since the last frame
-   pacing summary: shown frames timed for it, their GPU time in total and at
-   most, hitches left out. reads0: the game's reads at that summary. */
-static struct {
-    uint64_t n, sum_us, max_us, hitches, late, rest_us, full, reads0;
-    bool logged;
-} g_sgt;
-
-/* The frame rate the resolution controller works towards: the limit, unless
-   the present gate shows fewer. At a limit of 60 with 1 frame in 2 shown it
-   is 30: no point in a smaller scene for frames nobody sees. */
-static uint32_t sgt_fps_now(void)
-{
-    const uint32_t limit = g_nvn_gpu_time.fps, k = __atomic_load_n(&g_nvn_gate.k, __ATOMIC_RELAXED);
-    const uint32_t shown = k > 1 ? 60u / k : limit;
-    return limit > shown ? shown : limit;
-}
-
-/* The timers and counters of the frame pacing summary, which come later in
-   the file: a queue's draws, dispatches, binds, barriers and copies, */
-static void fp_bind(NvnQueueHost *q, const RecRenderTargets *r, uint32_t n, bool has_depth);
-static void fp_count(const NvnQueueHost *q, bool barrier, uint32_t bits);
-static void fp_dispatch(NvnQueueHost *q, uint64_t key, const uint32_t groups[3]);
-static void fp_draw(NvnQueueHost *q);
-static void fp_note(NvnQueueHost *q, bool copy);
-/* and the compute work of queues that do not present. */
-static void oq_big(void);
-static void oq_end(NvnQueueHost *q);
-static bool oq_start(NvnQueueHost *q, uint64_t key);

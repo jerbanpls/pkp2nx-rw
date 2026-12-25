@@ -216,7 +216,7 @@ static void test_option_rows(void) {
     for (uint32_t i = 0; i < n && i < NROWS; ++i) {
         const RowWant *w = &kRows[i];
         const O2nOptionRow *r = &rows[i];
-        if (r->count != w->count || r->group != w->group || r->none_member != w->none ||
+        if (r->count != w->count || r->group != w->group || (int)r->none_option - 1 != w->none ||
             r->swaps != w->swaps) {
             fprintf(stderr, "row %u: shape differs\n", i);
             ++failures;
@@ -229,19 +229,19 @@ static void test_option_rows(void) {
         INT_IS(o2n_option_row_choices(r), w->choices);
         INT_IS(o2n_option_row_choice(&G, &C, r), w->cur);
         for (uint32_t c = 0; c < w->choices; ++c) {
-            o2n_option_row_value(&G, &C, r, (int)c, t, sizeof t);
+            o2n_option_row_value(&G, r, (int)c, t, sizeof t);
             STR_IS(t, w->value[c]);
         }
         o2n_option_row_note(&G, &C, r, t, sizeof t);
         STR_IS(t, w->note);
         CUTS(o2n_option_row_title(&G, r, OUT, SZ));
-        CUTS(o2n_option_row_value(&G, &C, r, (int)w->choices - 1, OUT, SZ));
+        CUTS(o2n_option_row_value(&G, r, (int)w->choices - 1, OUT, SZ));
         CUTS(o2n_option_row_note(&G, &C, r, OUT, SZ));
     }
     // cap: fewer rows than there are, in order
     O2nOptionRow few[4];
     INT_IS(o2n_option_rows(&G, few, 4), 4);
-    CHECK(few[2].count == 3 && few[3].none_member == 6);
+    CHECK(few[2].count == 3 && few[3].none_option == 7);
     INT_IS(o2n_option_rows(&G, few, 0), 0);
     // a game without options has no rows
     O2nGameInfo *empty = &GA;
@@ -263,18 +263,18 @@ static void test_option_row_set(void) {
             CHECK(o2n_option_row_choice(&G, &C, r) == (int)c);
             // exactly the choice's member is on
             for (uint32_t k = 0; k < r->count; ++k) {
-                bool is_on = o2n_option_on(&G, &C, r->member[k], &(bool){false});
+                bool is_on = o2n_option_on(&G, &C, r->member[k]);
                 CHECK(is_on == (r->group ? (c == k + 1) : (c == 1)));
             }
-            if (r->none_member >= 0)
-                CHECK(o2n_option_on(&G, &C, (uint32_t)r->none_member, &(bool){false}) == (c == 0));
+            if (r->none_option)
+                CHECK(o2n_option_on(&G, &C, r->none_option - 1) == (c == 0));
             // only this row's options were written
             for (uint32_t e = 0; e < C.option_count; ++e) {
                 bool mine = false;
                 for (uint32_t k = 0; k < r->count; ++k)
                     mine |= strcmp(C.option_name[e], G.option[r->member[k]].name) == 0;
-                if (r->none_member >= 0)
-                    mine |= strcmp(C.option_name[e], G.option[r->none_member].name) == 0;
+                if (r->none_option)
+                    mine |= strcmp(C.option_name[e], G.option[r->none_option - 1].name) == 0;
                 CHECK(mine);
             }
         }
