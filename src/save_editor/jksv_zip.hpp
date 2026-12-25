@@ -1,13 +1,15 @@
 // PokoHexNX: JKSV backup archives (ZIP files in sdmc:/JKSV/<game>/): read
-// their entries without loading the archive, and write an edited copy as a
-// NEW archive next to the source. The source is only read; the copy is
+// their entries without loading the archive, write new ones, and write an
+// edited copy as a NEW archive next to the source. The source is only read; the copy is
 // written under a temporary name, read back and checked entry by entry, and
 // only then given its final name. Nothing is ever overwritten.
 #pragma once
 
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -40,6 +42,9 @@ class ZipArchive
     const ZipEntry* find(const std::string& name) const;
     // An entry's data, inflated and checked against its CRC (at most `limit` bytes).
     std::vector<uint8_t> read(const ZipEntry& e, size_t limit) const;
+    // Calls sink for each piece of an entry's data, inflated, of any length in little memory.
+    // Throws SaveError when it is not whole; what was given before that is not to be used.
+    void stream(const ZipEntry& e, const std::function<void(const uint8_t*, size_t)>& sink) const;
     // Calls sink for each piece of an entry's stored (compressed) bytes.
     template <class F> void raw(const ZipEntry& e, F sink) const
     {
@@ -68,6 +73,38 @@ class ZipArchive
     std::FILE* f_ = nullptr;
     uint64_t size_ = 0;
     std::vector<ZipEntry> entries_;
+};
+
+// Writes a new archive, entry by entry, and never over a file that is there. Each entry is either
+// copied as it is stored in another archive, or begin, add (any number of times) and end. The file
+// is whole once finish came back; every call throws SaveError when it could not do its part, and
+// the file is then the caller's to remove.
+class ZipWriter
+{
+  public:
+    explicit ZipWriter(const std::string& path);
+    ~ZipWriter();
+    ZipWriter(const ZipWriter&) = delete;
+    ZipWriter& operator=(const ZipWriter&) = delete;
+
+    void copy(const ZipArchive& from, const ZipEntry& e);
+    // `like` gives the name, the time and the attributes; `level` is zlib's.
+    void begin(const ZipEntry& like, int level);
+    void add(const uint8_t* p, size_t n);
+    void end();
+    void finish();
+    // As written so far.
+    const std::vector<ZipEntry>& entries() const { return entries_; }
+
+  private:
+    struct Packer;
+    void put(const uint8_t* p, size_t n);
+    ZipEntry& start(const ZipEntry& like);
+    void deflate_some(const uint8_t* p, size_t n, int flush);
+    std::FILE* f_ = nullptr;
+    uint64_t at_ = 0;
+    std::vector<ZipEntry> entries_;
+    std::unique_ptr<Packer> packer_;
 };
 
 // Points where a test may stop a copy (tests only): "temp-written" after the
