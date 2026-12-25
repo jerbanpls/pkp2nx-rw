@@ -536,7 +536,8 @@ static uint32_t back_by_pages(const Chunk *c, uint32_t rec, u64 began) {
 }
 
 /* Before an SVC that names addr: its chunk has its data. A read of it brings
-   that back through the exception entry. */
+   that back through the exception entry. After 2 s it gives up, as if there
+   were no memory. */
 static uint32_t zin(uint64_t addr) {
     const uint64_t idx = chunk_of(addr).idx;
     uint32_t rec = rec_now(idx);
@@ -545,8 +546,11 @@ static uint32_t zin(uint64_t addr) {
             svcSleepThread(ZRAM_BUSY_WAIT_NS); /* another thread is at it */
         else
             (void)*(const volatile uint8_t *)(uintptr_t)addr;
-        if (tries == 20000u)
-            O2N_ERR("RAM compression: a system call has waited 2 s for chunk 0x%lx (record 0x%x)", LU(addr), rec);
+        if (tries == 20000u) {
+            O2N_ERR("RAM compression: a system call waited 2 s for chunk 0x%lx (record 0x%x) and goes on without it",
+                    LU(addr), rec);
+            return O2N_COMMIT_RC_LIMIT;
+        }
         rec = rec_now(idx);
     }
     return 0u;
