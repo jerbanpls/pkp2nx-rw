@@ -4,9 +4,14 @@
 
 /* --- maps of the game's memory for the GPU ------------------------------------------ */
 
+/* Addresses from lo up to hi, which is not in it. */
+typedef struct {
+    uint64_t lo, hi;
+} MemSpan;
+
 /* Tells RAM compression the range that is about to be mapped, which no pool
-   shows yet (memory_status.c, o2n_nvn_gpu_held). */
-static void gpu_pend_set(uint64_t addr, uint64_t size);
+   shows yet (memory_status.c, o2n_nvn_gpu_hold). */
+static void gpu_pend_set(MemSpan block);
 static bool g_gpu_pools_on;       /* zram_pools: o2n_nvn_gpu_spans */
 static uint32_t g_gpu_map_waited; /* maps that had to wait for memory */
 static uint64_t g_blk_ticks;      /* in making blocks (range_get): the frame pacing report */
@@ -236,7 +241,7 @@ static uint32_t lazy_map(uint32_t slot, uint64_t addr, uint64_t size, const MapR
 static uint32_t gpu_commit_lazy(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_t size)
 {
     for (bool may = g_map_quick;; may = false) {
-        gpu_pend_set(addr, size); /* before a chunk's state is read (o2n_nvn_gpu_held) */
+        gpu_pend_set((MemSpan){addr, addr + size}); /* before a chunk's state is read */
         const MapRoom room = room_now(addr, size);
         if (!room.need) {
             return lazy_show(slot, addr, size);

@@ -331,8 +331,14 @@ static void dd_tex_use(uint32_t slot)
     }
 }
 
-static uint32_t texels(uint32_t slot, bool read, const NvnView *view, const NvnCopyRegion *rg,
-                       const void *src, void *dst, uint64_t raw_src, uint64_t raw_len, void *raw);
+static uint32_t call_texels(NvnCall *c);
+
+/* Reads region r of a texture into buf, as the game does with NC_TEXELS. */
+static bool dd_read(uint32_t slot, const NvnCopyRegion *r, uint8_t *buf)
+{
+    NvnCall c = {.op = NC_TEXELS, .a = {0, slot, 1}, .p = {NULL, r}, .out = {buf}};
+    return !call_texels(&c);
+}
 
 /* A texture's first level in blocks of its format. */
 typedef struct {
@@ -380,7 +386,7 @@ static uint64_t dd_texture(DdTexHdr hd, uint8_t *buf, uint64_t left)
         n = fit < b.rows ? fit : b.rows;
         hd.rows = n * hd.bh < hd.h ? (uint32_t)n * hd.bh : hd.h;
         const NvnCopyRegion r = {0, 0, 0, (int32_t)hd.w, (int32_t)hd.rows, 1};
-        if (!n || texels(hd.slot, true, NULL, &r, NULL, buf, 0, 0, NULL) != 0) {
+        if (!n || !dd_read(hd.slot, &r, buf)) {
             hd.flags |= DD_TEX_FAILED;
             hd.rows = 0;
             n = 0;

@@ -146,7 +146,7 @@ static void fp_steps_log(void)
                   buf, places ? "; " : "", one.none, one.other, one.hidden);
 }
 
-/* The scene's GPU time (sgt_note) and the runtime's own scene size. */
+/* The scene's GPU time (sgt_frame) and the runtime's own scene size. */
 static void fp_scene_log(void)
 {
     if (g_nvn_gpu_time.fps) {

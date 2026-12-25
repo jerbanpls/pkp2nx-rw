@@ -606,7 +606,7 @@ static bool device_make(uint32_t origin, uint32_t depth)
     support_make();
     cs_ring_make();
     dummy_make();
-    stall_queue_make();
+    own_queues(true);
     g_nvn.origin = origin; /* what device_ready asks for again */
     g_nvn.depth = depth;
     /* Game threads use all of the above once they see this. */

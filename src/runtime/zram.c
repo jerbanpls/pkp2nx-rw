@@ -621,11 +621,11 @@ static uint64_t hide(const Chunk *c) {
         g_z.named++;
         return 0u;
     }
-    bool pool = false;
     uint64_t hidden = 0u;
-    if (!o2n_nvn_gpu_held(c->at, c->size, &pool) && o2n_reclaim_ops()->plain(c->at, c->size)) {
+    const O2nGpuHold hold = o2n_nvn_gpu_hold(c->at, c->size);
+    if (hold != O2N_GPU_HOLDS && o2n_reclaim_ops()->plain(c->at, c->size)) {
         uint32_t rc = 0u;
-        g_z.pool_ok += pool ? 1u : 0u;
+        g_z.pool_ok += hold == O2N_GPU_POOL_FREE ? 1u : 0u;
         hidden = o2n_heap_take(c->at, c->size, &rc);
     }
     if (hidden == 0u)

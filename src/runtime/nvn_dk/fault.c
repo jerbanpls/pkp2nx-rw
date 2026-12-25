@@ -2,9 +2,9 @@
 /* Copyright (C) 2026 PKP2NX contributors */
 /* A part of nvn_dk.c, which includes it. */
 
-/* --- a GPU channel that failed ---------------------------------------------------- */
+/* --- a queue's GPU channel: its error, and what lies where it happened --------
 
-/* A page fault, a bad method or a timeout kills the queue's GPU channel, but
+   A page fault, a bad method or a timeout kills the queue's GPU channel, but
    deko3d (release build, its own report compiled out) only says "out of
    memory" or "fail" later on. So the error is read from the channel itself:
    the NvGpuChannel DK_QUEUE_CHANNEL_OFFSET bytes into deko3d's Queue (0.5.0:
@@ -105,11 +105,9 @@ static void add_textures_there(Text *out, uint32_t pool, uint64_t lo, uint64_t h
     }
     for (uint32_t i = 0; i < n && text_room(out, 150); i++) {
         const NvnTexHost *t = nvn_tex_host(best[i].slot);
-        text_add(out,
-                 "; that is in texture %u (%ux%u format 0x%x, +0x%lx, 0x%lx bytes, image "
-                 "0x%lx+0x%lx, %s)",
-                 best[i].slot, t->width, t->height, t->format, UL(t->poff), UL(t->bytes),
-                 UL(tex_img_gpu(t)), UL(t->ibytes), tex_state(t));
+        text_add(out, "; that is in texture %u (%ux%u format 0x%x, +0x%lx, 0x%lx bytes, ",
+                 best[i].slot, t->width, t->height, t->format, UL(t->poff), UL(t->bytes));
+        text_add(out, "image 0x%lx+0x%lx, %s)", UL(tex_img_gpu(t)), UL(t->ibytes), tex_state(t));
     }
     if (!all) {
         text_add(out, "; no texture's storage there");
@@ -145,36 +143,53 @@ static bool addr_in_texture(uint64_t addr, Text *out)
     return false;
 }
 
-/* The runtime's own image mappings over a pool's blocks. */
+/* An address in one of the runtime's own mappings for images. */
+typedef struct {
+    const char *kind;      /* the mapping's, NULL: in none */
+    const NvnRange *block; /* the pool's block it covers, NULL: the whole pool */
+    uint64_t into;         /* how far into the mapping */
+} ImageMapHit;
+
+/* The pool's own mapping is asked first, then those of its blocks. */
+static ImageMapHit image_map_at(const NvnPoolHost *h, uint64_t addr)
+{
+    ImageMapHit hit = {0};
+    hit.kind = o2n_nvn_ximg_find(h->ximg, addr, &hit.into, false);
+    for (const NvnRange *e = h->part.list; e && !hit.kind; e = e->next) {
+        hit.block = e;
+        hit.kind = o2n_nvn_ximg_find(e->ximg, addr, &hit.into, false);
+    }
+    return hit;
+}
+
 static bool addr_in_image_mapping(uint64_t addr, Text *out)
 {
     const uint64_t around = 0x200000;
     uint32_t s = 0;
-    for (const NvnPoolHost *h; (h = next_pool(&s)) != NULL;) {
-        uint64_t off = 0;
-        const char *kind = o2n_nvn_ximg_find(h->ximg, addr, &off, false);
-        if (kind) {
-            text_add(out, "pool %u offset 0x%lx, by its %s image mapping at 0x%lx, in which no "
-                          "image lies there",
-                     s, UL(off), kind, UL(addr - off));
-            add_textures_there(out, s, off > around ? off - around : 0, off + around, off);
-            return true;
-        }
-        for (const NvnRange *e = h->part.list; e; e = e->next) {
-            kind = o2n_nvn_ximg_find(e->ximg, addr, &off, false);
-            if (kind) {
-                text_add(out,
-                         "pool %u, offset 0x%lx: the block's %s mapping for images at 0x%lx, which "
-                         "covers 0x%lx..0x%lx (the plain one is at 0x%lx), at a place without an "
-                         "image",
-                         s, UL(e->lo + off), kind, UL(addr - off), UL(e->lo), UL(e->hi),
-                         UL(e->gpu));
-                add_textures_there(out, s, e->lo, e->hi, e->lo + off);
-                return true;
-            }
-        }
+    ImageMapHit hit = {0};
+    for (const NvnPoolHost *h; !hit.kind && (h = next_pool(&s)) != NULL;) {
+        hit = image_map_at(h, addr);
     }
-    return false;
+    if (!hit.kind) {
+        return false;
+    }
+    const uint64_t starts = addr - hit.into;
+    const NvnRange *const e = hit.block;
+    if (!e) {
+        const uint64_t off = hit.into;
+        text_add(out, "pool %u offset 0x%lx, by its %s image mapping at 0x%lx, in which no "
+                      "image lies there",
+                 s, UL(off), hit.kind, UL(starts));
+        add_textures_there(out, s, off > around ? off - around : 0, off + around, off);
+        return true;
+    }
+    text_add(out,
+             "pool %u, offset 0x%lx: the block's %s mapping for images at 0x%lx, which "
+             "covers 0x%lx..0x%lx (the plain one is at 0x%lx), at a place without an "
+             "image",
+             s, UL(e->lo + hit.into), hit.kind, UL(starts), UL(e->lo), UL(e->hi), UL(e->gpu));
+    add_textures_there(out, s, e->lo, e->hi, e->lo + hit.into);
+    return true;
 }
 
 static bool addr_in_pool(uint64_t addr, Text *out)
@@ -197,16 +212,23 @@ static bool addr_in_pool(uint64_t addr, Text *out)
             }
         }
     }
-    /* On a Switch 2 the GPU also sees a pool at the CPU's own address
-       (o2n/nvn_vmap.h), so a game may hand over a plain pointer in a command
-       whose addresses the runtime does not move (nvn.c lists those it does). */
-    s = 0;
+    return false;
+}
+
+/* On a Switch 2 the GPU also sees a pool at the CPU's own address
+   (o2n/nvn_vmap.h), so a game may hand over a plain pointer in a command whose
+   addresses the runtime does not move (nvn.c lists those it does). */
+static bool addr_is_cpu_pointer(uint64_t addr, Text *out)
+{
+    uint32_t s = 0;
     for (const NvnPoolHost *h; (h = next_pool(&s)) != NULL;) {
-        uint64_t off;
-        if (!(h->flags & NVN_POOL_VIRTUAL) &&
-            o2n_cpuaddr_in_pool(addr, 1, (uint64_t)(uintptr_t)h->cpu, h->size, &off) ==
-                O2N_CPUADDR_IN) {
-            text_add(out, "a CPU pointer used on the GPU: pool %u's memory + 0x%lx", s, UL(off));
+        if (h->flags & NVN_POOL_VIRTUAL) {
+            continue; /* it has no memory of its own */
+        }
+        uint64_t into;
+        const uint64_t memory = (uint64_t)(uintptr_t)h->cpu;
+        if (o2n_cpuaddr_in_pool(addr, 1, memory, h->size, &into) == O2N_CPUADDR_IN) {
+            text_add(out, "a CPU pointer used on the GPU: pool %u's memory + 0x%lx", s, UL(into));
             return true;
         }
     }
@@ -311,63 +333,34 @@ static void addr_nearest(uint64_t addr, Text *out)
     }
 }
 
-/* Where the CPU sees n bytes of GPU memory that lie in one block of a pool
-   (over all of it or a part); NULL when they do not. */
-static const uint8_t *gpu_cpu_any(uint64_t gpu, uint64_t n)
+/* Looks at a pool's blocks that cover only a part of it. */
+static const void *pool_cpu(const NvnPoolHost *h, uint64_t gpu, uint64_t n)
 {
-    const uint8_t *cpu = o2n_nvn_gpu_to_cpu(gpu, n);
+    return h->used && h->cpu ? pool_part_cpu(h, gpu, n) : NULL;
+}
+
+/* Where the CPU reads n bytes of GPU memory that lie in one block of a pool;
+   NULL when they do not. The blocks over a whole pool come first, as they
+   answer at once. */
+static const void *gpu_cpu_any(uint64_t gpu, uint64_t n)
+{
+    const void *cpu = o2n_nvn_gpu_to_cpu(gpu, n);
     if (cpu) {
         return cpu;
     }
-    /* A partial block, then: of the pool at that address, or of any one if
-       that is not known (below 0). */
     const int slot = o2n_nvn_gpu_pool(gpu);
-    const uint32_t first = slot > 0 ? (uint32_t)slot - 1 : 0;
-    const uint32_t end = slot >= 0 ? (uint32_t)slot : nvn_pools_top();
-    for (uint32_t i = first; i < end && !cpu; i++) {
-        const NvnPoolHost *h = &g_nvn.pools[i];
-        cpu = h->used && h->cpu ? pool_part_cpu(h, gpu, n) : NULL;
+    if (slot >= 0) {
+        return slot ? pool_cpu(&g_nvn.pools[slot - 1], gpu, n) : NULL;
+    }
+    /* Not known which pool: any of them. */
+    const NvnPoolHost *const end = g_nvn.pools + nvn_pools_top();
+    for (const NvnPoolHost *h = g_nvn.pools; h < end && !cpu; h++) {
+        cpu = pool_cpu(h, gpu, n);
     }
     return cpu;
 }
 
-/* --- texture descriptors: the eight words of a Maxwell texture header (deko3d's
-   DkImageDescriptor) */
-
-static uint64_t tic_addr(const uint32_t *w)
-{
-    return (uint64_t)(w[2] & 0xFFFFu) << 32 | w[1];
-}
-
-/* The header's kind: 0 is a texel buffer. */
-static uint32_t tic_kind(const uint32_t *w)
-{
-    return w[2] >> 21 & 7u;
-}
-
-static void tic_size(const uint32_t *w, uint32_t size[3])
-{
-    size[0] = (w[4] & 0xFFFFu) + 1;
-    size[1] = (w[5] & 0xFFFFu) + 1;
-    size[2] = (w[5] >> 16 & 0x3FFFu) + 1;
-}
-
-/* At most how many bytes the image spans: 16 a texel, rounded up to the
-   largest blocks, and a third more for the mip chain. */
-static uint64_t tic_span(const uint32_t *w)
-{
-    if (tic_kind(w) == 0) {
-        const uint64_t last = (uint64_t)w[3] << 16 | (w[4] & 0xFFFFu);
-        return (last + 1) * 16;
-    }
-    uint32_t size[3];
-    tic_size(w, size);
-    const uint64_t pitch = O2N_ALIGN_UP((uint64_t)size[0] * 16, 64ull);
-    const uint64_t rows = O2N_ALIGN_UP((uint64_t)size[1], 256ull);
-    const uint64_t slices = size[2] > 1 ? O2N_ALIGN_UP((uint64_t)size[2], 32ull) : 1;
-    const uint64_t top = pitch * rows * slices;
-    return top + top / 3;
-}
+/* --- texture descriptors after a fault */
 
 /* The slot of the texture registered last under a descriptor's number, in
    the table of textures or of images; 0: none. */
@@ -379,16 +372,15 @@ static uint32_t reg_slot(bool image, uint32_t id)
 
 static void tic_log(uint32_t qi, uint32_t id, const uint32_t *w, const char *why)
 {
-    uint32_t texels[3];
+    const TexHeader x = tex_header(w);
     char words[8 * 9 + 1];
-    tic_size(w, texels);
     for (uint32_t i = 0; i < 8; i++) {
         o2n_snprintf(words + 9 * i, sizeof(words) - 9 * i, " %08x", w[i]);
     }
     O2N_ERR("NVN:   queue %u texture descriptor %u %s: %ux%ux%u at 0x%lx (up to 0x%lx bytes), "
             "kind %u; last registered: texture %u, image %u; words%s",
-            qi + 1, id, why, texels[0], texels[1], texels[2], UL(tic_addr(w)), UL(tic_span(w)),
-            tic_kind(w), reg_slot(false, id), reg_slot(true, id), words);
+            qi + 1, id, why, x.width, x.height, x.depth, UL(x.addr), UL(tex_header_span(&x)),
+            x.kind, reg_slot(false, id), reg_slot(true, id), words);
 }
 
 /* One queue's bound descriptors after a page fault at addr. What a texture
@@ -397,18 +389,21 @@ static void tic_log(uint32_t qi, uint32_t id, const uint32_t *w, const char *why
 static void tic_scan_queue(uint32_t qi, uint64_t base, uint64_t ids, uint64_t addr)
 {
     enum { LISTED = 6 }; /* of each kind */
-    const uint32_t *w = (const uint32_t *)gpu_cpu_any(base, ids * 32);
+    const uint32_t *w = gpu_cpu_any(base, ids * 32);
     if (!w) {
         O2N_ERR("NVN:   no look at the texture descriptors of queue %u: 0x%lx (%lu of them) is not "
                 "for the CPU",
                 qi + 1, UL(base), UL(ids));
         return;
     }
-    uint32_t used = 0, cover = 0, at_zero = 0, below_id = 0;
-    uint64_t below = 0;
+    uint32_t used = 0, cover = 0, at_zero = 0;
+    struct {
+        uint64_t addr;
+        uint32_t id;
+    } last = {0}; /* the image that starts last at or below addr */
     for (uint32_t id = 0; id < ids; id++, w += 8) {
-        const uint64_t img = tic_addr(w);
-        if (!img) {
+        const TexHeader x = tex_header(w);
+        if (!x.addr) {
             const bool blank = !(w[0] | w[2] | w[3] | w[4] | w[5] | w[6] | w[7]);
             if (!blank && at_zero++ < LISTED) {
                 tic_log(qi, id, w, "is used, yet its image is at address 0");
@@ -416,35 +411,41 @@ static void tic_scan_queue(uint32_t qi, uint64_t base, uint64_t ids, uint64_t ad
             continue;
         }
         used++;
-        if (img > addr) {
+        if (x.addr > addr) {
             continue;
         }
-        if (addr - img < tic_span(w) && cover++ < LISTED) {
+        if (addr - x.addr < tex_header_span(&x) && cover++ < LISTED) {
             tic_log(qi, id, w, "has the address of the fault in its image");
         }
-        if (img >= below) {
-            below = img;
-            below_id = id;
+        if (x.addr >= last.addr) {
+            last.addr = x.addr;
+            last.id = id;
         }
     }
     O2N_ERR("NVN:   queue %u has %lu texture descriptors at 0x%lx: %u are used, the images of %u "
             "cover the faulting address, those of %u are at 0; the last image that starts at or "
             "below it is of descriptor %u, at 0x%lx",
-            qi + 1, UL(ids), UL(base), used, cover, at_zero, below_id, UL(below));
+            qi + 1, UL(ids), UL(base), used, cover, at_zero, last.id, UL(last.addr));
 }
 
-static void tic_scan_log(uint64_t addr)
+static void each_queue(void (*part)(uint32_t qi))
 {
     for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
-        const NvnQueueHost *q = &g_nvn.queues[qi];
-        const uint64_t base = q->rs.bound.tex_pool[0], ids = q->rs.bound.tex_pool[1];
-        uint32_t same = 0; /* the first queue with this pool */
-        while (g_nvn.queues[same].rs.bound.tex_pool[0] != base) {
-            same++;
-        }
-        if (q->q && base && ids && same == qi) {
-            tic_scan_queue(qi, base, ids < NVN_REG_IDS ? ids : NVN_REG_IDS, addr);
-        }
+        part(qi);
+    }
+}
+
+/* Queue qi's descriptors, unless a queue before it has the same pool. */
+static void tic_scan(uint32_t qi)
+{
+    const NvnQueueHost *const queues = g_nvn.queues;
+    const uint64_t *const pool = queues[qi].rs.bound.tex_pool; /* address, count */
+    uint32_t same = 0;
+    while (queues[same].rs.bound.tex_pool[0] != pool[0]) {
+        same++;
+    }
+    if (queues[qi].q && pool[0] && pool[1] && same == qi) {
+        tic_scan_queue(qi, pool[0], pool[1] < NVN_REG_IDS ? pool[1] : NVN_REG_IDS, g_fault_addr);
     }
 }
 
@@ -452,18 +453,25 @@ static void tic_scan_log(uint64_t addr)
 
 /* A page fault's info word is client << 8 | type; the names are nvgpu's, for
    the GPC clients and the MMU fault types. */
-static const char *fault_unit(uint32_t info)
+
+/* The units that read memory in a GPC: three for each of its four blocks of
+   shader cores (TPC), then those it has once, then the PROPs. */
+static void fault_unit(char *out, size_t size, uint32_t info)
 {
-    static const char *const k_unit[] = {
-        "L1 0", "texture 0", "PE 0",
-        "L1 1", "texture 1", "PE 1",
-        "L1 2", "texture 2", "PE 2",
-        "L1 3", "texture 3", "PE 3",
-        "raster", "constant cache", "GPC control",
-        "PROP 0", "PROP 1", "PROP 2", "PROP 3",
-    };
+    enum { A_BLOCK = 3, BLOCKS = 4, SINGLE = A_BLOCK * BLOCKS, PROPS = SINGLE + 3 };
+    static const char *const k_block[A_BLOCK] = {"L1", "texture", "PE"};
+    static const char *const k_single[PROPS - SINGLE] = {"raster", "constant cache",
+                                                         "GPC control"};
     const uint32_t client = info >> 8 & 0xFFu;
-    return client < sizeof(k_unit) / sizeof(k_unit[0]) ? k_unit[client] : "?";
+    if (client < SINGLE) {
+        o2n_snprintf(out, size, "%s %u", k_block[client % A_BLOCK], client / A_BLOCK);
+    } else if (client < PROPS) {
+        o2n_snprintf(out, size, "%s", k_single[client - SINGLE]);
+    } else if (client < PROPS + BLOCKS) {
+        o2n_snprintf(out, size, "PROP %u", client - PROPS);
+    } else {
+        o2n_snprintf(out, size, "?");
+    }
 }
 
 static const char *fault_type(uint32_t info)
@@ -490,31 +498,53 @@ static const char *fault_type(uint32_t info)
     return k_type[info & 0xFu];
 }
 
+/* What is at addr, by the first that knows it. */
+static void addr_describe(uint64_t addr, Text *out)
+{
+    static bool (*const k_knows[])(uint64_t, Text *) = {
+        addr_in_texture,     addr_in_image_mapping, addr_in_pool,
+        addr_is_cpu_pointer, addr_was_there,
+    };
+    for (uint32_t i = 0; i < sizeof(k_knows) / sizeof(k_knows[0]); i++) {
+        if (k_knows[i](addr, out)) {
+            return;
+        }
+    }
+    addr_nearest(addr, out);
+}
+
+/* The same in the log, a line for each part up to a "; ", as a line ends at
+   O2N_LOG_LINE_MAX bytes. */
+static void addr_log(uint64_t addr)
+{
+    char text[1024]; /* some nine parts, among them six textures */
+    Text t = text_in(text, sizeof(text));
+    addr_describe(addr, &t);
+    for (char *part = text; *part;) {
+        char *const end = strstr(part, "; ");
+        if (!end) {
+            O2N_ERR("NVN:   %s", part);
+            return;
+        }
+        *end = 0;
+        O2N_ERR("NVN:   %s", part);
+        part = end + 2;
+    }
+}
+
 static void page_fault_log(const char *who, const NvError *e)
 {
     const uint32_t info = e->info[0];
     const uint64_t addr = (uint64_t)(e->info[1] & 0xFF) << 32 | e->info[2];
-    char what[1024];
-    g_fault_addr_set = true;
+    char unit[24];
+    fault_unit(unit, sizeof(unit), info);
     g_fault_addr = addr;
-    Text t = text_in(what, sizeof(what));
-    if (!addr_in_texture(addr, &t) && !addr_in_image_mapping(addr, &t) &&
-        !addr_in_pool(addr, &t) && !addr_was_there(addr, &t)) {
-        addr_nearest(addr, &t);
-    }
-    O2N_ERR("NVN: %s: GPU page fault (info 0x%08x: unit %s, %s), %s at 0x%lx:", who, info,
-            fault_unit(info), fault_type(info), e->info[3] == 2 ? "write" : "read", UL(addr));
-    /* A log line ends at O2N_LOG_LINE_MAX bytes: one line for each part. */
-    for (char *part = what, *next; part && *part; part = next) {
-        next = strstr(part, "; ");
-        if (next) {
-            *next = 0;
-            next += 2;
-        }
-        O2N_ERR("NVN:   %s", part);
-    }
-    /* What happened around the page. The depth targets bound lately may be
-       older than what the recorder still holds. */
+    g_fault_addr_set = true;
+    O2N_ERR("NVN: %s: GPU page fault (info 0x%08x: unit %s, %s), %s at 0x%lx:", who, info, unit,
+            fault_type(info), e->info[3] == 2 ? "write" : "read", UL(addr));
+    addr_log(addr);
+    /* Then what was around that page. The recorder may no longer hold the
+       binds of the depth targets, so those come from a list of their own. */
     images_near_log(addr);
     space_log(addr);
     o2n_nvn_kind_log(addr);
@@ -619,27 +649,43 @@ static uint32_t back_to_passed(const QueueRing *r, uint32_t seq, uint32_t from, 
     return 0;
 }
 
-/* The newest list before seq that the GPU passed; ~0: none known. */
-static uint32_t newest_passed(const QueueRing *r, uint32_t seq)
+/* How far a queue has come. */
+typedef struct {
+    uint32_t made; /* the lists it ended: their numbers are below this */
+    int passed;    /* the newest of them the GPU reported done, -1: none known */
+} QueueCome;
+
+/* For any thread. The rings have no lock, so seq is read once and both numbers
+   fit together. */
+static QueueCome queue_come(uint32_t qi)
 {
-    const uint32_t back = back_to_passed(r, seq, 1, PROG_N);
-    return back ? seq - back : ~0u;
+    const QueueRing *const r = &g_rings[qi];
+    const uint32_t made = __atomic_load_n(&r->seq, __ATOMIC_ACQUIRE);
+    const uint32_t back = back_to_passed(r, made, 1, PROG_N);
+    return (QueueCome){.made = made, .passed = back ? (int)(made - back) : -1};
 }
 
-/* The queue's last 16 lists, the newest first: their records, and the GPU's
-   report on each with its raw timestamp. */
-static void list_table_log(uint32_t qi, const QueueRing *r, bool in_submit)
+/* The list of the queue that ended `back` lists ago (1: the newest): its
+   records, and the GPU's report on it with the raw timestamp. */
+static void list_log(uint32_t qi, uint32_t back, const char *note)
 {
-    for (uint32_t back = 1; back <= 16 && back <= r->seq; back++) {
-        const uint32_t s = r->seq - back, i = s % PROG_N;
-        const volatile ProgSlot *const reports = r->reports.cpu;
-        const uint64_t first = s ? r->lists[(s - 1) % PROG_N].last_rec + 1 : 1;
-        const int passed = list_passed(r, s);
-        O2N_ERR("NVN: queue %u: in list %u are the records %lu-%lu: %s (its report slot %s, "
-                "timestamp 0x%lx)%s",
-                qi + 1, s, UL(first), UL(r->lists[i].last_rec),
-                passed == 1 ? "the GPU passed it" : passed == 0 ? "not passed" : "not known",
-                r->lists[i].reports ? "armed" : "not armed", UL(reports ? reports[i].ts : 0),
-                in_submit && back == 1 ? " (not sent yet)" : "");
+    static const char *const k_state[] = {"not known", "not passed", "the GPU passed it"};
+    const QueueRing *const r = &g_rings[qi];
+    const volatile ProgSlot *const reports = r->reports.cpu;
+    const uint32_t s = r->seq - back, i = s % PROG_N;
+    const uint64_t first = s ? r->lists[(s - 1) % PROG_N].last_rec + 1 : 1;
+    O2N_ERR("NVN: queue %u: in list %u are the records %lu-%lu: %s (its report slot %s, "
+            "timestamp 0x%lx)%s",
+            qi + 1, s, UL(first), UL(r->lists[i].last_rec),
+            k_state[list_passed(r, s) - LIST_UNTOLD], r->lists[i].reports ? "armed" : "not armed",
+            UL(reports ? reports[i].ts : 0), note);
+}
+
+/* The queue's last 16 lists, the newest first; newest: a note on that one. */
+static void newest_lists_log(uint32_t qi, const char *newest)
+{
+    const uint32_t made = g_rings[qi].seq, shown = made < 16 ? made : 16;
+    for (uint32_t back = 1; back <= shown; back++) {
+        list_log(qi, back, back == 1 ? newest : "");
     }
 }

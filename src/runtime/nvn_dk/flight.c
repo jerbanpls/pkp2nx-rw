@@ -101,7 +101,7 @@ static void fr_desc_log(const NvnQueueHost *q, uint64_t rec, uint64_t handle)
     const uint32_t id = (uint32_t)handle & 0xFFFFFu;
     const uint64_t pool = q->rs.bound.tex_pool[0], n = q->rs.bound.tex_pool[1];
     const uint32_t *const w =
-        pool && id < n ? (const uint32_t *)gpu_cpu_any(pool + id * 32ull, 32) : NULL;
+        pool && id < n ? gpu_cpu_any(pool + id * 32ull, 32) : NULL;
     char what[192];
     if (!w) {
         o2n_snprintf(what, sizeof(what), ": cannot be read (its pool: 0x%lx, %lu ids)",
@@ -109,12 +109,12 @@ static void fr_desc_log(const NvnQueueHost *q, uint64_t rec, uint64_t handle)
     } else if (!memcmp(w, k_zeros, sizeof(k_zeros))) {
         o2n_snprintf(what, sizeof(what), ": nothing in it but zeros");
     } else {
-        /* Width, height and depth are kept less 1. */
+        const TexHeader x = tex_header(w);
         o2n_snprintf(what, sizeof(what),
                      " names the image at 0x%lx: header kind %u, size %ux%ux%u, its words %08x "
                      "%08x %08x %08x %08x %08x %08x %08x",
-                     LU(tic_addr(w)), w[2] >> 21 & 7u, (w[4] & 0xFFFFu) + 1, (w[5] & 0xFFFFu) + 1,
-                     (w[5] >> 16 & 0x3FFFu) + 1, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+                     LU(x.addr), x.kind, x.width, x.height, x.depth, w[0], w[1], w[2], w[3], w[4],
+                     w[5], w[6], w[7]);
     }
     O2N_INFO("NVN fr q%u #%lu   descriptor %u%s", queue_index(q) + 1, LU(rec), id, what);
 }

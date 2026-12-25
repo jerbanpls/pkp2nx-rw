@@ -662,14 +662,13 @@ static void note_texture(const NvnReplayState *rs, NvnShader *s, uint32_t bindin
     if (!w) {
         return;
     }
-    const uint64_t addr = tic_addr(w);
-    const int pool = addr ? note_pool(addr) : 0;
+    const TexHeader x = tex_header(w);
+    const int pool = x.addr ? note_pool(x.addr) : 0;
     if (pool > 0) {
         note_uncached((uint32_t)pool, s->key, "a texture of shader %016lx binding %u", LU(s->key),
                       binding);
     }
-    const uint32_t kind = (w[2] >> 21) & 7u;
-    if (kind == 1 || kind == 2) { /* pitch, with a colour key or without */
+    if (x.kind == 1 || x.kind == 2) { /* pitch, with a colour key or without */
         FILE *const out = image_line();
         s->pitch_noted |= bit; /* also if the file takes no more */
         if (out) {

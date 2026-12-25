@@ -184,18 +184,18 @@ static void warm_read(void);
 static NvnShader *sh_kept(uint64_t key);
 static bool early_trim(uint32_t frame, uint32_t age);
 static bool early_settle(uint32_t slot, bool use);
-static const uint8_t *gpu_cpu_any(uint64_t gpu, uint64_t n);
+static const void *gpu_cpu_any(uint64_t gpu, uint64_t n);
 static void pool_publish_block(uint32_t slot, NvnPoolHost *h, DkMemBlock mb, uint32_t flags);
-static uint64_t tic_addr(const uint32_t *w);
 static void tic_log(uint32_t qi, uint32_t id, const uint32_t *w, const char *why);
 static void gpu_error_report(void);
 static void gpu_error_poll(NvnQueueHost *q, uint64_t rec_lo);
 static void gpu_channel_log(const char *who, DkQueue dq);
-static void stall_queue_make(void);
+static void own_queues(bool device_up);
 
 #include "nvn_dk/arena.c"
 #include "nvn_dk/submit.c"
 #include "nvn_dk/shader_pack.c"
+#include "nvn_dk/tex_header.c"
 #include "nvn_dk/shader_prefetch.c"
 #include "nvn_dk/shader_load.c"
 #include "nvn_dk/device.c"
@@ -236,5 +236,6 @@ static void stall_queue_make(void);
 #include "nvn_dk/present.c"
 #include "nvn_dk/fault.c"
 #include "nvn_dk/service.c"
+#include "nvn_dk/texel_copy.c"
 #include "nvn_dk/stall_probe.c"
 #include "nvn_dk/memory_status.c"
