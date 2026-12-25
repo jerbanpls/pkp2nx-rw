@@ -167,7 +167,7 @@ def _frame_problem(data):
                 kind = ", progressive" if marker in JPEG_PROGRESSIVE else ""
                 return "not a baseline JPEG (frame type 0x%02x%s)" % (marker, kind)
             if len(data) < at + 9:
-                return "a broken JPEG (frame header cut off)"
+                return "a JPEG that ends in the middle of its frame header"
             height, width = struct.unpack_from(">2H", data, at + 5)
             if width == height == ICON_SIDE:
                 return None
@@ -186,9 +186,9 @@ def icon_problem(data):
     is only known to show what Nintendo's titles carry: baseline JPEG,
     256x256, at most 128 KiB."""
     if len(data) > ICON_MAX:
-        return "%d bytes, more than the %d an icon may have" % (len(data), ICON_MAX)
+        return "%d bytes, more than the %d the console takes" % (len(data), ICON_MAX)
     if not data.startswith(b"\xff\xd8"):
-        return "not a JPEG file"
+        return "not a JPEG"
     return _frame_problem(data)
 
 
@@ -390,11 +390,11 @@ NO_UPSCALERS = (
 def check_runtime(nso):
     """The runtime must be there, and not lack its upscalers by accident."""
     if not os.path.isfile(nso):
-        die("%s is missing; run 'make' first" % nso)
+        die("%s not found; run 'make'" % nso)
     try:
         lacking = o2n_nso.built_with_stock_uam(nso)
     except (OSError, ValueError) as e:
-        die("%s cannot be read (%s)" % (nso, e))
+        die("cannot read the runtime %s (%s)" % (nso, e))
     if lacking and os.environ.get("O2N_STOCK_UAM") != "1":
         die(NO_UPSCALERS % nso)
 
@@ -423,7 +423,7 @@ def _find_packer():
     if not os.access(packer, os.X_OK):
         packer = shutil.which("hacbrewpack")
     if not packer:
-        die("hacbrewpack not found; run scripts/build-hacbrewpack.sh or set O2N_HACBREWPACK")
+        die("hacbrewpack not found. Run scripts/build-hacbrewpack.sh, or name yours in O2N_HACBREWPACK")
     return packer
 
 
@@ -525,11 +525,11 @@ def cmd_new(dump, name, folder, place=None, *_more):
     profile = os.path.join(place, o2n_profile.PROFILE_NAME)
     local = o2n_profile.where_local(profile)
     if not FOLDER_NAME.fullmatch(folder):
-        die("folder may only use letters, digits and ._-")
-    if not os.path.isfile(os.path.join(exefs, "main.npdm")):
-        die("%s has no main.npdm; is it an ExeFS directory?" % exefs)
+        die("folder may only use letters, digits and ._- (got %r)" % folder)
+    if not os.path.isfile(os.path.join(exefs, "main")):
+        die("%s has no file main in it, so it is not the exefs folder of a dump" % exefs)
     if os.path.exists(profile):
-        die("%s exists; keep its title_id (save data follows it). To use your dump with "
+        die("%s is there already, and is left as it is. To build from this dump with "
             "it, copy games/local.ini.template to %s and set exefs there" % (profile, local))
 
     os.makedirs(os.path.join(place, o2n_profile.PATCH_DIR), exist_ok=True)
@@ -582,7 +582,7 @@ def _place_icon(work, icon):
     """Puts the icon into control/, in the one language that stands for all."""
     picture = _bytes_of(icon)
     if picture is None:
-        die("icon %s not found" % icon)
+        die("cannot read the icon %s" % icon)
     why = icon_problem(picture)
     if why:
         die("icon %s is %s; convert it, for example: %s" % (icon, why, CONVERT))
@@ -604,7 +604,7 @@ def _make_nsp(packer, keys, work, tid):
     run(command)
     made = list(Path(work, "nsp").glob("*.nsp"))
     if len(made) != 1:
-        die("hacbrewpack produced %d NSPs" % len(made))
+        die("hacbrewpack made %d NSPs, not one" % len(made))
     nsp = made[0]
     if ident not in nsp.name.lower():
         die("hacbrewpack named its NSP %s, not after title %s" % (nsp.name, ident))
