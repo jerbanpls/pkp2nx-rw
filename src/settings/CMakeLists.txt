@@ -120,6 +120,7 @@ target_compile_definitions(o2n-settings PRIVATE O2N_UI_VERSION="${O2N_VERSION}")
 target_compile_options(o2n-settings PRIVATE
     -ffunction-sections -fdata-sections -Wall -Wno-unused-parameter)
 target_link_libraries(o2n-settings PRIVATE borealis o2n_common z)
+o2n_precompile(o2n-settings)
 
 # --- on the PC: nothing more to do than its name on Windows -------------------------
 if(PLATFORM_DESKTOP)

@@ -7,6 +7,8 @@
 #                        game's title runs, and build/PKP2NX.nro, the settings app
 #   make game PROFILE=games/<folder>    one game's title, build/games/<name>.nsp
 #   make gui             the desktop app, build/gui/pkp2nx-gui
+#   make fast-dev        the Switch programs sooner, but slow ones, into build/fast-dev/: does it
+#                        compile? make fast-dev-gui: the desktop app, build/gui-fast-dev/pkp2nx-gui
 #   make shader-tools    uam with our changes, the shader translator and Python for the
 #                        extractor, into external/
 #   make check-cave      are the profiles' cave patches what their asm gives?
@@ -23,7 +25,7 @@ export PATH := $(DEVKITPRO)/tools/bin:$(DEVKITA64)/bin:$(PATH)
 PYTHON := python3 -I
 CAVE_SRC := $(wildcard $(addsuffix /asm/*.s,games/* games/*/versions/*))
 
-.PHONY: all app game gui shader-tools check-cave check-public clean
+.PHONY: all app game gui fast-dev fast-dev-gui shader-tools check-cave check-public clean
 
 all: app
 
@@ -38,6 +40,13 @@ game: app
 
 gui:
 	./scripts/build-gui.sh
+
+fast-dev:
+	$(MAKE) -C app FAST_DEV=1
+	FAST_DEV=1 ./scripts/build-settings.sh switch
+
+fast-dev-gui:
+	FAST_DEV=1 ./scripts/build-gui.sh
 
 shader-tools:
 	./scripts/build-shader-tools.sh

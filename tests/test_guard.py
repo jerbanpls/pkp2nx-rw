@@ -280,6 +280,9 @@ class Guarding(Quick):
         self.assertEqual([guard.default_jobs(n) for n in (1, 2, 4, 6, 8, 16)],
                          [1, 1, 3, 4, 6, 14])
 
+    def test_compilers_fit_into_memory(self):
+        self.assertEqual([guard.build_jobs(4, free) for free in (0, 2 * GIB, 64 * GIB)], [1, 2, 4])
+
     def test_this_computer(self):
         total, free = guard.memory()
         self.assertTrue(0 < free <= total)

@@ -6,6 +6,35 @@
 #   BOREALIS_DIR   the checkout of borealis
 #   O2N_RES        the folder for the files the app reads
 
+# Headers that nearly every C++ file here reads and that hardly ever change, read once for all of
+# an app: borealis, and with it most of the C++ library. None of ours: a change in one would
+# compile everything again. borealis itself is compiled as it always was: it won nothing.
+function(o2n_precompile target)
+    target_precompile_headers(${target} PRIVATE
+        "$<$<COMPILE_LANGUAGE:CXX>:<borealis.hpp$<ANGLE-R>>"
+        "$<$<COMPILE_LANGUAGE:CXX>:<algorithm$<ANGLE-R>>"
+        "$<$<COMPILE_LANGUAGE:CXX>:<filesystem$<ANGLE-R>>"
+        "$<$<COMPILE_LANGUAGE:CXX>:<fstream$<ANGLE-R>>")
+endfunction()
+
+# ccache, where there is one: what was compiled before is not compiled again, after a clean or in
+# another checkout too. A choice of your own (CMAKE_CXX_COMPILER_LAUNCHER) stays. It takes
+# precompiled headers only when told that __TIME__ and the like do not matter in them.
+find_program(O2N_CCACHE ccache)
+if(O2N_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
+    foreach(language C CXX)
+        set(CMAKE_${language}_COMPILER_LAUNCHER ${CMAKE_COMMAND} -E env
+            CCACHE_SLOPPINESS=pch_defines,time_macros "${O2N_CCACHE}")
+    endforeach()
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fpch-preprocess>)
+    endif()
+endif()
+
+# One program linked at a time: that takes memory, not cores.
+set_property(GLOBAL PROPERTY JOB_POOLS o2n_link=1)
+set(CMAKE_JOB_POOL_LINK o2n_link)
+
 # borealis, with our notification manager in the place of its own.
 macro(o2n_use_borealis)
     add_subdirectory("${BOREALIS_DIR}/library" borealis EXCLUDE_FROM_ALL)
