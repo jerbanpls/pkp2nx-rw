@@ -26,7 +26,7 @@
    not mapped, and writes the registers there. */
 void o2n_commit_test_regs(uint64_t addr);
 
-static bool g_safe_reads; /* o2n_safe_all_zero and o2n_safe_copy live through a fault */
+static bool g_safe_reads;
 
 bool o2n_commit_safe_reads(void)
 {
@@ -36,7 +36,7 @@ bool o2n_commit_safe_reads(void)
 /* Which state the kernel gives this memory is only logged. */
 static bool is_rw(const MemoryInfo *mi)
 {
-    return mi->type != MemType_Unmapped && (mi->perm & Perm_Rw) == Perm_Rw;
+    return mi->perm == Perm_Rw;
 }
 
 /* --- the registers ------------------------------------------------------------- */
@@ -140,9 +140,9 @@ static bool test_as_code(uint64_t addr, uint64_t size)
     if (from && from != addr) {
         show_rc = o2n_heap_reshow(addr, size);
     }
-    O2N_INFO("lazy memory self-test: a chunk aliased as code (ldr:ro's map): "
-             "MapProcessCodeMemory(0x%lx) -> 0x%x (state 0x%x, perm %u), unmap -> 0x%x%s; "
-             "lent 0x%x, shown again 0x%x",
+    O2N_INFO("lazy memory self-test: a chunk as module code: at 0x%lx: map 0x%x, then type 0x%x "
+             "permission %u, unmap 0x%x%s; taken from the heap with 0x%x, shown there again with "
+             "0x%x",
              LU(code), map_rc, as_code.type, as_code.perm, unmap_rc,
              !self   ? " (no process handle)"
              : !code ? " (no free code address space)"
@@ -161,8 +161,8 @@ static bool test_map(O2nCommit *c, uint64_t size, bool *fresh_zero)
     *fresh_zero = usable && reads_zero(c->base, size);
     const bool lent = !usable || test_as_code(c->base, size);
     const uint32_t unmap_rc = rc ? 0 : o2n_heap_unmap(c->base, size);
-    O2N_INFO("lazy memory self-test: MapPhysicalMemory(0x%lx, 0x%lx) -> 0x%x (state 0x%x, perm "
-             "%u, attr 0x%x), %s, unmap -> 0x%x",
+    O2N_INFO("lazy memory self-test: mapped 0x%lx+0x%lx: 0x%x, type 0x%x, permission %u, attributes "
+             "0x%x, %s; unmapped: 0x%x",
              LU(c->base), LU(size), rc, mi.type, mi.perm, mi.attr,
              *fresh_zero ? "reads all zero" : "does not read all zero", unmap_rc);
     return usable && lent && !unmap_rc;
@@ -173,15 +173,15 @@ static bool test_map(O2nCommit *c, uint64_t size, bool *fresh_zero)
 static bool test_fault(O2nCommit *c)
 {
     Mismatch m;
-    O2N_INFO("lazy memory self-test: deliberate fault at 0x%lx (if the log ends here, resuming "
-             "after a fault does not work)",
+    O2N_INFO("lazy memory self-test: writing to 0x%lx, which is not mapped (a log that ends here "
+             "means that the exception entry did not come back)",
              LU(c->base));
     o2n_logfile_pump();
-    o2n_summary_write("Stopped in the lazy memory self-test (a deliberate fault at boot did not "
-                      "resume). See last.log.");
+    o2n_summary_write("Stopped in the lazy memory self-test at boot (a write to memory that was not "
+                      "there yet never ended). See last.log.");
     o2n_commit_test_regs(c->base);
     const bool kept = registers_kept(c->base, &m);
-    O2N_INFO("lazy memory self-test: fault resumed, %s (%lu fault, %lu repeat)",
+    O2N_INFO("lazy memory test: %s; %lu faults, %lu again",
              kept ? "every register preserved" : m.text, LU(c->faults), LU(c->repeats));
     return kept && c->faults == 1;
 }
@@ -206,7 +206,7 @@ static bool test_ahead(O2nCommit *c, uint64_t size)
     const uint64_t first = c->base + (TIMED + 1) * size;
     const uint32_t rc = o2n_commit_range(c, first + 16, 2 * size - 32);
     o2n_mem_query(first + size, &mi);
-    O2N_INFO("lazy memory self-test: o2n_commit_range -> 0x%x, %lu chunks (state 0x%x, perm %u)",
+    O2N_INFO("lazy memory self-test: ahead of an SVC: 0x%x, %lu chunks mapped, type 0x%x permission %u",
              rc, LU(c->pre), mi.type, mi.perm);
     return !rc && c->pre == 2 && is_rw(&mi);
 }
@@ -217,7 +217,7 @@ static bool give_back(O2nCommit *c)
     __atomic_store_n(&c->limit, 0, __ATOMIC_RELEASE);
     const uint32_t rc = o2n_commit_release(c);
     o2n_mem_query(c->base, &mi);
-    O2N_INFO("lazy memory self-test: released -> 0x%x (state 0x%x)", rc, mi.type);
+    O2N_INFO("lazy memory self-test: all given back: 0x%x, then type 0x%x", rc, mi.type);
     return !rc && mi.type == MemType_Unmapped;
 }
 
@@ -230,8 +230,8 @@ static void test_safe_reads(uint64_t addr)
     const int zero = o2n_safe_all_zero(from, sizeof(to));
     const int copy = o2n_safe_copy(to, from, sizeof(to));
     g_safe_reads = zero == -1 && copy == -1;
-    O2N_INFO("lazy memory self-test: a read of an unmapped page through the safe reader -> %d, "
-             "the safe copy -> %d%s",
+    O2N_INFO("lazy memory self-test: reads of memory that is not there: look for zeros %d, copy "
+             "%d%s",
              zero, copy,
              g_safe_reads ? " (as it should)"
                           : "; the zero-page sample and RAM compression are off");

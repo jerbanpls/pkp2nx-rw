@@ -16,7 +16,7 @@
 
 #include "o2n/commit.h"
 
-uint8_t g_o2n_oom_wake; /* memory_wait_wake; commit_asm.s reads the byte */
+bool g_o2n_oom_wake;
 uint64_t g_o2n_oom_woken;
 uint64_t g_o2n_oom_late;
 static uint64_t g_waits_signalled; /* oom_waits at the last signal */
@@ -29,16 +29,16 @@ bool o2n_commit_oom_wait(void)
     O2nCommit *const c = &g_o2n_commit;
     const uint32_t gen = __atomic_load_n(&c->oom_gen, __ATOMIC_ACQUIRE);
     __atomic_store_n(&c->oom_want, 1, __ATOMIC_RELEASE);
-    __atomic_add_fetch(&c->oom_waits, 1, __ATOMIC_SEQ_CST);
+    __atomic_fetch_add(&c->oom_waits, 1, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     if (g_o2n_oom_wake) {
-        svcSignalToAddress(&c->oom_want, SignalType_Signal, 0, 1);
+        svcSignalToAddress(&c->oom_want, SignalType_Signal, 0, 1); /* the supervisor */
     }
     const Result rc = svcWaitForAddress(&c->oom_gen, ArbitrationType_WaitIfEqual, (s32)gen,
-                                        (s64)O2N_COMMIT_OOM_WAIT_NS);
+                                        O2N_COMMIT_OOM_WAIT_NS);
     const bool freed = rc == 0 || rc == O2N_COMMIT_RC_ARB_CHANGED;
     if (freed) {
-        __atomic_add_fetch(&g_o2n_oom_woken, 1, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&g_o2n_oom_woken, 1, __ATOMIC_RELAXED);
     }
     return !freed;
 }
@@ -72,10 +72,10 @@ void o2n_commit_oom_freed(void)
     if (!g_o2n_oom_wake) {
         return;
     }
-    __atomic_add_fetch(&c->oom_gen, 1, __ATOMIC_SEQ_CST);
+    __atomic_fetch_add(&c->oom_gen, 1, __ATOMIC_SEQ_CST);
     const uint64_t waits = __atomic_load_n(&c->oom_waits, __ATOMIC_SEQ_CST);
     if (__atomic_load_n(&g_waits_signalled, __ATOMIC_RELAXED) != waits) {
         __atomic_store_n(&g_waits_signalled, waits, __ATOMIC_RELAXED);
-        svcSignalToAddress(&c->oom_gen, SignalType_Signal, 0, -1);
+        svcSignalToAddress(&c->oom_gen, SignalType_Signal, 0, -1); /* all of them */
     }
 }

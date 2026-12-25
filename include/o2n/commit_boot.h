@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 /* Room kept beside the heap for mappings of the runtime's own. */
-#define O2N_SIDE_SIZE (256ULL << 20)
+#define O2N_SIDE_SIZE (160ull << 20)
 
 /* Reserves the range and turns it on; aliased: see o2n/heapalias.h. */
 bool o2n_commit_start(uint64_t heap_size, uint32_t chunk_shift, bool aliased);

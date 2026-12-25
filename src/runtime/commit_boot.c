@@ -25,7 +25,7 @@
 #define BLOCK (2ull << 20) /* what the heap range is aligned to */
 #define CODE_ALIGN 0x10000
 
-O2nCommit g_o2n_commit; /* the one heap; all zero: off */
+O2nCommit g_o2n_commit;
 
 static void *at(uint64_t addr)
 {
@@ -152,7 +152,8 @@ static GameRange alias_heap(uint64_t b, uint64_t size)
         }
         return game;
     }
-    O2N_ERR("lazy memory: no %lu MiB of code address space%s; the heap is not aliased",
+    O2N_ERR("lazy memory: no second address for the heap: %lu MiB of the code region could not be "
+            "had or aliased%s; the game sees the heap where it is",
             LU(size >> 20), stack ? "" : " (or no entry stack)");
     leave_game_range(&game);
     return game;
@@ -225,7 +226,8 @@ static Outcome set_up_chunks(O2nCommit *c, O2nCommitPlan plan, GameRange *game, 
     c->bitmap = NULL;
     free(plan.bitmap);
     unalias_heap(game);
-    O2N_ERR("lazy memory: self-test failed with the heap aliased; trying without");
+    O2N_ERR("lazy memory: the self-test failed with the heap at two addresses (the lines above say "
+            "where); trying again with one");
     return FAILED_ALIASED;
 }
 
@@ -266,8 +268,8 @@ bool o2n_commit_start(uint64_t heap_size, uint32_t chunk_shift, bool aliased)
     const uint64_t resource = o2n_mem_info(InfoType_SystemResourceSizeTotal);
     const uint64_t region = o2n_mem_info(InfoType_AliasRegionAddress);
     const uint64_t region_size = o2n_mem_info(InfoType_AliasRegionSize);
-    O2N_INFO("lazy memory: system resource %lu KiB (%lu used), alias region 0x%lx+0x%lx; heap "
-             "%lu MiB in %lu KiB chunks",
+    O2N_INFO("lazy memory: starting: system resource %lu KiB (%lu KiB used), alias region "
+             "0x%lx+0x%lx, game heap up to %lu MiB in chunks of %lu KiB",
              LU(resource >> 10), LU(o2n_mem_info(InfoType_SystemResourceSizeUsed) >> 10),
              LU(region), LU(region_size), LU(heap_size >> 20), LU((1ull << chunk_shift) >> 10));
     if (!resource) {
@@ -321,7 +323,8 @@ bool o2n_commit_start(uint64_t heap_size, uint32_t chunk_shift, bool aliased)
             start_zero_fill();
         }
     } else {
-        O2N_INFO("memory reclaim: off (a fresh chunk did not read zero)");
+        O2N_INFO("memory reclaim: off: a chunk just mapped did not read zero, so pages of zeros cannot "
+                 "go back");
         if (hooked) {
             O2N_INFO("lazy memory: zero fills map what they clear (a fresh chunk did not read "
                      "zero)");
