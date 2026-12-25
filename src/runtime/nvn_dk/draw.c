@@ -6,8 +6,8 @@
    recorded. pacing.c and log_gpu.c have them: those need the replay's own
    tables, so they come after it. */
 static void fp_bind(NvnQueueHost *q, uint32_t n, uint32_t colour_slot, uint32_t depth_slot);
-static void fp_draw(NvnQueueHost *q);
 static void fp_dispatch(NvnQueueHost *q, uint64_t key, const uint32_t groups[3]);
+static void fp_draw(NvnQueueHost *q);
 static void fp_clear(NvnQueueHost *q);
 static void fp_copy(NvnQueueHost *q);
 static void fp_barrier(const NvnQueueHost *q, uint32_t bits);
@@ -104,7 +104,7 @@ static SELDOM bool mk_init(void)
     if (!w || !gpu_mem_make(&g_mk.times, MK_N * sizeof(ProgSlot), MEM_COMMON)) {
         O2N_ERR("NVN: gpu_marks is off, as there is no memory for the marks");
         free(w);
-        g_mk_want = false; /* for the rest of the run */
+        g_mk_want = false; /* not tried again at each draw */
         return false;
     }
     g_mk.w = w;
@@ -151,7 +151,7 @@ static SELDOM struct MkSlot *mk_make(NvnQueueHost *q, bool compute)
     *mk_time(k) = 0; /* from a round of the ring ago */
     /* The barrier makes a passed mark mean that all draws before it are
        done and the one after it has not begun. */
-    dkCmdBufBarrier(q->cb, DkBarrier_Primitives, 0);
+    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
     dkCmdBufReportCounter(q->cb, DkCounter_Timestamp,
                           g_mk.times.gpu + (uint64_t)k * sizeof(ProgSlot));
     return m;
@@ -471,7 +471,7 @@ static SELDOM bool draw_listed(const NvnReplayState *rs)
     if (!skip_leaves_out(rs)) {
         return false;
     }
-    if (g_skip_draws_left_out++ == 0) {
+    if (++g_skip_draws_left_out == 1) {
         O2N_INFO("NVN: gpu_skip: here the first draw goes missing, for a shader in the list");
     }
     return true;
@@ -505,7 +505,7 @@ static bool draw_ready(NvnQueueHost *q)
     if (!draw_wanted(q)) {
         return false;
     }
-    if (q->rs.dirty & NVN_DIRTY_GFX) {
+    if ((q->rs.dirty & NVN_DIRTY_GFX) || q->rs.prog.raw) { /* raw: there may be new tables */
         bind_graphics(q);
     }
     if (q->rs.sbuf_missing & NVN_DIRTY_GFX) {
@@ -551,7 +551,7 @@ static void bind_program(NvnQueueHost *q, const RecProgram *r)
     }
     stages_point(rs, asked & DkStageFlag_GraphicsMask, r->prog);
     NvnProgHost *const p = nvn_prog_host(r->prog);
-    if (!p || !prog_load(p)) {
+    if (!p || p->state != 1) {
         return; /* the slots stay as named: draws with it are left out */
     }
     const DkShader *gfx[NVN_STAGES], *compute = NULL;
@@ -685,7 +685,7 @@ static uint32_t copy_format(const RecTarget *t)
     if (t->view.set & NVN_VIEW_FORMAT) {
         return t->view.format;
     }
-    const NvnTexHost *h = nvn_tex_host(t->tex);
+    const NvnTexHost *const h = nvn_tex_host(t->tex);
     return h ? h->format : 0;
 }
 
