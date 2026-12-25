@@ -6,65 +6,78 @@
    reads the rings without a lock: in a hang the service thread stands at a
    fence and sends nothing, so no submit would see the error. */
 
-/* For the watchdog, which calls it twice a second. Counts, for the worst
-   queue, how many calls in a row found the newest list sent but not finished
-   and no other list finished either. It counts calls because the clock also
-   runs while the console sleeps or shows the HOME menu, and that is no
-   stall. */
+/* What the watchdog's look before found of a queue. */
+typedef struct {
+    int passed;     /* the newest list the GPU had passed */
+    uint32_t still; /* looks in a row with that one, and the newest list not done */
+} QueueLook;
+
+/* One more look at queue qi. A newest list without a report slot is not known
+   to be waited for. */
+static uint32_t queue_look(QueueLook *before, uint32_t qi)
+{
+    const QueueCome now = queue_come(qi);
+    const bool stands = now.made && now.passed == before->passed &&
+                        list_passed(&g_rings[qi], now.made - 1) == LIST_AHEAD;
+    before->passed = now.passed;
+    before->still = stands ? before->still + 1 : 0;
+    return before->still;
+}
+
+/* For the watchdog, which calls it twice a second: how many calls in a row the
+   GPU has stood still, on the queue where that is most. Calls and not time, as
+   the clock also runs while the console sleeps or shows the HOME menu, and
+   that is no stall. */
 uint32_t o2n_nvn_gpu_stall_ticks(void)
 {
-    static struct {
-        uint32_t passed, ticks;
-    } seen[NVN_MAX_QUEUES];
-    uint32_t most = 0;
-    for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
-        const QueueRing *const r = &g_rings[qi];
-        const uint32_t seq = __atomic_load_n(&r->seq, __ATOMIC_ACQUIRE);
-        const uint32_t passed = newest_passed(r, seq);
-        /* A newest list without a report slot is not known to be waited for. */
-        const bool waits = seq && list_passed(r, seq - 1) == 0;
-        if (waits && passed == seen[qi].passed) {
-            seen[qi].ticks++;
-        } else {
-            seen[qi].passed = passed;
-            seen[qi].ticks = 0;
+    static QueueLook looks[NVN_MAX_QUEUES];
+    uint32_t longest = 0;
+    for (QueueLook *l = looks; l < looks + NVN_MAX_QUEUES; l++) {
+        const uint32_t still = queue_look(l, (uint32_t)(l - looks));
+        if (still > longest) {
+            longest = still;
         }
-        most = seen[qi].ticks > most ? seen[qi].ticks : most;
     }
-    return most;
+    return longest;
+}
+
+/* What follows the last mark the GPU passed. */
+static void mark_brief(Text *t, const struct MkSlot *m)
+{
+    if (m->at) {
+        text_add(t, "present step %u); ", m->at);
+        return;
+    }
+    text_add(t, "queue %u: %s %016lx %016lx", m->q + 1u, m->a ? "draw" : "dispatch", UL(m->a),
+             UL(m->b));
+    if (m->g) {
+        text_add(t, ", geometry %016lx", UL(m->g));
+    }
+    text_add(t, ", %u x %u", m->count, m->inst);
+    const uint32_t *w = m->ind ? gpu_cpu_any(m->ind, 16) : NULL;
+    if (w) {
+        text_add(t, ", indirect %08x %08x %08x %08x", w[0], w[1], w[2], w[3]);
+    } else if (m->ind) {
+        text_add(t, ", indirect not readable");
+    }
+    text_add(t, "); ");
 }
 
 /* For the heartbeat line: with gpu_marks the last mark the GPU passed and the
    work after it, then each queue's newest passed list and its lists sent. */
 void o2n_nvn_gpu_brief(char *out, size_t n)
 {
+    uint32_t number;
+    const struct MkSlot *const m = mk_passed(&number);
     Text t = text_in(out, n);
-    uint32_t s;
-    const struct MkSlot *const m = mk_passed(&s);
     if (m) {
-        text_add(&t, "mark %u of %u passed (", s, g_mk.next);
-        if (m->at) {
-            text_add(&t, "present step %u); ", m->at);
-        } else {
-            text_add(&t, "queue %u: %s %016lx %016lx", m->q + 1u, m->a ? "draw" : "dispatch",
-                     UL(m->a), UL(m->b));
-            if (m->g) {
-                text_add(&t, ", geometry %016lx", UL(m->g));
-            }
-            text_add(&t, ", %u x %u", m->count, m->inst);
-            const uint32_t *w = m->ind ? (const uint32_t *)gpu_cpu_any(m->ind, 16) : NULL;
-            if (w) {
-                text_add(&t, ", indirect %08x %08x %08x %08x", w[0], w[1], w[2], w[3]);
-            } else if (m->ind) {
-                text_add(&t, ", indirect not readable");
-            }
-            text_add(&t, "); ");
-        }
+        text_add(&t, "mark %u of %u passed (", number, g_mk.next);
+        mark_brief(&t, m);
     }
     for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
-        const uint32_t seq = __atomic_load_n(&g_rings[qi].seq, __ATOMIC_ACQUIRE);
-        if (seq) {
-            text_add(&t, "q%u %d/%u ", qi + 1, (int)newest_passed(&g_rings[qi], seq), seq);
+        const QueueCome come = queue_come(qi);
+        if (come.made) {
+            text_add(&t, "q%u %d/%u ", qi + 1, come.passed, come.made);
         }
     }
 }
@@ -140,16 +153,19 @@ static void mark_records_dump(const struct MkSlot *m)
 /* What the driver says of queue qi's channel. */
 static void hang_channel(uint32_t qi)
 {
-    char name[24];
     const int e = sent_error(qi);
-    if (e > 0) {
-        o2n_snprintf(name, sizeof(name), "watchdog: queue %u", qi + 1);
-        gpu_channel_log(name, g_nvn.queues[qi].q);
-    } else if (e == 0) {
+    if (e < 0) {
+        return; /* it sent nothing, or channel_error has said why it cannot tell */
+    }
+    if (!e) {
         O2N_ERR("NVN: watchdog: queue %u: no error on its GPU channel, so the GPU still works "
                 "on it or waits",
                 qi + 1);
+        return;
     }
+    char name[24];
+    o2n_snprintf(name, sizeof(name), "watchdog: queue %u", qi + 1);
+    gpu_channel_log(name, g_nvn.queues[qi].q);
 }
 
 static void hang_lists(uint32_t qi)
@@ -162,19 +178,21 @@ static void hang_lists(uint32_t qi)
 }
 
 /* A queue's oldest list not passed is where it stopped, known without
-   gpu_marks too. All its records (not only FR_DUMP_MAX): room is made in the
-   log ring first. */
+   gpu_marks too. All its records (not only FR_DUMP_MAX): they are more lines
+   than the log ring has room for beside what is in it, so that goes to the SD
+   card first. */
 static void hang_records(uint32_t qi)
 {
+    enum { ALL = 4096 };
     const QueueRing *const r = &g_rings[qi];
-    const uint32_t passed = newest_passed(r, r->seq);
-    if (qi >= FR_QUEUES || passed == ~0u || passed + 1 >= r->seq || list_passed(r, passed + 1)) {
-        return;
+    const QueueCome come = queue_come(qi);
+    const uint32_t open = (uint32_t)come.passed + 1;
+    if (qi < FR_QUEUES && come.passed >= 0 && open < come.made && !list_passed(r, open)) {
+        const uint64_t done = r->lists[(open - 1) % PROG_N].last_rec;
+        o2n_logfile_pump();
+        fr_dump_range(qi, done + 1, r->lists[open % PROG_N].last_rec,
+                      "the first list that the GPU did not finish", ALL, false);
     }
-    const uint64_t done = r->lists[passed % PROG_N].last_rec;
-    o2n_logfile_pump();
-    fr_dump_range(qi, done + 1, r->lists[(passed + 1) % PROG_N].last_rec,
-                  "the first list that the GPU did not finish", 4096u, false);
 }
 
 static void hang_events(uint32_t qi)
@@ -183,16 +201,21 @@ static void hang_events(uint32_t qi)
     event_seen_log(qi, true);
 }
 
-/* The GPU hangs: all that is known of where, each part for all queues. */
+static void each_queue(void (*part)(uint32_t qi))
+{
+    for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
+        part(qi);
+    }
+}
+
+/* The GPU hangs: all that is known of where. One part for every queue, then
+   the next, so that the queues can be compared. */
 void o2n_nvn_hang_report(void)
 {
-    static void (*const k_parts[])(uint32_t qi) = {hang_channel, hang_lists, hang_records,
-                                                   hang_events};
-    for (uint32_t i = 0; i < sizeof(k_parts) / sizeof(k_parts[0]); i++) {
-        for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
-            k_parts[i](qi);
-        }
-    }
+    each_queue(hang_channel);
+    each_queue(hang_lists);
+    each_queue(hang_records);
+    each_queue(hang_events);
     mk_report();
     uint32_t s;
     const struct MkSlot *const m = mk_passed(&s);
@@ -218,6 +241,15 @@ static void fault_report_end(void)
     fault_reporting(false);
 }
 
+/* A capture that runs ends here: its lines and the report's would mix, and it
+   would go on over a dead queue. */
+static void capture_over(const char *why)
+{
+    if (g_cap_on) {
+        cap_stop(why);
+    }
+}
+
 static void queue_channel_log(uint32_t qi)
 {
     char who[16];
@@ -234,9 +266,7 @@ static void queue_fault_log(uint32_t qi, const struct QueueFault *f)
     O2N_ERR("NVN: queue %u: replay came as far as record %lu (op %u); at submit %lu its "
             "channel was found dead (records %lu-%lu had gone out just before)",
             qi + 1, UL(g_rec_index), g_rec_op, UL(f->submit), UL(f->recs[0]), UL(f->recs[1]));
-    if (g_cap_on) {
-        cap_stop("the GPU channel failed");
-    }
+    capture_over("the GPU channel failed");
     if (!f->submit) { /* fault_seen has not dumped them */
         fr_dump(qi, last > 400 ? last - 400 : 1, last,
                 "what was replayed last when the GPU channel was found dead");
@@ -268,9 +298,7 @@ static void fault_seen(uint32_t qi, const NvnQueueHost *q, struct QueueFault *f)
     O2N_ERR("NVN: queue %u: an error of its GPU channel came to light as submit %lu was to be made "
             "(records %lu-%lu went with the submit before)",
             qi + 1, UL(f->submit), UL(f->recs[0]), UL(f->recs[1]));
-    if (g_cap_on) {
-        cap_stop("there is an error on the GPU channel");
-    }
+    capture_over("there is an error on the GPU channel");
     queue_channel_log(qi);
     const QueueRing *r = &g_rings[qi];
     const uint64_t sent = f->last[1];
@@ -335,12 +363,13 @@ static void gpu_error_poll(NvnQueueHost *q, uint64_t rec_lo)
 }
 
 /* Any thread, before the process ends: gives a report being written up to ms
-   to finish. */
+   to finish. No lock, as the caller may hold one the report needs. */
 void o2n_nvn_fault_report_wait(uint32_t ms)
 {
-    while (ms && __atomic_load_n(&g_fault_reporting, __ATOMIC_ACQUIRE)) {
-        svcSleepThread(10000000ull);
-        ms -= ms < 10 ? ms : 10;
+    enum { LOOK_MS = 10 };
+    uint32_t looks = ms / LOOK_MS + (ms % LOOK_MS != 0);
+    for (; looks && __atomic_load_n(&g_fault_reporting, __ATOMIC_ACQUIRE); looks--) {
+        svcSleepThread(LOOK_MS * 1000000ll);
     }
 }
 
@@ -365,25 +394,37 @@ static void service_guard_hit(NvnCall *c)
     gpu_error_report();
 }
 
-/* Every service call comes through here, on the service thread. */
-uint32_t o2n_nvn_service(void *arg)
+/* Runs c under a guard. False: a deko3d error came back to it, and c has no
+   answer. A function of its own, with nothing in it that would have to
+   survive the jump: what the caller holds is not touched by it. */
+static bool call_guarded(NvnCall *c)
 {
-    NvnCall *c = arg;
+    NvnGuard here;
+    if (GUARD_TRY(&here)) {
+        return false;
+    }
+    service_call(c);
+    GUARD_END(&here);
+    return true;
+}
+
+/* Every service call comes through here, on the service thread. The answer is
+   in the call; 0 only says that it was taken. */
+uint32_t o2n_nvn_service(void *call)
+{
+    NvnCall *const c = call;
+    /* A kind outside the tables runs all the same: service_call tells of it. */
     const uint32_t op = c->op;
-    if (op < NC_OPS) {
+    const bool known = op < NC_OPS;
+    if (known) {
         g_nc_calls[op]++;
     }
-    NvnGuard g;
-    if (GUARD_TRY(&g)) {
+    const uint64_t begun = armGetSystemTick();
+    if (!call_guarded(c)) {
         service_guard_hit(c);
-        return 0;
+    } else if (known) {
+        g_nc_ns[op] += armTicksToNs(armGetSystemTick() - begun);
     }
-    const uint64_t start = armGetSystemTick();
-    service_call(c);
-    if (op < NC_OPS) {
-        g_nc_ns[op] += armTicksToNs(armGetSystemTick() - start);
-    }
-    GUARD_END(&g);
     return 0;
 }
 
@@ -396,40 +437,54 @@ uint32_t o2n_nvn_service(void *arg)
  * comes after the work queued before it, unless that work cannot matter to
  * it. All of this runs on the service thread. */
 
-/* The request seen last: its number, the queue's head at that moment (its
-   turn comes when the tail gets there) and the time. */
+/* What is known of the newest request. Its turn comes when the tail gets to
+   where the head was as it was first seen. */
 static struct {
-    uint32_t seq, head;
-    uint64_t tick;
-    bool valid;
+    bool valid;    /* there was one at all */
     bool counted;  /* in g_post_waited */
     bool deferred; /* a sync wait that let later work go first (sync_wait_defer) */
+    uint32_t seq, head;
+    uint64_t tick; /* when it was first seen */
 } g_req;
 
-static void req_note(uint32_t seq)
+/* A look into the mailbox. */
+typedef struct {
+    bool any;      /* a game thread stands waiting */
+    uint32_t seq;
+    NvnCall *call; /* what for, NULL when it is for other code */
+} Request;
+
+static Request request_look(void)
 {
-    if (g_req.valid && g_req.seq == seq) {
-        return;
+    uint64_t arg[2]; /* of the runtime's own: the dispatcher, the call */
+    Request r = {0};
+    const uint32_t op = o2n_gfx_peek(arg, &r.seq);
+    r.any = op != O2N_GFX_OP_NONE;
+    if (op == O2N_GFX_OP_RUN && arg[0] == (uint64_t)(uintptr_t)o2n_nvn_service) {
+        r.call = (NvnCall *)(uintptr_t)arg[1];
     }
-    g_req.valid = true;
-    g_req.seq = seq;
-    g_req.counted = g_req.deferred = false;
-    g_req.head = __atomic_load_n(&g_nvn_post.head, __ATOMIC_ACQUIRE);
-    g_req.tick = armGetSystemTick();
+    return r;
 }
 
-/* How long the request has been known here. */
-static uint64_t req_age_ns(void)
+/* The same, and g_req is about it from now on. What was noted at the first
+   look stays. */
+static Request request_noted(void)
 {
-    return armTicksToNs(armGetSystemTick() - g_req.tick);
+    const Request r = request_look();
+    if (r.any && !(g_req.valid && g_req.seq == r.seq)) {
+        const uint32_t head = __atomic_load_n(&g_nvn_post.head, __ATOMIC_ACQUIRE);
+        g_req = (__typeof__(g_req)){
+            .valid = true, .seq = r.seq, .head = head, .tick = armGetSystemTick()};
+    }
+    return r;
 }
 
-/* The call a peeked request carries, NULL when it is for other code. */
-static NvnCall *req_call(uint32_t op, const uint64_t a[2])
+/* What is left of the ns a call gives to wait, counted from the first look at
+   the request. */
+static uint64_t request_time_left(uint64_t ns)
 {
-    const bool ours =
-        op == O2N_GFX_OP_RUN && a[0] == (uint64_t)(uintptr_t)o2n_nvn_service;
-    return ours ? (NvnCall *)(uintptr_t)a[1] : NULL;
+    const uint64_t waited = armTicksToNs(armGetSystemTick() - g_req.tick);
+    return ns > waited ? ns - waited : 0;
 }
 
 /* For a sync wait that could be answered early: its sync, provided the newest
@@ -459,45 +514,37 @@ static bool sync_wait_defer(const NvnCall *c)
     }
     NvnSyncHost *s = sync_answerable(c);
     return s && __atomic_load_n(&s->state, __ATOMIC_ACQUIRE) == 1 &&
-           dkFenceWait(&s->fence, 0) != DkResult_Success && req_age_ns() < c->a[1];
+           dkFenceWait(&s->fence, 0) != DkResult_Success && request_time_left(c->a[1]);
 }
 
 /* Whether the waiting request is to be served now: once the work queued
    before it is done, if it is no sync wait that lets later work go first. */
 bool o2n_nvn_request_ready(void)
 {
-    uint32_t seq;
-    uint64_t a[2];
-    const uint32_t op = o2n_gfx_peek(a, &seq);
-    if (op == O2N_GFX_OP_NONE) {
+    const Request r = request_noted();
+    if (!r.any || (int32_t)(g_nvn_post.tail - g_req.head) < 0) {
         return false;
     }
-    req_note(seq);
-    const bool in_turn = (int32_t)(g_nvn_post.tail - g_req.head) >= 0;
-    const NvnCall *const c = in_turn ? req_call(op, a) : NULL;
-    const bool defer = c && sync_wait_defer(c);
-    if (defer && !g_req.deferred) {
-        g_post_deferred++;
-        g_req.deferred = true;
-        g_req.counted = true; /* the GPU keeps it waiting, not queued work */
+    if (!r.call || !sync_wait_defer(r.call)) {
+        return true;
     }
-    return in_turn && !defer;
+    if (!g_req.deferred) {
+        g_post_deferred++;
+        /* It is the GPU that keeps it waiting, not queued work. */
+        g_req.deferred = g_req.counted = true;
+    }
+    return false;
 }
 
-/* Counts a request that has to wait for queued work, once. */
-static void post_note_waiting(void)
+/* A queued call is about to run: a request that has to wait for it counts,
+   once. */
+static void post_goes_first(void)
 {
-    uint64_t a[2];
-    uint32_t seq;
-    const uint32_t op = o2n_gfx_peek(a, &seq);
-    if (op == O2N_GFX_OP_NONE) {
-        return;
-    }
-    req_note(seq);
-    if (!g_req.counted) {
-        const NvnCall *c = req_call(op, a);
+    const Request r = request_noted();
+    if (r.any && !g_req.counted) {
+        const bool known = r.call && r.call->op < NC_OPS;
+        g_post_waited[known ? r.call->op : 0]++;
         g_req.counted = true;
-        g_post_waited[c && c->op < NC_OPS ? c->op : 0]++;
     }
 }
 
@@ -524,6 +571,26 @@ static void sync_fence_done(uint32_t sync)
     }
 }
 
+/* Runs the oldest entry's call. True: that was a present. */
+static bool post_entry_run(const NvnPostEntry *e)
+{
+    /* On a copy: the answer goes into it, and a submit's lists are put in. */
+    NvnCall c = e->c;
+    if (e->need) {
+        /* Queued by a thread that has a window texture again before the
+           present that frees it ran: that present comes first. */
+        pp_show_to(e->need);
+    }
+    if (c.op == NC_SUBMIT) {
+        c.p[0] = e->handles; /* in post->ctl, the game's until ctl_tail passes them */
+    }
+    const bool ran = post_run(&c);
+    if (c.op == NC_QUEUE_FENCE) {
+        sync_fence_done((uint32_t)c.a[1]); /* also if it failed: it was run */
+    }
+    return ran && c.op == NC_PRESENT;
+}
+
 /* Runs one piece of queued work: a present that was set aside and has its
    image, or the oldest call. False: there is none. */
 bool o2n_nvn_post_step(void)
@@ -536,47 +603,34 @@ bool o2n_nvn_post_step(void)
     if (__atomic_load_n(&post->head, __ATOMIC_ACQUIRE) == n) {
         return false;
     }
-    post_note_waiting();
-    NvnPostEntry *const e = &post->e[n % NVN_POST_SLOTS];
-    NvnCall c = e->c;
-    if (e->need) {
-        /* Queued by a thread that has a window texture again before the
-           present that frees it ran: that present comes first. */
-        pp_show_to(e->need);
-    }
-    if (c.op == NC_SUBMIT) {
-        c.p[0] = e->handles; /* in post->ctl, the game's until ctl_tail passes them */
-    }
-    const bool ran = post_run(&c);
-    if (c.op == NC_QUEUE_FENCE) {
-        sync_fence_done((uint32_t)c.a[1]);
-    }
+    post_goes_first();
+    const NvnPostEntry *const e = &post->e[n % NVN_POST_SLOTS];
+    const bool presented = post_entry_run(e);
     /* The entry and its part of ctl have been read. */
     __atomic_store_n(&post->ctl_tail, e->ctl_end, __ATOMIC_RELEASE);
     __atomic_store_n(&post->tail, n + 1, __ATOMIC_RELEASE);
-    if (ran && c.op == NC_PRESENT) {
+    if (presented) {
         presents_run_add();
     }
     return true;
 }
 
-/* Could the texture that call c sets up change page kinds under draws that
-   are still to come? It could if it is a depth or stencil texture, since
-   those set the kind of whole pages (rekind in nvn_vpool.c for virtual pools,
-   the mapping deko3d makes for others), and the game had another kind of
-   depth target there, now finalized, with draws not sent so far. It does not
-   if the pages of a virtual pool are of that kind anyway
-   (o2n_nvn_vtex_kind_kept), as with a game that recreates its depth targets
-   in the same place each frame. The layout is worked out as in tex_init. */
-static bool tex_init_rekinds(const NvnCall *c)
+/* Could setting up texture t change page kinds under draws that are still to
+   come? It could if it is a depth or stencil texture, since those set the kind
+   of whole pages (rekind in nvn_vpool.c for virtual pools, the mapping deko3d
+   makes for others), and the game had another kind of depth target there, now
+   finalized, with draws not sent so far. It does not if the pages of a virtual
+   pool are of that kind anyway (o2n_nvn_vtex_kind_kept), as with a game that
+   recreates its depth targets in the same place each frame. The layout is
+   worked out as in tex_init. */
+static bool tex_rekinds(const NvnTex *t)
 {
-    const NvnTex *const t = c->p[0];
     const O2nNvnFormat *const f = t ? o2n_nvn_format(t->format) : NULL;
+    if (f && !(f->flags & O2N_FMT_DEPTH)) {
+        return false;
+    }
     if (!f) {
         return true; /* not known: careful */
-    }
-    if (!(f->flags & O2N_FMT_DEPTH)) {
-        return false;
     }
     const uint32_t pool = t->pool && t->pool->magic == NVN_POOL_MAGIC ? t->pool->slot : 0;
     DkImageLayout l;
@@ -596,43 +650,57 @@ static bool tex_init_rekinds(const NvnCall *c)
     return !o2n_nvn_vtex_kind_kept(&l, pool, off);
 }
 
-/* The same for request seq, looked at every 32 records of a replay: a yes is
-   remembered. It stays one while the request waits, since only set-ups and
-   MapVirtual change page kinds and no such call is answered before it. */
-static bool tex_init_waits(const NvnCall *c, uint32_t seq)
+/* The same for the texture of request r, looked at every 32 records of a
+   replay: a yes is remembered. It stays one while the request waits, since only
+   set-ups and MapVirtual change page kinds and no such call is answered before
+   it. */
+static bool request_rekinds(const Request *r)
 {
-    static struct {
-        uint32_t seq;
-        bool valid;
-    } waits;
-    if (!waits.valid || waits.seq != seq) {
-        if (!tex_init_rekinds(c)) {
-            return false;
-        }
-        waits.valid = true;
-        waits.seq = seq;
+    static uint64_t yes; /* the number of the request it was for, + 1 */
+    const uint64_t me = r->seq + 1ull;
+    if (yes != me && tex_rekinds(r->call->p[0])) {
+        yes = me;
     }
-    return true;
+    return yes == me;
+}
+
+/* An answer that says "the GPU is past it" goes out after the reports from
+   before that: the game may read them next. */
+static bool reports_first(bool passed)
+{
+    if (passed) {
+        ts_poll();
+    }
+    return passed;
 }
 
 /* The early answer to a sync wait; false: not yet. */
-static bool sync_early(NvnCall *c, uint32_t seq)
+static bool sync_early(const Request *r)
 {
-    const uint32_t r = sync_poll(c, 0);
-    if (r == NVN_SYNC_TIMEOUT_EXPIRED && c->a[1]) {
+    NvnCall *const c = r->call;
+    const uint32_t answer = sync_poll(c, 0);
+    if (answer == NVN_SYNC_TIMEOUT_EXPIRED && c->a[1]) {
         /* A timed wait goes on, unless it is the one that let later work run
            (sync_wait_defer) and its time is up. */
-        const bool let_pass = g_req.valid && g_req.deferred && g_req.seq == seq;
-        if (!let_pass || req_age_ns() < c->a[1]) {
+        const bool let_pass = g_req.valid && g_req.deferred && g_req.seq == r->seq;
+        if (!let_pass || request_time_left(c->a[1])) {
             return false;
         }
     }
-    if (r == NVN_SYNC_ALREADY_SIGNALED) {
-        ts_poll(); /* the reports before it are done, as for NC_SYNC_POLL */
-    }
+    (void)reports_first(answer == NVN_SYNC_ALREADY_SIGNALED);
     g_nc_calls[NC_SYNC_POLL]++;
     g_post_early++;
-    c->result = r;
+    c->result = answer;
+    o2n_gfx_serve_done(0);
+    return true;
+}
+
+/* Runs the call of a request ahead of the queued work, a call within a call if
+   a submit is being replayed. */
+static bool made_early(NvnCall *c)
+{
+    (void)o2n_nvn_service(c); /* its answer is in the call */
+    g_post_early_made++;
     o2n_gfx_serve_done(0);
     return true;
 }
@@ -652,95 +720,20 @@ static bool sync_early(NvnCall *c, uint32_t seq)
      no time to wait. */
 bool o2n_nvn_serve_early(void)
 {
-    uint64_t a[2];
-    uint32_t seq;
     o2n_nvn_ts_serve();
-    NvnCall *const c = req_call(o2n_gfx_peek(a, &seq), a);
-    const uint32_t op = c ? c->op : 0;
-    switch (op) {
-    case NC_SYNC_POLL:
-        return sync_answerable(c) && sync_early(c, seq);
-    case NC_TEX_INIT:
-    case NC_RANGE:
-        if (g_serial.mode || (op == NC_TEX_INIT && tex_init_waits(c, seq))) {
-            return false; /* in its turn */
-        }
-        (void)o2n_nvn_service(c);
-        g_post_early_made++;
-        o2n_gfx_serve_done(0);
-        return true;
-    default:
+    /* Not noted: its head and time are those of the first look between calls. */
+    const Request r = request_look();
+    if (!r.call) {
         return false;
     }
-}
-
-/* A queue of the runtime's own for copies and fences: no scratch or zcull
-   memory, and a high priority, so that the GPU turns to it soon while the
-   game's queues are busy. what: for queue_try. */
-static DkQueue copy_queue_make(const char *what)
-{
-    DkQueueMaker maker;
-    dkQueueMakerDefaults(&maker, g_nvn.dev);
-    maker.perWarpScratchMemorySize = 0;
-    maker.flags = DkQueueFlags_DisableZcull | DkQueueFlags_HighPrio;
-    return queue_try(&maker, what);
-}
-
-/* nvnTextureWriteTexels and ReadTexels on block-linear textures the CPU does
-   not do itself (nvn.c bl_cpu_read). The texels, packed rows as the calls
-   have them, pass through a staging block and a GPU copy that is waited for,
-   since the calls are synchronous. A write is ordered after the earlier
-   submits of the first live queue. A read has a queue of its own: in NVN it
-   is a CPU read of memory the game has waited for, ordered after nothing it
-   queued since, and behind the first live queue's work it could take a frame
-   and more on a GPU-bound game. */
-#define TEXEL_STAGING_MAX (32u << 20)
-#define TEXEL_STAGING_STEP (1u << 20)
-#define TEXEL_CMDMEM 0x4000u /* the commands of one copy */
-static struct {
-    DkMemBlock staging;
-    uint64_t staging_size;
-    DkQueue q;
-    DkCmdBuf cb;
-    DkMemBlock cmd;
-    bool tried, bad; /* the read queue: one try, one fault */
-} g_texel;
-
-/* Whether reads can use their own queue, made for the first one. */
-static bool texel_queue(void)
-{
-    if (g_texel.tried) {
-        return g_texel.q && !g_texel.bad;
+    switch (r.call->op) {
+    case NC_SYNC_POLL:
+        return sync_answerable(r.call) && sync_early(&r);
+    case NC_RANGE:
+        return !g_serial.mode && made_early(r.call);
+    case NC_TEX_INIT:
+        return !g_serial.mode && !request_rekinds(&r) && made_early(r.call);
+    default:
+        return false; /* in its turn */
     }
-    g_texel.tried = true;
-    DkMemBlockMaker mm;
-    dkMemBlockMakerDefaults(&mm, g_nvn.dev, TEXEL_CMDMEM);
-    g_texel.cmd = memblock_create(&mm);
-    if (g_texel.cmd) {
-        DkCmdBufMaker cm;
-        dkCmdBufMakerDefaults(&cm, g_nvn.dev);
-        g_texel.cb = dkCmdBufCreate(&cm);
-    }
-    if (g_texel.cb) {
-        dkCmdBufAddMemory(g_texel.cb, g_texel.cmd, 0, TEXEL_CMDMEM);
-        g_texel.q = copy_queue_make("dkQueueCreate (texel read queue)");
-    }
-    if (g_texel.q) {
-        O2N_INFO("NVN: texel reads from block-linear textures have a queue of their own, for "
-                 "copies, with high priority: they no longer wait for the game's work");
-    } else {
-        O2N_ERR("NVN: no queue of its own for texel reads: those of block-linear textures come "
-                "after all work on the game's first queue");
-    }
-    return g_texel.q != NULL;
-}
-
-/* Device reset: the next device may try for a read queue again. */
-static void texel_fini(void)
-{
-    queue_drop(&g_texel.q, &g_texel.cb);
-    block_free(&g_texel.cmd);
-    block_free(&g_texel.staging);
-    g_texel.staging_size = 0;
-    g_texel.tried = g_texel.bad = false;
 }
