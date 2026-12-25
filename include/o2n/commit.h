@@ -111,7 +111,7 @@ typedef struct {
     uint64_t dropped;           /* chunks unmapped on request */
     O2nCommitMapFn map, unmap;
     uint64_t reclaimed;         /* chunks taken back */
-    uint32_t oom_empty;
+    uint32_t oom_empty;         /* passes for a failed map that found nothing */
     uint32_t (*zin)(uint64_t addr);  /* decompress a chunk */
     void (*zdrop)(uint64_t idx);     /* forget its record */
 } O2nCommit;
@@ -143,7 +143,7 @@ O2N_COMMIT_AT(holes, 0x878);
 O2N_COMMIT_AT(filling, 0x880);
 #undef O2N_COMMIT_AT
 
-extern O2nCommit g_o2n_commit;
+extern O2nCommit g_o2n_commit;   /* the game's heap (commit_boot.c) */
 extern uint8_t g_o2n_oom_wake;   /* 1: waiters and reclaim signal each other instead of polling */
 extern uint64_t g_o2n_oom_woken; /* waits ended by a wake */
 extern uint64_t g_o2n_oom_late;  /* maps given up after O2N_COMMIT_OOM_MOST_NS */
@@ -211,8 +211,8 @@ uint64_t o2n_commit_bytes(const O2nCommit *c); /* of the whole heap */
 /* ---- zero memory ---- */
 
 /* reads and copies that survive a fault */
-int o2n_safe_all_zero(const void *p, size_t n);
-int o2n_safe_copy(void *dst, const void *src, size_t n);
+int o2n_safe_all_zero(const void *p, size_t n);          /* an O2nAllZeroFn; multiples of 8 */
+int o2n_safe_copy(void *dst, const void *src, size_t n); /* 0, or below; n: a multiple of 16 */
 /* zero pages in the chunk at addr, -1 if unknown */
 int32_t o2n_commit_zero_pages(const O2nCommit *c, uint64_t addr, uint32_t page,
                               O2nAllZeroFn all_zero);

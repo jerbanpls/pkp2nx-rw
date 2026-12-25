@@ -140,19 +140,15 @@ static void leave_game_range(GameRange *game)
 /* The heap at b shown to the game in the code region. */
 static GameRange alias_heap(uint64_t b, uint64_t size)
 {
-    static uint8_t *stack;
-    if (!stack) {
-        stack = memalign(16, O2N_ENTRY_STACK);
-    }
+    uint8_t *const stack = memalign(16, O2N_ENTRY_STACK);
     GameRange game = take_game_range(size);
     if (stack && game.held && o2n_heap_alias(game.at, b, size)) {
-        if (!g_o2n_zstack_top) {
-            g_o2n_zstack_top = (uint64_t)(uintptr_t)(stack + O2N_ENTRY_STACK);
-        }
+        g_o2n_zstack_top = (uint64_t)(uintptr_t)(stack + O2N_ENTRY_STACK);
         return game;
     }
     O2N_ERR("lazy memory: no %lu MiB of code address space%s; the heap is not aliased",
             LU(size >> 20), stack ? "" : " (or no entry stack)");
+    free(stack);
     leave_game_range(&game);
     return game;
 }
