@@ -316,6 +316,8 @@ void gui::stopShaders(const std::string& folder)
     startTask("stop:" + folder, {"job-stop", folder});
 }
 
+bool gui::buildingShaders() { return anyRunning("shaders:") || anyRunning("watch:"); }
+
 void gui::buildShaders(const std::string& folder)
 {
     // One that runs, as far as is known, is not started again.

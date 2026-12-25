@@ -359,9 +359,12 @@ Now gameNow(const std::string& folder)
     const std::string step = stepAtWork(folder);
     const Deed stop{"Stop", [folder] { stopPreparing(folder); }};
     if (!step.empty())
-        return follow("Preparing " + g.name(),
-                      "Now: " + (step == "movies" ? MOVIE_STEP : stepName(step, "")) + ". Keep this app open.",
-                      task(stepTask(folder, step)), stop);
+    {
+        std::string say = "Now: " + (step == "movies" ? MOVIE_STEP : stepName(step, "")) + ". Keep this app open.";
+        if (const std::string why = buildGoesOn(folder); step == "shaders" && !why.empty())
+            say += "\n" + why;
+        return follow("Preparing " + g.name(), say, task(stepTask(folder, step)), stop);
+    }
     if (preparing(folder))
     {
         Now now   = waiting("Preparing " + g.name(), "Looking at what comes next\u2026");

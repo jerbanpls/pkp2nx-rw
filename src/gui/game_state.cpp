@@ -4,6 +4,7 @@
 #include "game_state.hpp"
 #include "desk.hpp"
 #include "saves.hpp"
+#include "widgets.hpp"
 
 #include "icon.hpp"
 
@@ -234,6 +235,31 @@ void gui::buildPack(const std::string& folder)
     if (!waitsForDump(folder)) {
         buildShaders(folder);
     }
+}
+
+std::string gui::buildGoesOn(const std::string& folder)
+{
+    const Task& halt = task("stop:" + folder);
+    if (!halt.ran || halt.running || halt.finished < task("shaders:" + folder).finished) {
+        return "";
+    }
+    if (!halt.ok) {
+        return errorText(halt);
+    }
+    return halt.result["stopped"].truthy() ? "" : "Stop found no running build. It may have just ended.";
+}
+
+// A build is stopped and followed by what it keeps there: with another folder that is not found.
+void gui::setWorkFolder(const std::string& path)
+{
+    if (buildingShaders()) { // it can start while the folder is being chosen
+        desk::alert("The work folder was not changed",
+                    "The shader pack is being built in the one from before. Change it when the build is done.");
+        return;
+    }
+    settings().work = path;
+    saveSettings();
+    refreshAll();
 }
 
 // The key of the task to show out of several: one that runs, else the one

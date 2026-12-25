@@ -4,6 +4,7 @@
 #include "connection.hpp"
 #include "desk.hpp"
 #include "engine.hpp"
+#include "game_state.hpp"
 #include "pick.hpp"
 #include "screens.hpp"
 #include "tasks.hpp"
@@ -120,7 +121,7 @@ class SetupTab : public brls::Box
     void taskChanged(const std::string& key)
     {
         const bool all = key.empty() || key == "doctor";
-        if (all || key == "setup-python")
+        if (all || key == "setup-python" || startsWith(key, "shaders:") || startsWith(key, "watch:"))
             refreshChecks();
         if (key == "build-app" || key.rfind("nsp:", 0) == 0)
             refreshBuildBox();
@@ -482,6 +483,8 @@ class SetupTab : public brls::Box
         key += "|" + settings().output + "|" + settings().work;
         if (devView())
             key += "|dev";
+        if (buildingShaders()) // the work folder waits for that
+            key += "|builds";
 
         if (key == checksKey)
         {
@@ -778,31 +781,40 @@ class SetupTab : public brls::Box
             auto* ar    = desk::hbox();
             bool isOut  = (id == "output");
             auto* field = isOut ? &settings().output : &settings().work;
+            const bool waits = !isOut && buildingShaders();
+            const auto use   = [isOut](const std::string& path) {
+                if (!isOut)
+                    return setWorkFolder(path);
+                settings().output = path;
+                saveSettings();
+                refreshAll();
+            };
             const char* ptitle =
                 isOut ? "Where titles and shader packs go" : "Where shader packs are built";
             auto* pickBtn = desk::button("Choose folder\u2026", desk::Kind::Secondary,
-                                         [field, ptitle]() {
-                                             pick(Pick::Folder, ptitle, *field, [field](const std::string& p) {
+                                         [field, ptitle, use]() {
+                                             pick(Pick::Folder, ptitle, *field, [use](const std::string& p) {
                                                  if (!p.empty())
-                                                 {
-                                                     *field = p;
-                                                     saveSettings();
-                                                     refreshAll();
-                                                 }
+                                                     use(p);
                                              });
                                          });
+            pickBtn->setEnabled(!waits);
             ar->addView(pickBtn);
             if (!field->empty())
             {
-                auto* defBtn = desk::button("Use the default", desk::Kind::Secondary, [field]() {
-                    field->clear();
-                    saveSettings();
-                    refreshAll();
-                });
+                auto* defBtn = desk::button("Use the default", desk::Kind::Secondary, [use]() { use(""); });
+                defBtn->setEnabled(!waits);
                 defBtn->setMarginLeft(desk::gap::s);
                 ar->addView(defBtn);
             }
             action = ar;
+            if (waits)
+            {
+                auto* why = desk::body("You can change it when the shader pack is built.");
+                why->setFontSize(13.0f);
+                why->setMarginTop(desk::gap::xs);
+                col->addView(why);
+            }
         }
         else if ((id == "runtime" || id == "settings_app") && stat != "ok" && devView() && canBuildApp())
         {

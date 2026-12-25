@@ -64,6 +64,9 @@ void fetchModules(const std::string& folder);
 void buildTitle(const std::string& folder);
 void encodeMovies(const std::string& folder);
 void buildPack(const std::string& folder); // the shader pack
+// Why the last Stop did not end the shader build, "" if it did or there was none.
+std::string buildGoesOn(const std::string& folder);
+void setWorkFolder(const std::string& path); // empty: the default. Not while shaders build
 // Does anything run that reads the dump chosen now?
 bool dumpInUse(const std::string& folder);
 // Is a NUP being unpacked that can make another version the game's dump at its end? What reads the

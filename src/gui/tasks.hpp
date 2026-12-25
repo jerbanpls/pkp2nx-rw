@@ -89,5 +89,6 @@ void refreshGame(const std::string& folder); // and follows a shader build that 
 void buildShaders(const std::string& folder);
 // The build runs on its own, so stopping the task that follows it would not stop it.
 void stopShaders(const std::string& folder);
+bool buildingShaders(); // for any game; the build and its end are looked for in the work folder
 
 } // namespace o2n::gui

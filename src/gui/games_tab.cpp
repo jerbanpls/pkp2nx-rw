@@ -1302,14 +1302,10 @@ class ShaderStep : public EngineStep
             // The folder of all games: "work" is this game's own, deeper in it.
             pick(Pick::Folder, "Where shader packs are built",
                  stateTask(folder).result["work_root"].str(),
-                 [folder](const std::string& path) {
-                     if (path.empty()) {
-                         return;
+                 [](const std::string& path) {
+                     if (!path.empty()) {
+                         setWorkFolder(path);
                      }
-                     settings().work = path;
-                     saveSettings();
-                     refreshDoctor();
-                     refreshGame(folder);
                  });
         });
         buttonRow->addView(workFolder);
@@ -1327,7 +1323,7 @@ class ShaderStep : public EngineStep
                                                                      : "Build the pack");
         actions[0]->setEnabled(!run.busy && !l.blocked && !l.rebuildWaits && !noModules);
         actions[1]->setEnabled(!run.busy); // a finished pack needs no tools
-        workFolder->setEnabled(!run.busy);
+        workFolder->setEnabled(!run.busy && !buildingShaders());
         if (noModules) {
             l.main = -1;
             if (!l.done) {
@@ -1377,10 +1373,8 @@ class ShaderStep : public EngineStep
             l.warning += " Less than 16 GB of memory: this takes longer, and it "
                          "pauses when other programs need the memory.";
         }
-        // The engine could not stop it: it goes on.
-        const Task& halt = task("stop:" + folder);
-        if (halt.ran && !halt.ok && !halt.running && halt.finished > start.finished) {
-            l.note      = errorText(halt);
+        if (const std::string why = buildGoesOn(folder); !why.empty()) {
+            l.note      = why;
             l.noteColor = color::bad();
         }
     }
