@@ -15,8 +15,8 @@ import struct
 # The steps of the stack code, by their numbers in the table (o2n_gsfold.py).
 CONST, LOAD, ADD, SUB, MUL, SHL, SHR, SAR, AND, OR, XOR, F2I, F2U = range(1, 14)
 FLAG_MASK, FLAG_LAYER, FLAG_RELATIVE = 1, 2, 4
-# The driver's three constant banks and the game's 16 uniform buffers behind them.
-GSFOLD_BANKS = 3 + 16
+# A recipe can load from the constant banks below this one.
+GSFOLD_BANKS = 18
 M32 = 0xFFFFFFFF
 
 # Infix operators, loosest binding first, as in C.
@@ -39,6 +39,7 @@ COMPONENT = {"x": 0, "y": 1, "z": 2, "w": 3}
 CASTS = ("floatBitsToInt", "floatBitsToUint", "intBitsToFloat", "uintBitsToFloat", "int", "uint",
          "trunc")
 BUFFER = re.compile(r"gp_c(\d+)\Z")
+OUTPUT = re.compile("out_attr[0-9]+")
 COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 # Hex, decimal float, exponent float, integer; a name; an operator.
 TOKEN = re.compile(
@@ -209,6 +210,8 @@ class Reader:
         value, kind = self.prefixed()
         if kind != "bool":
             raise NoRecipe("! of a %s" % kind)
+        if value[0] not in NEGATED:
+            raise NoRecipe("! of a condition that is no comparison with 0 (%s)" % value[0])
         return (NEGATED[value[0]], value[1]), "bool"
 
     def primary(self):
@@ -271,7 +274,7 @@ class Reader:
     def uniform(self, bank):
         """gp_c<bank>.data[i].c or gp_c<bank>.data[i][j]."""
         if bank >= GSFOLD_BANKS:
-            raise NoRecipe("constant bank %d, which is no uniform buffer of the game" % bank)
+            raise NoRecipe("constant bank %d, past the last one a recipe can load from" % bank)
         self.skip(".", "data", "[")
         row = self.index()
         if self.accept("."):
@@ -373,7 +376,7 @@ class Reader:
         elif name == "gl_Layer":
             self.layer = self.assigned()
             need_integer(self.layer[1], "the layer")
-        elif name == "gl_Position" or name.startswith("out_attr"):
+        elif name == "gl_Position" or OUTPUT.fullmatch(name):
             self.copy(name)
         elif name in self.declared:
             self.values[name] = self.assigned()
