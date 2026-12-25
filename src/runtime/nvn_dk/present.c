@@ -506,9 +506,9 @@ static void fp_totals(uint64_t t[TOT_COUNT])
     t[TOT_WIN_TICKS] = __atomic_load_n(&g_nvn_waited.window_ticks, __ATOMIC_RELAXED);
     t[TOT_PP_N] = g_pp.waited;
     t[TOT_PP_TICKS] = g_pp.ticks;
-    t[TOT_LOAD] = g_ld_ticks;
-    t[TOT_LOAD_READ] = g_ld_read_ticks;
-    t[TOT_LOAD_N] = g_ld_n;
+    t[TOT_LOAD] = g_loads.ticks;
+    t[TOT_LOAD_READ] = g_loads.read_ticks;
+    t[TOT_LOAD_N] = g_loads.n;
     const O2nNvnCbStats *s = &g_o2n_nvn_cb_stats;
     t[TOT_CB_CMD] = __atomic_load_n(&s->calls[O2N_NVN_OUT_OF_COMMAND_MEMORY], __ATOMIC_RELAXED);
     t[TOT_CB_CTL] = __atomic_load_n(&s->calls[O2N_NVN_OUT_OF_CONTROL_MEMORY], __ATOMIC_RELAXED);
@@ -609,7 +609,7 @@ static void fp_next_frame(void)
 /* A present of the game's: its frame ends here. */
 static void fp_present(uint32_t qslot)
 {
-    vp_scene_frame();
+    scene_frame_end();
     if (!g_fp.marks.cpu && !fp_make(qslot)) {
         return;
     }
@@ -652,10 +652,11 @@ uint32_t o2n_nvn_left_foreground(uint32_t wait_ms)
 static void stall_dump(void)
 {
     enum { BACK = 120 };
-    for (uint32_t i = 0; i < FR_QUEUES; i++) {
+    for (uint32_t i = 0; i < DIAG_QUEUES; i++) {
         const NvnQueueHost *q = &g_nvn.queues[i];
         if (q->q && q->records) {
-            fr_dump(i, q->records > BACK ? q->records - BACK : 1, q->records,
+            const uint64_t first = q->records > BACK ? q->records - BACK : 1;
+            fr_dump(i, (FrRange){first, q->records, false},
                     "what was replayed last when the stall was noticed");
         }
     }

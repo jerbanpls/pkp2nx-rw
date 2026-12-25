@@ -410,11 +410,13 @@ typedef struct NvnPoolHost {
     } back;
 } NvnPoolHost;
 
-/* o2n_nvn_space_note: which of the GPU's address spaces. */
+/* o2n_nvn_space_note: what came into the GPU's address space, and what went. */
 enum {
     O2N_SPACE_BLOCK    = 0,
     O2N_SPACE_XGENERIC = 1,
-    O2N_SPACE_XDEPTH   = 2
+    O2N_SPACE_XDEPTH   = 2,
+    O2N_SPACE_BLOCK_GONE,
+    O2N_SPACE_XIMG_GONE
 };
 
 #define NVN_CENSUS_SIDES 6
@@ -1107,7 +1109,15 @@ static inline DkImageFormat nvn_window_raw_format(uint32_t nvn_format) {
 /* --- functions ------------------------------------------------------------------------ */
 
 uint32_t o2n_nvn_ts_mode(void);
-void     o2n_nvn_rx_first_image(void);
+/* What the replay is to do for a record besides its commands, in one word that
+   any thread may change: rx_put sets the flags of mask that are in bits and
+   clears its others (nvn_dk/capture.c). */
+#define RX_DIAG 1u  /* diagnostics: the destination-alpha watch, captures, the pass summary */
+#define RX_FIRST 2u /* the game has registered its first image: the diagnostics start there */
+#define RX_DD 4u    /* the draw dump wants all records (dd_record, dd_gated), */
+#define RX_DD_VB 8u /* or, armed, only the vertex buffer bindings */
+#define RX_FR 16u   /* the flight recorder keeps records: the log takes info lines */
+void     o2n_nvn_rx_put(uint32_t mask, uint32_t bits);
 uint32_t o2n_nvn_feed_pick(uint64_t *ticks);
 
 /* The present gate, several steps a frame, the frame trace (nvn.c). */
@@ -1125,20 +1135,21 @@ uint32_t   o2n_nvn_dk_errors(void);
 DkMemBlock o2n_nvn_memblock(const DkMemBlockMaker *maker);
 uint32_t   o2n_nvn_service(void *call);
 uint64_t   o2n_nvn_submits_all(void);
+/* Registers deko3d does not write (third_party/deko3d/o2n_dk_extra.cpp): the
+   layers of a colour target, behind its bind, and a render condition. */
+void       o2nCmdBufSetColorTargetLayer(DkCmdBuf cb, uint32_t id, uint32_t first, uint32_t count);
+void       o2nCmdBufSetRenderCondition(DkCmdBuf cb, DkGpuAddr addr, uint32_t mode);
 bool       o2n_dk_fence_semaphore(const DkFence *fence, volatile uint32_t **sem, uint32_t *value);
 
 /* Which pool a GPU address is in, what was there, and lines about it. */
-void o2n_nvn_gpu_span_drop(uint32_t slot);
 void o2n_nvn_gpu_span_add(uint32_t slot, uint64_t gpu, uint64_t bytes, uint64_t off);
-void o2n_nvn_space_note(uint32_t what, uint32_t slot, uint64_t gpu, uint64_t bytes);
-void o2n_nvn_gone_note(uint32_t slot, uint64_t gpu, uint64_t bytes);
+void o2n_nvn_space_note(uint32_t kind, uint32_t slot, uint64_t gpu, uint64_t bytes, uint64_t maker);
 void o2n_nvn_kind_log(uint64_t gpu);
 
 /* Pools the CPU has cached, and the runtime's own image mappings. */
 void            o2n_nvn_cached_pool_left(void);
 bool            o2n_nvn_pool_gpu_uncached(uint32_t flags);
 bool            o2n_nvn_pool_cpu_cached(uint32_t flags);
-bool            o2n_nvn_own_images(void);
 struct NvnXImg *o2n_nvn_ximg_create(uint32_t slot, DkMemBlock mb, uint8_t *cpu, uint64_t size, uint32_t flags);
 bool            o2n_nvn_ximg_tex(DkImage *img, const DkImageLayout *l, uint32_t slot, struct NvnXImg *x, uint64_t pitch_gpu, uint64_t off);
 const char     *o2n_nvn_ximg_find(const struct NvnXImg *own, uint64_t gpu, uint64_t *off, bool near);
@@ -1191,7 +1202,7 @@ bool     o2n_nvn_code_gone(uint64_t addr, uint64_t bytes);
 bool     o2n_nvn_gb_out(uint64_t addr);
 uint64_t o2n_nvn_lost_zero(const uint8_t *mem, uint64_t bytes);
 void     o2n_nvn_drop_check(uint32_t slot, uint32_t flags, const void *mem, uint64_t bytes);
-bool     o2n_nvn_fin_drop_wanted(uint32_t flags, const void *mem, uint64_t bytes);
+bool     o2n_nvn_fin_drop_wanted(const NvnPoolHost *h);
 void     o2n_nvn_nocpu_pool_gone(uint32_t slot);
 void     o2n_nvn_nocpu_sweep(void);
 

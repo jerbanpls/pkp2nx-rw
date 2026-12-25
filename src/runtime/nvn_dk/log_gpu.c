@@ -244,9 +244,9 @@ _Static_assert(FP_NO_SET >= O2N_PT_SHAPES, "FP_NO_SET is no entry of the pass ta
    is full of 0xEE before. */
 static bool rb_landed(const volatile uint8_t *block, uint32_t k)
 {
-    const volatile uint8_t *s = block + (size_t)k * RB_SAMPLES * RB_STRIDE;
-    for (uint32_t i = 0; i < RB_SAMPLES * RB_STRIDE; i++) {
-        if (s[i] != 0xEE) {
+    const volatile uint8_t *s = block + k * sizeof(RbGrid);
+    for (uint32_t i = 0; i < sizeof(RbGrid); i++) {
+        if (s[i] != RB_NONE) {
             return true;
         }
     }
@@ -255,10 +255,10 @@ static bool rb_landed(const volatile uint8_t *block, uint32_t k)
 
 static void rb_stall_entry(const char *what, uint32_t k)
 {
-    const RbEnt *e = &g_rb_ent[k];
+    const RbEnt *e = &g_rb.ent[k];
     O2N_INFO("stall:   %s: entry %u of %u, pass %u %s tex %u (%ux%u fmt 0x%x, level %u "
              "layer %u)",
-             what, k + 1, g_rb_n, e->pass, rb_kind(e->kind), e->tex, e->w, e->h, e->fmt, e->level,
+             what, k + 1, g_rb.n, e->pass, rb_kind(e->kind), e->tex, e->w, e->h, e->fmt, e->level,
              e->layer);
 }
 
@@ -266,13 +266,13 @@ static void rb_stall_entry(const char *what, uint32_t k)
    between which two did the GPU stop? */
 static void rb_stall_queue(uint32_t qi, uint32_t n)
 {
-    const volatile uint8_t *const block = dkMemBlockGetCpuAddr(g_rb);
-    const bool passed = fence_passed(&g_rb_fence[qi]);
+    const volatile uint8_t *const block = dkMemBlockGetCpuAddr(g_rb.block);
+    const bool passed = fence_passed(&g_rb.fence[qi]);
     /* The last whose copy landed, and the first whose did not (n: none). */
     int32_t before = -1;
     uint32_t k = 0;
     for (; k < n; k++) {
-        const bool mine = g_rb_ent[k].q == qi + 1;
+        const bool mine = g_rb.ent[k].q == qi + 1;
         if (mine && !rb_landed(block, k)) {
             break;
         }
@@ -298,14 +298,14 @@ static void rb_stall_queue(uint32_t qi, uint32_t n)
 static void rb_stall_where(void)
 {
     static const char *const k_state[] = {"idle", "recording", "waiting for the GPU"};
-    const uint32_t state = g_rb_state;
+    const uint32_t state = g_rb.state;
     O2N_INFO("stall: the diagnostic readback is %s (frame %lu, %u target(s)); the screen dump is "
              "%s",
-             state < 3 ? k_state[state] : "in no known state", UL(g_rb_frame), g_rb_n,
+             state < 3 ? k_state[state] : "in no known state", UL(g_rb.frame), g_rb.n,
              g_shot.armed ? "waiting for the GPU" : "not waiting");
-    for (uint32_t qi = 0; state && g_rb && qi < PASS_QUEUES; qi++) {
-        if (g_rb_fenced[qi]) {
-            rb_stall_queue(qi, g_rb_n < RB_MAX ? g_rb_n : RB_MAX);
+    for (uint32_t qi = 0; state && g_rb.block && qi < DIAG_QUEUES; qi++) {
+        if (g_rb.fenced[qi]) {
+            rb_stall_queue(qi, g_rb.n);
         }
     }
 }
@@ -372,7 +372,7 @@ static void fp_cmdmem_log(void)
 /* The game threads add these up in the gate. */
 static void fp_lock_spin_log(uint64_t n)
 {
-    if (g_o2n_lock_spin_mode == O2N_LOCK_SPIN_OFF) {
+    if (g_o2n_lock_spin.mode == O2N_LOCK_SPIN_OFF) {
         return;
     }
     static uint64_t last[5];
@@ -382,7 +382,7 @@ static void fp_lock_spin_log(uint64_t n)
     const uint64_t freed = grown_at(&last[2], &g->lock_spin_freed);
     const uint64_t moved = grown_at(&last[3], &g->lock_spin_moved);
     const uint64_t ticks = grown_at(&last[4], &g->lock_spin_ticks);
-    const bool on = __atomic_load_n(&g_o2n_lock_spin_on, __ATOMIC_RELAXED);
+    const bool on = __atomic_load_n(&g_o2n_lock_spin.on, __ATOMIC_RELAXED);
     /* scripts/pacing.py reads the first part. */
     O2N_INFO_LONG("frame pacing: lock spin: %lu.%lu ms a frame checking on all threads; it was %s "
                   "in these frames (lock_spin %s). The game waited for a lock %lu.%lu times a "
@@ -390,7 +390,7 @@ static void fp_lock_spin_log(uint64_t n)
                   "%lu.%lu came free without a kernel wait, %lu.%lu got another owner (the game's "
                   "own loop then looks again)",
                   TENTHS(ms10(ticks, n)), on ? "on" : "off",
-                  mode_name(g_o2n_lock_spin_mode, O2N_LOCK_SPIN_OFF, O2N_LOCK_SPIN_ALTERNATE),
+                  mode_name(g_o2n_lock_spin.mode, O2N_LOCK_SPIN_OFF, O2N_LOCK_SPIN_ALTERNATE),
                   TENTHS(locks * 10 / n), TENTHS(spins * 10 / n), TENTHS(freed * 10 / n),
                   TENTHS(moved * 10 / n));
 }
@@ -487,7 +487,7 @@ static void fp_clear_skip_log(uint64_t n)
         if (!g_cs.disarmed[best]) {
             break;
         }
-        const char *name = best >= OP_COUNT ? k_cs_reason[best - OP_COUNT] : k_op_name[best];
+        const char *name = best >= OP_COUNT ? k_cs_reason[best - OP_COUNT] : op_name(best);
         text_add(&t, "%s%s %lu.%lu", k ? ", " : " ", name ? name : "?",
                  TENTHS((uint64_t)g_cs.disarmed[best] * 10 / n));
         g_cs.disarmed[best] = 0;
@@ -642,13 +642,13 @@ static void fp_pass_log(uint64_t n)
     if (hits[0]) {
         O2N_INFO_LONG("frame pacing: over %lu frames these probes were hit: %s", UL(n), hits);
     }
-    if (g_rc_sets || g_render_cond_mode != O2N_RENDER_COND_ON) {
+    if (g_rc.sets || g_rc.mode != O2N_RENDER_COND_ON) {
         O2N_INFO("frame pacing: %lu.%lu times a frame a render condition of the game's (for "
                  "occlusion tests); in these frames they %s (gpu_render_condition %s)",
-                 TENTHS(g_rc_sets * 10 / n),
-                 g_render_cond ? "reached the GPU" : "were left out (everything drawn)",
-                 g_render_cond_mode == O2N_RENDER_COND_ON    ? "on"
-                 : g_render_cond_mode == O2N_RENDER_COND_OFF ? "off"
+                 TENTHS(g_rc.sets * 10 / n),
+                 rc_counts() ? "reached the GPU" : "were left out (everything drawn)",
+                 g_rc.mode == O2N_RENDER_COND_ON    ? "on"
+                 : g_rc.mode == O2N_RENDER_COND_OFF ? "off"
                                                              : "alternate");
     }
     fp_ahead_log(n);

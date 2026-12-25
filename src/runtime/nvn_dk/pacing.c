@@ -523,8 +523,8 @@ static void fp_bind(NvnQueueHost *q, uint32_t n, uint32_t colour_slot, uint32_t 
     }
     const NvnTexHost *colour = nvn_tex_host(colour_slot);
     const NvnTexHost *depth = nvn_tex_host(depth_slot);
-    O2nPassShape shape = {.w = g_rt_w,
-                          .h = g_rt_h,
+    O2nPassShape shape = {.w = g_rt.w,
+                          .h = g_rt.h,
                           .cfmt = colour ? colour->format : 0,
                           .dfmt = depth ? depth->format : 0,
                           .ncolor = n};

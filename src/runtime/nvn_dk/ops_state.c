@@ -4,35 +4,30 @@
 
 /* What the record walk does for diagnostics and the capture arming (g_rx),
    before the record itself; the vertex buffer bindings of an armed draw dump
-   go through dd_vb alone (rec_begin). */
+   go through dd_follow_vb alone (rec_begin). */
 static __attribute__((noinline)) void rec_extras(NvnQueueHost *q, uint32_t want, uint32_t op,
                                                  const void *pl, uint32_t size)
 {
-    const bool first_image = want & RX_FIRST;
-    if (first_image) {
-        rx_set(RX_FIRST, false);
-    }
-    if (first_image && !g_cap_image_done) {
-        cap_image_start();
+    const CapRec rec = {pl, op, size};
+    if (want & RX_FIRST) {
+        o2n_nvn_rx_put(RX_FIRST, 0);
+        first_image_seen();
     }
     if (want & RX_DD) {
-        dd_record(q, op, pl, size);
+        dd_record(q, &rec);
     } else if (want & RX_DD_VB) {
-        dd_vb(q, op, pl);
+        dd_follow_vb(q, op, pl);
     }
     if (want & RX_DIAG) {
         /* In this order: the watch can change whether a capture runs. */
-        const bool watch = g_hl < 3;
-        if (watch) {
-            hl_watch(q, op, pl);
+        if (g_hl.state != HL_OVER) {
+            hl_watch(q, &rec);
         }
-        const bool capture = g_cap_on;
-        if (capture) {
-            cap_record(q, op, pl, size);
+        if (g_cap.kind != CAP_NONE) {
+            cap_record(q, &rec);
         }
-        const bool passes = g_pass_on;
-        if (passes) {
-            pass_note(q, op, pl);
+        if (g_pass_sum.on) {
+            pass_record(q, &rec);
         }
     }
 }
@@ -323,7 +318,7 @@ static inline __attribute__((always_inline)) bool rec_gate(NvnQueueHost *q, uint
     }
     const bool drop = unshown_drops(rs, op, pl);
     if (rx & RX_DD) {
-        dd_gate(q, op, drop);
+        dd_gated(q, op, drop);
     }
     if (drop) {
         g_pg.dropped_records++;
@@ -379,13 +374,12 @@ static inline __attribute__((always_inline)) bool rec_begin(NvnQueueHost *q, uin
     const uint32_t rx = __atomic_load_n(&g_rx.bits, __ATOMIC_RELAXED);
     q->records++;
     if (rx & RX_FR) {
-        fr_put(q, op, pl, size);
+        fr_note(q, op, pl, size);
     }
     if (rs->unshown) {
         const uint32_t way = un_short(q, ring, rx, op, pl);
         if (way != NS_FULL) {
-            g_rec_op = op;
-            g_rec_index = q->records;
+            rec_now(op, q->records);
             g_pg.dropped_records += way == NS_LEFT_OUT;
             return way == NS_RUN;
         }
@@ -393,10 +387,9 @@ static inline __attribute__((always_inline)) bool rec_begin(NvnQueueHost *q, uin
     if (rx & RX_SLOW) {
         rec_extras(q, rx, op, pl, size);
     } else if ((rx & RX_DD_VB) && (op == OP_VBUF || op == OP_VSTREAM)) {
-        dd_vb(q, op, pl);
+        dd_follow_vb(q, op, pl);
     }
-    g_rec_op = op;
-    g_rec_index = q->records;
+    rec_now(op, q->records);
     if (__builtin_expect((q->records & 31) == 0 || ring_half(ring), 0)) {
         rec_between(q);
     }
@@ -417,14 +410,13 @@ static inline void stage_changed(NvnReplayState *rs, uint32_t stage)
     rs->dirty |= NVN_DIRTY_GFX | NVN_DIRTY_COMPUTE;
 }
 
-/* The size a target is bound at; if it is not that of the first one
-   (g_rt_w, g_rt_h) that is noted. which: as rt_mismatch has it. */
+/* The size a target is bound at; if it is not that of the first one (g_rt)
+   that is noted. which: as rt_mismatch has it. */
 static inline Size2 target_size_check(const RecTarget *t, int which)
 {
-    Size2 s;
-    target_size(t, &s.w, &s.h);
-    if (s.w != g_rt_w || s.h != g_rt_h) {
-        rt_mismatch(g_rt_w, g_rt_h, s.w, s.h, which);
+    const Size2 s = target_size(t);
+    if (!size_same(s, g_rt)) {
+        rt_mismatch(g_rt, s, which);
     }
     return s;
 }
@@ -433,13 +425,15 @@ static inline Size2 target_size_check(const RecTarget *t, int which)
 static inline void targets_sizes(const RecRenderTargets *r, uint32_t n, bool has_depth)
 {
     g_rt_scene = n && has_depth;
-    target_size(n ? &r->color[0] : &r->depth, &g_rt_w, &g_rt_h);
+    g_rt = target_size(n ? &r->color[0] : &r->depth);
     for (uint32_t i = 1; i < n; i++) {
         (void)target_size_check(&r->color[i], (int)i);
     }
     /* Alone the depth target is the first, and is its own size. */
     const Size2 depth = has_depth ? target_size_check(&r->depth, -1) : (Size2){0, 0};
-    o2n_saltynx_bind(n != 0, depth.w, depth.h);
+    if (g_o2n_fps.block) {
+        o2n_fps_bind(&g_o2n_fps.state, n != 0, depth.w, depth.h);
+    }
 }
 
 /* Render targets. */
@@ -460,17 +454,17 @@ static inline void op_targets(NvnQueueHost *q, const RecRenderTargets *r)
         g_tb_added++;
     }
     rs->rt.written = 0;
-    rt_bind(q->cb, rs, r, v.list, n, has_depth ? &v.depth : NULL);
+    rt_bind(q, r, &v);
     if (has_depth) {
-        wlog_tex(q, W_DEPTH, r->depth.tex, &r->depth.view, NULL);
+        wlog_tex(q, W_DEPTH, &r->depth, NULL);
         depth_seen_note(q, r->depth.tex);
     }
     for (uint32_t i = 0; i < n; i++) {
         const RecTarget *t = &r->color[i];
-        color_seen_note(q, t->tex, &t->view);
-        wlog_tex(q, W_COLOR, t->tex, &t->view, NULL);
+        color_seen_note(q, t);
+        wlog_tex(q, W_COLOR, t, NULL);
         static bool slice_told;
-        const uint32_t slice = view_slice(t);
+        const uint32_t slice = view_slices(t).first;
         if (slice && !slice_told) {
             slice_told = true; /* a note: o2nCmdBufSetColorTargetLayer binds the slice */
             O2N_INFO("NVN: the game draws into 3D texture %u, beginning with slice %u (the base "
@@ -506,7 +500,9 @@ static inline void op_viewports(NvnQueueHost *q, const RecFloats *r)
     for (uint32_t i = r->first, end = r->first + r->n; i < end && i < 16; i++, v += 4) {
         memcpy(&rs->view.port[i], v, 4 * sizeof(float)); /* the depth range stays */
         rs->view.port_set |= (uint16_t)(1u << i);
-        o2n_saltynx_viewport(v[0], v[1], v[2], v[3]);
+        if (g_o2n_fps.block) {
+            o2n_fps_viewport(&g_o2n_fps.state, v[0], v[1], v[2], v[3]);
+        }
     }
     dkCmdBufSetViewports(q->cb, r->first, &rs->view.port[r->first], r->n);
     if (r->first != 0) {
@@ -514,13 +510,13 @@ static inline void op_viewports(NvnQueueHost *q, const RecFloats *r)
     }
     const float w = rs->view.port[0].width, h = rs->view.port[0].height;
     if (r->n) {
-        vp_seen((uint32_t)w, (uint32_t)h);
+        viewport_note((Size2){(uint32_t)w, (uint32_t)h});
         pass_key_update(rs);
     }
-    if (g_support && w > 0 && h > 0) {
+    if (g_shared.support && w > 0 && h > 0) {
         const float scale[8] = {2.0f / w, 2.0f / h, 1.0f, 0.0f, w, h, 1.0f, 0.0f};
-        dkCmdBufPushConstants(q->cb, dkMemBlockGetGpuAddr(g_support), SUPPORT_SIZE, 0x90,
-                              sizeof(scale), scale);
+        dkCmdBufPushConstants(q->cb, support_extents().addr, SUPPORT_SIZE,
+                              offsetof(SupportData, viewport), sizeof(scale), scale);
     }
 }
 
@@ -542,7 +538,9 @@ static inline __attribute__((always_inline)) void op_scissors(NvnQueueHost *q, c
     const uint32_t n = r->n < 16 ? r->n : 16;
     const int32_t *v = r->v;
     for (uint32_t i = 0; i < n; i++, v += 4) {
-        o2n_saltynx_scissor(v[0], v[1], v[2], v[3]);
+        if (g_o2n_fps.block) {
+            o2n_fps_scissor(&g_o2n_fps.state, v[0], v[1], v[2], v[3]);
+        }
         uint32_t c[4];
         for (uint32_t k = 0; k < 4; k++) {
             c[k] = v[k] > 0 ? (uint32_t)v[k] : 0;
@@ -625,7 +623,7 @@ static inline void op_handle(NvnReplayState *rs, uint32_t op, const RecHandle *r
     if (st >= NVN_STAGES) {
         return;
     }
-    uint32_t row;
+    uint32_t table;
     switch (op) {
     case OP_TEXTURE:
         if (s >= 32) {
@@ -633,7 +631,7 @@ static inline void op_handle(NvnReplayState *rs, uint32_t op, const RecHandle *r
             return;
         }
         rs->bound.tex[st][s] = r->handle;
-        row = O2N_PACK_C2_TEX;
+        table = O2N_PACK_C2_TEX;
         break;
     case OP_IMAGE:
         if (s >= 8) {
@@ -641,7 +639,7 @@ static inline void op_handle(NvnReplayState *rs, uint32_t op, const RecHandle *r
             return;
         }
         rs->bound.img[st][s] = r->handle;
-        row = O2N_PACK_C2_IMG;
+        table = O2N_PACK_C2_IMG;
         break;
     default: /* separate textures and samplers */
         if (s >= O2N_PACK_C2_SEP_SLOTS) {
@@ -649,14 +647,14 @@ static inline void op_handle(NvnReplayState *rs, uint32_t op, const RecHandle *r
         }
         if (op == OP_SEP_TEXTURE) {
             rs->bound.sep_tex[st][s] = (uint32_t)r->handle;
-            row = O2N_PACK_C2_SEPTEX;
+            table = O2N_PACK_C2_SEPTEX;
         } else {
             rs->bound.sep_samp[st][s] = (uint32_t)r->handle;
-            row = O2N_PACK_C2_SEPSAMP;
+            table = O2N_PACK_C2_SEPSAMP;
         }
         break;
     }
-    c2_touch(rs, st, row + 8 * s);
+    c2_changed(rs, st, table, s);
     stage_changed(rs, st);
 }
 
@@ -667,7 +665,7 @@ static inline void op_vbuf(NvnQueueHost *q, const RecBuffer *r)
     if (slot >= 16) {
         return;
     }
-    note_uncached_buf(r->addr, 1, "vertex");
+    note_buffer(r->addr, USED_AS_VERTEX);
     if (rs->unshown) {
         o2n_held_vbuf(&rs->held, slot, r->addr, size);
         g_held_recs++;

@@ -5,33 +5,30 @@
 
 #include "o2n/util.h"
 
-void o2n_layout_add(O2nArenaLayout *l, const char *name, const O2nNsoHeader *hdr)
+#define PAGE      0x1000ULL
+#define HOOK_ROOM 0x4000ULL
+
+/* While modules are added, total_size is where the next one goes. */
+bool o2n_layout_add(O2nArenaLayout *lay, const char *name, const O2nNsoHeader *hdr)
 {
-    if (l->count >= O2N_MAX_MODULES)
-        return;
-
-    O2nModuleLayout *slot = &l->mod[l->count];
-    uint64_t off          = 0;
-    if (l->count > 0) {
-        const O2nModuleLayout *prev = &l->mod[l->count - 1];
-        off                         = prev->offset + prev->size;
+    if (lay->count == O2N_MAX_MODULES) {
+        return false;
     }
-
-    o2n_strlcpy(slot->name, name, sizeof(slot->name));
-    slot->hdr    = *hdr;
-    slot->offset = off;
-    slot->size   = o2n_nso_image_size(hdr);
-    ++l->count;
+    O2nModuleLayout *const ml = lay->mod + lay->count++;
+    ml->hdr = *hdr;
+    o2n_strlcpy(ml->name, name, sizeof(ml->name));
+    ml->offset = lay->total_size;
+    ml->size = o2n_nso_image_size(hdr);
+    lay->total_size += ml->size;
+    return true;
 }
 
-void o2n_layout_finish(O2nArenaLayout *l, uint64_t patch_words)
+/* The rewriter's words, and as much again as the hooks and the alignment of
+   their parts can take. */
+void o2n_layout_finish(O2nArenaLayout *lay, uint64_t patch_words)
 {
-    uint64_t end = 0;
-    if (l->count > 0) {
-        const O2nModuleLayout *last = &l->mod[l->count - 1];
-        end                         = last->offset + last->size;
-    }
-    l->patch_offset = O2N_ALIGN_UP(end, 0x1000ULL);
-    l->patch_size   = O2N_ALIGN_UP(patch_words * 4ULL + 0x4000ULL, 0x1000ULL);
-    l->total_size   = l->patch_offset + l->patch_size;
+    const uint64_t bytes = patch_words * sizeof(uint32_t) + HOOK_ROOM;
+    lay->patch_offset = O2N_ALIGN_UP(lay->total_size, PAGE);
+    lay->patch_size = O2N_ALIGN_UP(bytes, PAGE);
+    lay->total_size = lay->patch_offset + lay->patch_size;
 }

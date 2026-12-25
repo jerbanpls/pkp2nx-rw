@@ -370,9 +370,10 @@ static SampleGate sample_gate(void)
     SampleGate g = {.waits = __atomic_load_n(&g_o2n_commit.oom_waits, __ATOMIC_ACQUIRE)};
     g.waited = g.waits != waits_last;
     waits_last = g.waits;
-    u64 total = 0;
-    svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
-    g.low = total < process_used() + O2N_RPACE_LOW;
+    uint64_t total, used;
+    (void)process_ask(InfoType_TotalMemorySize, &total);
+    (void)process_ask(InfoType_UsedMemorySize, &used);
+    g.low = total < used + O2N_RPACE_LOW;
     return g;
 }
 
@@ -474,7 +475,7 @@ static void own_look_log(const OwnLook *k, bool final)
 static void own_memory_log(bool final)
 {
     if (!g_o2n_gfx.diagnostics || !o2n_commit_safe_reads() ||
-        !__atomic_load_n(&g_gb_up, __ATOMIC_ACQUIRE)) {
+        !gb_up()) {
         return;
     }
     OwnLook k = {.base = g_o2n_gb.base, .gate = sample_gate()};
@@ -718,7 +719,7 @@ void o2n_nvn_mem_status(bool final)
 {
     if (!__atomic_load_n(&g_o2n_commit.limit, __ATOMIC_ACQUIRE)) {
         /* No lazy memory: nothing to count pages in. */
-        top_log();
+        pools_status_log();
         own_memory_log(final);
         return;
     }
@@ -747,7 +748,7 @@ void o2n_nvn_mem_status(bool final)
         O2N_INFO("memory: pool %u discarded %lu textures (%lu MiB; nvn_discard_pool)",
                  g_discard_pool, UL(g_discarded), IN_MIB(g_discarded_bytes));
     }
-    top_log();
+    pools_status_log();
     const uint64_t pooled = ms_all_pools_log(), all = o2n_commit_bytes(&g_o2n_commit);
     const uint64_t outside = all > pooled ? all - pooled : 0;
     if (why_not) {

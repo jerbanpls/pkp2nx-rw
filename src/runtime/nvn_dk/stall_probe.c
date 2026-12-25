@@ -163,9 +163,9 @@ static ReplaySplit replay_split(void)
         .handoffs = g_handed_over.n,
         .block = g_blk_ticks,
         .blocks = g_nvn_blocks_made,
-        .load = g_ld_ticks,
-        .loads = g_ld_n,
-        .reading = g_ld_read_ticks,
+        .load = g_loads.ticks,
+        .loads = g_loads.n,
+        .reading = g_loads.read_ticks,
     };
     (void)svcGetInfo(&s.cpu, InfoType_ThreadTickCount, CUR_THREAD_HANDLE, UINT64_MAX);
     return s;
@@ -338,7 +338,7 @@ static uint32_t call_pool(NvnCall *c)
     switch (c->a[1]) {
     case 2: /* nvnMemoryPoolInitialize: memory never written goes back */
         if (valid) {
-            gb_give_pool(slot);
+            gb_give_pool(slot, &g_nvn.pools[slot - 1]);
         }
         return 0;
     case 3: /* gpu_pool_premap: a block ahead of time, if the budget has room */
@@ -347,7 +347,7 @@ static uint32_t call_pool(NvnCall *c)
         }
         return 0;
     default: /* 0: its block now; else the block goes away */
-        return pool_block(slot, c->a[1] != 0);
+        return c->a[1] ? pool_close(slot) : pool_ready(slot);
     }
 }
 
@@ -357,16 +357,16 @@ static uint32_t call_vmap(NvnCall *c)
     if (!slot || slot > NVN_MAX_POOLS) {
         return k_fail;
     }
-    (void)pool_block(slot, false); /* the range; none if page mapping failed its test */
+    (void)pool_ready(slot); /* the range; none if page mapping failed its test */
     return o2n_nvn_vmap(slot, c->p[0], (uint32_t)c->a[1]);
 }
 
 static uint32_t call_range(NvnCall *c)
 {
-    const uint32_t slot = (uint32_t)c->a[0];
-    uint64_t gpu = range_gpu(slot, c->a[1], c->a[2], (c->a[4] & NVN_RANGE_DATA) != 0);
+    const PoolPart part = {(uint32_t)c->a[0], c->a[1], c->a[2]};
+    uint64_t gpu = pool_part_gpu(part, (c->a[4] & NVN_RANGE_DATA) != 0);
     if (!gpu && (c->a[4] & NVN_RANGE_STANDIN)) {
-        gpu = standin_gpu(slot, c->a[1], c->a[2]);
+        gpu = standin_gpu(part);
     }
     c->a[3] = gpu;
     return gpu ? 0 : k_fail;
@@ -407,7 +407,7 @@ static uint32_t call_shader_pool(NvnCall *c)
     const uint64_t dropped = pool->back.dropped;
     const NvnPrekey *s = c->p[0];
     for (uint64_t left = s ? c->a[0] : 0; left; left--, s++) {
-        if (c1_keep(s->key, s->cpu, s->ncode, s->c1a)) {
+        if (c1_keep(s)) {
             shader_seen(s->cpu, s->ncode);
         }
     }
@@ -427,11 +427,11 @@ static uint32_t call_guard_test(NvnCall *c)
     }
     DkMemBlockMaker crooked = block_maker(0x1000, MEM_COMMON);
     crooked.storage = storage + 0x10;
-    const uint32_t before = g_guard_expected_hits;
-    g_guard_expected = true;
+    const uint32_t before = g_caught.wanted_hits;
+    g_caught.wanted = true;
     DkMemBlock made = memblock_create(&crooked);
-    g_guard_expected = false;
-    const bool caught = !made && g_guard_expected_hits - before == 1;
+    g_caught.wanted = false;
+    const bool caught = !made && g_caught.wanted_hits - before == 1;
     block_free(&made);
     return caught ? 0 : k_fail;
 }
@@ -466,10 +466,7 @@ static uint32_t call_present(NvnCall *c)
    may still be submitted, so tex_fini keeps the image for them. */
 static uint32_t call_tex_fini(NvnCall *c)
 {
-    const uint32_t slot = (uint32_t)c->a[0];
-    const uint32_t r = nvn_tex_host(slot) ? 0 : k_fail;
-    tex_fini(slot);
-    return r;
+    return tex_fini((uint32_t)c->a[0]) ? 0 : k_fail;
 }
 
 static uint32_t call_prog_free(NvnCall *c)
@@ -485,17 +482,18 @@ static uint32_t call_prog_free(NvnCall *c)
    constants from +a[2] on. With a[4] that memory can go back. */
 static uint32_t call_shader_seen(NvnCall *c)
 {
-    const uint64_t code = c->a[0], size = c->a[1], key = c->a[3];
-    if (c1_keep(key, code, size, c->a[2]) && c->a[4]) {
-        shader_seen(code, size);
+    const NvnPrekey s = {.cpu = c->a[0], .ncode = (uint32_t)c->a[1], .c1a = (uint32_t)c->a[2],
+                         .key = c->a[3]};
+    if (c1_keep(&s) && c->a[4]) {
+        shader_seen(s.cpu, s.ncode);
     }
-    pf_request(key);
+    shader_registered(s.key);
     return 0;
 }
 
 static uint32_t call_device(NvnCall *c)
 {
-    return make_device((uint32_t)c->a[0], (uint32_t)c->a[1]);
+    return g_nvn.device_up || device_make((uint32_t)c->a[0], (uint32_t)c->a[1]) ? 0 : k_fail;
 }
 
 static uint32_t call_device_reset(NvnCall *c)

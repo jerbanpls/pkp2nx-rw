@@ -447,7 +447,7 @@ static void present_grey(NvnQueueHost *q, const DkImageView *screen)
 {
     static const float k_grey[4] = {0.1f, 0.1f, 0.1f, 1.0f};
     ONCE("NVN: dark grey is presented, as the game's window texture is without an image");
-    rt_bind(q->cb, &q->rs, NULL, &screen, 1, NULL);
+    rt_bind_own(q, screen);
     dkCmdBufClearColor(q->cb, 0, DkColorMask_RGBA, k_grey);
 }
 
@@ -531,7 +531,10 @@ static void present_steps(uint32_t qslot, uint64_t n)
     /* The frame's timestamps, then the older reports that can be read. */
     fp_present(qslot);
     ts_poll();
-    o2n_saltynx_present();
+    if (g_o2n_fps.block) {
+        o2n_fps_frame(g_o2n_fps.block, &g_o2n_fps.state, armGetSystemTick(),
+                      armGetSystemTickFreq());
+    }
     pass_present(n);
     cap_present(n);
     dd_present(n);
@@ -560,7 +563,7 @@ static uint32_t present(uint32_t qslot, uint32_t wslot, uint32_t idx, const int3
     const uint64_t now = armGetSystemTick();
     ovl_present_seen(qslot, wslot, idx, now);
     if (n % 64 == 0) {
-        flush_missing();
+        lists_flush();
     }
     const bool power_of_two = !(n & (n - 1));
     if (n == 3 || power_of_two) {

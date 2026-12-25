@@ -128,9 +128,8 @@ static uint64_t fr_find_back(uint32_t qi, uint64_t from, uint32_t kind)
 {
     const uint64_t oldest = from >= FR_N - 1 ? from - (FR_N - 2) : 1;
     for (uint64_t rec = from; rec >= oldest; rec--) {
-        uint8_t start[16];
-        uint32_t op = 0, size, kept;
-        if (fr_get(qi, rec, &op, &size, start, sizeof(start), &kept) && op == kind) {
+        FrEntry e;
+        if (fr_find(qi, rec, &e) && e.op == kind) {
             return rec;
         }
     }
@@ -142,11 +141,11 @@ static uint64_t fr_find_back(uint32_t qi, uint64_t from, uint32_t kind)
 static void mark_records_dump(const struct MkSlot *m)
 {
     const uint64_t rec = m->rec, around = 24;
-    fr_dump_range(m->q, rec > around ? rec - around : 1, rec + around,
-                  "near what follows the last mark that the GPU came by", 2 * around + 1, false);
-    const uint64_t bind = m->q < FR_QUEUES ? fr_find_back(m->q, rec, OP_RENDER_TARGETS) : 0;
+    fr_dump(m->q, (FrRange){rec > around ? rec - around : 1, rec + around, false},
+            "near what follows the last mark that the GPU came by");
+    const uint64_t bind = fr_find_back(m->q, rec, OP_RENDER_TARGETS);
     if (bind) {
-        fr_dump_range(m->q, bind, bind, "the last render-target bind before it", 1, false);
+        fr_dump(m->q, (FrRange){bind, bind, false}, "the last render-target bind before it");
     }
 }
 
@@ -178,20 +177,19 @@ static void hang_lists(uint32_t qi)
 }
 
 /* A queue's oldest list not passed is where it stopped, known without
-   gpu_marks too. All its records (not only FR_DUMP_MAX): they are more lines
-   than the log ring has room for beside what is in it, so that goes to the SD
-   card first. */
+   gpu_marks too. As many of its records as fr_newest gives are more lines than
+   the log ring has room for beside what is in it, so that goes to the SD card
+   first. */
 static void hang_records(uint32_t qi)
 {
-    enum { ALL = 4096 };
     const QueueRing *const r = &g_rings[qi];
     const QueueCome come = queue_come(qi);
     const uint32_t open = (uint32_t)come.passed + 1;
-    if (qi < FR_QUEUES && come.passed >= 0 && open < come.made && !list_passed(r, open)) {
+    if (qi < DIAG_QUEUES && come.passed >= 0 && open < come.made && !list_passed(r, open)) {
         const uint64_t done = r->lists[(open - 1) % PROG_N].last_rec;
         o2n_logfile_pump();
-        fr_dump_range(qi, done + 1, r->lists[open % PROG_N].last_rec,
-                      "the first list that the GPU did not finish", ALL, false);
+        fr_dump(qi, fr_newest(done + 1, r->lists[open % PROG_N].last_rec, false),
+                "the first list that the GPU did not finish");
     }
 }
 
@@ -234,15 +232,6 @@ static void fault_report_end(void)
     fault_reporting(false);
 }
 
-/* A capture that runs ends here: its lines and the report's would mix, and it
-   would go on over a dead queue. */
-static void capture_over(const char *why)
-{
-    if (g_cap_on) {
-        cap_stop(why);
-    }
-}
-
 static void queue_channel_log(uint32_t qi)
 {
     char who[16];
@@ -258,10 +247,11 @@ static void queue_fault_log(uint32_t qi, const struct QueueFault *f)
     queue_channel_log(qi);
     O2N_ERR("NVN: queue %u: replay came as far as record %lu (op %u); at submit %lu its "
             "channel was found dead (records %lu-%lu had gone out just before)",
-            qi + 1, UL(g_rec_index), g_rec_op, UL(f->submit), UL(f->recs[0]), UL(f->recs[1]));
-    capture_over("the GPU channel failed");
+            qi + 1, UL(g_rec_now.index), g_rec_now.op, UL(f->submit), UL(f->recs[0]), UL(f->recs[1]));
+    /* Its lines and the report's would mix, and it would go on over a dead queue. */
+    cap_stop("the GPU channel failed");
     if (!f->submit) { /* fault_seen has not dumped them */
-        fr_dump(qi, last > 400 ? last - 400 : 1, last,
+        fr_dump(qi, (FrRange){last > 400 ? last - 400 : 1, last, false},
                 "what was replayed last when the GPU channel was found dead");
     }
     fault_report_end();
@@ -291,7 +281,7 @@ static void fault_seen(uint32_t qi, const NvnQueueHost *q, struct QueueFault *f)
     O2N_ERR("NVN: queue %u: an error of its GPU channel came to light as submit %lu was to be made "
             "(records %lu-%lu went with the submit before)",
             qi + 1, UL(f->submit), UL(f->recs[0]), UL(f->recs[1]));
-    capture_over("there is an error on the GPU channel");
+    cap_stop("there is an error on the GPU channel");
     queue_channel_log(qi);
     const QueueRing *r = &g_rings[qi];
     const uint64_t sent = f->last[1];
@@ -309,19 +299,20 @@ static void fault_seen(uint32_t qi, const NvnQueueHost *q, struct QueueFault *f)
                 qi + 1, f->behind, UL(f->behind_at));
         newest_lists_log(qi, " (not sent yet)");
         wlog_dump(qi, done + 1, g_fault_addr);
-        fr_dump_range(qi, done + 1, end, "records of the lists the GPU did not report as done; "
-                                         "what failed is one of these", FR_FAULT_MAX, true);
+        fr_dump(qi, (FrRange){done + 1, end, true},
+                "records of the lists the GPU did not report as done; what failed is one of these");
     } else {
         if (back) {
             O2N_ERR("NVN: queue %u: all lists sent were reported as done, up to list %u and its "
                     "last record %lu; what failed came later",
                     qi + 1, list, UL(done));
-            fr_dump_writes(qi, sent, "what had been submitted last when the GPU channel reported "
-                                     "its error");
+            fr_dump(qi, fr_newest(1, sent, true), "what had been submitted last when the GPU "
+                                                  "channel reported its error");
         } else {
-            fr_dump_writes(qi, sent, "the last records submitted before the GPU channel signalled "
-                           "its error (no progress report tells which): the GPU is behind, so the "
-                           "one that failed is one of them");
+            fr_dump(qi, fr_newest(1, sent, true),
+                    "the last records submitted before the GPU channel signalled its error (no "
+                    "progress report tells which): the GPU is behind, so the one that failed is "
+                    "one of them");
         }
         newest_lists_log(qi, " (not sent yet)");
         wlog_dump(qi, sent > 4000 ? sent - 4000 : 1, g_fault_addr);
@@ -381,7 +372,7 @@ static void service_guard_hit(NvnCall *c)
                                                              : "is fine";
         O2N_ERR("NVN: ... in queue %u at record %lu (record op %u): the submit ends there, and "
                 "what follows is dropped; the GPU channel %s",
-                slot, UL(g_rec_index), g_rec_op, chan);
+                slot, UL(g_rec_now.index), g_rec_now.op, chan);
     }
     c->result = k_fail;
     gpu_error_report();

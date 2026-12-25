@@ -143,11 +143,11 @@
     cbz     x2, .Lnothing
     adrp    x16, g_o2n_zero_fill
     add     x16, x16, :lo12:g_o2n_zero_fill
-    ldr     x17, [x16]
+    lsr     x17, x2, #17        // 0 below O2N_ZERO_FILL_MIN, 128 KiB
     tst     w1, #0xFF
-    b.ne    .Lsdk_memset        // not a zero fill
-    cmp     x2, #0x20, lsl #12  // O2N_ZERO_FILL_MIN
-    b.lo    .Lsdk_memset
+    ccmp    x17, #0, #4, eq     // eq: not zeros, or not enough of them
+    ldr     x17, [x16]
+    b.eq    .Lsdk_memset
     ldr     w16, [x16, #8]      // on?
     cbz     w16, .Lsdk_memset
     b       o2n_zero_fill

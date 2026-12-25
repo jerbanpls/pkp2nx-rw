@@ -33,6 +33,14 @@ int o2n_vsnprintf(char *dst, size_t dstsz, const char *fmt, __builtin_va_list ap
 {
     return vsnprintf(dst, dstsz, fmt, ap);
 }
+int o2n_snprintf(char *dst, size_t dstsz, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    const int n = vsnprintf(dst, dstsz, fmt, ap);
+    va_end(ap);
+    return n;
+}
 
 static const char *at(const char *name)
 {
@@ -85,7 +93,7 @@ int main(int argc, char **argv)
     o2n_logfile_close();
 
     /* Errors only: the open file stays; the level goes up. */
-    assert(o2n_logfile_open(at("last.log")));
+    assert(o2n_log_begin(NULL, true));
     o2n_log_set_level(O2N_LOG_ERROR);
     O2N_INFO("not written: errors only");
     assert(o2n_log_force_info("Testing features turned on"));

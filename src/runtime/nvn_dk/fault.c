@@ -236,7 +236,7 @@ static bool addr_is_cpu_pointer(uint64_t addr, Text *out)
 }
 
 /* What was there and is gone: a finalized texture's storage, or a range
-   o2n_nvn_gone_note was told of (the newest first). */
+   o2n_nvn_space_note was told of (the newest first). */
 static bool addr_was_there(uint64_t addr, Text *out)
 {
     static const char gone[] = "no texture or pool block now; ";
@@ -251,34 +251,28 @@ static bool addr_was_there(uint64_t addr, Text *out)
             return true;
         }
     }
-    const uint32_t noted = g_gone_n;
-    for (uint32_t back = 1; back <= noted && back <= GONE_N; back++) {
-        const uint32_t i = (noted - back) % GONE_N;
-        const uint64_t at = g_gone[i].gpu, size = g_gone[i].size;
-        const uint32_t slot = g_gone[i].slot;
-        if (!in_span(addr, at, size)) {
-            continue;
-        }
-        const unsigned long off = UL(addr - at), ago = UL(submits_all() - g_gone[i].submits);
-        if (slot == GONE_ANY) {
-            text_add(out,
-                     "%sthe runtime had a deko3d block of its own there (+0x%lx of 0x%lx), which "
-                     "it destroyed %lu submits before",
-                     gone, off, UL(size), ago);
-        } else if (slot) {
-            text_add(out,
-                     "%spool %u had a GPU block there (+0x%lx of 0x%lx), which went away with it "
-                     "%lu submits before",
-                     gone, slot, off, UL(size), ago);
-        } else {
-            text_add(out,
-                     "%sthe runtime had an image mapping there (+0x%lx of 0x%lx), which it removed "
-                     "%lu submits before",
-                     gone, off, UL(size), ago);
-        }
-        return true;
+    const SpaceNote *const r = gone_find(addr);
+    if (!r) {
+        return false;
     }
-    return false;
+    const unsigned long off = UL(addr - r->gpu), ago = UL(o2n_nvn_submits_all() - r->submits);
+    if (r->kind == O2N_SPACE_XIMG_GONE) {
+        text_add(out,
+                 "%sthe runtime had an image mapping there (+0x%lx of 0x%lx), which it removed "
+                 "%lu submits before",
+                 gone, off, UL(r->size), ago);
+    } else if (r->slot) {
+        text_add(out,
+                 "%spool %u had a GPU block there (+0x%lx of 0x%lx), which went away with it "
+                 "%lu submits before",
+                 gone, r->slot, off, UL(r->size), ago);
+    } else {
+        text_add(out,
+                 "%sthe runtime had a deko3d block of its own there (+0x%lx of 0x%lx), which "
+                 "it destroyed %lu submits before",
+                 gone, off, UL(r->size), ago);
+    }
+    return true;
 }
 
 /* Never mapped: what lies nearest. A level that texture_size left out is
@@ -551,7 +545,7 @@ static void page_fault_log(const char *who, const NvError *e)
     addr_log(addr);
     /* Then what was around that page. The recorder may no longer hold the
        binds of the depth targets, so those come from a list of their own. */
-    img_near_log(addr);
+    images_near_log(addr);
     space_log(addr);
     o2n_nvn_kind_log(addr);
     depth_seen_log();

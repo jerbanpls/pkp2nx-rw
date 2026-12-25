@@ -5,18 +5,19 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "o2n/nso.h"
+#include "o2n/gate.h"   /* O2nGateModule */
+#include "o2n/layout.h" /* O2nModuleLayout */
 
-/* Services of the process itself that loading a game needs. */
+/* Services of the process itself that loading a game needs. Results are the kernel's. */
 #define O2N_LAUNCHER_HEAP (80ULL << 20)
 #define O2N_HEAP_ALIGN    0x200000ULL /* 2 MiB */
 
-uint32_t o2n_loader_self(uint32_t *out_rc); /* own process handle */
+uint32_t o2n_own_process(uint32_t *handle); /* a real handle; 0 with a failure */
 uint32_t o2n_sm_reopen(void);        /* service manager again */
-/* ---- heap ---- */
-uint32_t o2n_heap_set_extra(uint64_t extra, uint64_t *extra_base);
-uint64_t o2n_heap_base(void);
+/* ---- heap: the launcher's part, then bytes for the game's modules ---- */
+uint32_t o2n_heap_set_extra(uint64_t bytes);
+uint64_t o2n_heap_at(uint64_t offset); /* an address in it; 0: not known */
 /* ---- modules ---- */
-void o2n_loader_launcher_image(uint64_t *start, uint64_t *end);
-uint32_t o2n_loader_protect_module(uint64_t base, const O2nNsoHeader *h, uint64_t size);
-uint32_t o2n_loader_unmap_module(uint64_t dst, uint64_t src, const O2nNsoHeader *h, uint64_t size);
+void o2n_loader_own_image(O2nGateModule *image); /* the runtime's; unchanged if not found */
+uint32_t o2n_loader_protect_module(uint64_t at, const O2nModuleLayout *ml);
+uint32_t o2n_loader_unmap_module(uint64_t at, uint64_t from, const O2nModuleLayout *ml);

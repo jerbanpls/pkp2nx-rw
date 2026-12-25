@@ -619,18 +619,8 @@ static bool device_in_use(void)
 static void device_shaders_drop(void)
 {
     sh_table_reset();
-    for (; g_ncode; g_ncode--) {
-        dkMemBlockDestroy(g_code[g_ncode - 1].mb);
-    }
-    for (; g_c1_n; g_c1_n--) {
-        dkMemBlockDestroy(g_c1[g_c1_n - 1]);
-    }
-    /* What said where in those blocks something is. */
-    C1Ent *const map = g_c1_map;
-    g_code_cur = -1;
-    g_c1_used = 0;
-    g_c1_map = NULL;
-    free(map);
+    code_drop();
+    c1_drop();
 }
 
 /* The diagnostics' memory. The launcher main thread may still write a file
@@ -640,22 +630,8 @@ static void device_diag_drop(void)
     block_free(&g_probe);
     block_free(&g_probe_grid);
     g_probe_armed = g_probe_grid_armed = g_probe_failed = false;
-    block_free(&g_rb);
-    if (g_rbc && !o2n_diagfile_busy(&g_rb_df)) {
-        void *const heap = dkMemBlockGetCpuAddr(g_rbc); /* the runtime heap's, see rb_arm */
-        dkMemBlockDestroy(g_rbc);
-        free(heap);
-    }
-    g_rbc = NULL;
-    g_rb_failed = g_rbc_failed = false;
-    g_rb_state = 0;
-    memset(g_rb_fenced, 0, sizeof(g_rb_fenced));
-    if (!o2n_diagfile_busy(&g_hls.file)) {
-        hls_free();
-    }
-    g_hls.heap = NULL;
-    g_hls.block = NULL;
-    g_hls.state = g_hls.state == HLS_WATCHING ? HLS_WATCHING : HLS_OVER;
+    rb_drop();
+    hls_drop();
 }
 
 /* The start is over, wherever the loading screen was. */
@@ -685,12 +661,12 @@ static void device_drop(void)
     g_nvn_dummy.ok = false;
 
     device_shaders_drop();
-    DkMemBlock *const shared[] = {&g_dummy_mem, &g_c0_ring, &g_support, &g_standin};
+    DkMemBlock *const shared[] = {&g_shared.dummy, &g_ring.mem, &g_shared.support};
     for (uint32_t i = 0; i < sizeof(shared) / sizeof(shared[0]); i++) {
         block_free(shared[i]);
     }
-    g_c0_cs_slot = 0;
-    g_standin_tried = false;
+    standin_drop();
+    cs_ring_drop();
     bisect_fini();
     ovl_fini();
     device_loading_drop();

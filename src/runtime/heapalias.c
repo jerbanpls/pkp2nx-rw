@@ -193,8 +193,7 @@ static uint32_t show_again(uint64_t g, uint64_t size, uint64_t *pieced) {
 /* Both only at boot, before there is a chunk or another user. The distance says
    that it is on: it is set last, and goes first. */
 bool o2n_heap_alias_setup(uint64_t g, uint64_t b, uint64_t size) {
-    uint32_t why = 0u;
-    g_self = o2n_loader_self(&why);
+    const uint32_t why = o2n_own_process(&g_self);
     if (g_self == INVALID_HANDLE) {
         O2N_ERR("lazy memory: no process handle (0x%x); the heap is not aliased", why);
         return false;
