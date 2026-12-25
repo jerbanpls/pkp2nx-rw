@@ -482,7 +482,7 @@ class StatusLine : public Drawn, public Tipped
     explicit StatusLine(int lines = 1);
     void clear();
     void setText(const std::string& text, NVGcolor c);
-    void setProgress(float fraction, const std::string& text);
+    void setProgress(float fraction, const std::string& text); // < 0: how far is not known
 
   protected:
     void paint(NVGcontext* vg, const Area& at) override;

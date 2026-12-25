@@ -30,7 +30,7 @@ using namespace o2n::gui;
 namespace
 {
 
-std::atomic<bool> g_open{false}; // a dialog is on the screen
+std::atomic<bool> g_open{false}; // one dialog at a time; its thread clears it
 
 #ifdef _WIN32
 
@@ -168,7 +168,7 @@ void gui::pick(Pick what, const std::string& title, const std::string& start,
 #else
         const std::string path = choice(what, title, start, kinds);
 #endif
-        g_open                 = false;
+        g_open = false;
         brls::sync([done, path]() { done(path); });
     }).detach();
 }

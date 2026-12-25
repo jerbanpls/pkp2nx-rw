@@ -742,11 +742,11 @@ int addSystemCjkFont()
     const std::string path = findSystemCjkFont();
     if (path.empty() || !brls::Application::loadFontFromFile("o2n-cjk", path))
     {
-        brls::Logger::warning("desk: no CJK font found; such text shows as boxes");
+        brls::Logger::warning("desk: no font for Chinese, Japanese and Korean on this system: boxes stand in for it");
         return brls::FONT_INVALID;
     }
     const int added = brls::Application::getFont("o2n-cjk");
-    NVGcontext* vg  = brls::Application::getNVGContext();
+    NVGcontext* const vg = brls::Application::getNVGContext();
     const int regular = fontOf(Face::Regular);
     if (vg && added >= 0 && regular >= 0)
         nvgAddFallbackFontId(vg, regular, added);
@@ -757,7 +757,7 @@ int addSystemCjkFont()
 // The app's own fonts have Latin letters only: the rest comes from borealis' fonts.
 void addFallbacks(int systemCjk)
 {
-    NVGcontext* vg = brls::Application::getNVGContext();
+    NVGcontext* const vg = brls::Application::getNVGContext();
     if (!vg)
         return;
     const int others[] = {
@@ -1446,7 +1446,7 @@ std::string TextField::shown() const
 // The place between two characters that is next to a click.
 size_t TextField::caretFromX(float clickX)
 {
-    NVGcontext* vg = brls::Application::getNVGContext();
+    NVGcontext* const vg = brls::Application::getNVGContext();
     if (!vg)
         return line.text.size();
     const std::string drawn = shown();
