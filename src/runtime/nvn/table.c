@@ -205,12 +205,7 @@ static void quiet(void)
 #define QUIET(name) AS(name, quiet)
 #define LISTED(name, why) FN(name),
 
-typedef struct {
-    const char *name;
-    void *fn;
-} NvnEntry;
-
-static const NvnEntry g_entries[] = {
+static const O2nNvnEntry g_entries[] = {
     FN(nvnDeviceBuilderSetDefaults), FN(nvnDeviceBuilderSetFlags),
     FN(nvnDeviceInitialize), FN(nvnDeviceFinalize), FN(nvnDeviceGetInteger),
     FN(nvnDeviceSetWindowOriginMode), FN(nvnDeviceSetDepthMode), FN(nvnDeviceGetTextureHandle),
