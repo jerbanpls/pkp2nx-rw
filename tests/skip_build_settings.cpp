@@ -118,6 +118,17 @@ int main(int argc, char** argv) {
     std::ofstream(std::filesystem::path(argv[1]) / "mods.ini") << "craft_range = on\nskip_build = on\n";
     settings::load(argv[1]);
     assert(settings::get_bool(Key::CraftRange));
+    {   // a setting that is gone: skipped, the lines around it are read, and the next save leaves it out
+        const std::filesystem::path d = std::filesystem::path(argv[1]) / "gone";
+        std::filesystem::create_directory(d);
+        std::ofstream(d / "mods.ini") << "link_interact_everywhere = off\ncraft_search = on\n";
+        settings::load(d.c_str());
+        assert(settings::get_bool(Key::CraftSearch) && settings::save());
+        std::ifstream in(d / "mods.ini");
+        const std::string text{std::istreambuf_iterator<char>(in), {}};
+        assert(text.find("craft_search = on") != std::string::npos && text.find("link_interact") == std::string::npos);
+        settings::load(argv[1]);
+    }
     {   // file_bool: the boot's read of Testing features (o2n_mods_want_log), before the mods load; changes no setting
         const std::filesystem::path d = std::filesystem::path(argv[1]) / "want-log";
         std::filesystem::create_directory(d);

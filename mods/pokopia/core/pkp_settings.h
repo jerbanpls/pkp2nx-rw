@@ -25,7 +25,6 @@ enum class Key : uint8_t {
     // Switch-only rows (Modtopia mods ported here)
     CraftRange,          // unlimited crafting storage range (cycalo)
     Cheats,              // simple cheats (Doker): the actions are rows of the Settings tab
-    LinkInteract,        // Link Play: build and interact everywhere, not only in Palette Town (both players need it)
     SkipBuild,           // retired 2026-12-20 (the Y-Y skip); no row, read by nothing; kept so old mods.ini files read
     TimeZone,            // the Time tab's time zone, hours from UTC (issue #1); not a Mods tab row
     Testing,             // the Testing tab's switch: new mods and cheats live there until reports show them bug free

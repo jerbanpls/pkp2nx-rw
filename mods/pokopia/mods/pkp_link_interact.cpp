@@ -17,7 +17,7 @@
 //          +0xb1034      b 0xb1064 (loop)                         +0xba814      b 0xba844 (loop)
 // The five words at the site (f2c0002d etc.) are byte-identical in both images and occur once in each.
 //
-// Switch port: the hook is always installed (hooks can only be added at the game's start) and link_interact_on() is read live. It is a
+// Switch port: the hook is always on, there is no switch. It is a
 // mid hook that edits x13 and continues (no "handled" return needed). upstream game-layer's session variant (refusing peers whose setting
 // differs) is not ported: the Switch port has no ldn variant API here.
 #include "mods/pkp_link_interact.h"
@@ -25,13 +25,9 @@
 #include <cstdint>
 
 #include "core/pkp_game_version.h"
-#include "core/pkp_settings.h"
 #include "nxrt/log.h"
 
 namespace nxrt::games::pkp {
-
-// Locked on: always true so a stray toggle cannot break Link Play or Cloud Islands building.
-bool link_interact_on() { return true; }
 
 namespace {
 
@@ -45,7 +41,6 @@ uint64_t g_base = 0;
 bool g_logged = false;
 
 int h_mask(::Ctx* c, uint64_t, void*) {
-    if (!link_interact_on()) return 0;
     if (c->x[kSpectatorFlagReg] & 1) return 0;          // the session's own Spectator flag: left as the game has it
     if (c->x[kPatternReg] == kNormalPattern) return 0;
     c->x[kPatternReg] = kNormalPattern;                 // the movk that follows adds bit 32 (online)
@@ -59,7 +54,7 @@ int h_mask(::Ctx* c, uint64_t, void*) {
 void install(const FeatureInstall& in) {
     g_base = in.base;
     in.hooks.add_mid(in.base + kSite, &h_mask);
-    NXLOG_I(kTag, "Link Play interact everywhere: %s (hook main+0x%llx)", link_interact_on() ? "on" : "off", static_cast<unsigned long long>(kSite));
+    NXLOG_I(kTag, "Link Play interact everywhere: on (hook main+0x%llx)", static_cast<unsigned long long>(kSite));
 }
 
 }  // namespace
