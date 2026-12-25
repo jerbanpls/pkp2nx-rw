@@ -64,7 +64,6 @@ typedef struct {
     uint32_t magic;                /* NVN_QUEUE_MAGIC */
     uint32_t slot;                 /* in the queue table */
     void *dev;                     /* the device it was made on */
-    uint64_t submits;              /* calls that submitted work */
 } NvnQueue;
 _Static_assert(sizeof(NvnQueue) <= 40, "NvnQueue");
 

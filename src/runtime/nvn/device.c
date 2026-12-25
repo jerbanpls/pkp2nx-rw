@@ -260,7 +260,6 @@ static void nvnQueueSubmitCommands(NvnQueue *q, int n, const uint64_t *h)
     if (!slot || n <= 0 || !h) {
         return;
     }
-    q->submits++;
     submit_check(q, n, h, __builtin_return_address(0));
     /* Commands recorded with a value to be read at the submit: read it now. */
     if (__atomic_load_n(&g_defer_used, __ATOMIC_RELAXED)) {
