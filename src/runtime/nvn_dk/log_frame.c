@@ -476,7 +476,7 @@ static void fp_alternate(uint32_t windows)
         {g_clear_skip_mode == O2N_CLEAR_SKIP_ALTERNATE, &g_clear_skip},
         {g_target_barrier_mode == O2N_TARGET_BARRIER_ALTERNATE, &g_target_barrier},
         {g_sync_ahead_mode == O2N_SYNC_AHEAD_ALTERNATE, &g_sync_ahead},
-        {g_render_cond_mode == O2N_RENDER_COND_ALTERNATE, &g_render_cond},
+        {g_rc.mode == O2N_RENDER_COND_ALTERNATE, &g_rc.left_out},
         /* Game threads read these: in the gate at a lock wait, in the
            recorder when a command buffer is out of memory. */
         {g_o2n_lock_spin_mode == O2N_LOCK_SPIN_ALTERNATE, &g_o2n_lock_spin_on},
@@ -509,7 +509,7 @@ static void fp_window_next(void)
     memset(&g_fp.w, 0, sizeof(g_fp.w));
     /* compute work and barriers, clears left out, vertex state, conditions */
     g_co_waited = g_co_cs = g_bc_calls = g_cs_skipped = 0;
-    g_vs_sent = g_vs_repeats = g_rc_sets = 0;
+    g_vs_sent = g_vs_repeats = g_rc.sets = 0;
     memset(g_cs_disarm, 0, sizeof(g_cs_disarm));
     memset(g_co_open, 0, sizeof(g_co_open));
     /* gpu_sync_ahead, gpu_frame_ahead */

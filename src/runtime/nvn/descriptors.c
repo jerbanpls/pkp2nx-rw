@@ -380,7 +380,7 @@ static void nvnTexturePoolRegisterImage(const NvnDescPool *pool, int id, const N
     FIRST("nvnTexturePoolRegisterImage");
     if (g_nvn_first_image == 0) {
         __atomic_store_n(&g_nvn_first_image, 1, __ATOMIC_RELEASE);
-        o2n_nvn_rx_first_image();
+        o2n_nvn_rx_put(RX_FIRST, RX_FIRST);
     }
     register_tex(pool, id, tex, view, true);
 }

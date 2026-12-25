@@ -550,7 +550,8 @@ static void stall_dump(void)
     for (uint32_t i = 0; i < FR_QUEUES; i++) {
         const NvnQueueHost *q = &g_nvn.queues[i];
         if (q->q && q->records) {
-            fr_dump(i, q->records > BACK ? q->records - BACK : 1, q->records,
+            const uint64_t first = q->records > BACK ? q->records - BACK : 1;
+            fr_dump(i, (FrRange){first, q->records, false},
                     "what was replayed last when the stall was noticed");
         }
     }

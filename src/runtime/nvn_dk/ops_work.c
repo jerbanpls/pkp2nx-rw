@@ -323,7 +323,7 @@ static __attribute__((noinline)) bool linear_copy(NvnQueueHost *q, const LinearC
     const DkCopyBuf buf = copy_buf(c->buf, c->row, c->image);
     const uint32_t flips = copy_flags(c->flags) & DkBlitFlag_Flip_Mask;
     DkImageRect at = rect(c->region);
-    at.z += view_slice(c->tex);
+    at.z += view_slices(c->tex).first;
     if (c->to_buf) {
         wlog_buf(q, W_BUF, c->buf, 0);
         dkCmdBufCopyImageToBuffer(q->cb, &view, &at, &buf, flips);
@@ -406,8 +406,8 @@ static __attribute__((noinline)) void op_copy_t2t(NvnQueueHost *q, const RecCopy
     if (!copy_fit(s, &sr, d, &dr)) {
         return;
     }
-    sr.z += view_slice(s);
-    dr.z += view_slice(d);
+    sr.z += view_slices(s).first;
+    dr.z += view_slices(d).first;
     CopySide from = {.t = s, .v = &sv, .r = sr}, to = {.t = d, .v = &dv, .r = dr};
     copy_block(s, &from.bw, &from.bh);
     copy_block(d, &to.bw, &to.bh);

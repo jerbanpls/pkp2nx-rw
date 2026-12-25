@@ -254,7 +254,7 @@ static uint32_t texels(uint32_t slot, bool read, const NvnView *view, const NvnC
     uint8_t *const staging = dkMemBlockGetCpuAddr(g_texel.staging);
     const DkCopyBuf buf = {dkMemBlockGetGpuAddr(g_texel.staging), 0, 0}; /* packed rows */
     DkImageRect at = rect(rg);
-    at.z += view_slice(&t);
+    at.z += view_slices(&t).first;
     if (!read) {
         memcpy(staging, src, bytes);
         __asm__ volatile("dsb sy" ::: "memory");

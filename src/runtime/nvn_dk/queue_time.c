@@ -497,7 +497,7 @@ static uint32_t queue_fini(uint32_t slot)
     return 0;
 }
 
-static void dd_kept(uint32_t slot, const NvnTexHost *h);
+static void dd_kept_target(const RecTarget *t, const NvnTexHost *h);
 
 static uint32_t view_level(const NvnView *v)
 {
@@ -579,7 +579,7 @@ static void target_cut_note(const RecTarget *t, const NvnTexHost *h)
 static void target_kept_note(const RecTarget *t, const NvnTexHost *h)
 {
     static uint32_t told;
-    dd_kept(t->tex, h);
+    dd_kept_target(t, h);
     if (told < 3) {
         told++;
         O2N_INFO("NVN: the game finalized render target texture %u (%ux%u, NVN format 0x%x) "
@@ -618,7 +618,7 @@ static bool target_view(const RecTarget *t, DkImageView *v)
            anything else, a step of one layer is again a whole volume. Clears
            per slice would land far behind the texture. The callers choose
            the slices: clear_texture by layer, copies by the region's z
-           (view_slice). Registered textures and images do not come through
+           (view_slices). Registered textures and images do not come through
            here: a descriptor's address does not move with the layer of a 3D
            image. */
         v->type = DkImageType_None;
