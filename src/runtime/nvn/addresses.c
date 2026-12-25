@@ -206,7 +206,7 @@ static void cpu_span_note(uint32_t slot, const void *mem, uint64_t size)
 }
 
 /* The first step: may a be a pointer into a pool's memory at all? */
-static bool cpu_grain_hit(uint64_t a)
+static inline bool cpu_grain_hit(uint64_t a)
 {
     uint64_t grain = a >> CPU_GRAIN_SHIFT;
     if (grain >= CPU_GRAINS) {

@@ -456,7 +456,7 @@ typedef struct NvnTexHost {
     uint8_t fini; /* finalized, and kept for commands that may still use it */
     /* As the game made it. */
     uint32_t format;
-    uint32_t pool;
+    uint32_t pool; /* its slot, 0: none */
     uint32_t width;
     uint32_t height;
     uint32_t layers;
