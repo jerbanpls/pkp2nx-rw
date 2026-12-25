@@ -176,10 +176,13 @@ static bool install_patches(O2nRo *ro,O2nRoModule *m,O2nRewriteTarget *t,const O
             uint32_t bytes=0;uint64_t dest=module_text(&lookup,p.target,&bytes);
             if(!dest||p.target_offset+4ull>bytes||p.offset+4ull>m->text_size)return false;
             dest+=p.target_offset;
-            if(!o2n_patch_branch(m->base+p.offset,dest,p.branch==O2N_PATCH_BL,&p.new_word)){
+            p.new_word=o2n_patch_branch(m->base+p.offset,dest,p.branch==O2N_PATCH_BL);
+            if(!p.new_word){
                 if(p.branch!=O2N_PATCH_BL)return false;
                 size_t at=(t->patch_used+1)&~(size_t)1;
-                if(at+4>t->patch_cap || !o2n_patch_branch(m->base+p.offset,t->patch_addr+4*at,true,&p.new_word))return false;
+                if(at+4>t->patch_cap)return false;
+                p.new_word=o2n_patch_branch(m->base+p.offset,t->patch_addr+4*at,true);
+                if(!p.new_word)return false;
                 t->patch[at]=0x58000050;t->patch[at+1]=0xd61f0200;
                 o2n_wr64(t->patch+at+2,dest);t->patch_used=at+4;
             }

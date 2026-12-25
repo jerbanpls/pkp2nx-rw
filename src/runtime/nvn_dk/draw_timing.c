@@ -76,11 +76,11 @@ static void ds_draws_log(const O2nDrawTable *t, uint64_t nf)
         const O2nDrawEnt *const e = &t->e[order[i]];
         const uint64_t part = t->busy ? e->ticks * 100 / t->busy : 0;
         char pass[72];
-        fp_pass_name(e->pass, pass, sizeof(pass));
+        fp_pass_name(e->kind.pass, pass, sizeof(pass));
         O2N_INFO("frame pacing:   %lu.%02lu ms a frame (%lu%%) for %lu.%lu draws in %s, vs %016lx "
                  "ps %016lx, with %luk vertex and %luk pixel shader invocations a frame",
                  HUNDREDTHS(gpu_ms100(e->ticks, nf)), UL(part), TENTHS(e->draws * 10 / nf), pass,
-                 UL(e->vs), UL(e->ps), UL(e->ctr[O2N_DT_CTR_VS] / nf / 1000),
+                 UL(e->kind.vs), UL(e->kind.ps), UL(e->ctr[O2N_DT_CTR_VS] / nf / 1000),
                  UL(e->ctr[O2N_DT_CTR_FS] / nf / 1000));
     }
 }
@@ -89,16 +89,16 @@ static void ds_draws_log(const O2nDrawTable *t, uint64_t nf)
    many draw lines. */
 static void ds_passes_log(const O2nDrawTable *t, uint64_t nf)
 {
-    static O2nDrawPassSum passes[256];
-    uint64_t in_draws = 0;
-    const uint32_t np = o2n_dt_by_pass(t, passes, &in_draws);
-    const uint64_t rest = t->busy > in_draws ? t->busy - in_draws : 0;
+    static O2nDrawPasses passes;
+    o2n_dt_by_pass(t, &passes);
+    const uint64_t rest = t->busy > passes.ticks ? t->busy - passes.ticks : 0;
     O2N_INFO("frame pacing: GPU time by pass in the same frames, most first: all draws of a pass, "
              "or a compute shader's dispatches as its draws. Clears, copies and other work took "
              "%lu.%02lu ms a frame",
              HUNDREDTHS(gpu_ms100(rest, nf)));
-    const O2nDrawPassSum *const end = passes + (np < DS_PASS_LINES ? np : DS_PASS_LINES);
-    for (const O2nDrawPassSum *p = passes; p < end; p++) {
+    const O2nDrawPassSum *const end =
+        passes.pass + (passes.count < DS_PASS_LINES ? passes.count : DS_PASS_LINES);
+    for (const O2nDrawPassSum *p = passes.pass; p < end; p++) {
         char pass[72];
         fp_pass_name(p->pass, pass, sizeof(pass));
         O2N_INFO("frame pacing:   %s took %lu.%02lu ms a frame (%lu%%) for %lu.%lu draws by %u "

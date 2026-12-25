@@ -513,7 +513,7 @@ static void fp_viewport_shares(const O2nPassEnt *e)
     for (uint32_t b = 0; b < O2N_PT_VP_BUCKETS; b++) {
         draws += e->vp_hist[b];
     }
-    if (!draws || e->vp_min_w == e->vp_max_w) {
+    if (!draws || e->viewports.min.w == e->viewports.max.w) {
         return;
     }
     char shares[160];
@@ -581,8 +581,8 @@ static void fp_pass_entry_log(uint32_t i, uint64_t n, uint64_t read, uint64_t al
     }
     O2N_INFO("frame pacing:     shader runs a frame: %luk for vertices, %luk for pixels; the "
              "viewport was between %ux%u and %ux%u",
-             UL(c[O2N_PT_CTR_VS]), UL(c[O2N_PT_CTR_FS]), e->vp_min_w, e->vp_min_h, e->vp_max_w,
-             e->vp_max_h);
+             UL(c[O2N_PT_CTR_VS]), UL(c[O2N_PT_CTR_FS]), e->viewports.min.w,
+             e->viewports.min.h, e->viewports.max.w, e->viewports.max.h);
     fp_viewport_shares(e);
     fp_geometry(e, read, c);
     t = text_in(list, sizeof(list));

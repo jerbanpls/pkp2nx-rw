@@ -202,7 +202,7 @@ void preflight(const Paths &p) {
   auto info = std::make_unique<O2nGameInfo>();
   O2nDump d{};
   char errorText[128];
-  require(o2n_game_info_load(info.get(), (g + "/game.ini").c_str()) &&
+  require(o2n_profile_load(info.get(), (g + "/game.ini").c_str()) &&
               info->title_id == strtoull(updateTitle, nullptr, 16),
           "PC needed. Copy the game to the console again with the desktop app.");
   // The game's files may be a merged dump or a base with an update beside it

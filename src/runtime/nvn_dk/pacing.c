@@ -451,7 +451,8 @@ static bool ds_work(NvnQueueHost *q, uint64_t vs, uint64_t ps)
     if (!g_ds.open || g_ds.full) {
         return false;
     }
-    const uint16_t e = o2n_dt_find(&g_ds.dt, (uint8_t)g_now.cur, vs, ps, g_now.frame);
+    const uint16_t e =
+        o2n_dt_find(&g_ds.dt, &(O2nDrawKind){(uint8_t)g_now.cur, vs, ps}, g_now.frame);
     ds_mark(q, e); /* also without an entry: it ends the draw before */
     return e != O2N_DT_NONE;
 }
@@ -808,7 +809,7 @@ static void fp_pass_name(uint32_t i, char *name, size_t size)
     } else {
         /* Targets the game makes anew at each resolution step share an entry:
            the sizes they had since the last summary, once there were two. */
-        const Size2 lo = {e->sz_min_w, e->sz_min_h}, hi = {e->sz_max_w, e->sz_max_h};
+        const Size2 lo = {e->sizes.min.w, e->sizes.min.h}, hi = {e->sizes.max.w, e->sizes.max.h};
         const bool several = hi.w && (lo.w != hi.w || lo.h != hi.h);
         if (several) {
             text_add(&t, "%ux%u..%ux%u", lo.w, lo.h, hi.w, hi.h);

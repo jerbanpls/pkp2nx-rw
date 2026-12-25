@@ -84,7 +84,8 @@ static bool has_title(const char *folder, uint64_t title_id, O2nGameInfo *profil
         return false;
     char ini[O2N_PATH_MAX];
     snprintf(ini, sizeof ini, "%s/%s/%s", O2N_GAMES_DIR, folder, O2N_GAME_INFO_NAME);
-    return o2n_game_info_load(profile, ini) && profile->title_id == title_id;
+    const uint64_t of = o2n_profile_load(profile, ini); /* 0: a profile that cannot be used */
+    return of && of == title_id;
 }
 
 /* The name of the title's folder goes to folder. */
@@ -146,7 +147,7 @@ static void start_game(const char *folder, const O2nGameInfo *profile)
         snprintf(message, sizeof message,
                  "Stopped before the game, as set (boot_stop = %s).\n"
                  "Change it in the PKP2NX settings app.",
-                 o2n_stop_name(settings.boot_stop));
+                 o2n_setting_word(O2N_WORDS_BOOT_STOP, settings.boot_stop));
     tell_player(title, message);
 }
 

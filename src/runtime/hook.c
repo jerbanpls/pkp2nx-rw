@@ -143,10 +143,14 @@ static const Veneer k_probe = {
 static bool encode(const Veneer *kind, uint64_t site, uint32_t insn, uint64_t veneer_addr,
                    uint32_t index, uint64_t target, uint32_t *veneer, uint32_t *branch)
 {
-    if (!target || index > 0xFFFFu || veneer_addr % 8 ||
-        !o2n_patch_branch(site, veneer_addr, false, branch)) {
+    if (!target || index > 0xFFFFu || veneer_addr % 8) {
         return false;
     }
+    const uint32_t to_veneer = o2n_patch_branch(site, veneer_addr, false);
+    if (!to_veneer) {
+        return false;
+    }
+    *branch = to_veneer;
     for (uint32_t i = 0; i < kind->words; i++) {
         veneer[i] = kind->code[i];
     }
@@ -157,7 +161,12 @@ static bool encode(const Veneer *kind, uint64_t site, uint32_t insn, uint64_t ve
     }
     const uint32_t back = kind->moved + 1;
     veneer[kind->moved] = insn;
-    return o2n_patch_branch(veneer_addr + 4 * back, site + 4, false, veneer + back);
+    const uint32_t home = o2n_patch_branch(veneer_addr + 4 * back, site + 4, false);
+    if (!home) {
+        return false;
+    }
+    veneer[back] = home;
+    return true;
 }
 
 bool o2n_hook_encode(uint64_t entry_addr, uint64_t veneer_addr, uint32_t index, uint64_t target,

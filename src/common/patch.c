@@ -128,14 +128,7 @@ static void reach_all(uint32_t *bytes, const O2nPatch *patches, uint32_t count)
     }
 }
 
-uint32_t o2n_patch_cave_bytes(const O2nPatch *patches, uint32_t count)
-{
-    uint32_t bytes = 0;
-    reach_all(&bytes,patches,count);
-    return bytes;
-}
-
-bool o2n_code_has(const O2nCode *code, uint32_t off)
+static bool code_has(const O2nCode *code, uint32_t off)
 {
     const uint32_t word = off/4;
     return off%4 == 0 && word < O2N_CODE_WORDS && (code->set[word/8]>>(word%8) & 1);
@@ -157,7 +150,7 @@ static unsigned read_words(const char *p, const O2nCode *code, uint32_t offset,
 {
     unsigned n = 0, branches = code->branch_count;
     for (; *p; ++n, offset+=4) {
-        if (n == O2N_CODE_LINE_WORDS || offset >= O2N_PATCH_CAVE_MAX || o2n_code_has(code,offset))
+        if (n == O2N_CODE_LINE_WORDS || offset >= O2N_PATCH_CAVE_MAX || code_has(code,offset))
             return 0;
         items[n] = (O2nPatch){.module=O2N_PATCH_CAVE,.offset=offset};
         if (!replacement(&p,&items[n])) return 0;
@@ -177,21 +170,20 @@ bool o2n_code_parse(const char *value, O2nCode *code)
     return n != 0;
 }
 
-int o2n_code_clash(const O2nCode *code, const O2nPatch *p, uint32_t count)
+const O2nPatch *o2n_code_clash(const O2nCode *code, const O2nPatch *patches, uint32_t count)
 {
-    for (uint32_t i=0; i<count; ++i)
-        if (!strcmp(p[i].module,O2N_PATCH_CAVE) && o2n_code_has(code,p[i].offset)) return (int)i;
-    return -1;
+    for (const O2nPatch *p=patches; p!=patches+count; ++p)
+        if (!strcmp(p->module,O2N_PATCH_CAVE) && code_has(code,p->offset)) return p;
+    return NULL;
 }
 
-bool o2n_patch_branch(uint64_t site, uint64_t target, bool link, uint32_t *word)
+uint32_t o2n_patch_branch(uint64_t site, uint64_t target, bool link)
 {
     /* The instruction has 26 bits for the way in words, with a sign. */
     const uint64_t half = UINT64_C(1)<<27, way = target-site;
     const bool aligned = site%4 == 0 && target%4 == 0;
-    if (!aligned || way+half >= 2*half) return false;
-    *word = (link ? 0x94000000u : 0x14000000u) | ((uint32_t)(way>>2) & 0x03ffffffu);
-    return true;
+    if (!aligned || way+half >= 2*half) return 0;
+    return (link ? 0x94000000u : 0x14000000u) | ((uint32_t)(way>>2) & 0x03ffffffu);
 }
 
 static int error_at(char *err, size_t cap, const O2nPatch *p, const char *why)
@@ -211,9 +203,10 @@ int o2n_patch_branches(O2nPatch *p, uint32_t count, O2nPatchTextFn text, void *c
             (uint64_t)p->target_offset+4 > to_size ||
             (!o2n_patch_is_nro(p->module) && o2n_patch_is_nro(p->target)))
             return error_at(err,errsz,p,"branch outside available text");
-        if (!o2n_patch_branch(from+p->offset,to+p->target_offset,p->branch==O2N_PATCH_BL,
-                              &p->new_word))
-            return error_at(err,errsz,p,"branch out of reach or unaligned");
+        const uint32_t word =
+            o2n_patch_branch(from+p->offset,to+p->target_offset,p->branch==O2N_PATCH_BL);
+        if (!word) return error_at(err,errsz,p,"branch out of reach or unaligned");
+        p->new_word = word;
     }
     return 0;
 }
@@ -257,8 +250,9 @@ uint32_t o2n_cave_need(const O2nCode *code, const O2nPatch *patches, uint32_t co
     return bytes;
 }
 
-int o2n_code_place(const O2nCode *code, uint32_t *cave, uint32_t cave_bytes,
-                   O2nPatchTextFn text, void *ctx, char *err, size_t errsz)
+/* The words of the code lines, their branches worked out for where the cave is. */
+static int place_code(const O2nCode *code, uint32_t *cave, uint32_t cave_bytes,
+                      O2nPatchTextFn text, void *ctx, char *err, size_t errsz)
 {
     const uint32_t room = cave_bytes < O2N_PATCH_CAVE_MAX ? cave_bytes : O2N_PATCH_CAVE_MAX;
     if (code->bytes > room || code->branch_count > O2N_CODE_BRANCH_MAX)
@@ -271,7 +265,17 @@ int o2n_code_place(const O2nCode *code, uint32_t *cave, uint32_t cave_bytes,
         jump[i] = branch.new_word;
     }
     for (uint32_t at=0; at<code->bytes; at+=4)
-        if (o2n_code_has(code,at)) cave[at/4] = code->word[at/4];
+        if (code_has(code,at)) cave[at/4] = code->word[at/4];
     for (uint32_t i=0; i<code->branch_count; ++i) cave[code->branch[i].offset/4] = jump[i];
     return 0;
+}
+
+int o2n_cave_write(const O2nCode *code, uint32_t *cave, uint32_t cave_bytes,
+                   const O2nPatch *patches, uint32_t count, bool *applied,
+                   O2nPatchTextFn text, void *ctx, char *err, size_t errsz)
+{
+    if (place_code(code,cave,cave_bytes,text,ctx,err,errsz) < 0) return -1;
+    const O2nPatchImage image = {
+        .name=O2N_PATCH_CAVE, .bytes=(uint8_t *)cave, .text_size=cave_bytes};
+    return o2n_patch_apply(&image,patches,count,applied,err,errsz);
 }
