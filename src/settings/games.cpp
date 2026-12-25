@@ -7,6 +7,7 @@ extern "C" {
 #include <algorithm>
 #include <cinttypes>
 #include <cstdio>
+#include <ctime>
 #include <dirent.h>
 #include <sys/stat.h>
 #ifdef _WIN32
@@ -112,6 +113,22 @@ std::string o2n::ui::readText(const std::string& path,size_t most)
         text.pop_back();
     }
     return text;
+}
+
+void o2n::ui::logLine(const std::string& name,const std::string& line)
+{
+    ensureDirectory(logDir());
+    const std::string path=logDir()+"/"+name+".log";
+    struct stat info{};
+    const bool large=stat(path.c_str(),&info)==0 && info.st_size>256*1024;
+    FILE *file=std::fopen(path.c_str(),large?"w":"a");
+    if(!file)return;
+    char when[32]="";
+    const std::time_t now=std::time(nullptr);
+    if(const std::tm *t=std::localtime(&now))
+        std::strftime(when,sizeof when,"%Y-%m-%d %H:%M:%S",t);
+    std::fprintf(file,"%s %s: %s\n",when,name.c_str(),line.c_str());
+    std::fclose(file);
 }
 
 bool o2n::ui::lastRun(std::string& summary,std::string& dir,std::string& game)

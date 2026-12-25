@@ -123,7 +123,8 @@ class SystemPage : public Page
     brls::Label* const runs    = text("");
     brls::Label* const aboutIt = spaced(4.0f, note(""));
     brls::Button* const end =
-        button("End game", ButtonKind::Danger, [this] { askToEnd(); }, BUTTON);
+        button("End game", ButtonKind::Danger,
+               [this] { askToEndGame("", [this] { showRunning(); }); }, BUTTON);
     brls::Button* const refresh = button("Refresh", ButtonKind::Plain,
                                          [this] {
                                              refreshApp();
@@ -164,24 +165,6 @@ class SystemPage : public Page
         if (!game && brls::Application::getCurrentFocus() == end)
             brls::Application::giveFocus(refresh);
         end->setVisibility(game ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
-    }
-
-    void askToEnd()
-    {
-        const Game* const game = runningGame();
-        if (!game)
-            return;
-        confirm("End " + game->displayName() + "?\n\nUnsaved progress is lost.", "End game",
-                [this] {
-                    const uint32_t refused = o2n_ui_end_app(&runningApp());
-                    refreshApp(); // whatever the answer was
-                    if (refused)
-                        alert("Couldn't end the game",
-                              "pm:shell answered " + hexCode(refused) + ".");
-                    else
-                        toast("Game ended");
-                    showRunning();
-                });
     }
 
     void addClocks()
@@ -411,7 +394,7 @@ class Shell : public brls::Box
             case Place::AllPicture: return makeGamePage(*of, GamePart::Picture, game);
             case Place::Extras:     return makeGamePage(*of, GamePart::Extras, game);
             case Place::Repair:     return makeGamePage(*of, GamePart::Repair, game);
-            case Place::Saves:      return makeSaveEditorTab(of->dir);
+            case Place::Saves:      return makeSavesPage(*of, opener);
             default:                return makeHome(*of, opener, before);
         }
     }
@@ -432,12 +415,14 @@ class Shell : public brls::Box
         top->setHeight(76.0f);
         top->setShrink(0.0f);
         top->setPadding(18.0f, 44.0f, 0.0f, 44.0f);
-        if (home)
+        if (home || now == Place::Saves)
         {
-            brls::Label* const version = text("PKP2NX " O2N_UI_VERSION, 18.0f, color.secondary);
-            version->setSingleLine(true);
-            version->setShrink(0.0f);
-            top->addView(version);
+            brls::Label* const aside =
+                text(home ? "PKP2NX " O2N_UI_VERSION : "Your current save is backed up before a restore",
+                     18.0f, color.secondary);
+            aside->setSingleLine(true);
+            aside->setShrink(0.0f);
+            top->addView(aside);
         }
         return top;
     }
@@ -445,7 +430,9 @@ class Shell : public brls::Box
     brls::Box* footer()
     {
         std::vector<std::pair<const char*, const char*>> hints{{"A", "Choose"}, {"+", "Exit"}};
-        if (now != Place::Home)
+        if (now == Place::Saves)
+            hints = {{"A", "Choose"}, {"X", "Edit a backup"}, {"B", "Back"}};
+        else if (now != Place::Home)
             hints.insert(hints.begin() + 1, {"B", "Back"});
         else if (games().size() > 1)
             hints.insert(hints.begin(), {"L / R", "Other game"});
@@ -500,6 +487,24 @@ Look o2n::ui::savedLook()
         if (words.find(look == Look::Light ? "look = light" : "look = dark") != std::string::npos)
             return look;
     return Look::System;
+}
+
+void o2n::ui::askToEndGame(const std::string& why, std::function<void()> then)
+{
+    const Game* const game = runningGame();
+    if (!game)
+        return;
+    confirm((why.empty() ? "" : why + "\n\n") + "End " + game->displayName() +
+                "?\n\nUnsaved progress is lost.",
+            "End game", [then = std::move(then)] {
+                const uint32_t refused = o2n_ui_end_app(&runningApp());
+                refreshApp(); // whatever the answer was
+                if (refused)
+                    alert("Couldn't end the game", "pm:shell answered " + hexCode(refused) + ".");
+                else
+                    toast("Game ended");
+                then();
+            });
 }
 
 brls::Activity* o2n::ui::mainActivity()

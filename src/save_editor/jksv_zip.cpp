@@ -2,6 +2,11 @@
 
 #include <sys/stat.h>
 #include <zlib.h>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -13,7 +18,8 @@ void (*jksv_fault_hook)(const char* point) = nullptr;
 
 namespace
 {
-constexpr uint64_t kMaxArchive = 1ull << 30;
+constexpr uint64_t kMaxArchive = 0xFFFFFFFEu; // what the headers and the card's file system can hold
+constexpr size_t kPiece = 128 * 1024;
 constexpr size_t kMaxDirectory = 4u << 20;
 constexpr uint32_t kLocalSig = 0x04034b50, kCentralSig = 0x02014b50, kEndSig = 0x06054b50;
 
@@ -75,71 +81,202 @@ bool exists(const std::string& p)
     return stat(p.c_str(), &st) == 0;
 }
 
-std::vector<uint8_t> deflate_raw(const std::vector<uint8_t>& in)
+void put_local(std::vector<uint8_t>& h, const ZipEntry& e)
 {
+    put32(h, kLocalSig);
+    put16(h, e.needed);
+    put16(h, e.flags);
+    put16(h, e.method);
+    put16(h, e.time);
+    put16(h, e.date);
+    put32(h, e.crc);
+    put32(h, e.comp);
+    put32(h, e.size);
+    put16(h, uint16_t(e.name.size()));
+    put16(h, 0);
+    h.insert(h.end(), e.name.begin(), e.name.end());
+}
+
+void put_central(std::vector<uint8_t>& cd, const ZipEntry& e)
+{
+    put32(cd, kCentralSig);
+    put16(cd, e.made_by);
+    put16(cd, e.needed);
+    put16(cd, e.flags);
+    put16(cd, e.method);
+    put16(cd, e.time);
+    put16(cd, e.date);
+    put32(cd, e.crc);
+    put32(cd, e.comp);
+    put32(cd, e.size);
+    put16(cd, uint16_t(e.name.size()));
+    put16(cd, 0);
+    put16(cd, 0);
+    put16(cd, 0);
+    put16(cd, e.int_attr);
+    put32(cd, e.ext_attr);
+    put32(cd, e.local);
+    cd.insert(cd.end(), e.name.begin(), e.name.end());
+}
+}
+
+// ---- Writing ----
+
+struct ZipWriter::Packer {
     z_stream zs{};
-    if (deflateInit2(&zs, Z_BEST_COMPRESSION, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
+    std::vector<uint8_t> out = std::vector<uint8_t>(kPiece);
+    bool ready = false;
+    ~Packer()
+    {
+        if (ready) {
+            deflateEnd(&zs);
+        }
+    }
+};
+
+ZipWriter::ZipWriter(const std::string& path)
+{
+    // A new file only (the "x" mode is not in every C library).
+    if (exists(path)) {
+        throw SaveError(path + " exists already.");
+    }
+    f_ = std::fopen(path.c_str(), "wb");
+    if (!f_) {
+        throw SaveError("Could not create " + path + ".");
+    }
+    std::setvbuf(f_, nullptr, _IONBF, 0); // large pieces only: a buffer would cut them up
+}
+
+ZipWriter::~ZipWriter()
+{
+    if (f_) {
+        std::fclose(f_);
+    }
+}
+
+void ZipWriter::put(const uint8_t* p, size_t n)
+{
+    if (at_ + n > kMaxArchive) {
+        throw SaveError("The new backup would be too large.");
+    }
+    if (n && std::fwrite(p, 1, n, f_) != n) {
+        throw SaveError("Could not write the new backup (is the SD card full?).");
+    }
+    at_ += n;
+}
+
+ZipEntry& ZipWriter::start(const ZipEntry& like)
+{
+    if (at_ >= kMaxArchive || entries_.size() >= 0xFFFF) {
+        throw SaveError("The new backup would be too large.");
+    }
+    entries_.push_back(like);
+    ZipEntry& e = entries_.back();
+    e.needed = std::max<uint16_t>(like.needed, 20);
+    e.flags = uint16_t(like.flags & ~0x0008); // the sizes are in the header, not after the data
+    e.local = uint32_t(at_);
+    std::vector<uint8_t> h;
+    put_local(h, e);
+    put(h.data(), h.size());
+    return e;
+}
+
+void ZipWriter::copy(const ZipArchive& from, const ZipEntry& e)
+{
+    start(e);
+    from.raw(e, [this](const uint8_t* b, size_t n) { put(b, n); });
+}
+
+void ZipWriter::begin(const ZipEntry& like, int level)
+{
+    packer_ = std::make_unique<Packer>();
+    if (deflateInit2(&packer_->zs, level, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY) != Z_OK) {
         throw SaveError("Could not start compression.");
     }
-    std::vector<uint8_t> out(deflateBound(&zs, uLong(in.size())));
-    zs.next_in = const_cast<Bytef*>(in.data());
-    zs.avail_in = uInt(in.size());
-    zs.next_out = out.data();
-    zs.avail_out = uInt(out.size());
-    int rc = deflate(&zs, Z_FINISH);
-    out.resize(zs.total_out);
-    deflateEnd(&zs);
-    if (rc != Z_STREAM_END) {
-        throw SaveError("Compression failed.");
-    }
-    return out;
+    packer_->ready = true;
+    ZipEntry fresh = like;
+    fresh.method = 8;
+    fresh.crc = fresh.comp = fresh.size = 0;
+    start(fresh);
 }
 
-// Writes to a new file only.
-class Out
+void ZipWriter::deflate_some(const uint8_t* p, size_t n, int flush)
 {
-  public:
-    explicit Out(const std::string& path)
-    {
-        // A new file only (the "x" mode is not in every C library).
-        if (exists(path)) {
-            throw SaveError(path + " exists already.");
+    z_stream& zs = packer_->zs;
+    zs.next_in = const_cast<Bytef*>(p);
+    zs.avail_in = uInt(n);
+    int rc;
+    do {
+        zs.next_out = packer_->out.data();
+        zs.avail_out = uInt(packer_->out.size());
+        rc = deflate(&zs, flush);
+        if (rc != Z_OK && rc != Z_STREAM_END && rc != Z_BUF_ERROR) {
+            throw SaveError("Compression failed.");
         }
-        f_ = std::fopen(path.c_str(), "wb");
-        if (!f_) {
-            throw SaveError("Could not create " + path + ".");
-        }
-    }
-    ~Out()
-    {
-        if (f_) {
-            std::fclose(f_);
-        }
-    }
-    void put(const uint8_t* p, size_t n)
-    {
-        if (n && std::fwrite(p, 1, n, f_) != n) {
-            throw SaveError("Could not write the new backup (is the SD card full?).");
-        }
-        at_ += n;
-    }
-    void put(const std::vector<uint8_t>& v) { put(v.data(), v.size()); }
-    uint64_t at() const { return at_; }
-    void close()
-    {
-        bool ok = std::fflush(f_) == 0;
-        ok = std::fclose(f_) == 0 && ok;
-        f_ = nullptr;
-        if (!ok) {
-            throw SaveError("Could not finish writing the new backup (is the SD card full?).");
-        }
-    }
-
-  private:
-    std::FILE* f_ = nullptr;
-    uint64_t at_ = 0;
-};
+        const size_t made = packer_->out.size() - zs.avail_out;
+        put(packer_->out.data(), made);
+        entries_.back().comp += uint32_t(made);
+    } while (zs.avail_out == 0 || (flush == Z_FINISH && rc != Z_STREAM_END));
 }
+
+void ZipWriter::add(const uint8_t* p, size_t n)
+{
+    ZipEntry& e = entries_.back();
+    if (n > 0xFFFFFFFEu - e.size) {
+        throw SaveError(e.name + " is too large for a ZIP entry.");
+    }
+    e.crc = uint32_t(crc32(e.crc, p, uInt(n)));
+    e.size += uint32_t(n);
+    deflate_some(p, n, Z_NO_FLUSH);
+}
+
+void ZipWriter::end()
+{
+    deflate_some(nullptr, 0, Z_FINISH);
+    packer_.reset();
+    // Its header was written before the sum and the sizes were known.
+    const ZipEntry& e = entries_.back();
+    std::vector<uint8_t> h;
+    put_local(h, e);
+    if (std::fseek(f_, long(e.local), SEEK_SET) != 0 ||
+        std::fwrite(h.data(), 1, h.size(), f_) != h.size() ||
+        std::fseek(f_, long(at_), SEEK_SET) != 0) {
+        throw SaveError("Could not write the new backup (is the SD card full?).");
+    }
+}
+
+void ZipWriter::finish()
+{
+    const uint64_t cd_off = at_;
+    std::vector<uint8_t> cd;
+    for (const ZipEntry& e : entries_) {
+        put_central(cd, e);
+    }
+    const uint32_t cd_size = uint32_t(cd.size());
+    put32(cd, kEndSig);
+    put16(cd, 0);
+    put16(cd, 0);
+    put16(cd, uint16_t(entries_.size()));
+    put16(cd, uint16_t(entries_.size()));
+    put32(cd, cd_size);
+    put32(cd, uint32_t(cd_off));
+    put16(cd, 0);
+    put(cd.data(), cd.size());
+    std::FILE* f = f_;
+    f_ = nullptr;
+    // Out of every cache: the name it gets next promises that it is whole.
+#ifdef _WIN32
+    bool ok = std::fflush(f) == 0 && _commit(_fileno(f)) == 0;
+#else
+    bool ok = std::fflush(f) == 0 && fsync(fileno(f)) == 0;
+#endif
+    ok = std::fclose(f) == 0 && ok;
+    if (!ok) {
+        throw SaveError("Could not finish writing the new backup (is the SD card full?).");
+    }
+}
+
+// ---- Reading ----
 
 ZipArchive::ZipArchive(const std::string& path)
 {
@@ -147,13 +284,14 @@ ZipArchive::ZipArchive(const std::string& path)
     if (!f_) {
         throw SaveError("Could not open the backup " + path + ".");
     }
+    std::setvbuf(f_, nullptr, _IONBF, 0);
     try {
         if (std::fseek(f_, 0, SEEK_END) != 0) {
             throw SaveError("Could not read the backup.");
         }
         long end = std::ftell(f_);
         if (end < 22 || uint64_t(end) > kMaxArchive) {
-            throw SaveError("The backup's size is invalid or over 1 GiB.");
+            throw SaveError("The backup's size is invalid or over 4 GB.");
         }
         size_ = uint64_t(end);
         size_t tail_len = size_t(std::min<uint64_t>(size_, 22 + 65535));
@@ -227,6 +365,11 @@ ZipArchive::ZipArchive(const std::string& path)
             if (rd32(lh) != kLocalSig) {
                 throw SaveError("A ZIP entry's header is damaged.");
             }
+            std::string own(rd16(lh + 26), '\0');
+            read_at(uint64_t(z.local) + 30, reinterpret_cast<uint8_t*>(&own[0]), own.size());
+            if (own != z.name) {
+                throw SaveError("A ZIP entry's header is damaged.");
+            }
             z.data = uint64_t(z.local) + 30 + rd16(lh + 26) + rd16(lh + 28);
             if (z.data > cd_off || z.comp > cd_off - z.data) {
                 throw SaveError("A ZIP entry lies outside the archive data.");
@@ -289,6 +432,62 @@ std::vector<uint8_t> ZipArchive::read(const ZipEntry& e, size_t limit) const
     return out;
 }
 
+void ZipArchive::stream(const ZipEntry& e,
+                        const std::function<void(const uint8_t*, size_t)>& sink) const
+{
+    struct Inflater {
+        z_stream zs{};
+        bool ready = false;
+        ~Inflater()
+        {
+            if (ready) {
+                inflateEnd(&zs);
+            }
+        }
+    } in;
+    in.ready = e.method == 0 || inflateInit2(&in.zs, -MAX_WBITS) == Z_OK;
+    if (!in.ready) {
+        throw SaveError("Could not start decompression.");
+    }
+    uLong crc = crc32(0L, Z_NULL, 0);
+    uint64_t made = 0;
+    const auto give = [&](const uint8_t* p, size_t n) {
+        made += n;
+        if (made > e.size) {
+            throw SaveError(e.name + " in the backup is damaged (size).");
+        }
+        crc = crc32(crc, p, uInt(n));
+        sink(p, n);
+    };
+    bool ended = e.method == 0;
+    std::vector<uint8_t> out(e.method == 0 ? 0 : kPiece);
+    raw(e, [&](const uint8_t* p, size_t n) {
+        if (e.method == 0) {
+            return give(p, n);
+        }
+        in.zs.next_in = const_cast<Bytef*>(p);
+        in.zs.avail_in = uInt(n);
+        do {
+            if (ended) {
+                throw SaveError(e.name + " in the backup is damaged (data after its end).");
+            }
+            in.zs.next_out = out.data();
+            in.zs.avail_out = uInt(out.size());
+            const int rc = inflate(&in.zs, Z_NO_FLUSH);
+            if (rc != Z_OK && rc != Z_STREAM_END && rc != Z_BUF_ERROR) {
+                throw SaveError(e.name + " in the backup is damaged (compression).");
+            }
+            ended = rc == Z_STREAM_END;
+            if (const size_t got = out.size() - in.zs.avail_out) {
+                give(out.data(), got);
+            }
+        } while (in.zs.avail_in || (in.zs.avail_out == 0 && !ended));
+    });
+    if (!ended || made != e.size || crc != e.crc) {
+        throw SaveError(e.name + " in the backup is damaged (CRC).");
+    }
+}
+
 std::string next_copy_path(const std::string& source)
 {
     std::string stem = source;
@@ -320,93 +519,23 @@ std::string write_edited_copy(const std::string& source,
 
     std::string dest = next_copy_path(source), temp = dest + ".tmp";
 
-    struct Placed {
-        const ZipEntry* e;
-        uint32_t crc, comp, size, local;
-        uint16_t method;
-    };
-    std::vector<Placed> placed;
+    std::vector<ZipEntry> placed;
     bool made = false;
     try {
-        Out out(temp);
+        ZipWriter out(temp);
         made = true;
         for (const ZipEntry& e : src.entries()) {
             auto ed = edits.find(&e);
-            std::vector<uint8_t> packed;
-            Placed p{ &e, e.crc, e.comp, e.size, uint32_t(out.at()), e.method };
-            if (ed != edits.end()) {
-                const std::vector<uint8_t>& data = *ed->second;
-                if (data.size() >= 0xFFFFFFFFu) {
-                    throw SaveError(e.name + " is too large for a ZIP entry.");
-                }
-                packed = deflate_raw(data);
-                p.crc = uint32_t(crc32(0L, data.data(), uInt(data.size())));
-                p.size = uint32_t(data.size());
-                p.comp = uint32_t(packed.size());
-                p.method = 8;
+            if (ed == edits.end()) {
+                out.copy(src, e);
+                continue;
             }
-            if (out.at() >= 0xFFFFFFFFu) {
-                throw SaveError("The new backup would be too large.");
-            }
-            std::vector<uint8_t> h;
-            put32(h, kLocalSig);
-            put16(h, std::max<uint16_t>(e.needed, 20));
-            put16(h, uint16_t(e.flags & ~0x0008)); // sizes are in this header
-            put16(h, p.method);
-            put16(h, e.time);
-            put16(h, e.date);
-            put32(h, p.crc);
-            put32(h, p.comp);
-            put32(h, p.size);
-            put16(h, uint16_t(e.name.size()));
-            put16(h, 0);
-            h.insert(h.end(), e.name.begin(), e.name.end());
-            out.put(h);
-            if (ed != edits.end()) {
-                out.put(packed);
-            } else {
-                src.raw(e, [&](const uint8_t* b, size_t n) { out.put(b, n); });
-            }
-            placed.push_back(p);
+            out.begin(e, Z_BEST_COMPRESSION);
+            out.add(ed->second->data(), ed->second->size());
+            out.end();
         }
-        uint64_t cd_off = out.at();
-        std::vector<uint8_t> cd;
-        for (const Placed& p : placed) {
-            const ZipEntry& e = *p.e;
-            put32(cd, kCentralSig);
-            put16(cd, e.made_by);
-            put16(cd, std::max<uint16_t>(e.needed, 20));
-            put16(cd, uint16_t(e.flags & ~0x0008));
-            put16(cd, p.method);
-            put16(cd, e.time);
-            put16(cd, e.date);
-            put32(cd, p.crc);
-            put32(cd, p.comp);
-            put32(cd, p.size);
-            put16(cd, uint16_t(e.name.size()));
-            put16(cd, 0);
-            put16(cd, 0);
-            put16(cd, 0);
-            put16(cd, e.int_attr);
-            put32(cd, e.ext_attr);
-            put32(cd, p.local);
-            cd.insert(cd.end(), e.name.begin(), e.name.end());
-        }
-        if (cd_off + cd.size() >= 0xFFFFFFFFu) {
-            throw SaveError("The new backup would be too large.");
-        }
-        out.put(cd);
-        std::vector<uint8_t> end;
-        put32(end, kEndSig);
-        put16(end, 0);
-        put16(end, 0);
-        put16(end, uint16_t(placed.size()));
-        put16(end, uint16_t(placed.size()));
-        put32(end, uint32_t(cd.size()));
-        put32(end, uint32_t(cd_off));
-        put16(end, 0);
-        out.put(end);
-        out.close();
+        out.finish();
+        placed = out.entries();
         if (jksv_fault_hook) {
             jksv_fault_hook("temp-written");
         }

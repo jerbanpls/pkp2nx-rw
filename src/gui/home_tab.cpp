@@ -236,10 +236,12 @@ Now copyNow(const GameState& g)
                     "homebrew menu and press Install.", {},
                     details(folder));
     }
+    // None changed: they are what a copy that was cut short has not sent yet.
     const int parts       = g.copy.sendable + (g.copy.title ? 1 : 0);
-    const std::string say = g.copy.any
-                                ? std::to_string(parts) + (parts == 1 ? " part" : " parts") + " changed since the last copy."
-                                : "Everything is ready.";
+    const std::string say = !g.copy.any ? "Everything is ready."
+                            : std::to_string(parts) + (parts == 1 ? " part" : " parts") +
+                                  (g.copy.stale.empty() ? " still to copy. It goes on where it stopped."
+                                                        : " changed since the last copy.");
     return next("Put " + name + " on your Switch", say,
                 {g.copy.title ? "Copy and install" : "Copy",
                  [folder, all = !g.copy.known] { startCopy(folder, "copy", all); }},

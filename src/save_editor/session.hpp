@@ -15,15 +15,6 @@
 
 namespace o2n::save
 {
-struct BackupFile {
-    std::string path, name;
-    int64_t mtime = 0;
-    uint64_t size = 0;
-    bool ours = false; // a copy PokoHexNX wrote ("-pokohexnx-N.zip")
-};
-// Every .zip in `dir`, newest first (then by name). Empty when the folder is missing.
-std::vector<BackupFile> list_backups(const std::string& dir);
-
 // GameFacts from the name pack (tables.hpp): unknown facts while it is not loaded.
 class TableFacts final : public GameFacts
 {

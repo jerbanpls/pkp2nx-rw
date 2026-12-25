@@ -51,6 +51,8 @@ std::string onCard(const std::string& below);
 std::string logDir();
 // The start of a file, without blanks and line ends at its end. Empty when there is no file.
 std::string readText(const std::string& path, size_t most = 4096);
+// One line with the time in `name`.log of the shared logs. The file starts over past 256 KiB.
+void logLine(const std::string& name, const std::string& line);
 uint64_t folderBytes(const std::string& dir, int depth = 32);
 // How many logs could not be deleted.
 int deleteLogs();
