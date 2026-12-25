@@ -67,7 +67,7 @@ typedef struct {
     uint64_t patch_size;        /* its size */
     uint64_t text_size;         /* segment sizes */
     uint64_t ro_size;
-    uint8_t build_id[32];
+    uint8_t build_id[32];       /* its own, from its header */
     char name[12];              /* nro0, nro1, ... */
 } O2nRoModule;
 
@@ -102,7 +102,7 @@ typedef struct {
 } O2nRoPlaces;
 
 typedef struct {
-    O2nRewriteOptions opt;
+    O2nRewriteOptions opt;        /* what the rewriting is allowed to change */
     O2nRoPlaces patches;
     O2nPatchTextFn text;          /* where the code of the first modules is */
     O2nRoPlaces game_log, probes; /* these lead into the runtime */
