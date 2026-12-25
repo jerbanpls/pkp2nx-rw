@@ -116,6 +116,25 @@ int main(int argc, char **argv)
         printf("%.2f K/s\n",8.0*CLOCKS_PER_SEC/(clock()-start));
         return 0;
     }
+    /* Data of one version with the program of another. */
+    CHECK(o2n_dump_mixed(&dump));
+    folder("up");
+    folder("up/base");
+    complete("up/base/exefs");
+    folder("up/base/romfs");
+    CHECK(!discover("up") && !o2n_dump_mixed(&dump));
+    folder("up/updates");
+    folder("up/updates/7");
+    complete("up/updates/7/exefs");
+    CHECK(!discover("up") && dump.exefs_version==7);
+    CHECK(!strcmp(dump.romfs,"up/base/romfs") && !o2n_dump_mixed(&dump)); /* an update without data */
+    folder("up/updates/7/romfs");
+    CHECK(!discover("up") && dump.romfs_version==7 && !o2n_dump_mixed(&dump));
+    folder("up/updates/70");
+    complete("up/updates/70/exefs");
+    CHECK(!discover("up") && dump.exefs_version==70 && dump.romfs_version==7);
+    CHECK(o2n_dump_mixed(&dump));
+    CHECK(!discover("bare") && !o2n_dump_mixed(&dump));
     put("Alpha/updates/11/exefs/main");
     CHECK(discover("Alpha")==-1 && *err && dump.exefs_version==11);
     if (failures) return 1;

@@ -74,20 +74,24 @@ static uint8_t *read_exefs(const char *name, size_t *len, size_t limit)
 }
 
 /* A copy that stopped part way is told now (o2n/romfs_expect.h), before the
-   game ends itself at a missing file. */
+   game ends itself at a missing file. The data belongs beside the program: if a
+   copy to there began, another version's data must not stand in for it. */
 static bool check_romfs(void)
 {
     const O2nDump *dump = &g_boot.dump;
-    char dir[O2N_PATH_MAX], why[200];
-    o2n_strlcpy(dir, dump->romfs, sizeof(dir));
-    if (!dir[0]) {
-        /* No folder, or it would have been found: beside exefs. */
-        const char *name = strrchr(dump->exefs, '/');
-        if (name) {
-            snprintf(dir, sizeof(dir), "%.*s/romfs", (int)(name - dump->exefs), dump->exefs);
-        }
+    char beside[O2N_PATH_MAX], why[200];
+    if (o2n_dump_mixed(dump)) {
+        return boot_fail("The game's program (version %u) and its files (version %u) on the SD "
+                         "card are of two different versions.\nCopy the game again with Copy to "
+                         "the console in the PKP2NX app on your PC.",
+                         dump->exefs_version, dump->romfs_version);
     }
-    return o2n_romfs_expect_check(dir, why, sizeof(why)) || boot_fail("%s", why);
+    snprintf(beside, sizeof(beside), "%.*s/romfs",
+             (int)(strrchr(dump->exefs, '/') - dump->exefs), dump->exefs);
+    return ((strcmp(beside, dump->romfs) == 0 ||
+             o2n_romfs_expect_check(beside, why, sizeof(why))) &&
+            o2n_romfs_expect_check(dump->romfs, why, sizeof(why))) ||
+           boot_fail("%s", why);
 }
 
 static void log_npdm(const O2nNpdm *np)
@@ -127,8 +131,12 @@ bool boot_find_game(void)
         O2N_ERR("boot failed: %s", g_boot.err);
         return false;
     }
-    O2N_INFO("exefs %s (version %u), romfs %s", dump->exefs, dump->exefs_version,
-             dump->romfs[0] ? dump->romfs : "(none)");
+    O2N_INFO("exefs %s (version %u)", dump->exefs, dump->exefs_version);
+    O2N_INFO("romfs %s (version %u)%s", dump->romfs[0] ? dump->romfs : "(none)",
+             dump->romfs_version,
+             dump->romfs[0] && dump->romfs_version != dump->exefs_version
+                 ? ": the base game's, because the update has no data of its own"
+                 : "");
     return check_romfs() && read_npdm();
 }
 

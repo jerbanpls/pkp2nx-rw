@@ -30,3 +30,7 @@ typedef struct {
 int o2n_dump_list(const char *games_dir, char names[][O2N_NAME_MAX], int cap);
 /* Fills in *dump for one folder: 0, or not 0 with the reason in err. */
 int o2n_dump_discover(const char *game_dir, O2nDump *dump, char *err, size_t errsz);
+/* Whether the data is an update's and the program is not of the same update: two
+   versions that do not fit. An update without data of its own goes with the
+   base game's, which is no such mix. */
+bool o2n_dump_mixed(const O2nDump *dump);
