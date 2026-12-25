@@ -30,7 +30,7 @@
 #include "o2n/stall.h"
 #include "o2n/zram.h"
 
-#define STACK_GUARD 0x4000
+#define STACK_GUARD 0x4000 /* left free on both sides of the game's stack */
 
 Boot g_boot;
 
