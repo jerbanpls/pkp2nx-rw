@@ -11,7 +11,7 @@
 
 /* sizes */
 #define O2N_SLAB_MIN_SHIFT  4                /* 16 bytes */
-#define O2N_SLAB_PAGE_SHIFT 12
+#define O2N_SLAB_PAGE_SHIFT 16               /* 64 KiB: 512 MiB in all */
 #define O2N_SLAB_PAGE       ((size_t)1 << O2N_SLAB_PAGE_SHIFT)
 #define O2N_SLAB_CLASSES    (O2N_SLAB_PAGE_SHIFT - O2N_SLAB_MIN_SHIFT)
 #define O2N_SLAB_MAX_PAGES  8192u
