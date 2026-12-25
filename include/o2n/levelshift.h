@@ -2,13 +2,8 @@
 /* Copyright (C) 2026 PKP2NX contributors */
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
-
-enum {
-    O2N_LS_ASIS,
-    O2N_LS_SHIFT,
-    O2N_LS_DROP,
-};
 
 /* a side of a level; 1 at least */
 static inline uint32_t o2n_ls_side(uint32_t side, uint32_t level)
@@ -17,23 +12,33 @@ static inline uint32_t o2n_ls_side(uint32_t side, uint32_t level)
     return small + (small == 0u);
 }
 
-/* A copy between two textures of different size, level by level: if the source is
-   the destination made *n levels smaller, whether its level belongs n further
-   down there (O2N_LS_SHIFT) or has no place (O2N_LS_DROP). */
-static inline int o2n_level_shift(uint32_t sw, uint32_t sh, uint32_t slevels, uint32_t dw,
-                                  uint32_t dh, uint32_t dlevels, uint32_t level, uint32_t *n)
+/* A texture's largest level, and how many levels it has. */
+typedef struct {
+    uint32_t w, h, levels;
+} O2nLevels;
+
+/* How many levels smaller than dst src is as a whole: 0 if it is not dst made
+   smaller. */
+static inline uint32_t o2n_ls_smaller(O2nLevels src, O2nLevels dst)
 {
-    const uint32_t deepest = 15u;
-    if (sw == 0u || sh == 0u || (sw == dw && sh == dh))
-        return O2N_LS_ASIS;
-    /* the first level that is no longer larger than the source, one way or the other */
     uint32_t down = 0u;
-    while (down <= deepest && (o2n_ls_side(dw, down) > sw || o2n_ls_side(dh, down) > sh))
+    if (src.w == 0u || src.h == 0u)
+        return 0u;
+    /* the first level that is no longer larger than the source, one way or the other */
+    while (down < 16u && (o2n_ls_side(dst.w, down) > src.w || o2n_ls_side(dst.h, down) > src.h))
         down++;
-    if (down == 0u || down > deepest || o2n_ls_side(dw, down) != sw || o2n_ls_side(dh, down) != sh)
-        return O2N_LS_ASIS;
-    *n = down;
-    if (level >= slevels)
+    const bool same = o2n_ls_side(dst.w, down) == src.w && o2n_ls_side(dst.h, down) == src.h;
+    return down < 16u && same ? down : 0u;
+}
+
+/* A level is copied to the level of the same number in a texture of another
+   size: how many levels further down it belongs there (0: it is right as it is),
+   or O2N_LS_DROP: it has no place. */
+#define O2N_LS_DROP (-1)
+static inline int o2n_level_shift(O2nLevels src, O2nLevels dst, uint32_t level)
+{
+    const uint32_t down = o2n_ls_smaller(src, dst);
+    if (down != 0u && level >= src.levels)
         return O2N_LS_DROP;
-    return level + down < dlevels ? O2N_LS_SHIFT : O2N_LS_ASIS;
+    return level + down < dst.levels ? (int)down : 0;
 }
