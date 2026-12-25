@@ -11,12 +11,12 @@
 #include <stdint.h>
 
 /* Bytes written in one tick at most. */
-#define O2N_DIAGFILE_STEP (64u << 10)
+#define O2N_DIAGFILE_STEP (256u << 10)
 
 /* A stretch of memory that goes into the file as it is. */
 typedef struct {
     const void *p;
-    uint64_t size;
+    size_t size;
 } O2nDiagSeg;
 
 typedef struct O2nDiagFile O2nDiagFile;
@@ -30,9 +30,9 @@ struct O2nDiagFile {
     /* Filled in by the sender. All memory named here stays as it is until
        o2n_diagfile_busy answers false. */
     char path[96];
-    uint64_t size;
+    uint64_t size;           /* of the whole file */
     O2nDiagFill fill;        /* NULL: write segs one after another */
-    const O2nDiagSeg *segs;
+    const O2nDiagSeg *segs;  /* what the file is made of, without fill */
     uint32_t nsegs;
     O2nDiagDone done;        /* or NULL */
     void *ctx;
@@ -41,7 +41,7 @@ struct O2nDiagFile {
     uint32_t state, writes;
     uint32_t seg;                      /* the segment being written ... */
     uint64_t at, seg_at;               /* ... the place in the file and in the segment */
-    uint64_t t_post, t_open, t_write;  /* times for the log line */
+    uint64_t t_post, t_write;          /* times for the log line */
     bool ok;
     void *f;
 };

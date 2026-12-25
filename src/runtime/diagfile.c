@@ -3,6 +3,7 @@
 
 #include "o2n/diagfile.h"
 
+#include <errno.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -90,7 +91,7 @@ bool o2n_diagfile_post(O2nDiagFile *d)
     d->writes = d->seg = 0;
     d->at = d->seg_at = 0;
     d->t_post = armGetSystemTick();
-    d->t_open = d->t_write = 0;
+    d->t_write = 0;
     d->ok = true;
     d->f = NULL;
     atomic_store_explicit(&d->state, 1u, memory_order_relaxed);
@@ -104,11 +105,10 @@ static bool open_file(O2nDiagFile *d)
 {
     d->f = fopen(d->path, "wb");
     if (!d->f) {
-        O2N_ERR("diagnostic file: cannot open %s", d->path);
+        O2N_ERR("diagnostic file: %s cannot be created: %s", d->path, strerror(errno));
         return false;
     }
     (void)setvbuf(d->f, NULL, _IONBF, 0);
-    d->t_open = armGetSystemTick();
     return true;
 }
 
