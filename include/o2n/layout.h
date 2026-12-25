@@ -3,6 +3,7 @@
 /* Where the modules of a game go in one block of memory, one after another, with room for rewrite stubs behind them. */
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "o2n/dump.h"
@@ -23,6 +24,8 @@ typedef struct {
     uint64_t total_size;             /* of the block */
 } O2nArenaLayout;
 
-/* add each module, then finish */
-void o2n_layout_add(O2nArenaLayout *l, const char *name, const O2nNsoHeader *hdr);
-void o2n_layout_finish(O2nArenaLayout *l, uint64_t patch_words);
+/* Starts as all zero. Add each module (false: there is no room for one more), then finish
+   once: only then are the patch area and the block's size known. Before that, total_size
+   is what the modules take. */
+bool o2n_layout_add(O2nArenaLayout *lay, const char *name, const O2nNsoHeader *hdr);
+void o2n_layout_finish(O2nArenaLayout *lay, uint64_t patch_words);
