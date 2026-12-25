@@ -214,7 +214,7 @@ static bool addr_in_pool(uint64_t addr, Text *out)
 }
 
 /* What was there and is gone: a finalized texture's storage, or a range
-   o2n_nvn_gone_note was told of (the newest first). */
+   o2n_nvn_space_note was told of (the newest first). */
 static bool addr_was_there(uint64_t addr, Text *out)
 {
     static const char gone[] = "no texture or pool block now; ";
@@ -229,15 +229,15 @@ static bool addr_was_there(uint64_t addr, Text *out)
             return true;
         }
     }
-    const RangeNote *const r = gone_find(addr);
+    const SpaceNote *const r = gone_find(addr);
     if (!r) {
         return false;
     }
     const unsigned long off = UL(addr - r->gpu), ago = UL(o2n_nvn_submits_all() - r->submits);
-    if (r->slot == GONE_ANY) {
+    if (r->kind == O2N_SPACE_XIMG_GONE) {
         text_add(out,
-                 "%sthe runtime had a deko3d block of its own there (+0x%lx of 0x%lx), which "
-                 "it destroyed %lu submits before",
+                 "%sthe runtime had an image mapping there (+0x%lx of 0x%lx), which it removed "
+                 "%lu submits before",
                  gone, off, UL(r->size), ago);
     } else if (r->slot) {
         text_add(out,
@@ -246,8 +246,8 @@ static bool addr_was_there(uint64_t addr, Text *out)
                  gone, r->slot, off, UL(r->size), ago);
     } else {
         text_add(out,
-                 "%sthe runtime had an image mapping there (+0x%lx of 0x%lx), which it removed "
-                 "%lu submits before",
+                 "%sthe runtime had a deko3d block of its own there (+0x%lx of 0x%lx), which "
+                 "it destroyed %lu submits before",
                  gone, off, UL(r->size), ago);
     }
     return true;

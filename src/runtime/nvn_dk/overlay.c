@@ -181,7 +181,7 @@ static void ovl_render(uint32_t *px, const NvnWinHost *w, uint64_t stall_ms, uin
                  LU(g_ovl.mem_used >> 20), LU(g_ovl.mem_total >> 20), LU(left >> 20),
                  LU(g_ovl.mem_low_free >> 20), LU(g_ovl.rt_heap >> 20), LU(g_ovl.rt_arena >> 20));
     /* Warns when free memory falls below what the GPU maps leave the game. */
-    ovl_line(px, row++, t, left < g_map_headroom ? INK_ALARM : INK_TEXT, PAPER);
+    ovl_line(px, row++, t, left < map_headroom() ? INK_ALARM : INK_TEXT, PAPER);
     char recent[OVL_LOG_LINES][OVL_COLS + 1];
     const size_t n = o2n_log_recent(&recent[0][0], sizeof(recent[0]), OVL_LOG_LINES);
     for (size_t i = 0; row < OVL_LINES; i++) {

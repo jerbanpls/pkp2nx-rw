@@ -1084,7 +1084,7 @@ void o2n_nvn_ximg_destroy(struct NvnXImg *x)
     }
     for (uint32_t i = 0; i < XVIEWS && g_space.as; i++) {
         if (x->view[i].gpu) {
-            o2n_nvn_gone_note(0, x->view[i].gpu, x->size);
+            o2n_nvn_space_note(O2N_SPACE_XIMG_GONE, 0, x->view[i].gpu, x->size, 0);
             space_unmap(x->view[i].gpu);
         }
     }

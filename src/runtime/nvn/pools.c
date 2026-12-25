@@ -114,7 +114,7 @@ static bool pool_needs_service(const NvnPoolHost *h, uint32_t slot)
         __atomic_load_n(&h->back.at_start, __ATOMIC_ACQUIRE)) {
         return true;
     }
-    return o2n_nvn_fin_drop_wanted(h->flags, h->cpu, h->size) || nocpu_pool_has(slot, h->serial);
+    return o2n_nvn_fin_drop_wanted(h) || nocpu_pool_has(slot, h->serial);
 }
 
 static void nvnMemoryPoolFinalize(NvnPool *p)
