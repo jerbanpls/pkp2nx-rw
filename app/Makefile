@@ -148,7 +148,7 @@ LIBPATHS := $(foreach folder,$(LIBDIRS),-L$(folder)/lib) -L$(BUILD)
 GAME_THREAD_OBJS := gate.o ipc.o ipc_msg.o ipc_table.o ipc_am.o ipc_media.o ipc_fs.o ipc_net.o \
                     iface.o gfx.o gfx_hooks.o crash.o s2only.o gamelog.o gift.o readplan.o \
                     zerofill.o commit.o commit_wait.o nvn_cmd.o romfs.o romfs_io.o romfs_ring.o \
-                    log.o util.o
+                    log.o util.o donespans.o
 $(GAME_THREAD_OBJS): CFLAGS += -mgeneral-regs-only -fno-tree-loop-distribute-patterns
 # On the game's threads as well, but these take or make floating point numbers, as their callers
 # expect: NVN's functions, the movie decoder and nn::codec's. Of libraries they may call memcpy

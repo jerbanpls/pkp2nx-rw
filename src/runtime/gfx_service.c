@@ -261,18 +261,20 @@ static Result make_game_window(void)
     return rc;
 }
 
-/* Again after deko3d took the window (a game that makes its NVN window anew):
-   a new layer. */
+/* Once for the whole run. A game that makes its NVN window anew gets the same
+   one: deko3d gives the window's buffers back when its swapchain goes, just as
+   our framebuffer did before it. */
 static Result open_game_window(void)
 {
-    if (g_shown == &g_game_fb) {
+    if (g_o2n_gfx.window) {
         return 0;
     }
     void *const record = record_buffer_once();
     if (record) {
         record_into(record);
     }
-    Result rc = make_game_layer();
+    /* A layer whose window failed the last time is still there. */
+    Result rc = g_layer.initialized ? 0 : make_game_layer();
     if (R_SUCCEEDED(rc)) {
         rc = make_game_window();
     }
@@ -301,7 +303,7 @@ static void close_shown(void)
 void *o2n_gfx_take_window(void)
 {
     const bool open = R_SUCCEEDED(open_game_window());
-    if (open) {
+    if (open && g_shown) { /* the first time */
         close_shown();
         g_o2n_gfx.nvn_window = open;
         O2N_INFO("gfx: the game layer is NVN's now and its framebuffer closed; uptime %lu ms",

@@ -121,12 +121,14 @@ static uint32_t shader_pool_at(uint64_t a, uint64_t n, uint64_t *off)
 /* The game gave a command a buffer address in the space where shader code
    pools have their made-up addresses (nvnBufferGetAddress of a buffer in
    one): the real address of those n bytes, or a itself if no such pool holds
-   them. */
-static uint64_t shader_pool_data(uint64_t a, uint64_t n, const char *what)
+   them. shrink: as for buf_addr. */
+static uint64_t shader_pool_data(uint64_t a, uint64_t n, const char *what, bool shrink)
 {
     uint64_t off, gpu = 0;
-    const uint32_t slot = shader_pool_at(a, n, &off);
+    const uint32_t slot = shader_pool_at(a, shrink ? 1 : n, &off);
     if (slot) {
+        const uint64_t room = pool_at(slot)->size - off;
+        n = n < room ? n : room;
         gpu = slot_addr(slot, (int64_t)off, n, NVN_RANGE_DATA | NVN_RANGE_STANDIN);
         NOTE_ONCE("NVN: %s: 0x%lx is not a GPU address but the data of shader code pool %u, at + "
                   "0x%lx; 0x%lx is taken for it (0x%lx bytes)",
@@ -329,10 +331,10 @@ static uint64_t buf_addr_lookup(uint64_t a, uint64_t n, const char *what, bool *
     const bool runs_out = !at.slot && at.cross;
     if (runs_out && shrink) {
         ONCE("NVN: %s: the 0x%lx bytes at 0x%lx start inside a pool's memory and run out of it; "
-             "their address is translated by the first byte",
+             "they are taken up to its end",
              what, (unsigned long)n, (unsigned long)a);
-        n = 1;
-        at = cpu_place(a, n);
+        at = cpu_place(a, 1);
+        n = at.slot ? pool_at(at.slot)->size - at.off : 1;
     }
     if (at.slot) {
         const uint64_t gpu =
@@ -352,11 +354,11 @@ static uint64_t buf_addr_lookup(uint64_t a, uint64_t n, const char *what, bool *
 
 /* The GPU address for the n bytes at a, an address the game gave the command
    what. shrink: bytes that run past the end of the pool they begin in are
-   still moved, by their first byte, instead of left alone. */
+   still moved, those up to its end, instead of left alone. */
 static uint64_t buf_addr(uint64_t a, uint64_t n, const char *what, bool *noted, bool shrink)
 {
     if (a - NVN_SHADER_POOL_LO < NVN_SHADER_POOL_HI - NVN_SHADER_POOL_LO) {
-        return shader_pool_data(a, n, what); /* past the GPU's 40 bits: a made-up address */
+        return shader_pool_data(a, n, what, shrink); /* past the GPU's 40 bits: a made-up address */
     }
     if (cpu_grain_hit(a)) {
         const uint64_t start = armGetSystemTick();
@@ -373,7 +375,9 @@ static uint64_t game_buf_addr(uint64_t a, uint64_t n, const char *what, bool *no
 }
 
 /* Index buffers: indices past the pool's end are wrong whatever is done, but
-   the ones before it can still be right. */
+   the ones before it can still be right. And the arguments of multi-draws: the
+   game may name more draws than it has room for, as a count says how many
+   there are. */
 static uint64_t game_idx_addr(uint64_t a, uint64_t n, const char *what, bool *noted)
 {
     return buf_addr(a, n, what, noted, true);

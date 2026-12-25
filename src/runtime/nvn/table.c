@@ -450,12 +450,12 @@ uint32_t o2n_nvn_movie_write(const void *p, const void *rgba, int w, int h)
     }
     const NvnCopyRegion picture = {.width = w, .height = h, .depth = 1};
     const size_t line = (size_t)w * 4;
-    const TexelRows to = texel_rows(t, &picture);
+    const TexelRows to = texel_rows(t, NULL, &picture);
     if (!to.first) { /* tiled: the GPU puts it in */
         NvnCall c = {.op = NC_TEXELS, .a = {0, t->slot, 0}, .p = {NULL, &picture, rgba}};
         return rpc(&c);
     }
-    copy_rows(to.first, to.row, rgba, line, line, h);
+    copy_rows(to.first, t->stride, rgba, line, line, (uint32_t)h);
     return 0;
 }
 

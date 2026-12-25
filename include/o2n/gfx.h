@@ -205,6 +205,7 @@ O2nGpuHold o2n_nvn_gpu_hold(uint64_t addr, uint64_t size);
 
 uint32_t o2n_nvn_health(void *ctx);      /* the watchdog's part */
 void o2n_nvn_mem_status(bool final);
+void o2n_nvn_lsfg_status(bool ended); /* frame generation's record for Settings */
 void o2n_nvn_pkg_status(bool final, int (*copy)(void *dst, const void *src, size_t n));
 size_t o2n_nvn_lows_text(char *out, size_t outsz); /* frame times of the run */
 void o2n_nvn_premap_stats(uint64_t *made, uint64_t *used, uint64_t *dropped);

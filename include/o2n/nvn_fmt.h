@@ -31,6 +31,14 @@ typedef struct {
 /* ---- formats ---- */
 const O2nNvnFormat *o2n_nvn_format(uint32_t nvn);
 O2nBlock o2n_dk_block(uint32_t dk); /* of a DkImageFormat */
+/* One layer of w x h texels of an NVN format in memory, packed: rows of blocks. No bytes: from the
+   format or the sides it cannot be told. */
+typedef struct {
+    uint64_t row_bytes;
+    uint32_t rows;
+    O2nBlock block;
+} O2nTexelRows;
+O2nTexelRows o2n_nvn_texel_rows(uint32_t nvn, int32_t w, int32_t h);
 uint32_t o2n_nvn_dk_depth(uint32_t target, int32_t depth, bool *partial);
 /* a vertex attribute's word that the GPU would stop on becomes one it takes; whether it was one */
 bool o2n_nvn_vattrib_mend(uint32_t *word);

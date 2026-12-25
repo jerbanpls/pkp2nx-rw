@@ -42,6 +42,7 @@ extern "C" {
 #include <o2n/log.h>
 DkMemBlock o2n_nvn_memblock(const DkMemBlockMaker *mm);
 uint32_t o2n_nvn_dk_errors(void);
+void o2n_nvn_queues_wait(void);
 }
 
 namespace backend = lsfg::backend;
@@ -56,6 +57,7 @@ constexpr uint32_t kJobCmdBytes = 1024;     /* queue ring bytes a compute dispat
 constexpr uint32_t kMaxQueueJobs = 1024;    /* cap on the queue's compute job slots */
 constexpr uint32_t kScratch = 0x10000;      /* per-warp scratch deko3d gives */
 constexpr uint32_t kLogEvery = 600;
+constexpr uint32_t kRecordEvery = 1800;     /* game frames: how old the status record may get */
 constexpr float kMidpoint = 0.5f;           /* the generated frame's time */
 
 uint32_t align_up(uint64_t v, uint32_t a)
@@ -65,6 +67,7 @@ uint32_t align_up(uint64_t v, uint32_t a)
 
 struct Session {
     bool tried = false, ready = false;
+    bool in_run = false; /* o2n_lsfg_run has begun and not returned */
     DkDevice dev = nullptr;
     graph::Config config{};
     lsfg::cache::Loaded cache;
@@ -92,10 +95,13 @@ struct Session {
     uint32_t timed_n = 0, diag_miss_ts = 0;
     /* The status record (o2n/lsfg_status.h) for the game's log folder: what
        the run reached. Written at setup and off, and by o2n_lsfg_flush_status
-       outside the guarded per-frame call; never from inside it. */
+       outside the guarded per-frame call; never from inside it. The status
+       thread keeps its counts up to date (o2n_nvn_lsfg_status), so all of it
+       is under g_st_lock. */
     o2n_lsfg_state_t st_state = O2N_LSFG_STATE_OFF;
     char st_reason[64] = {};
     bool st_partial = false, st_dirty = false;
+    uint64_t st_runs = 0; /* the game frames in the record as it was written last */
     char cache_key[40] = {};
 };
 
@@ -103,6 +109,12 @@ struct Session {
    would need static initialisation, which the runtime does not run. */
 Session *gp = nullptr;
 #define g (*gp)
+Mutex g_st_lock;
+
+struct StatusLock {
+    StatusLock() { mutexLock(&g_st_lock); }
+    ~StatusLock() { mutexUnlock(&g_st_lock); }
+};
 
 DkMemBlock make_block(uint32_t size, uint32_t flags)
 {
@@ -116,31 +128,45 @@ DkMemBlock make_block(uint32_t size, uint32_t flags)
     return b;
 }
 
-void release()
+void drop_block(DkMemBlock &b)
+{
+    if (b) {
+        g.total_bytes -= dkMemBlockGetSize(b);
+        dkMemBlockDestroy(b);
+        b = nullptr;
+    }
+}
+
+/* What make_sized made. */
+void drop_sized()
 {
     if (g.q) {
         dkQueueWaitIdle(g.q);
     }
     if (g.cb) {
         dkCmdBufDestroy(g.cb);
+        g.cb = nullptr;
     }
+    drop_block(g.images_mem);
+    drop_block(g.desc_mem);
+    drop_block(g.data);
+}
+
+void release()
+{
+    drop_sized();
     if (g.q) {
         dkQueueDestroy(g.q);
+        g.q = nullptr;
     }
-    for (DkMemBlock *b : {&g.code, &g.images_mem, &g.desc_mem, &g.data}) {
-        if (*b) {
-            dkMemBlockDestroy(*b);
-            *b = nullptr;
-        }
-    }
-    g.cb = nullptr;
-    g.q = nullptr;
+    drop_block(g.code);
     g.ready = false;
 }
 
 /* Records the status; the file is written by write_status_now. */
 void note_status(o2n_lsfg_state_t state, const char *reason, bool partial)
 {
+    const StatusLock lock;
     g.st_state = state;
     /* The reason without the log line's advice in brackets: what Settings
        shows, cut to the record's size. */
@@ -160,10 +186,12 @@ void note_status(o2n_lsfg_state_t state, const char *reason, bool partial)
    o2n_lsfg_run (its caller guards it against faults). */
 void write_status_now()
 {
+    const StatusLock lock;
     if (!g.st_dirty) {
         return;
     }
     g.st_dirty = false;
+    g.st_runs = g.runs;
     const char *build = "", *attempt = "";
     o2n_summary_ids(&build, &attempt);
     o2n_lsfg_status_t st;
@@ -174,6 +202,15 @@ void write_status_now()
     if (!o2n_lsfg_status_write(path, &st)) {
         O2N_ERR("NVN: frame gen: cannot write %s", path);
     }
+}
+
+/* The state and a stop's reason stay; the run ended, so the record is
+   complete. */
+void status_complete()
+{
+    const StatusLock lock;
+    g.st_partial = false;
+    g.st_dirty = true;
 }
 
 bool fail(const char *what, lsfg::ErrorCode code = lsfg::ErrorCode::ok)
@@ -385,6 +422,33 @@ bool make_data()
     return true;
 }
 
+/* All that depends on the output's size (width and height), with the history
+   empty; the reason is logged if that fails. */
+bool make_sized()
+{
+    g.generated = UINT32_MAX;
+    g.frame = g.warmup = g.slice = 0;
+    g.armed.fill(false);
+    g.timed.fill(false);
+    if (!make_images()) {
+        return fail("images or descriptors (no memory, or over the budget)");
+    }
+    if (!make_data()) {
+        return fail("uniform and command memory");
+    }
+    const uint32_t e0 = o2n_nvn_dk_errors();
+    DkCmdBufMaker cbm;
+    dkCmdBufMakerDefaults(&cbm, g.dev);
+    g.cb = dkCmdBufCreate(&cbm);
+    if (!g.cb || o2n_nvn_dk_errors() != e0) {
+        return fail("command buffer");
+    }
+    if (g.total_bytes > O2N_LSFG_BUDGET) {
+        return fail("over the memory budget");
+    }
+    return true;
+}
+
 bool make_waves()
 {
     g.waves.assign(g.schedule.cycle, {});
@@ -495,6 +559,29 @@ void emit(const backend::DispatchBinding &b, uint32_t s)
     dkCmdBufDispatchCompute(g.cb, b.groups_x, b.groups_y, 1);
 }
 
+/* The picture has another size (docked or handheld, with docked_output =
+   1080): the shaders and the queue stay, the rest is made anew. */
+bool resize(uint32_t w, uint32_t h)
+{
+    const uint64_t t0 = armGetSystemTick();
+    /* Earlier presents copy from the history images on the game's queue. */
+    o2n_nvn_queues_wait();
+    drop_sized();
+    g.ready = false;
+    g.width = w;
+    g.height = h;
+    if (!make_sized()) {
+        return false;
+    }
+    g.ready = true;
+    O2N_INFO("NVN: frame gen: the picture is %ux%u now (flow %ux%u): images made anew, %llu KiB of "
+             "GPU memory in all, in %llu ms",
+             w, h, g.plan.flow.width, g.plan.flow.height,
+             (unsigned long long)(g.total_bytes / 1024),
+             (unsigned long long)(armTicksToNs(armGetSystemTick() - t0) / 1000000u));
+    return true;
+}
+
 } // namespace
 
 extern "C" bool o2n_lsfg_setup(DkDevice dev, uint32_t w, uint32_t h)
@@ -503,7 +590,8 @@ extern "C" bool o2n_lsfg_setup(DkDevice dev, uint32_t w, uint32_t h)
         gp = new Session();
     }
     if (g.tried) {
-        return g.ready && w == g.width && h == g.height;
+        const bool same = w == g.width && h == g.height;
+        return g.ready && (same || resize(w, h));
     }
     g.tried = true;
     g.dev = dev;
@@ -554,11 +642,8 @@ extern "C" bool o2n_lsfg_setup(DkDevice dev, uint32_t w, uint32_t h)
     if (!load_shaders()) {
         return fail("deko3d refused a prepared shader, or no memory for them");
     }
-    if (!make_images()) {
-        return fail("images or descriptors (no memory, or over the budget)");
-    }
-    if (!make_data()) {
-        return fail("uniform and command memory");
+    if (!make_sized()) {
+        return false;
     }
     const bool waved = make_waves();
     DkQueueMaker qm;
@@ -588,14 +673,8 @@ extern "C" bool o2n_lsfg_setup(DkDevice dev, uint32_t w, uint32_t h)
     }
     const uint32_t e0 = o2n_nvn_dk_errors();
     g.q = dkQueueCreate(&qm);
-    DkCmdBufMaker cbm;
-    dkCmdBufMakerDefaults(&cbm, dev);
-    g.cb = g.q ? dkCmdBufCreate(&cbm) : nullptr;
-    if (!g.cb || o2n_nvn_dk_errors() != e0) {
-        return fail("queue or command buffer");
-    }
-    if (g.total_bytes > O2N_LSFG_BUDGET) {
-        return fail("over the memory budget");
+    if (!g.q || o2n_nvn_dk_errors() != e0) {
+        return fail("queue");
     }
     g.ready = true;
     note_status(O2N_LSFG_STATE_WAITING, nullptr, true);
@@ -621,21 +700,35 @@ extern "C" void o2n_lsfg_off(void)
     if (!gp) {
         return;
     }
+    if (g.in_run) {
+        /* The caller's guard caught a deko3d error in there and jumped out. */
+        g.in_run = false;
+        (void)stop("the graphics driver reported an error");
+    }
     if (g.q || g.ready) {
         O2N_INFO("NVN: frame gen: off (%llu generated frames)",
                  (unsigned long long)g.generated_frames);
-        if (g.st_state == O2N_LSFG_STATE_FALLBACK) {
-            /* A stop's reason stays; the run ended, so it is complete. */
-            g.st_partial = false;
-            g.st_dirty = true;
-        } else {
-            note_status(g.generated_frames > 0 ? O2N_LSFG_STATE_GENERATING
-                                               : O2N_LSFG_STATE_WAITING,
-                        nullptr, false);
-        }
+        status_complete();
     }
     release();
     g.tried = true;
+    write_status_now();
+}
+
+/* The status thread (boot_run.c), so that the file is not written on the
+   thread that presents: counts that are a minute old are written again, for a
+   run whose end nothing sees. ended: the game has ended by itself. */
+extern "C" void o2n_nvn_lsfg_status(bool ended)
+{
+    if (!gp || !g.ready) {
+        return; /* never used, or its last record is written */
+    }
+    if (ended) {
+        status_complete();
+    } else {
+        const StatusLock lock;
+        g.st_dirty |= g.runs - g.st_runs >= kRecordEvery;
+    }
     write_status_now();
 }
 
@@ -646,12 +739,8 @@ extern "C" void o2n_lsfg_flush_status(void)
     }
 }
 
-extern "C" bool o2n_lsfg_run(const DkFence *before, DkFence *done, const DkImage **gen)
+static bool run_frame(const DkFence *before, DkFence *done, const DkImage **gen)
 {
-    *gen = nullptr;
-    if (!gp || !g.ready) {
-        return false;
-    }
     const bool warm = g.warmup + 1u > g.schedule.warmup_frames && g.warmup >= 1u;
     const uint32_t stages = warm ? 1u : 0u;
     const uint32_t s = take();
@@ -758,4 +847,16 @@ extern "C" bool o2n_lsfg_run(const DkFence *before, DkFence *done, const DkImage
     g.frame = (g.frame + 1u) % g.schedule.cycle;
     g.warmup++;
     return true;
+}
+
+extern "C" bool o2n_lsfg_run(const DkFence *before, DkFence *done, const DkImage **gen)
+{
+    *gen = nullptr;
+    if (!gp || !g.ready) {
+        return false;
+    }
+    g.in_run = true;
+    const bool ok = run_frame(before, done, gen);
+    g.in_run = false;
+    return ok;
 }

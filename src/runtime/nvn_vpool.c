@@ -173,8 +173,8 @@ static void space_unmap(uint64_t gpu)
     }
 }
 
-/* Waits for the GPU: pages it may be using are about to go. */
-static void queues_wait(void)
+/* Waits for the GPU: memory it may be using is about to go. */
+void o2n_nvn_queues_wait(void)
 {
     for (NvnQueueHost *q = g_nvn.queues; q < g_nvn.queues + NVN_MAX_QUEUES; q++) {
         if (q->q) {
@@ -357,16 +357,84 @@ static void run_drop(NvnPoolHost *v, struct NvnVPool *vp, uint32_t i)
     __atomic_sub_fetch(&g_nvn_vp_runs, 1, __ATOMIC_RELAXED);
 }
 
+/* Gives the pages of [lo, hi) in the depth view, which shows them, a kind. */
+static bool pages_rekind(uint32_t slot, struct NvnVPool *vp, uint64_t lo, uint64_t hi, uint8_t kind)
+{
+    for (const VpRun *e = vp->run, *const last = e + vp->n; e < last; e++) {
+        const O2nVmapRun *const r = &e->r;
+        if (!o2n_vmap_overlaps(r, lo, hi)) {
+            continue;
+        }
+        /* The driver wants the mapping, and the place in it. */
+        const O2nVmapRun part = run_part(r, lo, hi);
+        const Result rc = nvAddressSpaceModify(g_space.as, vp->at[VIEW_DEPTH] + r->voff,
+                                               part.voff - r->voff, part.size, (NvKind)kind);
+        kinds_note(vp, part.voff, part.voff + part.size, R_SUCCEEDED(rc) ? kind : 0);
+        if (R_FAILED(rc)) {
+            O2N_ERR("NVN: virtual memory pool %u: could not set the kind of 0x%lx bytes at 0x%lx "
+                    "to 0x%x: 0x%x",
+                    slot, UL(part.size), UL(part.voff), kind, rc);
+            return false;
+        }
+    }
+    if (!vp->rekinded) {
+        O2N_INFO("NVN: virtual memory pool %u: in the depth range, 0x%lx..0x%lx now has the page "
+                 "kind of its depth texture, 0x%x",
+                 slot, UL(lo), UL(hi), kind);
+    }
+    vp->rekinded++;
+    return true;
+}
+
+/* The page kinds of run r in the depth view, a copy; NULL: they are all
+   generic. */
+static uint8_t *kinds_copy(uint32_t slot, const struct NvnVPool *vp, const O2nVmapRun *r)
+{
+    const uint64_t first = r->voff / O2N_VMAP_PAGE, n = r->size / O2N_VMAP_PAGE;
+    bool any = false;
+    for (uint64_t i = 0; vp->kinds && !any && i < n; i++) {
+        any = vp->kinds[first + i];
+    }
+    uint8_t *const copy = any ? malloc(n) : NULL;
+    if (copy) {
+        memcpy(copy, vp->kinds + first, n);
+    } else if (any) {
+        O2N_ERR("NVN: virtual memory pool %u: no memory to keep the page kinds of 0x%lx bytes; "
+                "depth textures there have generic pages now",
+                slot, UL(r->size));
+    }
+    return copy;
+}
+
+/* Gives run r, a part of `whole` that was mapped again, the kinds its pages had
+   (kinds_copy of whole): the depth textures on them still count on those. */
+static void kinds_restore(uint32_t slot, struct NvnVPool *vp, const O2nVmapRun *r,
+                          const O2nVmapRun *whole, const uint8_t *kinds)
+{
+    const uint8_t *const of = kinds + (r->voff - whole->voff) / O2N_VMAP_PAGE;
+    const uint64_t n = r->size / O2N_VMAP_PAGE;
+    for (uint64_t i = 0, end; i < n; i = end) {
+        for (end = i + 1; end < n && of[end] == of[i]; end++) {
+        }
+        if (of[i]) {
+            (void)pages_rekind(slot, vp, r->voff + i * O2N_VMAP_PAGE,
+                               r->voff + end * O2N_VMAP_PAGE, of[i]);
+        }
+    }
+}
+
 /* Takes [lo, hi) out of run i, which goes; what is left of it on either side
    comes back as runs at the end of the list. */
 static void run_cut(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, uint32_t i, uint64_t lo,
                     uint64_t hi, bool *idle)
 {
     const bool waits = !vp->run[i].views;
-    const O2nVmapRest left = o2n_vmap_cut(&vp->run[i].r, lo, hi);
+    const O2nVmapRun whole = vp->run[i].r;
+    const O2nVmapRest left = o2n_vmap_cut(&whole, lo, hi);
+    uint8_t *const kinds = left.n && !waits ? kinds_copy(slot, vp, &whole) : NULL;
     /* The GPU may be using what is left, and that is unmapped for a moment. */
     if (left.n && !waits && !*idle) {
-        queues_wait();
+        o2n_nvn_queues_wait();
         *idle = true;
     }
     run_drop(v, vp, i);
@@ -377,8 +445,11 @@ static void run_cut(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, uint32_t
             O2N_ERR("NVN: virtual memory pool %u: a smaller request cut into a mapping, and what "
                     "was left of it, 0x%lx bytes at 0x%lx, could not be put back",
                     slot, UL(r->size), UL(r->voff));
+        } else if (kinds) {
+            kinds_restore(slot, vp, r, &whole, kinds);
         }
     }
+    free(kinds);
 }
 
 /* While runs are replaced, the counts game threads look at must not reach 0. */
@@ -705,7 +776,7 @@ static bool source_gone(uint32_t slot)
             }
             if (!idle) {
                 idle = true;
-                queues_wait();
+                o2n_nvn_queues_wait();
                 O2N_INFO("NVN: the game finalized memory pool %u, but virtual memory pool %u still "
                          "shows its pages; these mappings are removed",
                          slot, s);
@@ -742,7 +813,7 @@ static void vpool_free(uint32_t slot, NvnPoolHost *h, bool idle)
 {
     struct NvnVPool *const vp = h->virt.pool;
     if (vp->n && !idle) {
-        queues_wait();
+        o2n_nvn_queues_wait();
     }
     for (uint32_t left = vp->n; left; left--) {
         run_drop(h, vp, left - 1);
@@ -812,35 +883,6 @@ static bool view_shows(const struct NvnVPool *vp, uint32_t view, uint64_t lo, ui
         }
     }
     return shown;
-}
-
-/* Gives the pages of [lo, hi) in the depth view, which shows them, a kind. */
-static bool pages_rekind(uint32_t slot, struct NvnVPool *vp, uint64_t lo, uint64_t hi, uint8_t kind)
-{
-    for (const VpRun *e = vp->run, *const last = e + vp->n; e < last; e++) {
-        const O2nVmapRun *const r = &e->r;
-        if (!o2n_vmap_overlaps(r, lo, hi)) {
-            continue;
-        }
-        /* The driver wants the mapping, and the place in it. */
-        const O2nVmapRun part = run_part(r, lo, hi);
-        const Result rc = nvAddressSpaceModify(g_space.as, vp->at[VIEW_DEPTH] + r->voff,
-                                               part.voff - r->voff, part.size, (NvKind)kind);
-        kinds_note(vp, part.voff, part.voff + part.size, R_SUCCEEDED(rc) ? kind : 0);
-        if (R_FAILED(rc)) {
-            O2N_ERR("NVN: virtual memory pool %u: could not set the kind of 0x%lx bytes at 0x%lx "
-                    "to 0x%x: 0x%x",
-                    slot, UL(part.size), UL(part.voff), kind, rc);
-            return false;
-        }
-    }
-    if (!vp->rekinded) {
-        O2N_INFO("NVN: virtual memory pool %u: in the depth range, 0x%lx..0x%lx now has the page "
-                 "kind of its depth texture, 0x%x",
-                 slot, UL(lo), UL(hi), kind);
-    }
-    vp->rekinded++;
-    return true;
 }
 
 /* Gets the pages of a depth texture ready in the depth view. Returns why that

@@ -121,8 +121,9 @@ static void nvnDeviceFinalizeCommandHandle(NvnDev *d, uint64_t h)
 {
     (void)d;
     (void)h;
-    /* A submit has copied or replayed the list by the time it returns, so
-       there is nothing a handle still holds. */
+    /* A submit has copied or replayed the list by the time it returns, and the
+       records it leads to lie in the game's command memory, so there is
+       nothing a handle still holds. */
     NOTE_ONCE("NVN: FinalizeCommandHandle does nothing here, since no list is kept after its "
               "submit");
 }
@@ -218,7 +219,9 @@ static void post_or_run(NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind
 }
 
 static bool g_defer_used; /* the game ever recorded a deferred bind or push */
-static void defer_snapshot(uint64_t handle); /* state.c */
+/* state.c */
+static void defer_snapshot(uint64_t handle);
+static void defer_queued(uint64_t handle);
 
 /* The first word of the list a handle leads to, if the runtime did not make
    that list; 0 if it did, or if there is nothing to read. */
@@ -262,7 +265,8 @@ static void nvnQueueSubmitCommands(NvnQueue *q, int n, const uint64_t *h)
     }
     submit_check(q, n, h, __builtin_return_address(0));
     /* Commands recorded with a value to be read at the submit: read it now. */
-    if (__atomic_load_n(&g_defer_used, __ATOMIC_RELAXED)) {
+    const bool deferred = __atomic_load_n(&g_defer_used, __ATOMIC_RELAXED);
+    if (deferred) {
         for (const uint64_t *list = h; list < h + n; list++) {
             defer_snapshot(*list);
         }
@@ -271,6 +275,11 @@ static void nvnQueueSubmitCommands(NvnQueue *q, int n, const uint64_t *h)
     ft_ev(FT_SUBMIT, (uint32_t)n, (uint32_t)flags);
     NvnCall c = {.op = NC_SUBMIT, .a = {slot, (uint64_t)n, flags}, .p = {h}};
     post_or_run(&c, h, (uint32_t)n, 0);
+    if (deferred) {
+        for (const uint64_t *list = h; list < h + n; list++) {
+            defer_queued(*list);
+        }
+    }
 }
 
 static void nvnQueueFlush(NvnQueue *q)

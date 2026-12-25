@@ -59,6 +59,7 @@ typedef struct PendTex {
 } PendTex;
 static PendTex g_pend[PEND_MAX];
 static uint32_t g_pend_n, g_pend_last_id;
+static uint16_t g_pend_in_pool[NVN_MAX_POOLS + 1]; /* entries, by pool_ix; read without the lock */
 static uint64_t g_pend_bits[PEND_WORDS];
 static uint32_t g_pend_used; /* words in use, from the start */
 
@@ -100,6 +101,7 @@ static void pend_remove(PendTex *e)
     } else if (g_pend_used == e->word0 + e->words) {
         g_pend_used -= e->words;
     }
+    __atomic_fetch_sub(&g_pend_in_pool[pool_ix(e->pool)], 1, __ATOMIC_RELAXED);
     *e = g_pend[--g_pend_n];
 }
 
@@ -155,6 +157,7 @@ static uint32_t pend_add(uint8_t *base, uint64_t off, uint64_t size, uint32_t po
     g_pend_last_id += g_pend_last_id == 0; /* 0 says there is none */
     PendTex *const e = &g_pend[g_pend_n++];
     *e = (PendTex){.id = g_pend_last_id, .pool = pool, .serial = serial};
+    __atomic_fetch_add(&g_pend_in_pool[pool_ix(pool)], 1, __ATOMIC_RELAXED);
     e->base = base;
     e->off = off;
     e->size = size;
@@ -228,11 +231,14 @@ static void nocpu_pend_tex_gone(const NvnTex *t)
 }
 
 /* The GPU writes the texture: the pages of every texture over its storage stop
-   being pending. */
+   being pending. Each bind of a render target comes here, so a pool without
+   any costs one load. */
 static void nocpu_pend_written(const NvnTex *t)
 {
-    const NvnPoolHost *const h = t && pend_any() ? pool_host(t->pool) : NULL;
-    if (h && t->off >= 0) {
+    const bool good = t && t->magic == NVN_TEX_MAGIC && pend_any();
+    const NvnPoolHost *const h = good ? pool_host(t->pool) : NULL;
+    if (h && t->off >= 0 &&
+        __atomic_load_n(&g_pend_in_pool[pool_ix(t->pool->slot)], __ATOMIC_RELAXED)) {
         const uint64_t off = (uint64_t)t->off;
         o2n_spin_lock(&g_hidden_lock);
         pend_stop(0, t->pool->slot, &h->serial, off, off + t->storage_size);
@@ -638,12 +644,19 @@ static uint32_t nocpu_convert(const NvnTex *t, uint64_t skip, uint64_t size)
     return id;
 }
 
+/* The GPU tiles what comes into t from now on (t may be NULL): nothing the CPU
+   may have tiled there is to be converted any more. */
+static void tex_gpu_tiled(const NvnTex *t)
+{
+    tiled_drop(t, true);
+    nocpu_pend_written(t);
+}
+
 /* The GPU or the runtime writes t as a texture, and tiles it itself (copies,
    clears, resolves, WriteTexels). */
 static void tex_gpu_written(const NvnTex *t, const char *how)
 {
-    tiled_drop(t, true);
-    nocpu_pend_written(t);
+    tex_gpu_tiled(t);
     const WatchEvent ev = {.by = WATCH_OF_TEX, .id = t ? t->slot : 0};
     WatchTex *w = t && asset_tex(t) ? watch_next(NULL, &ev, WATCH_TEX_WRITE) : NULL;
     for (; w; w = watch_next(w, &ev, WATCH_TEX_WRITE)) {

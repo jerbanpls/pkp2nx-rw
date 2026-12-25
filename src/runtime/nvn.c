@@ -33,6 +33,7 @@
 #include "o2n/codec.h"
 #include "o2n/commit.h"
 #include "o2n/config.h"
+#include "o2n/donespans.h"
 #include "o2n/gfx.h"
 #include "o2n/fpsblock.h"
 #include "o2n/log.h"

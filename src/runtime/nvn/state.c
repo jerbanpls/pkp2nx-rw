@@ -214,7 +214,8 @@ _Static_assert(offsetof(RecBuffer, addr) == BIND_VALUE &&
 static void defer_binds(O2nNvnCmd *c, uint32_t op, int stage, int first, int n,
                         const void *values, size_t each)
 {
-    RecDefer bind = {op, BIND_VALUE, (uint16_t)each, (uint64_t)(uintptr_t)values};
+    RecDefer bind = {.op = op, .at = BIND_VALUE, .n = (uint16_t)each,
+                     .src = (uint64_t)(uintptr_t)values};
     o2n_nvn_cmd_split(c); /* the submit writes into the piece: it is this call's own */
     for (int i = 0; values && i < n; i++, bind.src += each) {
         uint32_t *const payload = put_defer(c, bind, BIND_VALUE + each);
@@ -253,9 +254,24 @@ static RecDefer *defer_at(uint8_t *p, size_t room, uint32_t *size)
     return *size >= HEAD + sizeof(*d) + d->at + d->n ? d : NULL;
 }
 
+/* The same list was submitted before and the service thread has yet to run
+   that submit, which needs the values that are in the record: returns when it
+   has. NC_DEVICE has nothing to do once there is a device, and like every call
+   it has its turn after all that is queued. */
+static void defer_wait(const RecDefer *d)
+{
+    const uint32_t run = __atomic_load_n(&g_nvn_post.tail, __ATOMIC_ACQUIRE);
+    if (d->queued && (int32_t)(d->queued - run) > 0) {
+        NOTE_ONCE("NVN: the game submits a list with deferred binds again before its last submit "
+                  "has run, and waits for that");
+        rpc(&(NvnCall){.op = NC_DEVICE, .a = {g_nvn.origin, g_nvn.depth}});
+    }
+}
+
 /* Reads the value of one deferred record. */
 static void defer_fill(RecDefer *d)
 {
+    defer_wait(d);
     uint8_t *const record = (uint8_t *)(d + 1);
     RecBuffer *const bind = (RecBuffer *)record; /* if it is one of these two */
     o2n_memcpy(record + d->at, (const void *)(uintptr_t)d->src, d->n);
@@ -266,17 +282,23 @@ static void defer_fill(RecDefer *d)
     }
 }
 
-/* Reads the values of the deferred records at the start of a piece. */
-static void defer_piece(uint8_t *p, const uint8_t *end)
+/* The record is in a submit that is queued now, or has run. */
+static void defer_mark(RecDefer *d)
+{
+    d->queued = __atomic_load_n(&g_nvn_post.head, __ATOMIC_ACQUIRE);
+}
+
+/* Does something to the deferred records at the start of a piece. */
+static void defer_piece(uint8_t *p, const uint8_t *end, void (*each)(RecDefer *))
 {
     uint32_t size;
     for (RecDefer *d; (d = defer_at(p, (size_t)(end - p), &size)); p += size) {
-        defer_fill(d);
+        each(d);
     }
 }
 
 /* The same for a whole command handle, on the thread that submits it. */
-static void defer_snapshot(uint64_t handle)
+static void defer_each(uint64_t handle, void (*each)(RecDefer *))
 {
     const uint64_t *next = (const uint64_t *)(uintptr_t)handle;
     uint32_t left = O2N_NVN_WALK_MAX_ENTRIES; /* a list may lead back into itself */
@@ -288,13 +310,25 @@ static void defer_snapshot(uint64_t handle)
             next = (const uint64_t *)to;
             break;
         case O2N_NVN_CTL_PIECE:
-            defer_piece(to, to + ((entry >> 44 & O2N_NVN_CTL_LEN_MASK) << 3));
+            defer_piece(to, to + ((entry >> 44 & O2N_NVN_CTL_LEN_MASK) << 3), each);
             next++;
             break;
         default:
             return;
         }
     }
+}
+
+/* Before a submit of the list: reads its values. */
+static void defer_snapshot(uint64_t handle)
+{
+    defer_each(handle, defer_fill);
+}
+
+/* After it. */
+static void defer_queued(uint64_t handle)
+{
+    defer_each(handle, defer_mark);
 }
 
 /* Where in their group n bytes at off of push constant block `block` begin;
@@ -327,8 +361,8 @@ static void push_const(O2nNvnCmd *c, bool compute, uint64_t block, uint64_t off,
     if (deferred) {
         o2n_nvn_cmd_split(c);
         r = put_defer(c,
-                      (RecDefer){OP_PUSH_CONST, sizeof(*r), (uint16_t)n,
-                                 (uint64_t)(uintptr_t)data},
+                      (RecDefer){.op = OP_PUSH_CONST, .at = sizeof(*r), .n = (uint16_t)n,
+                                 .src = (uint64_t)(uintptr_t)data},
                       sizeof(*r) + n);
     } else {
         r = o2n_nvn_cmd_put(c, OP_PUSH_CONST, (uint32_t)(sizeof(*r) + n));
@@ -390,25 +424,34 @@ CMD(DrawElementsInstanced,
 /* How many bytes from ib on n indexed indirect draws read, going by what the
    CPU sees now in their arguments (at args, stride apart: count, instances,
    first index, ...). The GPU can still change them, but usually only the
-   instance counts (culling). 1: not known, or no pool has them all. */
+   instance counts (culling). Draws past the end of the arguments' pool, and
+   those with indices past the end of theirs, do not count: with a list that a
+   count cuts short, that is what was never written. 1: not known, or it makes
+   no difference, as the indices' pool has one address for all of it. */
 static uint64_t indirect_index_bytes(uint64_t ib, int type, uint64_t args, uint32_t n,
                                      uint64_t stride)
 {
     if (!cpu_grain_hit(args) || gpu_given(args)) {
         return 1; /* a GPU address: the CPU has other things there, or nothing */
     }
-    const uint32_t slot = cpu_place(args, (n - 1) * stride + 12).slot;
-    if (!slot || (pool_at(slot)->flags & NVN_POOL_CPU_NO_ACCESS)) {
+    enum { READ = 12 }; /* of each draw */
+    const CpuPlace list = cpu_place(args, READ), indices = cpu_place(ib, 1);
+    if (!list.slot || !indices.slot || (pool_at(list.slot)->flags & NVN_POOL_CPU_NO_ACCESS)) {
         return 1;
     }
+    const NvnPoolHost *const h = pool_at(indices.slot);
+    if (pool_whole(h) && !(h->flags & NVN_POOL_SHADER_CODE)) {
+        return 1;
+    }
+    const uint64_t fit = (pool_at(list.slot)->size - list.off - READ) / stride + 1;
+    const uint64_t room = (h->size - indices.off) / index_size(type);
     uint64_t end = 0;
-    for (; n; n--, args += stride) {
+    for (uint64_t left = n < fit ? n : fit; left; left--, args += stride) {
         const volatile uint32_t *draw = (const volatile uint32_t *)(uintptr_t)args;
         const uint64_t last = (uint64_t)draw[2] + draw[0];
-        end = last > end ? last : end;
+        end = last > end && last <= room ? last : end;
     }
-    end *= index_size(type);
-    return end && cpu_place(ib, end).slot ? end : 1;
+    return end ? end * index_size(type) : 1;
 }
 
 /* Arguments of one draw or many; the two kinds of draw share a log line. */
@@ -430,18 +473,16 @@ static void nvnCommandBufferDrawElementsIndirect(O2nNvnCmd *c, int prim, int typ
            .indirect = indirect_args(args, 20));
 }
 
-/* The bytes of the index buffer at ib that up to `most` draws read; 1 without
-   indices. Going by their first 256. */
-static uint64_t multi_index_bytes(uint64_t ib, uint32_t type, uint64_t args, uint32_t most,
-                                  uint64_t apart)
+/* The bytes of the index buffer at ib that `draws` draws read; 1 without
+   indices. Going by the first 4096: the reads are slow, as pools are mostly
+   uncached for the CPU. */
+static uint64_t multi_index_bytes(uint64_t ib, uint32_t type, uint64_t args, uint32_t draws,
+                                  uint64_t step)
 {
-    enum { LOOK = 256, DRAW_SIZE = 20 };
-    if (type == ~0u) {
-        return 1;
-    }
-    const uint32_t draws = most ? most : 1;
-    return indirect_index_bytes(ib, (int)type, args, draws < LOOK ? draws : LOOK,
-                                apart ? apart : DRAW_SIZE);
+    enum { LOOK = 4096 };
+    return type == ~0u ? 1
+                       : indirect_index_bytes(ib, (int)type, args, draws < LOOK ? draws : LOOK,
+                                              step);
 }
 
 /* type ~0: draws without indices. */
@@ -450,6 +491,8 @@ static void multi_draw(O2nNvnCmd *c, int prim, uint32_t type, uint64_t ib, uint6
 {
     const uint32_t most = max > 0 ? (uint32_t)max : 0;
     const uint64_t apart = stride > 0 ? (uint64_t)stride : 0;
+    const uint32_t draws = most ? most : 1, size = type == ~0u ? 16 : 20;
+    const uint64_t step = apart ? apart : size;
     /* Field by field: with RECORD all of them would wait on the stack. */
     RecMultiDraw *const r = o2n_nvn_cmd_put(c, OP_MULTI_DRAW_COUNT, sizeof(*r));
     if (r) {
@@ -457,9 +500,10 @@ static void multi_draw(O2nNvnCmd *c, int prim, uint32_t type, uint64_t ib, uint6
         r->type = type;
         r->max = most;
         r->stride = (uint32_t)apart;
-        r->ib = IDX_ADDR(ib, multi_index_bytes(ib, type, args, most, apart),
+        r->ib = IDX_ADDR(ib, multi_index_bytes(ib, type, args, draws, step),
                          "multi-draw's index buffer");
-        r->indirect = BUF_ADDR(args, 16, "multi-draw's arguments");
+        /* All of them, as for indices: a GPU block may end after the first. */
+        r->indirect = IDX_ADDR(args, (draws - 1) * step + size, "multi-draw's arguments");
         r->count = BUF_ADDR(count, 4, "multi-draw's count");
     }
 }
