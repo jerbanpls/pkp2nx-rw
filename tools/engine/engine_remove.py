@@ -28,6 +28,7 @@ LOCAL_TITLES = {"nsp": "Title (NSP)", "pack": "Shader pack", "work": "Shader bui
 LOCAL_PARTS = tuple(LOCAL_TITLES)  # never the dump, its modules or the profile
 PACK_FILES = ["shaders.pack", *("shaders.%d.pack" % k for k in range(1, 8)),
               "shaders.fix.pack", "shaders.sbuf", "shaders.gsfold", "shaders.uam.json"]
+_PACK_PARTS = (("shader_pack", "pack"), ("movie_pack", "movies"))  # local.ini's key, the part
 _KEPT_EXTRACT = "shader-images.txt"  # image formats learned from console runs
 
 
@@ -226,15 +227,38 @@ def _forget_job(folder):
             os.remove(path)
 
 
-def _unchoose(folder, removed):
-    """A pack or movie pack chosen among what went is chosen no more. The
-    console's copy stays: off the record, or the next copy would take the
-    movie pack off the card."""
-    for key, part in (("shader_pack", "pack"), ("movie_pack", "movies")):
-        chosen = dumps.version_local(folder).get(key) or ""
-        if chosen and any(core.under(core.full(chosen), gone) for gone in removed):
+def _unchoose(folder, targets):
+    """A pack or movie pack chosen among what went is chosen no more, for no
+    version of the game. The console's copy stays: off the record, or the next
+    copy would take the movie pack off the card."""
+    def went(path):
+        path = core.full(path) if path else ""
+        return bool(path) and not os.path.lexists(path) and \
+            any(core.under(path, target) for target in targets)
+
+    for key, part in _PACK_PARTS:
+        if went(dumps.version_local(folder).get(key)):
             dumps.choose_pack(folder, key, "")
             record.drop_copied(folder, [part])
+    for version in work.game_versions(folder):
+        kept = work.read_kept(folder, version)
+        left = {key: path for key, path in kept.items() if path and not went(path)}
+        for key, part in _PACK_PARTS:
+            stamp = (record.read_copied(folder).get(part) or {}).get("stamp")
+            if went(kept.get(key)) and stamp and stamp[0] == core.full(kept[key]):
+                record.drop_copied(folder, [part])
+        if any(went(path) for path in kept.values()):
+            work.write_kept(folder, version, left)
+
+
+def _remove_all(targets):
+    for _part, path in targets:
+        try:
+            remove_local_path(path)
+        except OSError as e:
+            raise core.Failure("not_deleted", "%s could not be deleted (%s)." %
+                               (e.filename or path, e.strerror or e),
+                               "Close other programs that use the file, then try again.")
 
 
 def cmd_remove_local(args):
@@ -255,9 +279,11 @@ def cmd_remove_local(args):
     targets = local_targets(folder, info, parts)
     if dry:
         return {"would": _would(targets), "game": folder}
-    for _part, path in targets:
-        remove_local_path(path)
-    if "work" in parts:
-        _forget_job(folder)
-    _unchoose(folder, [os.path.abspath(path) for _part, path in targets])
+    try:
+        _remove_all(targets)
+    finally:  # what went before a file in use stopped it is gone
+        files = [path for part, path in targets if part == "work"]
+        if "work" in parts and not (files and all(map(os.path.lexists, files))):
+            _forget_job(folder)
+        _unchoose(folder, [os.path.abspath(path) for _part, path in targets])
     return {"removed": _would(targets), "game": folder}

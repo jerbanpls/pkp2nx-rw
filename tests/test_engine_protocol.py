@@ -10,8 +10,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools", "engine"))
+import engine_remove as remove  # noqa: E402
+
 ENGINE = os.path.join(ROOT, "tools", "engine", "o2n_engine.py")
 
 
@@ -70,6 +74,58 @@ class EngineProtocol(unittest.TestCase):
         data = self.run_engine("remove-local", "made-up", "pack")["data"]
         self.assertEqual(data["removed"], [{"part": "pack", "path": own}])
         self.assertTrue(os.path.isfile(chosen))
+
+
+class RemoveLocal(unittest.TestCase):
+    """What a removal here does to the packs that are chosen."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.homes = {version: os.path.join(temp.name, str(version)) for version in (1, 2)}
+        self.packs = {}
+        for version, home in self.homes.items():
+            os.makedirs(home)
+            self.packs[version] = os.path.join(home, "shaders.pack")
+            open(self.packs[version], "wb").close()
+        self.chosen = {"shader_pack": self.packs[1], "movie_pack": ""}
+        self.dropped = []
+        targets = [("pack", self.packs[1]), ("pack", self.packs[2])]
+        for part, name, value in (
+                (remove.profiles, "profile_dir", lambda folder: temp.name),
+                (remove.profiles, "game_info", lambda folder: {}),
+                (remove.work, "game_versions", lambda folder: [1, 2]),
+                (remove.work, "job_dir", lambda folder, version=None: self.homes[version or 1]),
+                (remove, "local_targets", lambda *args: targets),
+                (remove.dumps, "version_local", lambda folder: self.chosen),
+                (remove.dumps, "choose_pack",
+                 lambda folder, key, value: self.chosen.update({key: value})),
+                (remove.record, "read_copied", lambda folder: {}),
+                (remove.record, "drop_copied", lambda folder, parts: self.dropped.extend(parts))):
+            patch = mock.patch.object(part, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        remove.work.write_kept("g", 2, {"shader_pack": self.packs[2], "movie_pack": "/m"})
+
+    def test_no_version_keeps_a_pack_that_went(self):
+        remove.cmd_remove_local(["g", "pack"])
+        self.assertEqual((self.chosen["shader_pack"], self.dropped), ("", ["pack"]))
+        self.assertEqual(remove.work.read_kept("g", 2), {"shader_pack": "", "movie_pack": "/m"})
+
+    def test_a_file_in_use_keeps_only_its_own_choice(self):
+        delete = os.remove
+
+        def in_use(path):
+            if path == self.packs[2]:
+                raise PermissionError(13, "in use", path)
+            delete(path)
+
+        with mock.patch.object(remove.os, "remove", in_use), \
+                self.assertRaises(remove.core.Failure) as caught:
+            remove.cmd_remove_local(["g", "pack"])
+        self.assertEqual(caught.exception.code, "not_deleted")
+        self.assertEqual(self.chosen["shader_pack"], "")
+        self.assertEqual(remove.work.read_kept("g", 2)["shader_pack"], self.packs[2])
 
 
 if __name__ == "__main__":
