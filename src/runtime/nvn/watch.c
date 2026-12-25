@@ -309,6 +309,9 @@ static void watch_registered(uint32_t tex)
 {
     const WatchEvent ev = {.by = WATCH_OF_TEX, .id = tex};
     for (WatchTex *w = NULL; (w = watch_next(w, &ev, WATCH_REGISTERED)) != NULL;) {
+        if (!watch_pool_alive(w)) {
+            continue; /* of an earlier texture in this slot, whose memory may be gone */
+        }
         const uint32_t i = (uint32_t)(w - g_watch), before = watch_state(w);
         watch_check(w, i, "at its first registration",
                     __atomic_load_n(&g_watch_ticks, __ATOMIC_RELAXED), NULL);
