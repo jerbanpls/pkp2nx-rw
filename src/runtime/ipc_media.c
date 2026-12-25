@@ -33,8 +33,8 @@ void ipc_aud_open(O2nIpcCall *c, void *msg, size_t cap)
     o2n_memcpy(ipc_payload(msg, &m), "audout:u", 8);
     c->aud_open = true;
     if (ipc_once(&g_aud_told, 1u << 31)) {
-        O2N_INFO("ipc sm: \"aud:u\" is the Switch 2 audio entry, which a Switch 1 lacks; "
-                 "asking for \"audout:u\" in its place (the runtime answers aud:u's commands)");
+        O2N_INFO("ipc %s: \"aud:u\" is a Switch 2 service; sm is asked for \"audout:u\" and the "
+                 "runtime answers its commands", c->name);
     }
 }
 
@@ -45,14 +45,14 @@ static uint32_t open_service(const O2nIpcCall *c, void *msg, size_t cap, const c
     const uint32_t sm = ipc_sess_sm();
     O2nIpcMsg r;
     if (!sm || !c->by.send || cap < 16) {
-        O2N_ERR("ipc %s: cannot open %s: %s", c->name, name,
+        O2N_ERR("ipc %s: \"%s\" cannot be opened for the game: %s", c->name, name,
                 sm ? "no send function (not on the gate)" : "no sm: session of the game is known");
         return O2N_IPC_RC_UNKNOWN_COMMAND;
     }
     uint8_t *b = msg;
     o2n_memset(b, 0, 16);
-    o2n_wr32(b, 16 + 1); /* TIPC GetServiceHandle, which sm takes since 12.0.0 */
-    o2n_wr32(b + 4, 2);
+    o2n_wr32(b, 16 + 1); /* TIPC, GetServiceHandle */
+    o2n_wr32(b + 4, 2);  /* data words: the name */
     o2n_memcpy(b + 8, name, o2n_strnlen(name, 8));
     const uint32_t rc = ipc_call(c, sm, msg, cap, true, &r);
     if (rc) {
@@ -89,11 +89,11 @@ bool ipc_aud_command(O2nIpcCall *c, void *msg, size_t cap)
         O2N_INFO("ipc %s command %u%s has no Switch 1 service; answered with 0x%x", c->name, cmd,
                  cmd == 3 ? " (spatial downmix)" : "", a.result);
     } else if (a.result) {
-        O2N_ERR("ipc %s command %u: opening %s for it failed: 0x%x", c->name, cmd, child,
+        O2N_ERR("ipc %s command %u: no session with %s for the game: 0x%x", c->name, cmd, child,
                 a.result);
     } else {
-        O2N_INFO("ipc %s command %u: answered with a %s session (0x%x), the Switch 1 "
-                 "service whose root interface it returns",
+        O2N_INFO("ipc %s command %u: the game gets a session with %s of its own, handle "
+                 "0x%x",
                  c->name, cmd, child, session);
     }
     return true;
@@ -136,8 +136,8 @@ static bool rev_fix(uint8_t *at)
 static void rev_log(const O2nIpcCall *c, uint32_t bit, const char *where, char digit)
 {
     if (ipc_once(&g_rev_told, bit)) {
-        O2N_INFO("ipc %s command %u: the Switch 2 audio renderer revision \"REv%c\" in %s sent "
-                 "as \"REV%c\", the Switch 1 form of the same revision",
+        O2N_INFO("ipc %s command %u: audio revision \"REv%c\" (Switch 2) in %s becomes "
+                 "\"REV%c\"",
                  c->name, c->req.cmd, digit, where, digit);
     }
 }
@@ -173,8 +173,8 @@ static void map_pools(const O2nIpcCall *c, uint64_t addr, uint64_t size)
         }
         const uint32_t rc = g_ipc_host.commit(base, len);
         if (ipc_few(&lines, 8)) {
-            O2N_INFO("ipc %s command %u: memory pool [0x%llx, +0x%llx) to attach, mapped "
-                     "first for the audio DSP -> 0x%x",
+            O2N_INFO("ipc %s command %u: sound memory pool at 0x%llx, 0x%llx bytes, mapped for "
+                     "the sound processor: 0x%x",
                      c->name, c->req.cmd, LLU(base), LLU(len), rc);
         }
     }
@@ -190,8 +190,8 @@ static void fix_update(void *ctx, uint64_t addr, uint64_t size)
     map_pools(c, addr, size);
     if (!ipc_can_write(addr, UPDATE_HEADER + 4)) {
         if (ipc_can_read(addr, 4) && rev_is_s2(o2n_rd32(update)) && ipc_once(&g_rev_told, 4)) {
-            O2N_ERR("ipc %s command %u: the update at 0x%llx has the Switch 2 renderer "
-                    "revision, but its memory is not writable: sent unchanged",
+            O2N_ERR("ipc %s command %u: the audio update at 0x%llx has a Switch 2 revision and "
+                    "cannot be written; sent unchanged, and the console will refuse it",
                     c->name, c->req.cmd, LLU(addr));
         }
         return;
@@ -316,8 +316,8 @@ void ipc_caps_translate(O2nIpcCall *c, void *msg, size_t cap)
     }
     if (c->req.domain) {
         if (ipc_once(&g_caps_told, 32)) {
-            O2N_ERR("ipc caps:su %u: an album save on a domain session, which the runtime "
-                    "does not convert; sent unchanged",
+            O2N_ERR("ipc caps:su %u: the game made this session a domain; the runtime changes "
+                    "only plain requests, so the screenshot is sent unchanged",
                     cmd);
         }
         return;
@@ -327,7 +327,7 @@ void ipc_caps_translate(O2nIpcCall *c, void *msg, size_t cap)
     }
     if (s.count[IPC_A] != buffers || !ipc_buf(msg, cap, &s, IPC_A, buffers - 1, &pic, &at)) {
         if (ipc_once(&g_caps_told, 1)) {
-            O2N_ERR("ipc caps:su %u: %u buffers, not the %u the album requests have; sent "
+            O2N_ERR("ipc caps:su %u: %u input buffers where the runtime expects %u; sent "
                     "unchanged",
                     cmd, s.count[IPC_A], buffers);
         }
@@ -338,17 +338,17 @@ void ipc_caps_translate(O2nIpcCall *c, void *msg, size_t cap)
         if (buffers == 2) {
             ipc_buf(msg, cap, &s, IPC_A, 0, &other, NULL);
         }
-        O2N_INFO("ipc caps:su %u: album save: picture 0x%llx bytes (mode %u), other buffer "
-                 "0x%llx bytes; attribute words 0x%x 0x%x 0x%x 0x%x, +0x30 %u, +0x31 %u; "
-                 "report option 0x%x",
+        O2N_INFO("ipc caps:su %u: first screenshot: picture of 0x%llx bytes (mode %u), other "
+                 "buffer of 0x%llx, attribute %08x %08x %08x %08x, bytes at 0x30 %u %u, report "
+                 "option %u",
                  cmd, LLU(pic.size), pic.mode, LLU(other.size), o2n_rd32(attr),
                  o2n_rd32(attr + 4), o2n_rd32(attr + 8), o2n_rd32(attr + 12), attr[0x30],
                  attr[0x31], m.payload_size >= ATTR_BYTES + 4 ? o2n_rd32(attr + ATTR_BYTES) : 0u);
     }
     if (attr[0x30] || attr[0x31]) {
         if (ipc_once(&g_caps_told, 2)) {
-            O2N_INFO("ipc caps:su %u: screenshot attribute bytes +0x30/+0x31 (%u, %u) sent as "
-                     "0, the Switch 1 default",
+            O2N_INFO("ipc caps:su %u: the attribute's bytes at 0x30 are %u %u; a Switch 1 takes "
+                     "only 0 0, so it gets that",
                      cmd, attr[0x30], attr[0x31]);
         }
         attr[0x30] = attr[0x31] = 0;
@@ -364,18 +364,18 @@ void ipc_caps_translate(O2nIpcCall *c, void *msg, size_t cap)
     void *copy = album_copy(&pic, &why);
     if (!copy) {
         if (ipc_once(&g_caps_told, 8)) {
-            O2N_ERR("ipc caps:su %u: the 1920x1080 picture (0x%llx bytes at 0x%llx) could not "
-                    "be made 1280x720 (%s); sent unchanged, which a Switch 1 refuses",
+            O2N_ERR("ipc caps:su %u: the 1920x1080 picture (0x%llx bytes at 0x%llx) was not "
+                    "made smaller: %s; sent unchanged, and the console will refuse it",
                     cmd, LLU(pic.size), LLU(pic.addr), why);
         }
         return;
     }
     ipc_buf_move((uint8_t *)msg + at, (uint64_t)(uintptr_t)copy, ALBUM_BYTES);
-    o2n_wr32(attr, 0);
+    o2n_wr32(attr, 0); /* 1280x720 */
     c->scratch = copy;
     if (ipc_once(&g_caps_told, 16)) {
-        O2N_INFO("ipc caps:su %u: the 1920x1080 screenshot goes out as a 1280x720 copy, the "
-                 "Switch 1 album size",
+        O2N_INFO("ipc caps:su %u: the 1920x1080 picture goes to the album as 1280x720, the only "
+                 "size a Switch 1 saves",
                  cmd);
     }
 }
@@ -608,12 +608,12 @@ static bool font_memory(const O2nIpcCall *c, void *msg, size_t cap)
         return false;
     }
     if (rc) {
-        O2N_ERR("ipc %s command 2000 (Switch 2: the built-in font shared memory): "
+        O2N_ERR("ipc %s: the game gets no font memory (command 2000), as "
                 "Switch 1 command 4 failed: 0x%x",
                 c->name, rc);
     } else if (ipc_once(&told, 1)) {
-        O2N_INFO("ipc %s command 2000 (Switch 2: the built-in font shared memory): "
-                 "answered with the Switch 1 font shared memory (command 4), size 0x%x",
+        O2N_INFO("ipc %s: font memory for command 2000 comes from Switch 1 command 4, 0x%x "
+                 "bytes",
                  c->name, FONT_MEMORY);
     }
     return true;
@@ -635,12 +635,12 @@ static bool font_one(const O2nIpcCall *c, void *msg, size_t cap)
         return false;
     }
     if (rc) {
-        O2N_ERR("ipc %s command 2010 (Switch 2: built-in font data) for font type %u: "
+        O2N_ERR("ipc %s: font type %u is not available to the game (command 2010), as "
                 "the Switch 1 font commands failed: 0x%x",
                 c->name, type, rc);
     } else if (ipc_once(&told, 1u << (type < 31 ? type : 31))) {
-        O2N_INFO("ipc %s command 2010 (Switch 2: built-in font data) for font type %u: "
-                 "answered from Switch 1 font type %u: %s, offset 0x%x, size 0x%x",
+        O2N_INFO("ipc %s: font type %u for command 2010: Switch 1 type %u, %s, at 0x%x, 0x%x "
+                 "bytes",
                  c->name, type, type, out[0] ? "loaded" : "not loaded", f.offset, f.size);
     }
     return true;
@@ -673,14 +673,14 @@ static bool font_list(const O2nIpcCall *c, void *msg, size_t cap)
             font_entry((uint8_t *)(uintptr_t)list.addr + n++ * FONT_ENTRY, types[k], &f);
         }
         if (ipc_first(O2N_IF_NONE, 2020, left_out ? 10 : 9)) {
-            O2N_INFO("ipc %s command 2020 (Switch 2: built-in fonts for a list of types): "
-                     "%u type(s) asked, %u answered from the Switch 1 font types of the same "
-                     "number, %u left out (rejected or not loaded)",
+            O2N_INFO("ipc %s: font list for command 2020 made with Switch 1 commands: %u types "
+                     "asked for, %u entries written, %u left out (refused or not "
+                     "loaded)",
                      c->name, asked, n, left_out);
         }
     } else if (ipc_first(O2N_IF_NONE, 2020, 8)) {
-        O2N_ERR("ipc %s command 2020 (Switch 2: built-in fonts for a list of types): "
-                "its buffers are missing or not accessible; answered with 0x%x",
+        O2N_ERR("ipc %s: font list (command 2020) refused, as a buffer is missing or cannot be "
+                "used: 0x%x",
                 c->name, rc);
     }
     out[0] = n > 0;
@@ -701,8 +701,8 @@ bool ipc_pl_command(O2nIpcCall *c, void *msg, size_t cap)
         const uint32_t rc = O2N_IPC_RC_UNKNOWN_COMMAND;
         c->local = ipc_answer(msg, cap, &(IpcAnswer){.result = rc});
         if (c->local && ipc_first(O2N_IF_NONE, cmd, 7)) {
-            O2N_ERR("ipc %s command %u: a Switch 2 pl:u command the runtime does not implement%s; "
-                    "answered with 0x%x",
+            O2N_ERR("ipc %s command %u%s is Switch 2 only, and the runtime has no answer to it; "
+                    "not sent, answered with 0x%x",
                     c->name, cmd, cmd == 2100 ? " (RequestLoadNxFont)" : "", rc);
         }
     }

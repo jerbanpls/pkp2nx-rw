@@ -29,8 +29,8 @@ bool ipc_fs_clone(O2nIpcCall *c, void *msg, size_t cap)
     ipc_answer(msg, cap, &(IpcAnswer){.handles = &c->handle, .moves = 1}); /* 48 bytes */
     c->local = true;
     if (ipc_first(O2N_IF_NONE, c->req.cmd, 8)) {
-        O2N_INFO("ipc %s: clone (control %u) answered with the same session, so the game holds "
-                 "one fsp-srv session in ams.mitm, not one per clone (%u extra references now)",
+        O2N_INFO("ipc %s: control request %u, a clone of the file system session: the game gets "
+                 "the same handle again (%u beyond the first)",
                  c->name, c->req.cmd, extra);
     }
     return true;
@@ -361,7 +361,7 @@ bool ipc_aoc_command(O2nIpcCall *c, void *msg, size_t cap)
 
 /* --- the RomFS ------------------------------------------------------------- */
 
-static const O2nIpcRomStorage *g_rom;
+static const O2nIpcRomStorage *g_rom; /* NULL: the console serves the game's files */
 
 void o2n_ipc_serve_rom(const O2nIpcRomStorage *rs)
 {
@@ -421,7 +421,7 @@ bool ipc_rom_command(const O2nIpcCall *c, uint32_t cmd, const O2nIpcMsg *m, uint
     const uint64_t n = asked < room ? asked : room;
     const uint32_t mode = m->recv_mode;
     if (!m->num_recv || !to) {
-        *result = O2N_FS_RC_NULLPTR_ARGUMENT;
+        *result = O2N_FS_RC_NULL_POINTER;
     } else if (off >> 63) {
         *result = O2N_FS_RC_INVALID_OFFSET;
     } else if (off > rom->size || n > rom->size - off) {
@@ -430,8 +430,8 @@ bool ipc_rom_command(const O2nIpcCall *c, uint32_t cmd, const O2nIpcMsg *m, uint
         *result = rom->read(rom->slot, off, to, n);
     }
     if (ipc_few(&lines, 16) || *result) {
-        O2N_INFO("ipc %s.%u IStorage (RomFS) Read(0x%lx, 0x%lx) into 0x%lx (buffer 0x%lx, "
-                 "mode %u) -> 0x%x",
+        O2N_INFO("ipc %s.%u RomFS read at 0x%lx, 0x%lx bytes to 0x%lx (room for 0x%lx, buffer "
+                 "mode %u): 0x%x",
                  c->name, c->req.object_id, LU(off), LU(n), LU(to), LU(room), mode, *result);
     }
     return true;
@@ -445,7 +445,7 @@ bool ipc_rom_command(const O2nIpcCall *c, uint32_t cmd, const O2nIpcMsg *m, uint
      1  UnmapManualLoadModuleMemory(address)
      2  RegisterModuleInfo(nrr, its size)
      3  UnregisterModuleInfo(nrr)
-     4  RegisterProcessHandle(copy handle: the process)
+     4  RegisterProcessHandle(copy handle)
      10 RegisterProcessModuleInfo(nrr, its size, copy handle)
    The runtime's own loader (ro.c) serves them. The copied handles stay the
    game's, as nothing is sent. */
@@ -519,10 +519,10 @@ bool ipc_ro_command(O2nIpcCall *c, void *msg, size_t cap)
     if (why) {
         O2N_ERR("ipc %s command %u (%s): %s; answered with 0x%x", c->name, cmd, name, why, rc);
     } else {
-        O2N_INFO("ipc %s command %u (%s, 0x%lx 0x%lx 0x%lx 0x%lx): answered by the runtime's "
-                 "ldr:ro -> 0x%x%s",
+        O2N_INFO("ipc %s command %u (%s): 0x%lx 0x%lx 0x%lx 0x%lx, answered by the runtime with "
+                 "0x%x, address 0x%lx",
                  c->name, cmd, name, LU(q.arg[0]), LU(q.arg[1]), LU(q.arg[2]), LU(q.arg[3]), rc,
-                 cmd == 4 ? " (after one round trip to the system's ro)" : "");
+                 LU(q.out));
     }
     return true;
 }
