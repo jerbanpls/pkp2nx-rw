@@ -58,7 +58,9 @@ std::function<void(const Task&)> readAgain(const std::string& folder);
 // Copies what changed, or all of it. `step` is the one it is started on, which shows it.
 void startCopy(const std::string& folder, const char* step, bool all);
 std::string copyStartedOn(const std::string& folder); // that step
-// The save backups are copied here before a copy, and that has not gone well yet: no copy so far.
+// The save backups are copied here before a copy: that runs now, and the copy starts right after.
+bool copyWaits(const std::string& folder);
+// It failed, so there was no copy. Until the backups are looked at again, for whatever reason.
 bool copyHeld(const std::string& folder);
 void fetchModules(const std::string& folder);
 void buildTitle(const std::string& folder);

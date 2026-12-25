@@ -1647,7 +1647,7 @@ class CopyStep : public GameStep
     {
         const CopyKeys keys(folder);
         Strings shown = { keys.changed, keys.game, keys.data, "remove:" + folder };
-        if (copyHeld(folder)) {
+        if (copyWaits(folder) || copyHeld(folder)) {
             shown.push_back("saves");
         }
         return latest(shown);
