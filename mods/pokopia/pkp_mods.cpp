@@ -99,8 +99,12 @@ extern "C" void o2n_mods_background(void) {
     static bool log_forced;
     if (!log_forced && nxrt::g_host && nxrt::g_host->force_log && settings::get_bool(settings::Key::Testing))
         log_forced = nxrt::g_host->force_log("Testing features turned on");
+    static unsigned wait;  // calls (seconds) until the next try, after one that failed
+    if (wait && --wait) return;
     if (!nxrt::g_host || !settings::dirty()) return;
-    NXLOG_I("mods", "settings changed: mods.ini %s", settings::save() ? "saved" : "NOT saved");
+    const bool saved = settings::save();
+    wait = saved ? 0 : 30;
+    NXLOG_I("mods", "settings changed: mods.ini %s", saved ? "saved" : "NOT saved (is the SD card full?), next try in 30 s");
 }
 
 // The controller's held buttons (libnx HidNpadButton bits: A 0, B 1, X 2, Y 3, L 6, R 7, Plus 10, Minus 11, ...), read by the

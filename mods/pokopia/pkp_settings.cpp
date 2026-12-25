@@ -3,11 +3,13 @@
 // stores of a fixed table); the file is read at boot (launcher thread) and written by save() only where files may be used.
 #include "core/pkp_settings.h"
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
 #include "nxrt/log.h"
+#include "o2n/wholefile.h"
 
 namespace nxrt::games::pkp::settings {
 namespace {
@@ -41,7 +43,8 @@ static_assert(sizeof(kRows) / sizeof(kRows[0]) == static_cast<size_t>(Key::Count
 
 constexpr size_t kN = static_cast<size_t>(Key::Count);
 double g_val[kN];
-bool g_init, g_dirty;
+bool g_init;
+std::atomic<bool> g_dirty;  // set by game threads after the value, taken by save() before it reads them
 char g_path[640];
 
 void defaults() {
@@ -80,7 +83,7 @@ bool file_bool(const char* game_dir, Key k) {
     bool on = r.def != 0.0;
     char path[sizeof g_path];
     std::snprintf(path, sizeof path, "%s/mods.ini", game_dir ? game_dir : ".");
-    FILE* f = std::fopen(path, "r");
+    FILE* f = o2n_file_open(path);
     if (!f) return on;
     char line[256];
     const size_t n = std::strlen(r.name);
@@ -102,7 +105,7 @@ bool file_bool(const char* game_dir, Key k) {
 void load(const char* game_dir) {
     defaults();
     std::snprintf(g_path, sizeof g_path, "%s/mods.ini", game_dir ? game_dir : ".");
-    FILE* f = std::fopen(g_path, "r");
+    FILE* f = o2n_file_open(g_path);
     if (!f) {
         NXLOG_I("mods", "no %s: every mod at its default", g_path);
         return;
@@ -137,15 +140,22 @@ void load(const char* game_dir) {
 
 bool save() {
     if (!g_path[0]) return false;
-    FILE* f = std::fopen(g_path, "w");
-    if (!f) return false;
-    std::fputs("# Pokopia mods (Pokopia mods). Also changed by the game's Settings screen, Mods tab.\n", f);
-    for (size_t i = 0; i < kN; ++i) {
-        if (kRows[i].is_bool) std::fprintf(f, "%s = %s\n", kRows[i].name, g_val[i] != 0.0 ? "on" : "off");
-        else std::fprintf(f, "%s = %g\n", kRows[i].name, g_val[i]);
+    // First, so that a change made from here on is saved the next time.
+    g_dirty = false;
+    static char text[96 * (kN + 1)];
+    size_t len = 0;
+    const auto line = [&len](const char* form, const auto... values) {
+        const int n = std::snprintf(text + len, sizeof text - len, form, values...);
+        if (n > 0) len += static_cast<size_t>(n);
+        return n > 0 && len < sizeof text;
+    };
+    bool ok = line("%s\n", "# Pokopia mods (Pokopia mods). Also changed by the game's Settings screen, Mods tab.");
+    for (size_t i = 0; ok && i < kN; ++i) {
+        if (kRows[i].is_bool) ok = line("%s = %s\n", kRows[i].name, g_val[i] != 0.0 ? "on" : "off");
+        else ok = line("%s = %g\n", kRows[i].name, g_val[i]);
     }
-    const bool ok = std::fclose(f) == 0;
-    if (ok) g_dirty = false;
+    ok = ok && o2n_file_replace(g_path, text, len);
+    if (!ok) g_dirty = true;
     return ok;
 }
 

@@ -22,6 +22,7 @@
 #include "o2n/bisect.h"
 #include "o2n/upscale.h"
 #include "o2n/util.h"
+#include "o2n/wholefile.h"
 
 /* One line is read in pieces of at most this many bytes (the terminator
    included); a longer line therefore reads as several lines. LINE_BUF is the
@@ -240,16 +241,18 @@ const char *o2n_option_value(const char *name, const char *group)
 /* ---------------------------------------------------------------------- */
 
 /* Calls line_fn with each line of a file, or each piece of `piece` - 1 bytes of a longer
-   one, until it says false. No file has no lines. */
-static void each_line(const char *path, int piece, bool (*line_fn)(void *ctx, char *line), void *ctx)
+   one, until it says false. No file has no lines; false for one that cannot be read. */
+static bool each_line(const char *path, int piece, bool (*line_fn)(void *ctx, char *line), void *ctx)
 {
     char buf[LINE_BUF];
-    FILE *f = fopen(path, "r");
+    FILE *f = o2n_file_open(path);
     if (!f)
-        return;
+        return errno == ENOENT;
     while (fgets(buf, piece, f) && line_fn(ctx, buf))
         continue;
+    const bool read = !ferror(f);
     fclose(f);
+    return read;
 }
 
 /* Splits one line read into buf into a key and a value (both trimmed). False
@@ -525,47 +528,7 @@ static bool settings_file_line(void *cfg, char *line)
 bool o2n_config_load(O2nConfig *cfg, const char *path)
 {
     o2n_config_defaults(cfg);
-    each_line(path, LINE_BUF, settings_file_line, cfg);
-    return true;
-}
-
-/* On the host, writes through a fresh "<path>.tmp.N"
-   (N counts up past leftovers of an earlier, interrupted save), then renamed
-   over path. */
-static bool write_settings_file(const char *path, const char *text, size_t len)
-{
-#ifdef __SWITCH__
-    /* The SD filesystem cannot rename a file over an existing destination.
-       Save through the opened destination on this platform. */
-    FILE *f = fopen(path, "wb");
-    if (!f)
-        return false;
-    bool ok = fwrite(text, 1, len, f) == len;
-    ok = (fflush(f) == 0) && ok && !ferror(f);
-    return (fclose(f) == 0) && ok;
-#else
-    char tmp[O2N_PATH_MAX + 32];
-    FILE *f = NULL;
-    for (unsigned n = 0; n < 1000000u; n++) {
-        if (o2n_snprintf(tmp, sizeof tmp, "%s.tmp.%u", path, n) >= (int)sizeof tmp)
-            return false;
-        f = fopen(tmp, "wbx");
-        if (f)
-            break;
-        if (errno != EEXIST)
-            return false;
-    }
-    if (!f)
-        return false;
-    bool ok = fwrite(text, 1, len, f) == len;
-    ok = (fflush(f) == 0) && ok && !ferror(f);
-    ok = (fclose(f) == 0) && ok;
-    if (ok && rename(tmp, path) != 0)
-        ok = false;
-    if (!ok)
-        remove(tmp);
-    return ok;
-#endif
+    return each_line(path, LINE_BUF, settings_file_line, cfg);
 }
 
 /* A growing text buffer for what a save writes (a settings file is well under
@@ -671,7 +634,7 @@ bool o2n_config_save(const O2nConfig *cfg, const char *path)
         out_add(&o, "gpu_timing = off\n");
     for (uint32_t i = 0; i < cfg->option_count && i < O2N_OPTION_MAX; i++)
         out_add(&o, "option = %s %s\n", cfg->option_name[i], onoff(cfg->option_on[i]));
-    bool ok = !o.bad && write_settings_file(path, o.p, o.len);
+    bool ok = !o.bad && o2n_file_replace(path, o.p, o.len);
     free(o.p);
     return ok;
 }
@@ -712,7 +675,7 @@ bool o2n_update_save(const O2nUpdateConfig *cfg, const char *path)
                          cfg->enabled ? "on" : "off");
     if (n < 0 || (size_t)n >= sizeof text)
         return false;
-    return write_settings_file(path, text, (size_t)n);
+    return o2n_file_replace(path, text, (size_t)n);
 }
 
 /* ---------------------------------------------------------------------- */

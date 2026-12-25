@@ -43,7 +43,7 @@ class RunSettings
   public:
     explicit RunSettings(const Game& game) : file(game.settingsPath()), info(game.info.get())
     {
-        o2n_config_load(&cfg, file.c_str());
+        readable = o2n_config_load(&cfg, file.c_str());
         if (!info)
             return;
         o2n_config_game_defaults(&cfg, info);
@@ -71,7 +71,7 @@ class RunSettings
         o2n_row_choose(info, &cfg, &RENDER, 0); // the largest
         o2n_row_choose(info, &cfg, &FPS, limit);
         cfg.dynamic = to == Way::Steady;
-        return o2n_config_save(&cfg, file.c_str());
+        return readable && o2n_config_save(&cfg, file.c_str());
     }
 
     const std::string file;
@@ -92,6 +92,7 @@ class RunSettings
 
     const O2nGameInfo* const info;
     O2nConfig cfg{};
+    bool readable = false; // else a save would lose what the file says
     uint32_t limit = NONE;
 };
 

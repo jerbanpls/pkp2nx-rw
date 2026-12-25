@@ -6,6 +6,7 @@ settings app all build from it, and so do the tests on the PC.
 | Area | File | What it does |
 |---|---|---|
 | Files of a game | `config.c` | reads and writes `settings.ini`, reads `game.ini` (`include/o2n/config.h`) |
+| | `wholefile.c` | replaces a small file whole or not at all, and finishes that after a cut |
 | | `dump.c` | finds the ExeFS and RomFS of a dump under `sdmc:/switch/pkp2nx/games` |
 | | `romfs.c` | the RomFS image the game sees, made from the dump's `romfs` folder |
 | | `remove.c` | the Remove card's rules: what goes, what is protected, the delete walk |

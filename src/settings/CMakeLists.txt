@@ -68,7 +68,7 @@ o2n_use_borealis()
 o2n_read_version()
 
 # --- code shared with the runtime -------------------------------------------------
-set(O2N_COMMON config lsfg_status settings_model pgate upscale util sdroot log patch peek bisect
+set(O2N_COMMON config lsfg_status settings_model pgate upscale util wholefile sdroot log patch peek bisect
     dump romfs npdm remove codec)
 list(TRANSFORM O2N_COMMON REPLACE "^(.+)$" "${O2N_ROOT}/src/common/\\1.c")
 add_library(o2n_common STATIC ${O2N_COMMON})

@@ -416,7 +416,8 @@ typedef struct {
 /* ---- the files ---- */
 
 void o2n_config_defaults(O2nConfig *cfg);
-/* A missing file leaves the defaults and counts as success. */
+/* A missing file leaves the defaults and counts as success. False: there is one that cannot be
+   read, and saving would lose what it says. */
 bool o2n_config_load(O2nConfig *cfg, const char *path);
 bool o2n_config_save(const O2nConfig *cfg, const char *path);
 /* Reads a profile and says whose it is: its title ID, or 0 for one that cannot be used

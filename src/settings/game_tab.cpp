@@ -273,7 +273,7 @@ class GameTab : public Page
         const Game* const now = runningGame();
         const bool runs       = now && now->folder == game.folder;
 
-        o2n_config_load(&cfg, file.c_str());
+        readable = o2n_config_load(&cfg, file.c_str());
         if (info)
         {
             o2n_config_game_defaults(&cfg, info);
@@ -319,6 +319,7 @@ class GameTab : public Page
     const O2nGameInfo* const info; // of `game`; null when it is not set up
     const std::string file;        // the settings
     O2nConfig cfg{};
+    bool readable = false; // else a save would lose what the file says
     std::vector<O2nRow> options; // the actions of the cells point into it
     std::vector<std::function<void()>> shown;
     // For work on the background thread that is done when the page may be gone.
@@ -414,7 +415,7 @@ class GameTab : public Page
     // After every change. All settings are shown anew, as one can change what another says.
     void save()
     {
-        if (!o2n_config_save(&cfg, file.c_str()))
+        if (!readable || !o2n_config_save(&cfg, file.c_str()))
             alert("Couldn't save", "Could not write " + file + ".");
         showAll();
     }
