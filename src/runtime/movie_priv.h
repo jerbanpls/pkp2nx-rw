@@ -73,8 +73,16 @@ typedef struct O2nMovieDec {
     uint32_t told;      /* see vpx_first */
 } O2nMovieDec;
 
+/* What the hooks use of the SDK, and the class's table: found by movie.c's list. */
+enum {
+    SDK_vtable, SDK_signal_event, SDK_create_thread, SDK_start_thread, SDK_set_thread_name,
+    SDK_buf_set_data, SDK_buf_set_range, SDK_buf_data, SDK_buf_capacity, SDK_buf_nvn_sync,
+    SDK_md_set_i32, SDK_md_set_rect, SDK_md_find_i32, SDK_COUNT
+};
+
 /* The player. */
 extern struct O2nMovieState {
+    uint64_t sdk[SDK_COUNT];
     O2nMovieDec dec[MV_MAX_DEC];
     VpxWorker worker;
 } g_o2n_movie; /* movie.c */
