@@ -8,7 +8,7 @@
  * rates, memory, the end of the log. It is drawn by the CPU with libnx's
  * console font, into two buffers in turn, and copied by the GPU onto the
  * swapchain image once the game's picture is there. If no present comes for
- * OVL_STALL_NS, o2n_nvn_idle presents the old picture once more from the
+ * OVL_STALL_NS, o2n_nvn_show_stall presents the old picture once more from the
  * service thread, now with a banner that says the game has stalled. */
 enum { ROW_STATUS, ROW_RATES, ROW_MEMORY, ROW_LOG, OVL_ROWS = 8 }; /* the log has the rest */
 #define OVL_LOG_LINES (OVL_ROWS - ROW_LOG)
@@ -86,7 +86,7 @@ static struct {
     uint64_t mem_used, mem_total, mem_low_free;
 } g_ovl_nums;
 
-/* The game's last present, for the stall banner: o2n_nvn_idle shows its
+/* The game's last present, for the stall banner: o2n_nvn_show_stall shows its
    picture again. */
 static struct {
     uint32_t q, w, idx;     /* queue and window slot (0: none yet), window texture */
@@ -168,8 +168,8 @@ ovl_row(uint32_t *px, uint32_t row, uint32_t ink, uint32_t paper, const char *fm
     const size_t len = o2n_strnlen(cells, OVL_COLS);
     memset(cells + len, ' ', OVL_COLS - len);
     cells[OVL_COLS] = 0;
-    o2n_draw_text(px, OVL_W, OVL_W, OVL_H, 0, row * O2N_GLYPH_H, cells, &g_letters.font, ink,
-                  paper);
+    const O2nCanvas strip = {px, OVL_W, OVL_W, OVL_H};
+    o2n_draw_text(&strip, 0, row * O2N_GLYPH_H, cells, &g_letters.font, ink, paper);
 }
 
 /* The first row: how the game runs, or since when it does not. */
@@ -332,7 +332,8 @@ static void bisect_label(uint32_t *px, uint32_t phase)
     static uint32_t text[O2N_GLYPH_H][W];
     char t[BIS_COLS + 1];
     o2n_snprintf(t, sizeof(t), "P %-4u", phase);
-    o2n_draw_text(&text[0][0], W, W, O2N_GLYPH_H, 0, 0, t, &g_letters.font, INK_WHITE, INK_BLACK);
+    const O2nCanvas label = {&text[0][0], W, W, O2N_GLYPH_H};
+    o2n_draw_text(&label, 0, 0, t, &g_letters.font, INK_WHITE, INK_BLACK);
     for (uint32_t y = 0; y < BIS_H; y++) {
         for (uint32_t x = 0; x < BIS_W; x++) {
             if (y < BIS_TEXT_H) {
@@ -637,14 +638,14 @@ static int image_take(NvnQueueHost *q, NvnWinHost *w)
         (void)o2n_nvn_serve_early();
     }
     const int img = dkQueueAcquireImage(q->q, w->sc);
-    queue_sent(q->q);
+    queue_got_work(q);
     return img;
 }
 
 static void image_present(NvnQueueHost *q, NvnWinHost *w, int img)
 {
     dkQueuePresentImage(q->q, w->sc, img);
-    queue_sent(q->q);
+    queue_got_work(q);
 }
 
 /* The frame gen diag line's counts and times over its 600 frames. */

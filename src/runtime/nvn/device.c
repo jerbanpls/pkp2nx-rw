@@ -35,17 +35,11 @@ static void nvnDeviceBuilderSetDefaults(NvnDevBuilder *b)
 }
 SETTER(nvnDeviceBuilderSetFlags, NvnDevBuilder, int, flags)
 
-/* The time source the recorder (o2n/nvn_cmd.h) measures the game's memory
-   callbacks with. */
-static uint64_t cb_clock(void)
-{
-    return armGetSystemTick();
-}
-
 static bool nvnDeviceInitialize(NvnDev *dev, const NvnDevBuilder *b)
 {
     FIRST("nvnDeviceInitialize");
-    g_o2n_nvn_cb_clock = cb_clock;
+    /* The recorder (o2n/nvn_cmd.h) times the game's memory callbacks. */
+    g_o2n_nvn_cb_clock = armGetSystemTick;
     *dev = (NvnDev){.flags = b->flags, .magic = NVN_DEV_MAGIC};
     g_nvn.depth = dev->depth = NVN_DEPTH_NEAR_IS_MINUS_W;
     g_nvn.origin = dev->origin = NVN_ORIGIN_LOWER_LEFT;
@@ -110,6 +104,7 @@ static void nvnDeviceSetDepthMode(NvnDev *dev, int mode)
     }
 }
 
+/* The texture's id in bits 0 to 19, the sampler's above. */
 static uint64_t nvnDeviceGetTextureHandle(const NvnDev *d, int tex, int samp)
 {
     (void)d;
@@ -231,7 +226,7 @@ static void post_or_run(NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind
 }
 
 static bool g_defer_used; /* the game ever recorded a deferred bind or push */
-static void defer_snapshot(uint64_t handle);
+static void defer_snapshot(uint64_t handle); /* state.c */
 
 /* The first word of the list a handle leads to, if the runtime did not make
    that list; 0 if it did, or if there is nothing to read. */
@@ -276,9 +271,10 @@ static void nvnQueueSubmitCommands(NvnQueue *q, int n, const uint64_t *h)
     q->submits++;
     submit_check(q, n, h, __builtin_return_address(0));
     /* Commands recorded with a value to be read at the submit: read it now. */
-    const bool deferred = __atomic_load_n(&g_defer_used, __ATOMIC_RELAXED);
-    for (int i = 0; deferred && i < n; i++) {
-        defer_snapshot(h[i]);
+    if (__atomic_load_n(&g_defer_used, __ATOMIC_RELAXED)) {
+        for (const uint64_t *list = h; list < h + n; list++) {
+            defer_snapshot(*list);
+        }
     }
     uint64_t flags = pgate_submit_flags();
     ft_ev(FT_SUBMIT, (uint32_t)n, (uint32_t)flags);
@@ -295,30 +291,37 @@ static void nvnQueueFlush(NvnQueue *q)
 static void nvnQueueFinish(NvnQueue *q)
 {
     FIRST("nvnQueueFinish");
-    uint32_t slot = queue_slot(q);
+    enum { ASK_FENCE, ASK_WAIT, NOT_YET = 1 };
+    const uint32_t slot = queue_slot(q);
     if (!slot) {
         return;
     }
     ft_ev(FT_FINISH, 0, 0);
-    /* The first call queues a fence, the next ones wait for it a slice each
-       (result 1: not yet), so other threads get the mailbox in between. */
-    NvnCall c = {.op = NC_QUEUE_FINISH, .a = {slot, 0}};
-    while (rpc(&c) == 1) {
-        c = (NvnCall){.op = NC_QUEUE_FINISH, .a = {slot, 1}};
-    }
+    /* The first call queues a fence, the next ones wait for it a slice each,
+       so other threads get the mailbox in between. */
+    uint32_t answer, ask = ASK_FENCE;
+    do {
+        answer = rpc(&(NvnCall){.op = NC_QUEUE_FINISH, .a = {slot, ask}});
+        ask = ASK_WAIT;
+    } while (answer == NOT_YET);
 }
 
+/* The sync's slot, 0 if s is not a sync. */
 static uint32_t sync_slot(const NvnSync *s)
 {
-    return s && s->magic == NVN_SYNC_MAGIC && s->slot <= NVN_MAX_SYNCS ? s->slot : 0;
+    const bool good = s && s->magic == NVN_SYNC_MAGIC && s->slot <= NVN_MAX_SYNCS;
+    return good ? s->slot : 0;
 }
 
-/* NvnSyncHost.state 3 (gpu_present_wait = game): the sync stands for a window
-   texture, to be free once present present_at has run; then it is 2. This
-   leaves state 3 for `to` unless something else already did. */
+/* NvnSyncHost.state. The last one is for gpu_present_wait = game: the sync
+   stands for a window texture, to be free once present present_at has run;
+   then it is signalled. */
+enum { SYNC_UNFENCED, SYNC_FENCED, SYNC_SIGNALLED, SYNC_PRESENT };
+
+/* From SYNC_PRESENT to `to`, unless something else already changed it. */
 static void sync_leave_present(NvnSyncHost *h, uint32_t to)
 {
-    uint32_t present = 3;
+    uint32_t present = SYNC_PRESENT;
     __atomic_compare_exchange_n(&h->state, &present, to, false, __ATOMIC_ACQ_REL,
                                 __ATOMIC_RELAXED);
 }
@@ -328,7 +331,7 @@ static void sync_leave_present(NvnSyncHost *h, uint32_t to)
 static void sync_fenced(uint32_t slot)
 {
     if (slot) {
-        sync_leave_present(&g_nvn.syncs[slot - 1], 0);
+        sync_leave_present(&g_nvn.syncs[slot - 1], SYNC_UNFENCED);
     }
 }
 
@@ -356,7 +359,7 @@ static uint32_t wait_bin(uint64_t ticks)
 static void feed_fenced(void)
 {
     note_thread(&g_o2n_feed_tls, &g_nvn_feed.fence.tid);
-    uint64_t since = __atomic_exchange_n(&g_feed_ret, 0, __ATOMIC_ACQ_REL);
+    uint64_t since = __atomic_exchange_n(&g_followed.wait_ended, 0, __ATOMIC_ACQ_REL);
     if (since) {
         uint64_t gap = armGetSystemTick() - since;
         __atomic_add_fetch(&g_nvn_feed.fence.n, 1, __ATOMIC_RELAXED);
@@ -374,7 +377,7 @@ static void nvnQueueFenceSync(NvnQueue *q, NvnSync *s, int cond, int flags)
         return;
     }
     sync_fenced(slot);
-    if (slot == __atomic_load_n(&g_feed_slot, __ATOMIC_RELAXED)) {
+    if (slot == __atomic_load_n(&g_followed.slot, __ATOMIC_RELAXED)) {
         feed_fenced();
     }
     /* gpu_sync_ahead (nvn_dk.c sync_poll) asks whether a frame that the
@@ -405,7 +408,7 @@ static bool nvnQueueWaitSync(NvnQueue *q, const NvnSync *s)
    last, for a wait that looks at it first (sync_wait_here). */
 static void sync_reset(NvnSyncHost *h)
 {
-    h->state = 0;
+    h->state = SYNC_UNFENCED;
     h->present_at = 0;
     o2n_memset(&h->fence, 0, sizeof(h->fence));
     __atomic_store_n(&h->last.sem, NULL, __ATOMIC_RELAXED);
@@ -435,18 +438,18 @@ static void clear_if(uint32_t *slot, uint32_t was)
 
 static void nvnSyncFinalize(NvnSync *s)
 {
-    uint32_t slot = sync_slot(s);
-    if (slot) {
-        clear_if(&g_nvn_fa.slot, slot);
-        clear_if(&g_feed_slot, slot);
-        /* Queued fences and waits may name the slot: the service thread
-           frees it after them, so no new sync gets it before. */
-        NvnCall c = {.op = NC_SYNC_FINI, .a = {slot}};
-        if (!post(&c, NULL, 0, 4)) {
-            __atomic_store_n(&g_nvn.syncs[slot - 1].used, 0, __ATOMIC_RELEASE);
-        }
-    }
+    const uint32_t slot = sync_slot(s);
     s->magic = 0;
+    if (!slot) {
+        return;
+    }
+    clear_if(&g_nvn_fa.slot, slot);
+    clear_if(&g_followed.slot, slot);
+    /* Queued fences and waits may name the slot: the service thread frees it
+       after them, so no new sync gets it before. */
+    if (!post(&(NvnCall){.op = NC_SYNC_FINI, .a = {slot}}, NULL, 0, 4)) {
+        __atomic_store_n(&g_nvn.syncs[slot - 1].used, 0u, __ATOMIC_RELEASE);
+    }
 }
 
 /* Sleeps until *word is no longer `seen`, at most `left` ns and 100 ms: the
@@ -457,18 +460,21 @@ static void wait_word(uint32_t *word, uint32_t seen, uint64_t left)
                       (s64)(left < 100000000ull ? left : 100000000ull));
 }
 
-/* One look at such a sync: the answer for the game, or PRESENT_TO_COME.
-   *run: how many presents had run. */
-enum { PRESENT_TO_COME = -2 };
+/* One look at a sync in SYNC_PRESENT: the answer for the game, or one of
+   these. *run: how many presents had run. */
+enum {
+    PRESENT_FENCED = -1, /* it got a fence meanwhile */
+    PRESENT_TO_COME = -2
+};
 static int present_sync_look(NvnSyncHost *h, uint32_t at, bool slept, uint32_t *run)
 {
     *run = __atomic_load_n(&g_nvn_post.presents_run, __ATOMIC_ACQUIRE);
     if ((int32_t)(*run - at) >= 0) {
-        sync_leave_present(h, 2);
+        sync_leave_present(h, SYNC_SIGNALLED);
         return slept ? NVN_SYNC_CONDITION_SATISFIED : NVN_SYNC_ALREADY_SIGNALED;
     }
-    if (__atomic_load_n(&h->state, __ATOMIC_ACQUIRE) != 3) {
-        return -1;
+    if (__atomic_load_n(&h->state, __ATOMIC_ACQUIRE) != SYNC_PRESENT) {
+        return PRESENT_FENCED;
     }
     return o2n_gfx_stuck() ? NVN_SYNC_FAILED : PRESENT_TO_COME;
 }
@@ -490,10 +496,10 @@ static uint64_t wait_left(const TimedWait *w)
     return spent < w->limit ? w->limit - spent : 0;
 }
 
-/* nvnSyncWait for a window texture (state 3): until present present_at has
+/* nvnSyncWait for a window texture (SYNC_PRESENT): until present present_at has
    run. Here in the game's thread, as the console's driver waits for the
-   display, so that the mailbox is free for other threads. -1: the sync was
-   fenced meanwhile, and the wait is for that fence. */
+   display, so that the mailbox is free for other threads. PRESENT_FENCED: the
+   wait is for that fence now. */
 static int present_sync_wait(NvnSyncHost *h, uint64_t timeout)
 {
     const uint32_t at = __atomic_load_n(&h->present_at, __ATOMIC_RELAXED);
@@ -568,7 +574,7 @@ static bool sync_fences_try(const NvnSyncHost *h, SyncFences *f)
         return false;
     }
     f->in_row = last_on < NVN_MAX_QUEUES && prev_on == last_on &&
-                number == __atomic_load_n(&g_nvn_sync_pub[last_on], __ATOMIC_ACQUIRE);
+                number == __atomic_load_n(&g_nvn.fences_published[last_on], __ATOMIC_ACQUIRE);
     return true;
 }
 
@@ -584,9 +590,10 @@ static bool sync_fences(const NvnSyncHost *h, SyncFences *f)
     return true;
 }
 
-/* A thread that waits for the GPU first spins, then looks at this interval. */
-#define SYNC_SPIN_NS 20000ull
-#define SYNC_LOOK_NS 100000ull
+/* How a thread waits for the GPU, in ns: it spins at first, as most waits are
+   short, and then looks from time to time. Seldom looks cost frame time at the
+   frame's end, more spinning costs a core. */
+enum { SYNC_SPIN_NS = 20000, SYNC_LOOK_NS = 100000 };
 
 /* The game has the GPU's answer: the service thread first converts the
    timestamps it may read now, as it does for NC_SYNC_POLL
@@ -642,6 +649,7 @@ typedef struct {
     bool counted;  /* for the log: why it could not end sooner */
     uint32_t done; /* how many of the sync's queued fences had run */
     SyncFences f;
+    int32_t boost; /* what o2n_gfx_unboost takes back, -1: nothing */
 } FenceWait;
 
 static FenceSeen fence_look(FenceWait *w)
@@ -653,7 +661,7 @@ static FenceSeen fence_look(FenceWait *w)
     if ((int32_t)(__atomic_load_n(&w->h->posted, __ATOMIC_ACQUIRE) - w->done) > 0) {
         return FENCE_QUEUED;
     }
-    if (__atomic_load_n(&w->h->state, __ATOMIC_ACQUIRE) != 1 || !sync_fences(w->h, &w->f) ||
+    if (__atomic_load_n(&w->h->state, __ATOMIC_ACQUIRE) != SYNC_FENCED || !sync_fences(w->h, &w->f) ||
         !w->f.last.word) {
         return FENCE_ELSEWHERE;
     }
@@ -674,6 +682,22 @@ static FenceSeen fence_look(FenceWait *w)
     return FENCE_WITH_GPU;
 }
 
+/* The thread sleeps for a part of the `left` ns, after a look that saw the
+   fence queued or with the GPU. From the first sleep of a wait on it runs one
+   priority step up. */
+static void fence_sleep(FenceWait *w, FenceSeen seen, uint64_t left)
+{
+    if (w->boost < 0) {
+        w->boost = o2n_gfx_boost();
+    }
+    if (seen == FENCE_QUEUED) {
+        o2n_gfx_kick();
+        wait_word(&w->h->done, w->done, left);
+    } else {
+        svcSleepThread((s64)(left < SYNC_LOOK_NS ? left : SYNC_LOOK_NS));
+    }
+}
+
 /* nvnSyncWait for a fence queued on a queue, in the game's own thread, as in
    the console's driver: a wait in the service thread would keep the mailbox,
    and with it the replay and every other thread's calls. First the fence has
@@ -683,12 +707,11 @@ static FenceSeen fence_look(FenceWait *w)
    thread. */
 static int sync_wait_here(uint32_t slot, uint64_t timeout, bool *waited)
 {
-    FenceWait w = {.h = &g_nvn.syncs[slot - 1]};
+    FenceWait w = {.h = &g_nvn.syncs[slot - 1], .boost = -1};
     w.may_lead = __atomic_load_n(&g_nvn_fa.on, __ATOMIC_RELAXED) &&
                  slot == __atomic_load_n(&g_nvn_fa.slot, __ATOMIC_RELAXED) &&
                  tls_self() == __atomic_load_n(&g_nvn_feed.window.tls, __ATOMIC_RELAXED);
     const TimedWait t = wait_begin(timeout);
-    int32_t boosted = -1;
     int result = -1;
     FenceSeen seen;
     while ((seen = fence_look(&w)) == FENCE_QUEUED || seen == FENCE_WITH_GPU) {
@@ -700,20 +723,12 @@ static int sync_wait_here(uint32_t slot, uint64_t timeout, bool *waited)
         }
         *waited = true;
         if (seen == FENCE_WITH_GPU && timeout - left < SYNC_SPIN_NS) {
-            __asm__ volatile("yield"); /* the GPU is often just about done */
-            continue;
-        }
-        if (boosted < 0) {
-            boosted = o2n_gfx_boost();
-        }
-        if (seen == FENCE_WITH_GPU) {
-            svcSleepThread((s64)(left < SYNC_LOOK_NS ? left : SYNC_LOOK_NS));
+            __asm__ volatile("yield");
         } else {
-            o2n_gfx_kick();
-            wait_word(&w.h->done, w.done, left);
+            fence_sleep(&w, seen, left);
         }
     }
-    o2n_gfx_unboost(boosted);
+    o2n_gfx_unboost(w.boost);
     if (*waited) {
         __atomic_fetch_add(&g_nvn_waited.ticks[0], armGetSystemTick() - t.began, __ATOMIC_RELAXED);
     }
@@ -759,8 +774,8 @@ static int sync_wait(const NvnSync *s, uint64_t timeout)
         return NVN_SYNC_FAILED;
     }
     NvnSyncHost *const h = &g_nvn.syncs[slot - 1];
-    int result = -1;
-    if (__atomic_load_n(&h->state, __ATOMIC_ACQUIRE) == 3) {
+    int result = PRESENT_FENCED;
+    if (__atomic_load_n(&h->state, __ATOMIC_ACQUIRE) == SYNC_PRESENT) {
         result = present_sync_wait(h, timeout);
     }
     if (result >= 0) {
@@ -770,7 +785,7 @@ static int sync_wait(const NvnSync *s, uint64_t timeout)
        wait for a fence of a shown frame may end before the GPU has passed
        it. The service thread decides that. */
     const bool hidden = pgate_frame() == 2;
-    bool waited = false;
+    bool waited = false; /* this thread, already before it asks the service */
     if (!hidden || !__atomic_load_n(&h->ahead, __ATOMIC_ACQUIRE)) {
         const TimedWait t = wait_begin(timeout);
         result = sync_wait_here(slot, timeout, &waited);
@@ -787,8 +802,8 @@ static void feed_window_waited(uint64_t end, uint64_t took)
     note_thread(&g_nvn_feed.window.tls, &g_nvn_feed.window.tid);
     __atomic_add_fetch(&g_nvn_feed.window.bins[wait_bin(took)], 1, __ATOMIC_RELAXED);
     __atomic_add_fetch(&g_nvn_feed.window.ticks, took, __ATOMIC_RELAXED);
-    g_win_dur = took;
-    __atomic_store_n(&g_win_ret, end, __ATOMIC_RELEASE);
+    g_window_wait.took = took;
+    __atomic_store_n(&g_window_wait.ended, end, __ATOMIC_RELEASE);
 }
 
 /* A fence wait ended at tick `end`. If it is the window texture thread's first
@@ -797,20 +812,20 @@ static void feed_window_waited(uint64_t end, uint64_t took)
 static void feed_control(uint64_t end)
 {
     static const uint16_t upto[7] = {250, 300, 320, 330, 340, 400, 500}; /* 0.1 ms */
-    const uint64_t window = __atomic_load_n(&g_win_ret, __ATOMIC_ACQUIRE);
+    const uint64_t window = __atomic_load_n(&g_window_wait.ended, __ATOMIC_ACQUIRE);
     if (!window || tls_self() != __atomic_load_n(&g_nvn_feed.window.tls, __ATOMIC_RELAXED)) {
         return;
     }
-    __atomic_store_n(&g_win_ret, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_window_wait.ended, 0, __ATOMIC_RELAXED);
     const uint64_t between = end - window, tenths = armTicksToNs(between) / 100000u;
     uint32_t bin = 7;
     while (bin && tenths < upto[bin - 1]) {
         bin--;
     }
     __atomic_add_fetch(&g_nvn_feed.pair_bins[bin], 1, __ATOMIC_RELAXED);
-    g_ctl_t[g_ctl_n % 8] = between;
-    g_ctl_w[g_ctl_n % 8] = g_win_dur;
-    g_ctl_n++;
+    __auto_type pair = &g_window_wait.last[g_window_wait.pairs++ % 8];
+    pair->between = between;
+    pair->took = g_window_wait.took;
 }
 
 /* A wait for a fence of sync slot ended at tick `end` after `took`. Not inlined:
@@ -819,11 +834,11 @@ static __attribute__((noinline)) void feed_fence_waited(uint32_t slot, uint64_t 
 {
     feed_control(end);
     __atomic_add_fetch(&g_sync_waited[slot - 1].ticks, took, __ATOMIC_RELAXED);
-    if (__atomic_load_n(&g_feed_slot, __ATOMIC_RELAXED) != slot) {
+    if (__atomic_load_n(&g_followed.slot, __ATOMIC_RELAXED) != slot) {
         return;
     }
     note_thread(&g_nvn_feed.wait.tls, &g_nvn_feed.wait.tid);
-    __atomic_store_n(&g_feed_ret, end, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_followed.wait_ended, end, __ATOMIC_RELEASE);
     __atomic_add_fetch(&g_nvn_feed.wait.n, 1, __ATOMIC_RELAXED);
     __atomic_add_fetch(&g_nvn_feed.wait.ticks, took, __ATOMIC_RELAXED);
 }
@@ -847,9 +862,9 @@ static int nvnSyncWait(const NvnSync *s, uint64_t timeout)
     uint64_t start = armGetSystemTick();
     int result = sync_wait(s, timeout);
     uint64_t end = armGetSystemTick(), took = end - start;
-    if (state >= 2) {
+    if (state >= SYNC_SIGNALLED) {
         feed_window_waited(end, took);
-    } else if (state == 1) {
+    } else if (state == SYNC_FENCED) {
         feed_fence_waited(slot, end, took);
     }
     uint64_t us = armTicksToNs(took) / 1000u;

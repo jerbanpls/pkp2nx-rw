@@ -191,7 +191,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         break;
     case OP_BARRIER:
         barrier(q, w->words[0]);
-        fp_count(q, true, w->words[0]);
+        fp_barrier(q, w->words[0]);
         break;
     case OP_FENCE:
         op_fence(q, w);
@@ -371,10 +371,9 @@ static __attribute__((noinline)) O2nNvnWalk list_walk(NvnQueueHost *q, uint64_t 
     return walk;
 }
 
-/* From the reports below. */
-enum { DS_START, DS_MID, DS_END }; /* a mark for draw_timing: where in a submit */
-static void ds_mark(NvnQueueHost *q, uint16_t ent, int kind);
-static bool fp_mark(NvnQueueHost *q, uint32_t kind);
+/* From the reports below: GPU timestamps. */
+static void ds_submit(NvnQueueHost *q, bool begins);
+static bool fp_mark(NvnQueueHost *q, uint32_t kind, uint8_t from);
 
 /* What this submit's records are replayed with: nothing is taken as known of
    the state sent before it. */
@@ -383,7 +382,7 @@ static void submit_begin(NvnQueueHost *q, uint32_t flags)
     NvnReplayState *rs = &q->rs;
     rs->unshown = (flags & NVN_SUBMIT_UNSHOWN) != 0;
     rs->pgate = nvn_pgate_on();
-    g_pg_unshown += rs->unshown;
+    g_pg.unshown_submits += rs->unshown;
     o2n_nvn_nocpu_sweep();
     /* These two settings count as they are now for the whole submit. */
     const bool info = o2n_log_get_level() >= O2N_LOG_INFO;
@@ -423,9 +422,9 @@ static void submit_end(NvnQueueHost *q, SubmitSplit *split, uint64_t ticks, uint
     sum->ticks += ticks;
     sum->recs += records;
     if (split->timed) {
-        (void)fp_mark(q, O2N_PT_SUBMIT_END);
+        (void)fp_mark(q, O2N_PT_SUBMIT_END, O2N_PT_FROM_SUBMIT);
     }
-    ds_mark(q, O2N_DT_NONE, DS_END);
+    ds_submit(q, false);
     cs_submit_edge(); /* no clear stays armed for the next */
     q->rs.unshown = 0; /* the submit's marks still say what it was */
     ring_submit(q);
@@ -440,8 +439,8 @@ static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint3
         return k_fail;
     }
     submit_begin(q, flags);
-    const bool timed = fp_mark(q, O2N_PT_SUBMIT_START);
-    ds_mark(q, O2N_DT_NONE, DS_START);
+    const bool timed = fp_mark(q, O2N_PT_SUBMIT_START, O2N_PT_FROM_SUBMIT);
+    ds_submit(q, true);
     read_begin();
     const uint64_t before = q->records, start = armGetSystemTick();
     SubmitSplit *const split = &g_split[slot - 1];

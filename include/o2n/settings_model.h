@@ -18,7 +18,7 @@ typedef struct {
     uint32_t member[O2N_OPTION_MAX]; /* option indices */
     uint32_t count;       /* how many */
     bool group;           /* a "group:value" row */
-    int none_member;      /* the choice for none */
+    uint32_t none_option; /* the option that is on with none of them, its index + 1, or 0 */
     bool swaps;           /* the options swap shaders */
 } O2nOptionRow;
 
@@ -34,8 +34,7 @@ bool o2n_option_row_set(const O2nGameInfo *gi, O2nConfig *cfg,
 /* texts of the row, of a choice, and its help */
 void o2n_option_row_title(const O2nGameInfo *gi, const O2nOptionRow *row,
                           char *out, size_t outsz);
-void o2n_option_row_value(const O2nGameInfo *gi, const O2nConfig *cfg,
-                          const O2nOptionRow *row, int choice,
+void o2n_option_row_value(const O2nGameInfo *gi, const O2nOptionRow *row, int choice,
                           char *out, size_t outsz);
 /* help */
 void o2n_option_row_note(const O2nGameInfo *gi, const O2nConfig *cfg,

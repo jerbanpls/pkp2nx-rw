@@ -242,62 +242,72 @@ static uint64_t fingerprint(const O2nPassShape *s)
     return (value ^ value>>32) | 1;
 }
 
+static unsigned listed(const O2nPassTable *t, const O2nPassShape *s, uint64_t key)
+{
+    for (unsigned i=O2N_PT_FIRST; i<O2N_PT_SHAPES; ++i) {
+        const O2nPassShape *have = &t->e[i].shape;
+        if (t->key[i] == key && have->w == s->w && have->h == s->h && family(have,s)) return i;
+    }
+    return 0;
+}
+
+/* Where a pass that is not listed could go; 0: there is none such. */
+typedef struct {
+    unsigned empty, oldest;
+    unsigned resting, busy; /* another size of the pass, not used or used in this frame */
+} Openings;
+
+static void keep_nearest(const O2nPassTable *t, const O2nPassShape *s, unsigned *best, unsigned i)
+{
+    if (!*best || apart(&t->e[i].shape,s) < apart(&t->e[*best].shape,s)) *best = i;
+}
+
+static Openings openings(const O2nPassTable *t, const O2nPassShape *s, uint64_t frame)
+{
+    Openings o = {0};
+    for (unsigned i=O2N_PT_FIRST; i<O2N_PT_SHAPES; ++i) {
+        const O2nPassEnt *e = t->e+i;
+        if (!e->used && !o.empty) o.empty = i;
+        if (e->used && (!o.oldest || e->last < t->e[o.oldest].last)) o.oldest = i;
+        if (e->used && scalable(&e->shape,s))
+            keep_nearest(t,s,e->last < frame ? &o.resting : &o.busy,i);
+    }
+    return o;
+}
+
+/* The work of an entry that is about to be used for another pass. */
+static void hand_over(O2nPassTable *t, unsigned index)
+{
+    const unsigned to = sibling(t,index);
+    if (to) combine(t->e+to,t->e+index);
+    else add_work(t->e+O2N_PT_OTHER,t->e+index);
+}
+
 uint32_t o2n_pt_find(O2nPassTable *t, const O2nPassShape *s, uint64_t frame, uint64_t keep_after)
 {
-    uint64_t key = fingerprint(s);
-    for (unsigned i=O2N_PT_FIRST; i<O2N_PT_SHAPES; ++i) {
-        if (t->key[i] != key) continue;
-        O2nPassEnt *e = t->e+i;
-        if (e->shape.w == s->w && e->shape.h == s->h && family(&e->shape,s)) {
-            e->last = frame;
-            target_of(e,s);
-            return i;
+    const uint64_t key = fingerprint(s);
+    unsigned at = listed(t,s,key);
+    if (!at) {
+        const Openings o = openings(t,s,frame);
+        /* Another size that this frame does not use goes on as this one, with its work. */
+        at = o.resting ? o.resting : o.empty;
+        if (!at && t->e[o.oldest].last < keep_after) {
+            hand_over(t,o.oldest);
+            at = o.oldest;
         }
+        if (!at) {
+            /* No room: counted with another size of the pass, or with all the others. */
+            if (o.busy) target_of(t->e+o.busy,s);
+            else t->e[O2N_PT_OTHER].last = frame;
+            return o.busy ? o.busy : O2N_PT_OTHER;
+        }
+        if (at != o.resting) t->e[at] = (O2nPassEnt){.used=true};
+        t->e[at].shape = *s;
+        t->key[at] = key;
     }
-    /* Not listed: take over another size of the pass that this frame does not
-     * use, else a free entry, else the oldest. */
-    unsigned empty = 0, oldest = 0;
-    unsigned best[2] = {0,0}, distance[2] = {0,0};
-    for (unsigned i=O2N_PT_FIRST; i<O2N_PT_SHAPES; ++i) {
-        O2nPassEnt *e = t->e+i;
-        if (!e->used) {
-            if (!empty) empty = i;
-            continue;
-        }
-        if (!oldest || e->last < t->e[oldest].last) oldest = i;
-        if (!scalable(&e->shape,s)) continue;
-        unsigned recent = e->last >= frame, diff = apart(&e->shape,s);
-        if (!best[recent] || diff < distance[recent]) {
-            distance[recent] = diff;
-            best[recent] = i;
-        }
-    }
-    unsigned chosen = best[0];
-    if (!chosen) {
-        chosen = empty;
-        if (!chosen && t->e[oldest].last < keep_after) {
-            unsigned to = sibling(t,oldest);
-            if (to) combine(t->e+to,t->e+oldest);
-            else add_work(t->e+O2N_PT_OTHER,t->e+oldest);
-            chosen = oldest;
-        }
-        if (!chosen) {
-            /* No room. Another size of the pass has this one's work too. */
-            if (best[1]) {
-                target_of(t->e+best[1],s);
-                return best[1];
-            }
-            t->e[O2N_PT_OTHER].last = frame;
-            return O2N_PT_OTHER;
-        }
-        t->e[chosen] = (O2nPassEnt){.used=true};
-    }
-    O2nPassEnt *dest = t->e+chosen;
-    dest->last = frame;
-    dest->shape = *s;
-    t->key[chosen] = key;
-    target_of(dest,s);
-    return chosen;
+    t->e[at].last = frame;
+    target_of(t->e+at,s);
+    return at;
 }
 
 /* Clears what was measured. Shape, last frame and the vote hints stay. */
@@ -321,73 +331,113 @@ static void growth(uint64_t *sum, const uint64_t *const *ctr, unsigned n, unsign
     }
 }
 
-bool o2n_pt_charge(O2nPassTable *t, const uint64_t *ts, const uint8_t *kind,
-                   const uint8_t *shape, uint32_t n, const uint64_t *const *ctr,
-                   uint64_t *busy, uint64_t *end, uint32_t *timed)
+/* Gives a submit's stretches to the passes, also to one that was merged away since the
+ * marks were set: the log's sum over all entries has it. */
+static void charge_submit(O2nPassTable *t, const O2nPassStamps *s, unsigned first, unsigned last)
 {
-    *busy = *end = 0;
-    *timed = 0;
-    if (n && !ts[n-1]) return false;
-    unsigned begin = n;
-    for (unsigned i=0; i<n; ++i) {
-        if (kind[i] == O2N_PT_SUBMIT_START) {
-            begin = ts[i] ? i : n;
-            continue;
-        }
-        if (begin == n) continue;
-        if (!ts[i] || ts[i]<ts[i-1]) {
-            begin = n;
-            continue;
-        }
-        if (kind[i] != O2N_PT_SUBMIT_END) continue;
-        /* Every time of this submit is written and in order. */
-        for (unsigned j=begin+1; j<=i; ++j) {
-            if (shape[j] >= O2N_PT_SHAPES) continue;
-            O2nPassEnt *e = t->e+shape[j];
-            e->ticks += ts[j]-ts[j-1];
-            growth(e->ctr,ctr,O2N_PT_CTRS,j);
-        }
-        *busy += ts[i]-ts[begin];
-        *end = ts[i];
-        ++*timed;
-        begin = n;
+    for (unsigned i=first+1; i<=last; ++i) {
+        if (s->pass[i] >= O2N_PT_SHAPES) continue;
+        O2nPassEnt *e = t->e+s->pass[i];
+        e->ticks += s->ts[i]-s->ts[i-1];
+        growth(e->ctr,s->ctr,O2N_PT_CTRS,i);
+    }
+}
+
+/* The start of the submit that ends at a stamp, if all its stamps are written and in
+ * order; else the end itself. */
+static unsigned whole_submit(const O2nPassStamps *s, unsigned end)
+{
+    unsigned at = end;
+    while (at && s->ts[at-1] && s->ts[at-1] <= s->ts[at] && s->kind[at-1] == O2N_PT_BIND) --at;
+    const bool begun = at && s->kind[at-1] == O2N_PT_SUBMIT_START && s->ts[at-1] &&
+                       s->ts[at-1] <= s->ts[at];
+    return begun ? at-1 : end;
+}
+
+bool o2n_pt_charge(O2nPassTable *t, const O2nPassStamps *s, O2nPassTime *out)
+{
+    *out = (O2nPassTime){0};
+    if (s->n && !s->ts[s->n-1]) return false;
+    for (unsigned end=0; end<s->n; ++end) {
+        if (s->kind[end] != O2N_PT_SUBMIT_END || !s->ts[end]) continue;
+        const unsigned first = whole_submit(s,end);
+        if (first == end) continue;
+        charge_submit(t,s,first,end);
+        out->busy += s->ts[end]-s->ts[first];
+        out->end = s->ts[end];
+        ++out->submits;
     }
     return true;
 }
 
-void o2n_pt_gaps(const uint64_t *ts, const uint8_t *kind, const uint8_t *from, uint32_t n,
-                 uint64_t *split, uint64_t *split_unshown, uint64_t *submit, uint64_t *first)
+/* The time between the submit that ends just before a stamp and the one that it starts. */
+static uint64_t gap_before(const O2nPassStamps *s, unsigned start)
 {
-    *split = *split_unshown = *submit = *first = 0;
-    for (unsigned i=0; i<n; ++i) {
-        if (kind[i] != O2N_PT_SUBMIT_START || !ts[i]) continue;
-        if (!*first) *first = ts[i];
-        if (!i || kind[i-1]!=O2N_PT_SUBMIT_END || !ts[i-1] || ts[i]<=ts[i-1]) continue;
-        uint64_t gap = ts[i]-ts[i-1];
-        unsigned origin = from[i] & ~O2N_PT_FROM_UNSHOWN;
-        if (origin == O2N_PT_FROM_SUBMIT) *submit += gap;
-        if (origin == O2N_PT_FROM_SPLIT) {
-            *split += gap;
-            if (from[i]&O2N_PT_FROM_UNSHOWN) *split_unshown += gap;
-        }
-    }
+    if (!start || s->kind[start-1] != O2N_PT_SUBMIT_END) return 0;
+    const uint64_t ended = s->ts[start-1], began = s->ts[start];
+    return ended && began > ended ? began-ended : 0;
 }
 
-uint32_t o2n_pt_order(const O2nPassTable *t, uint8_t *order, uint32_t max)
+O2nPassGaps o2n_pt_gaps(const O2nPassStamps *s)
 {
-    unsigned used = 0;
-    for (unsigned i=0; i<O2N_PT_SHAPES; ++i) {
-        uint64_t ticks = t->e[i].ticks;
-        if (!t->e[i].used || !ticks) continue;
-        unsigned at = used;
-        while (at && t->e[order[at-1]].ticks < ticks) {
-            if (at < max) order[at] = order[at-1];
-            --at;
+    O2nPassGaps gaps = {0};
+    for (unsigned i=0; i<s->n; ++i) {
+        if (s->kind[i] != O2N_PT_SUBMIT_START || !s->ts[i]) continue;
+        if (!gaps.first) gaps.first = s->ts[i];
+        const uint64_t gap = gap_before(s,i);
+        const bool unshown = s->from[i] & O2N_PT_FROM_UNSHOWN;
+        switch (s->from[i] & ~O2N_PT_FROM_UNSHOWN) {
+        case O2N_PT_FROM_SUBMIT: gaps.late += gap; break;
+        case O2N_PT_FROM_SPLIT:
+            gaps.split += gap;
+            gaps.split_unshown += unshown ? gap : 0;
+            break;
         }
-        if (at < max) order[at] = i;
-        if (used < max) ++used;
     }
-    return used;
+    return gaps;
+}
+
+/* The time of an entry of a table; 0 for one not in use. */
+typedef uint64_t (*TimeOf)(const void *table, unsigned entry);
+
+static uint64_t pass_time(const void *table, unsigned entry)
+{
+    const O2nPassEnt *e = ((const O2nPassTable *)table)->e+entry;
+    return e->used ? e->ticks : 0;
+}
+
+static uint64_t draw_time(const void *table, unsigned entry)
+{
+    const O2nDrawEnt *e = ((const O2nDrawTable *)table)->e+entry;
+    return e->used ? e->ticks : 0;
+}
+
+/* Numbers of the entries that have time, the most first and equal ones by number. */
+static uint32_t most_time_first(const void *table, TimeOf time_of, unsigned entries,
+                                uint16_t *order, uint32_t max)
+{
+    uint32_t n = 0;
+    for (unsigned i=0; i<entries; ++i) {
+        const uint64_t mine = time_of(table,i);
+        if (!mine) continue;
+        uint32_t at = n;
+        for (; at && time_of(table,order[at-1]) < mine; --at)
+            if (at < max) order[at] = order[at-1];
+        if (at >= max) continue;
+        order[at] = (uint16_t)i;
+        if (n < max) ++n;
+    }
+    return n;
+}
+
+uint32_t o2n_pt_order(const O2nPassTable *t, uint16_t *order, uint32_t max)
+{
+    return most_time_first(t,pass_time,O2N_PT_SHAPES,order,max);
+}
+
+uint32_t o2n_dt_order(const O2nDrawTable *t, uint16_t *order, uint32_t max)
+{
+    return most_time_first(t,draw_time,O2N_DT_ENTRIES,order,max);
 }
 
 void o2n_dt_init(O2nDrawTable *table)
@@ -397,61 +447,48 @@ void o2n_dt_init(O2nDrawTable *table)
 
 uint16_t o2n_dt_find(O2nDrawTable *t, uint8_t pass, uint64_t vs, uint64_t ps, uint64_t frame)
 {
-    unsigned hole = O2N_DT_NONE;
-    for (unsigned i=0; i<O2N_DT_ENTRIES; ++i) {
-        O2nDrawEnt *e = t->e+i;
-        if (!e->used) {
-            if (hole == O2N_DT_NONE) hole = i;
-        } else if (e->pass==pass && e->vs==vs && e->ps==ps) {
-            e->last = frame;
-            return i;
-        }
+    O2nDrawEnt *spare = NULL;
+    for (O2nDrawEnt *e=t->e; e!=t->e+O2N_DT_ENTRIES; ++e) {
+        const bool same = e->used && e->pass==pass && e->vs==vs && e->ps==ps;
+        if (same || (!spare && !e->used)) spare = e;
+        if (same) break;
     }
-    if (hole != O2N_DT_NONE)
-        t->e[hole] = (O2nDrawEnt){.used=true,.pass=pass,.vs=vs,.ps=ps,.last=frame};
-    return hole;
+    if (!spare) return O2N_DT_NONE;
+    if (!spare->used) *spare = (O2nDrawEnt){.used=true,.pass=pass,.vs=vs,.ps=ps};
+    spare->last = frame;
+    return (uint16_t)(spare-t->e);
 }
 
-bool o2n_dt_charge(O2nDrawTable *t, const uint64_t *ts, const uint16_t *ent, const bool *start,
-                   uint32_t n, const uint64_t *const *ctr, uint64_t *busy)
+/* The draw's entry for the stretch from one stamp to the next, or NULL. */
+static O2nDrawEnt *timed_draw(O2nDrawTable *t, const O2nDrawStamps *s, unsigned from)
 {
-    *busy = 0;
-    if (!n || !ts[n-1]) return false;
-    unsigned begin = 0;
-    for (unsigned i=0; i<n; ++i) {
-        if (start[i]) begin = i;
-        if ((i+1==n || start[i+1]) && ts[begin] && ts[i] >= ts[begin])
-            *busy += ts[i]-ts[begin];
-        if (i==begin || ent[i-1]>=O2N_DT_ENTRIES || !t->e[ent[i-1]].used) continue;
-        if (!ts[i-1] || !ts[i] || ts[i]<ts[i-1]) {
+    const uint16_t i = s->draw[from];
+    return i < O2N_DT_ENTRIES && t->e[i].used ? t->e+i : NULL;
+}
+
+bool o2n_dt_charge(O2nDrawTable *t, const O2nDrawStamps *s)
+{
+    const uint64_t *const ts = s->ts;
+    if (!s->n || !ts[s->n-1]) return false;
+    ++t->frames;
+    unsigned first = 0; /* stamp of the submit */
+    for (unsigned i=1; i<=s->n; ++i) {
+        if (i == s->n || s->start[i]) {
+            if (ts[first] && ts[i-1] >= ts[first]) t->busy += ts[i-1]-ts[first];
+            first = i;
+            continue;
+        }
+        O2nDrawEnt *e = timed_draw(t,s,i-1);
+        if (!e) continue;
+        if (!ts[i-1] || ts[i] < ts[i-1]) {
             ++t->lost;
             continue;
         }
-        O2nDrawEnt *e = t->e+ent[i-1];
         e->ticks += ts[i]-ts[i-1];
         ++e->draws;
-        growth(e->ctr,ctr,O2N_DT_CTRS,i);
+        growth(e->ctr,s->ctr,O2N_DT_CTRS,i);
     }
-    t->busy += *busy;
-    ++t->frames;
     return true;
-}
-
-uint32_t o2n_dt_order(const O2nDrawTable *t, uint16_t *order, uint32_t max)
-{
-    unsigned used = 0;
-    for (unsigned i=0; i<O2N_DT_ENTRIES; ++i) {
-        uint64_t ticks = t->e[i].ticks;
-        if (!t->e[i].used || !ticks) continue;
-        unsigned at = used;
-        while (at && t->e[order[at-1]].ticks < ticks) {
-            if (at < max) order[at] = order[at-1];
-            --at;
-        }
-        if (at < max) order[at] = i;
-        if (used < max) ++used;
-    }
-    return used;
 }
 
 void o2n_dt_reset(O2nDrawTable *t, uint64_t keep_after)
@@ -465,33 +502,41 @@ void o2n_dt_reset(O2nDrawTable *t, uint64_t keep_after)
     }
 }
 
+static void add_draws(O2nDrawPassSum *row, const O2nDrawEnt *e)
+{
+    ++row->entries;
+    row->ticks += e->ticks;
+    row->draws += e->draws;
+    for (unsigned c=0; c<O2N_DT_CTRS; ++c) row->ctr[c] += e->ctr[c];
+}
+
+/* Moves the last row up to its place; those before it are sorted, equal ones stay in front. */
+static void sort_in(O2nDrawPassSum *rows, unsigned last)
+{
+    const O2nDrawPassSum moving = rows[last];
+    unsigned at = last;
+    while (at && rows[at-1].ticks < moving.ticks) --at;
+    memmove(rows+at+1,rows+at,(last-at)*sizeof *rows);
+    rows[at] = moving;
+}
+
 uint32_t o2n_dt_by_pass(const O2nDrawTable *t, O2nDrawPassSum out[256], uint64_t *all)
 {
-    uint16_t slot[256] = {0};
-    unsigned count = 0;
-    *all = 0;
-    for (unsigned i=0; i<O2N_DT_ENTRIES; ++i) {
-        const O2nDrawEnt *e = t->e+i;
+    uint16_t row_of[256] = {0}; /* plus one */
+    uint32_t rows = 0;
+    for (const O2nDrawEnt *e=t->e; e!=t->e+O2N_DT_ENTRIES; ++e) {
         if (!e->used || !e->ticks) continue;
-        if (!slot[e->pass]) {
-            out[count] = (O2nDrawPassSum){.pass=e->pass};
-            slot[e->pass] = ++count;
+        if (!row_of[e->pass]) {
+            out[rows] = (O2nDrawPassSum){.pass=e->pass};
+            row_of[e->pass] = (uint16_t)++rows;
         }
-        O2nDrawPassSum *row = out+slot[e->pass]-1;
-        ++row->entries;
-        row->ticks += e->ticks;
-        row->draws += e->draws;
-        *all += e->ticks;
-        for (unsigned c=0; c<O2N_DT_CTRS; ++c) row->ctr[c] += e->ctr[c];
+        add_draws(out+row_of[e->pass]-1,e);
     }
-    for (unsigned i=1; i<count; ++i) {
-        O2nDrawPassSum item = out[i];
-        unsigned j = i;
-        while (j && out[j-1].ticks < item.ticks) {
-            out[j] = out[j-1];
-            --j;
-        }
-        out[j] = item;
+    uint64_t sum = 0;
+    for (unsigned i=0; i<rows; ++i) {
+        sum += out[i].ticks;
+        sort_in(out,i);
     }
-    return count;
+    *all = sum;
+    return rows;
 }

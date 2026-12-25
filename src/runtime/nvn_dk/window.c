@@ -138,7 +138,7 @@ static const char *win_open(NvnWinHost *w)
        number as well, for when the system refuses the other one. */
     const uint32_t asked = w->ntex <= 2 ? 2 : 3;
     const DkImage *list[NVN_SC_IMAGES_MAX];
-    w->nimg = g_sc_images ? g_sc_images : asked;
+    w->nimg = swapchain_images(asked);
     if (!win_images_make(w, w->nimg > asked ? w->nimg : asked, list)) {
         return "there is no memory for the swapchain's images";
     }

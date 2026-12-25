@@ -349,14 +349,13 @@ static void apply_queues(void)
                 off ? "is off: everything is drawn" : "is on and off in turns (alternate)",
                 off ? "off" : "alternate");
     }
-    o2n_nvn_set_sync_ahead(gi->sync_ahead);
+    o2n_nvn_set_ahead(gi->sync_ahead, gi->frame_ahead);
     if (gi->sync_ahead != O2N_SYNC_AHEAD_OFF) {
         const bool on = gi->sync_ahead == O2N_SYNC_AHEAD_ON;
         PROFILE("sync waits of frames that are not shown are answered before the GPU "
                 "is done%s (gpu_sync_ahead %s)",
                 on ? "" : ", in turns (alternate)", on ? "on" : "alternate");
     }
-    o2n_nvn_set_frame_ahead(gi->frame_ahead);
     if (gi->frame_ahead != O2N_FRAME_AHEAD_OFF) {
         const bool on = gi->frame_ahead == O2N_FRAME_AHEAD_ON;
         PROFILE("the game's frame fence wait is answered once the GPU has its frame and "
@@ -431,7 +430,7 @@ static void apply_memory(void)
 
 static bool option_active(uint32_t number)
 {
-    return !number || o2n_option_on(g_boot.gi, g_boot.cfg, number - 1, NULL);
+    return !number || o2n_option_on(g_boot.gi, g_boot.cfg, number - 1);
 }
 
 static void apply_shaders(void)

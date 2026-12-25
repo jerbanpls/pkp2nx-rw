@@ -24,7 +24,7 @@ static inline uint32_t bind_run(uint32_t *m, uint32_t *len)
     const uint32_t first = (uint32_t)__builtin_ctz(*m);
     *len = (uint32_t)__builtin_ctzll(carried) - first;
     *m &= (uint32_t)carried;
-    g_bc_calls++;
+    g_sum.bind_calls++;
     return first;
 }
 
@@ -57,7 +57,7 @@ static void bind_ubo(DkCmdBuf cb, StageBinds *w, DkStage st, uint32_t b, DkBufEx
         w->ubo_m |= 1u << b;
         w->ubo[b] = e;
     } else {
-        g_bc_calls++;
+        g_sum.bind_calls++;
         dkCmdBufBindUniformBuffers(cb, st, b, &e, 1);
     }
 }
@@ -68,7 +68,7 @@ static void bind_sbuf(DkCmdBuf cb, StageBinds *w, DkStage st, uint32_t b, DkBufE
         w->sbuf_m |= 1u << b;
         w->sbuf[b] = e;
     } else {
-        g_bc_calls++;
+        g_sum.bind_calls++;
         dkCmdBufBindStorageBuffers(cb, st, b, &e, 1);
     }
 }
@@ -79,7 +79,7 @@ static void bind_tex(DkCmdBuf cb, StageBinds *w, DkStage st, uint32_t b, DkResHa
         w->tex_m |= 1u << b;
         w->tex[b] = h;
     } else {
-        g_bc_calls++;
+        g_sum.bind_calls++;
         dkCmdBufBindTextures(cb, st, b, &h, 1);
     }
 }
@@ -90,23 +90,28 @@ static void bind_img(DkCmdBuf cb, StageBinds *w, DkStage st, uint32_t b, DkResHa
         w->img_m |= 1u << b;
         w->img[b] = h;
     } else {
-        g_bc_calls++;
+        g_sum.bind_calls++;
         dkCmdBufBindImages(cb, st, b, &h, 1);
     }
 }
 
-/* The shader for deko3d stage st in program slot (there is one at most).
-   NULL: none, or the program is not loaded. */
-static NvnShader *prog_stage_shader(uint32_t slot, uint32_t st)
+/* The shader of p for deko3d stage st (there is one at most), NULL for none.
+   A program that did not load to its end has some of them. */
+static NvnShader *prog_shader(const NvnProgHost *p, uint32_t st)
 {
-    const NvnProgHost *p = nvn_prog_host(slot);
-    const uint32_t n = p && p->state == 1 ? p->n : 0;
-    for (uint32_t i = 0; i < n; i++) {
-        if (p->sh[i]->dk_stage == st) {
+    for (uint32_t i = 0; p && i < p->n; i++) {
+        if (p->sh[i] && p->sh[i]->dk_stage == st) {
             return p->sh[i];
         }
     }
     return NULL;
+}
+
+/* The same for a program slot, and only if the program is loaded. */
+static NvnShader *prog_stage_shader(uint32_t slot, uint32_t st)
+{
+    const NvnProgHost *const p = nvn_prog_host(slot);
+    return p && p->state == 1 ? prog_shader(p, st) : NULL;
 }
 
 /* The NVN stage a deko3d stage stands for (k_dk_stage the other way). */
@@ -137,10 +142,19 @@ static SELDOM bool own_first(const NvnReplayState *rs)
     return vs && reads_bank(vs, O2N_PACK_CBUF_OWN) && key_note(seen, &n, 32, slot);
 }
 
+/* A shader whose bindings are logged. tag tells why: "gpu_skip" for work left
+   out (the first 8 draws and 8 dispatches), "own constants" for own_first. */
+typedef struct {
+    const char *tag;
+    const NvnReplayState *rs;
+    const NvnShader *s;
+    uint32_t ns; /* its stage as NVN counts them */
+} ReadLog;
+
 /* A constant bank of the shader: its first 8 words. */
-static void skip_log_cbuf(const NvnReplayState *rs, const char *tag, uint32_t st, uint32_t ns,
-                          const NvnShader *s, const NvnBind *b)
+static void read_log_cbuf(const ReadLog *l, const NvnBind *b)
 {
+    const NvnShader *const s = l->s;
     uint64_t at = 0, size = 0;
     const void *cpu = NULL;
     const uint32_t game = b->slot - O2N_PACK_CBUF_GAME;
@@ -149,8 +163,8 @@ static void skip_log_cbuf(const NvnReplayState *rs, const char *tag, uint32_t st
         size = s->c1_size;
         cpu = at ? c1_cpu(at) : NULL;
     } else if (game < 16) {
-        at = rs->bound.ubo[ns][game][0];
-        size = rs->bound.ubo[ns][game][1];
+        at = l->rs->bound.ubo[l->ns][game][0];
+        size = l->rs->bound.ubo[l->ns][game][1];
         cpu = at && size >= 32 ? gpu_cpu_any(at, 32) : NULL;
     }
     uint32_t w[8] = {0};
@@ -159,22 +173,20 @@ static void skip_log_cbuf(const NvnReplayState *rs, const char *tag, uint32_t st
     }
     O2N_INFO("NVN: %s:   stage %u shader %016lx binding %u = bank %u at 0x%lx (0x%lx "
              "bytes)%s %08x %08x %08x %08x %08x %08x %08x %08x",
-             tag, st, (unsigned long)s->key, (unsigned)b->binding, (unsigned)b->slot,
-             (unsigned long)at, (unsigned long)size, cpu ? ":" : ", words not readable:", w[0],
-             w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+             l->tag, s->dk_stage, LU(s->key), b->binding, b->slot, LU(at), LU(size),
+             cpu ? ":" : ", words not readable:", w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
 }
 
 /* A storage buffer from a game slot (or a uniform one read as such): its
    first 4 words and the pool it is in, -1 for one not known. */
-static void skip_log_sbuf(const NvnReplayState *rs, const char *tag, uint32_t st, uint32_t ns,
-                          const NvnShader *s, const NvnBind *b)
+static void read_log_sbuf(const ReadLog *l, const NvnBind *b)
 {
     const bool uniform = (b->slot & ~15u) == O2N_PACK_SBUF_FROM_UBO;
     if (!uniform && b->slot >= 16) {
         return;
     }
     const uint32_t slot = b->slot & 15u;
-    const uint64_t *buf = uniform ? rs->bound.ubo[ns][slot] : rs->bound.ssbo[ns][slot];
+    const uint64_t *buf = (uniform ? l->rs->bound.ubo : l->rs->bound.ssbo)[l->ns][slot];
     const void *cpu = buf[0] && buf[1] >= 16 ? gpu_cpu_any(buf[0], 16) : NULL;
     const int pool = buf[0] ? o2n_nvn_gpu_pool(buf[0]) : 0;
     uint32_t w[4] = {0};
@@ -183,53 +195,56 @@ static void skip_log_sbuf(const NvnReplayState *rs, const char *tag, uint32_t st
     }
     O2N_INFO("NVN: %s:   stage %u shader %016lx storage binding %u = %s slot %u at "
              "0x%lx (0x%lx bytes, pool %d flags 0x%x)%s %08x %08x %08x %08x",
-             tag, st, (unsigned long)s->key, (unsigned)b->binding,
-             uniform ? "uniform buffer" : "storage buffer", slot, (unsigned long)buf[0],
-             (unsigned long)buf[1], pool, pool > 0 ? g_nvn.pools[pool - 1].flags : 0u,
-             cpu ? ":" : ", words not readable:", w[0], w[1], w[2], w[3]);
+             l->tag, l->s->dk_stage, LU(l->s->key), b->binding,
+             uniform ? "uniform buffer" : "storage buffer", slot, LU(buf[0]), LU(buf[1]), pool,
+             pool > 0 ? g_nvn.pools[pool - 1].flags : 0u, cpu ? ":" : ", words not readable:",
+             w[0], w[1], w[2], w[3]);
 }
 
 /* A texture: its handle, and what the descriptor in the bound pool says. */
-static void skip_log_tex(const NvnReplayState *rs, const char *tag, uint32_t st, uint32_t ns,
-                         const NvnShader *s, const NvnBind *b)
+static void read_log_tex(const ReadLog *l, const NvnBind *b)
 {
-    const uint32_t h = (uint32_t)tex_handle(rs, ns, b->slot), id = h & 0xFFFFFu;
+    const uint64_t *const pool = l->rs->bound.tex_pool; /* address, count */
+    const uint32_t h = (uint32_t)tex_handle(l->rs, l->ns, b->slot), id = h & 0xFFFFFu;
     const uint32_t *d = NULL;
-    if (rs->bound.tex_pool[0] && id < rs->bound.tex_pool[1]) {
-        d = (const uint32_t *)gpu_cpu_any(rs->bound.tex_pool[0] + id * 32ull, 32);
+    if (pool[0] && id < pool[1]) {
+        d = (const uint32_t *)gpu_cpu_any(pool[0] + id * 32ull, 32);
     }
     O2N_INFO("NVN: %s:   stage %u shader %016lx texture binding %u: handle 0x%08x, "
              "descriptor %u: image at 0x%lx, %ux%u%s",
-             tag, st, (unsigned long)s->key, (unsigned)b->binding, h, id,
-             d ? (unsigned long)tic_addr(d) : 0ul, d ? (d[4] & 0xFFFFu) + 1 : 0,
-             d ? (d[5] & 0xFFFFu) + 1 : 0, d ? "" : " (descriptor not readable)");
+             l->tag, l->s->dk_stage, LU(l->s->key), b->binding, h, id, d ? LU(tic_addr(d)) : 0ul,
+             d ? (d[4] & 0xFFFFu) + 1 : 0, d ? (d[5] & 0xFFFFu) + 1 : 0,
+             d ? "" : " (descriptor not readable)");
 }
 
-/* All a shader reads. tag tells why: "gpu_skip" for work left out (the first
-   8 draws and 8 dispatches), "own constants" for own_first. */
-static SELDOM void skip_log_shader(const NvnQueueHost *q, const char *tag, uint32_t st,
-                            const NvnShader *s)
+/* All that shader s reads: a line each. */
+static SELDOM void read_log(const NvnReplayState *rs, const NvnShader *s, const char *tag)
 {
-    const NvnReplayState *rs = &q->rs;
-    const uint32_t ns = k_nvn_stage[st];
-    for (uint32_t k = 0; k < s->ncbuf; k++) {
-        skip_log_cbuf(rs, tag, st, ns, s, &s->cbuf[k]);
-    }
-    for (uint32_t k = 0; k < s->nsbuf; k++) {
-        skip_log_sbuf(rs, tag, st, ns, s, &s->sbuf[k]);
-    }
-    for (uint32_t k = 0; k < s->ntex; k++) {
-        skip_log_tex(rs, tag, st, ns, s, &s->tex[k]);
+    const ReadLog l = {tag, rs, s, k_nvn_stage[s->dk_stage]};
+    const struct {
+        void (*line)(const ReadLog *l, const NvnBind *b);
+        const NvnBind *first;
+        uint32_t n;
+    } kinds[] = {
+        {read_log_cbuf, s->cbuf, s->ncbuf},
+        {read_log_sbuf, s->sbuf, s->nsbuf},
+        {read_log_tex, s->tex, s->ntex},
+    };
+    for (uint32_t k = 0; k < sizeof(kinds) / sizeof(kinds[0]); k++) {
+        for (uint32_t i = 0; i < kinds[k].n; i++) {
+            kinds[k].line(&l, &kinds[k].first[i]);
+        }
     }
 }
 
 /* The shaders of the programs bound for graphics. */
 static SELDOM void skip_log_stages(const NvnQueueHost *q, const char *tag)
 {
-    for (uint32_t st = 0; st < DkStage_MaxGraphics; st++) {
-        const NvnShader *s = prog_stage_shader(q->rs.prog.gfx[st], st);
+    const NvnReplayState *const rs = &q->rs;
+    for (uint32_t stage = 0; stage < DkStage_MaxGraphics; stage++) {
+        const NvnShader *const s = prog_stage_shader(rs->prog.gfx[stage], stage);
         if (s) {
-            skip_log_shader(q, tag, st, s);
+            read_log(rs, s, tag);
         }
     }
 }
@@ -266,62 +281,76 @@ static SELDOM void skip_log_idx(NvnQueueHost *q, const RecDrawIdx *r, const char
     skip_log_stages(q, tag);
 }
 
-/* A direct draw gpu_skip left out: logged when its vertices times instances
-   are more than twice the most logged so far. Shows whether the draws of a
-   listed shader ever ask for far more work than usual. */
+/* What was told of the work gpu_skip left out: a direct draw when its
+   vertices times instances are more than twice the most logged so far, which
+   shows whether the draws of a listed shader ever ask for far more work than
+   usual, and the first 8 dispatches. */
+static struct {
+    uint64_t largest_draw;
+    uint32_t dispatches;
+} g_skip_told;
+
 static SELDOM void skip_big(const NvnQueueHost *q, uint32_t count, uint32_t inst)
 {
-    static uint64_t most;
     const uint64_t work = (uint64_t)count * (inst ? inst : 1);
-    if (work <= 2 * most) {
+    if (work <= 2 * g_skip_told.largest_draw) {
         return;
     }
-    most = work;
+    g_skip_told.largest_draw = work;
     O2N_INFO("NVN: gpu_skip: queue %u: no larger draw was left out until now than %u vertices in "
              "%u instances",
              queue_index(q) + 1, count, inst);
 }
 
-/* A dispatch gpu_skip left out, the first 8. groups NULL: indirect. */
-static SELDOM void skip_log_dispatch(const NvnQueueHost *q, const NvnShader *cs, const uint32_t *groups)
+/* groups NULL: indirect. */
+static SELDOM void skip_log_dispatch(const NvnQueueHost *q, const NvnShader *cs,
+                                     const uint32_t *groups)
 {
-    static uint32_t told;
-    if (told == 8) {
+    if (g_skip_told.dispatches == 8) {
         return;
     }
-    told++;
+    g_skip_told.dispatches++;
     static const uint32_t none[3];
     const uint32_t *g = groups ? groups : none;
     O2N_INFO("NVN: gpu_skip: queue %u: compute shader %016lx did not run for %u x %u x %u groups%s",
-             queue_index(q) + 1, (unsigned long)cs->key, g[0], g[1], g[2],
-             groups ? "" : " (indirect)");
-    skip_log_shader(q, "gpu_skip", DkStage_Compute, cs);
+             queue_index(q) + 1, LU(cs->key), g[0], g[1], g[2], groups ? "" : " (indirect)");
+    read_log(&q->rs, cs, "gpu_skip");
 }
 
-/* gpu_marks: the handles each queue bound last, [0] for its graphics stages
-   and [1] for compute. A mark takes them along for the draw or dispatch
-   behind it. */
-#define MK_TEX 6u
+/* gpu_marks: the handles each queue bound last, for its graphics stages and
+   for compute. A mark takes them along for the draw or dispatch behind it. */
 typedef struct {
-    uint32_t h[MK_TEX]; /* the first of them */
-    uint8_t n, total; /* handles kept, and bound */
-    uint8_t img;      /* bit i: h[i] is an image's */
+    uint32_t h[6]; /* the first of them: enough to know a draw by */
+    uint8_t total; /* bound in all, as far as a byte counts */
+    uint8_t img;   /* bit i: h[i] is an image's */
 } MkTex;
-static MkTex g_mk_cur[NVN_MAX_QUEUES][2];
+#define MK_HANDLES (sizeof(((MkTex *)0)->h) / sizeof(uint32_t))
+
+static struct {
+    MkTex gfx, compute;
+} g_mk_bound[NVN_MAX_QUEUES];
 static bool g_mk_want;
 
-static void mk_tex(uint32_t qi, bool compute, uint32_t h, bool image)
+/* A full set of bindings is about to go out: where to note its handles, NULL
+   when nobody wants them. qi NVN_MAX_QUEUES: the big-scratch queue, which has
+   no marks. */
+static inline MkTex *mk_handles_begin(uint32_t qi, bool compute)
 {
-    if (!g_mk_want || qi >= NVN_MAX_QUEUES) {
-        return;
+    if (!g_mk_want || qi == NVN_MAX_QUEUES) {
+        return NULL;
     }
-    MkTex *m = &g_mk_cur[qi][compute];
-    if (m->n < MK_TEX) {
-        m->h[m->n] = h;
-        m->img |= (uint8_t)(image << m->n);
-        m->n++;
+    MkTex *const t = compute ? &g_mk_bound[qi].compute : &g_mk_bound[qi].gfx;
+    *t = (MkTex){0};
+    return t;
+}
+
+static inline void mk_handle(MkTex *t, uint32_t h, bool image)
+{
+    if (t->total < MK_HANDLES) {
+        t->h[t->total] = h;
+        t->img |= (uint8_t)(image << t->total);
     }
-    m->total += m->total < UINT8_MAX;
+    t->total += t->total < UINT8_MAX;
 }
 
 /* What is wrong with descriptor id of the bound texture pool: the end of a
@@ -345,26 +374,29 @@ static SELDOM const char *tic_fault(const NvnReplayState *rs, uint32_t id)
 /* With diagnostics on: logs a texture or image binding whose handle leads
    nowhere: its descriptor has image address 0 (number 0, an empty one, one
    never written), where the GPU then reads, or is not in the bound pool.
-   Once for each shader and binding, TEX0_MAX lines at most. */
-#define TEX0_MAX 24u
-static uint64_t g_tex0_seen[TEX0_MAX];
-static uint32_t g_tex0_n;
-static SELDOM void tex0_check(const NvnReplayState *rs, const NvnShader *s, uint32_t binding,
-                       uint32_t slot, uint32_t h, bool image)
+   Once for each shader and binding, while the list has room. */
+static struct {
+    uint64_t seen[24];
+    uint32_t n;
+} g_bad_handles;
+#define BAD_HANDLES_MAX (sizeof(g_bad_handles.seen) / sizeof(uint64_t))
+
+/* slot: the game's, or 0x100 and a word of bank 2. */
+static SELDOM void handle_check(const NvnReplayState *rs, const NvnShader *s, uint32_t binding,
+                                uint32_t slot, uint32_t h, bool image)
 {
+    if (g_bad_handles.n == BAD_HANDLES_MAX || !rs->bound.tex_pool[0]) {
+        return;
+    }
     const uint32_t id = h & 0xFFFFFu;
-    const bool look = g_tex0_n < TEX0_MAX && rs->bound.tex_pool[0];
-    const char *const fault = look ? tic_fault(rs, id) : NULL;
+    const char *const fault = tic_fault(rs, id);
     if (!fault) {
         return;
     }
     const uint64_t place = (uint64_t)binding << 56 ^ (uint64_t)image << 63;
-    if (key_note(g_tex0_seen, &g_tex0_n, TEX0_MAX, s->key ^ place)) {
+    if (key_note(g_bad_handles.seen, &g_bad_handles.n, BAD_HANDLES_MAX, s->key ^ place)) {
         O2N_ERR("NVN: shader %016lx (deko3d stage %u) uses %s binding %u, in the game slot 0x%x, "
                 "with handle 0x%08x, but descriptor %u %s",
-                (unsigned long)s->key, s->dk_stage, image ? "image" : "texture", binding, slot, h,
-                id, fault);
+                LU(s->key), s->dk_stage, image ? "image" : "texture", binding, slot, h, id, fault);
     }
 }
-
-static uint64_t g_presents_seen; /* the game's presents so far (pass_present) */

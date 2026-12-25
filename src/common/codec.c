@@ -10,8 +10,8 @@
  * literals, then a 2-byte little-endian back offset and the match length
  * bytes. The last sequence has literals only.
  *
- * SHA-256 follows FIPS 180-4. On the console the context lives in libnx's
- * hardware-accelerated Sha256Context, stored in O2nSha256.room.
+ * SHA-256 follows FIPS 180-4. On the console the state is libnx's
+ * Sha256Context, which uses the processor's instructions, laid into O2nSha256.room.
  *
  * No library calls in the portable paths: the copies are written out here,
  * since callers include threads that must not reach newlib.
@@ -184,6 +184,29 @@ static size_t put_seq(uint8_t *dst, size_t out, size_t cap, const uint8_t *s, si
     return out;
 }
 
+/* How far a match at pos of the bytes at from goes on, to stop at most. Its first
+   MIN_MATCH bytes are known to be equal. */
+static size_t bytes_on(const uint8_t *src, size_t from, size_t pos, size_t stop)
+{
+    size_t len = MIN_MATCH;
+    for (; pos + len + 8 <= stop; len += 8) {
+        uint64_t x, y;
+        __builtin_memcpy(&x, src + from + len, 8);
+        __builtin_memcpy(&y, src + pos + len, 8);
+        if (x != y) break;
+    }
+    while (pos + len < stop && src[from + len] == src[pos + len]) len++;
+    return len;
+}
+
+/* How many of the literals that wait since anchor are part of the match too. */
+static size_t bytes_back(const uint8_t *src, size_t from, size_t pos, size_t anchor)
+{
+    size_t len = 0;
+    while (pos - len > anchor && from > len && src[pos - len - 1] == src[from - len - 1]) len++;
+    return len;
+}
+
 size_t o2n_lz4_compress(const uint8_t *src, size_t n, uint8_t *dst, size_t cap, uint16_t *tab)
 {
     if (n > O2N_LZ4_MAX_IN || cap == 0) return 0;
@@ -202,22 +225,10 @@ size_t o2n_lz4_compress(const uint8_t *src, size_t n, uint8_t *dst, size_t cap, 
             tab[h] = (uint16_t)i;
 
             if (cand < i && rd32(src + cand) == v) {
-                /* Extend forward up to the end-literals limit, then back over
-                   literals still pending. */
-                size_t len = MIN_MATCH, stop = n - END_LITERALS;
-                while (i + len + 8 <= stop) {
-                    uint64_t x, y;
-                    __builtin_memcpy(&x, src + cand + len, 8);
-                    __builtin_memcpy(&y, src + i + len, 8);
-                    if (x != y) break;
-                    len += 8;
-                }
-                while (i + len < stop && src[cand + len] == src[i + len]) len++;
-                while (i > anchor && cand > 0 && src[i - 1] == src[cand - 1]) {
-                    i--;
-                    cand--;
-                    len++;
-                }
+                const size_t back = bytes_back(src, cand, i, anchor);
+                const size_t len = back + bytes_on(src, cand, i, n - END_LITERALS);
+                i -= back;
+                cand -= back;
                 out = put_seq(dst, out, cap, src + anchor, i - anchor, i - cand, len);
                 if (!out) return 0;
                 i += len;
@@ -241,25 +252,33 @@ size_t o2n_lz4_compress(const uint8_t *src, size_t n, uint8_t *dst, size_t cap, 
 
 _Static_assert(sizeof(Sha256Context) <= sizeof(((O2nSha256 *)0)->room),
                "libnx's SHA-256 context must fit in O2nSha256.room");
+_Static_assert(_Alignof(Sha256Context) <= _Alignof(O2nSha256), "and be aligned there");
 
-void o2n_sha256_init(O2nSha256 *c)
+/* The processor's own SHA instructions, through libnx. */
+static Sha256Context *hardware(O2nSha256 *state)
 {
-    sha256ContextCreate((Sha256Context *)c->room);
+    return (Sha256Context *)state->room;
 }
 
-void o2n_sha256_update(O2nSha256 *c, const void *data, size_t len)
+void o2n_sha256_init(O2nSha256 *state)
 {
-    if (len) sha256ContextUpdate((Sha256Context *)c->room, data, len);
+    sha256ContextCreate(hardware(state));
 }
 
-void o2n_sha256_final(O2nSha256 *c, uint8_t out[32])
+void o2n_sha256_update(O2nSha256 *state, const void *bytes, size_t count)
 {
-    sha256ContextGetHash((Sha256Context *)c->room, out);
+    /* libnx does not promise to take nothing from NULL. */
+    if (count) sha256ContextUpdate(hardware(state), bytes, count);
 }
 
-void o2n_sha256(const void *data, size_t len, uint8_t out[32])
+void o2n_sha256_final(O2nSha256 *state, uint8_t digest[32])
 {
-    sha256CalculateHash(out, data, len);
+    sha256ContextGetHash(hardware(state), digest);
+}
+
+void o2n_sha256(const void *bytes, size_t count, uint8_t digest[32])
+{
+    sha256CalculateHash(digest, bytes, count);
 }
 
 #else
@@ -311,62 +330,54 @@ static void compress_block(uint32_t state[8], const uint8_t *block)
         state[i] += work[i];
 }
 
+enum { BLOCK = 64, LENGTH_AT = BLOCK - 8 /* of the padding: the length in bits */ };
 
-void o2n_sha256_init(O2nSha256 *c)
+void o2n_sha256_init(O2nSha256 *state)
 {
-    /* The standard's starting state, nothing hashed and nothing waiting. */
-    *c = (O2nSha256){
-        .h = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-              0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19},
-    };
+    static const uint32_t start[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+                                      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+    for (unsigned i = 0; i < 8; i++) state->h[i] = start[i];
+    state->total = 0;
 }
 
-void o2n_sha256_update(O2nSha256 *c, const void *data, size_t len)
+void o2n_sha256_update(O2nSha256 *state, const void *bytes, size_t count)
 {
-    const uint8_t *p = data;
-    c->total += len;
-    if (c->fill) {
-        size_t take = 64 - c->fill;
-        if (take > len) take = len;
-        copy_fwd(c->buf + c->fill, p, take);
-        c->fill += take;
-        p += take;
-        len -= take;
-        if (c->fill < 64) return;
-        compress_block(c->h, c->buf);
-        c->fill = 0;
+    const uint8_t *in = bytes;
+    /* What does not fill a block waits in buf; total says how much that is. */
+    size_t waiting = state->total % BLOCK;
+    state->total += count;
+    while (count) {
+        size_t step = BLOCK - waiting;
+        if (step > count) {
+            copy_fwd(state->buf + waiting, in, count);
+            return;
+        }
+        if (waiting) copy_fwd(state->buf + waiting, in, step);
+        compress_block(state->h, waiting ? state->buf : in);
+        waiting = 0;
+        in += step;
+        count -= step;
     }
-    while (len >= 64) {
-        compress_block(c->h, p);
-        p += 64;
-        len -= 64;
-    }
-    copy_fwd(c->buf, p, len);
-    c->fill = len;
 }
 
-void o2n_sha256_final(O2nSha256 *c, uint8_t out[32])
+void o2n_sha256_final(O2nSha256 *state, uint8_t digest[32])
 {
-    /* The padding: a one bit, zeros, and the length in bits in a block's last eight bytes. */
-    static const uint8_t padding[64] = {0x80};
-    uint8_t length[8];
-    const uint64_t bits = c->total * 8;
-    for (unsigned i = 0; i < 8; i++)
-        length[i] = (uint8_t)(bits >> (8 * (7 - i)));
-    const size_t upto = c->fill < 56 ? 56 : 64 + 56;
-    o2n_sha256_update(c, padding, upto - c->fill);
-    o2n_sha256_update(c, length, sizeof length);
-    /* The state, big end first. */
-    for (unsigned i = 0; i < 32; i++)
-        out[i] = (uint8_t)(c->h[i / 4] >> (8 * (3 - i % 4)));
+    /* A one bit, zeros up to the last eight bytes of a block, and there the length. */
+    uint8_t tail[BLOCK + 8] = {0x80};
+    const uint64_t bits = state->total * 8;
+    const size_t waiting = state->total % BLOCK;
+    const size_t zeros = (waiting < LENGTH_AT ? LENGTH_AT : BLOCK + LENGTH_AT) - waiting;
+    for (unsigned i = 0; i < 8; i++) tail[zeros + i] = (uint8_t)(bits >> (56 - 8 * i));
+    o2n_sha256_update(state, tail, zeros + 8);
+    for (unsigned i = 0; i < 32; i++) digest[i] = (uint8_t)(state->h[i / 4] >> (24 - i % 4 * 8));
 }
 
-void o2n_sha256(const void *data, size_t len, uint8_t out[32])
+void o2n_sha256(const void *bytes, size_t count, uint8_t digest[32])
 {
-    O2nSha256 c;
-    o2n_sha256_init(&c);
-    o2n_sha256_update(&c, data, len);
-    o2n_sha256_final(&c, out);
+    O2nSha256 state;
+    o2n_sha256_init(&state);
+    o2n_sha256_update(&state, bytes, count);
+    o2n_sha256_final(&state, digest);
 }
 
 #endif

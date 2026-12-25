@@ -2,13 +2,19 @@
 // Copyright (C) 2026 PKP2NX contributors
 #include <o2n/livesize.h>
 
-void o2n_live_init(O2nLiveSize *s, uint32_t rw, uint32_t rh, uint32_t fw, uint32_t fh,
-                   uint32_t sw, uint32_t sh)
+/* Whole steps from one side's largest length down to its floor. */
+static uint32_t steps_down(uint32_t largest, uint32_t floor, uint32_t step)
 {
-    *s = (O2nLiveSize){.rw=rw,.rh=rh,.sw=sw,.sh=sh};
-    if (!sw || !sh || rw<=fw || rh<=fh) return;
-    unsigned horizontal = (rw-fw)/sw, vertical = (rh-fh)/sh;
-    s->steps = horizontal < vertical ? horizontal : vertical;
+    return step && largest > floor ? (largest-floor)/step : 0;
+}
+
+void o2n_live_init(O2nLiveSize *l, O2nLiveDim largest, O2nLiveDim floor, O2nLiveDim step)
+{
+    /* Both sides go down together, so the shorter way counts. */
+    const uint32_t across = steps_down(largest.w,floor.w,step.w);
+    const uint32_t down = steps_down(largest.h,floor.h,step.h);
+    *l = (O2nLiveSize){.rw=largest.w,.rh=largest.h,.sw=step.w,.sh=step.h,
+                       .steps=across < down ? across : down};
 }
 
 uint64_t o2n_live_size(const O2nLiveSize *s)

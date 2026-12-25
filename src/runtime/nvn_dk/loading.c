@@ -433,7 +433,7 @@ static int present_acquire(NvnQueueHost *q, NvnWinHost *w, bool of_game)
     const uint64_t start = armGetSystemTick();
     const int img = image_take(q, w);
     const uint64_t waited = armGetSystemTick() - start;
-    g_acquire_ticks += waited;
+    g_pres.waited.image += waited;
     if (of_game) {
         __atomic_store_n(&g_o2n_gfx.acq_wait, waited, __ATOMIC_RELAXED);
         __atomic_add_fetch(&g_o2n_gfx.acq_seq, 1u, __ATOMIC_RELEASE);
@@ -467,7 +467,7 @@ static void present_probes(NvnQueueHost *q, const NvnWinHost *w, const DkImageVi
 /* One picture on the screen: window texture idx (dark grey if it has no
    image) with the strip over it, and for a present of the game the
    diagnostics that go with one. stall_ms: 0, or how long the game has not
-   presented (o2n_nvn_idle). hold: the gated frames it ends (0: none). */
+   presented (o2n_nvn_show_stall). hold: the gated frames it ends (0: none). */
 static Shown present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_t stall_ms,
                            uint32_t hold)
 {
@@ -476,7 +476,7 @@ static Shown present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_
     picture_follow(w);
     int img = present_acquire(q, w, of_game);
 
-    const uint64_t waits = g_ringwait_ticks;
+    const uint64_t waits = g_ring_use.waited;
     ring_begin(q);
     const uint32_t tslot = idx < NVN_WINDOW_TEXTURES ? w->tex[idx] : 0;
     const NvnTexHost *const t = nvn_tex_host(tslot);
@@ -496,15 +496,15 @@ static Shown present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_
     }
     mk_present(q, 3);
     ring_submit(q);
-    g_pring_ticks += g_ringwait_ticks - waits; /* only what this present waited */
+    g_pres.waited.ring += g_ring_use.waited - waits; /* only what this present waited */
 
     const uint64_t start = armGetSystemTick();
     image_present(q, w, img);
-    g_qpresent_ticks += armGetSystemTick() - start;
+    g_pres.waited.show += armGetSystemTick() - start;
     return (Shown){tslot, image != NULL};
 }
 
-/* For the stall banner (o2n_nvn_idle): what is on the screen, since when. */
+/* For the stall banner (o2n_nvn_show_stall): what is on the screen, since when. */
 static void present_seen(uint32_t qslot, uint32_t wslot, uint32_t idx, uint64_t now)
 {
     if (!g_last_present.first) {
@@ -557,7 +557,7 @@ static uint32_t present(const NvnCall *c)
     const Shown shown = present_frame(q, w, idx, 0, hold);
     const uint64_t n = ++w->presents;
     g_shown_gen++;
-    g_sc_nimg = w->nimg;
+    g_pres.images = w->nimg;
     /* A frame of several steps of the game is no group of the gate's: its
        times say nothing about k. */
     present_steps(qslot, n, NVN_PRESENT_STEPS(c->a[3]) ? 0 : hold);

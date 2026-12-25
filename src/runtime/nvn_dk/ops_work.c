@@ -132,7 +132,7 @@ static void dispatch_bind(NvnQueueHost *q, const NvnShader *cs, const uint32_t *
         cs_bound_use(qi);
         return;
     }
-    flush_bindings(q, true);
+    bind_compute(q);
 }
 
 /* The dispatch itself: of these groups, or (NULL) of those at GPU address
@@ -143,15 +143,13 @@ static void dispatch_send(NvnQueueHost *q, uint64_t key, const uint32_t *groups,
     if (!groups) {
         mk_indirect(q, args);
     }
-    const bool timed = oq_start(q, key);
+    const DkGpuAddr end = oq_start(q, key);
     if (groups) {
         dkCmdBufDispatchCompute(q->cb, groups[0], groups[1], groups[2]);
     } else {
         dkCmdBufDispatchComputeIndirect(q->cb, args);
     }
-    if (timed) {
-        oq_end(q);
-    }
+    oq_end(q, end);
     q->draws++;
     compute_open(q, key);
 }
@@ -175,7 +173,7 @@ static Dispatch dispatch_direct(NvnQueueHost *q, const uint32_t groups[3])
         return ran ? DISPATCH_RUNS : DISPATCH_SKIPPED;
     }
     const uint64_t key = cs ? cs->key : 0;
-    compute_order_cs(q, key);
+    compute_before_dispatch(q, key);
     fp_dispatch(q, key, groups);
     dispatch_send(q, key, groups, 0);
     return DISPATCH_RUNS;
@@ -209,7 +207,7 @@ static Dispatch dispatch_indirect(NvnQueueHost *q, uint64_t args)
     }
     dispatch_bind(q, cs, NULL);
     const uint64_t key = cs ? cs->key : 0;
-    compute_order_cs(q, key);
+    compute_before_dispatch(q, key);
     if (cs && reads_bank(cs, 0)) {
         c0_cs_copy_groups(q->cb, args);
     }
@@ -317,7 +315,7 @@ static bool copy_texels(NvnQueueHost *q, const LinearCopy *c)
 /* True: an image was copied. */
 static __attribute__((noinline)) bool linear_copy(NvnQueueHost *q, const LinearCopy *c)
 {
-    fp_note(q, true); /* also if nothing comes of the copy */
+    fp_copy(q); /* also if nothing comes of the copy */
     if (copy_texels(q, c)) {
         return false;
     }
@@ -377,8 +375,8 @@ static __attribute__((noinline)) void op_copy_t2b(NvnQueueHost *q, const RecCopy
    the one of the destination. */
 static void copy_blocks(NvnQueueHost *q, const RecCopyT2T *r, CopySide *src, CopySide *dst)
 {
-    src->r = block_rect(src->r, src->bw, src->bh);
-    dst->r = block_rect(dst->r, dst->bw, dst->bh);
+    rect_to_blocks(&src->r, src->bw, src->bh);
+    rect_to_blocks(&dst->r, dst->bw, dst->bh);
     DkImageRect *const sr = &src->r, *const dr = &dst->r;
     if (sr->width != dr->width || sr->height != dr->height) {
         ONCE("NVN: a copy between block-compressed textures cannot scale (%ux%u blocks to %ux%u): "
@@ -400,7 +398,7 @@ static void copy_blocks(NvnQueueHost *q, const RecCopyT2T *r, CopySide *src, Cop
 
 static __attribute__((noinline)) void op_copy_t2t(NvnQueueHost *q, const RecCopyT2T *r)
 {
-    fp_note(q, true);
+    fp_copy(q);
     const RecTarget *s = &r->src, *d = &r->dst;
     DkImageView sv, dv;
     if (!target_view(s, &sv) || !target_view(d, &dv)) {
@@ -422,7 +420,7 @@ static __attribute__((noinline)) void op_copy_t2t(NvnQueueHost *q, const RecCopy
     CopySide from = {.t = s, .v = &sv, .r = sr}, to = {.t = d, .v = &dv, .r = dr};
     copy_block(s, &from.bw, &from.bh);
     copy_block(d, &to.bw, &to.bh);
-    const bool converts = copy_converts(r); /* logs a pair of formats once, blocks or not */
+    const bool converts = copy_converts(s, d); /* logs a pair of formats once, blocks or not */
     if (from.bw * from.bh > 1 || to.bw * to.bh > 1) {
         copy_blocks(q, r, &from, &to);
         return;
@@ -439,7 +437,7 @@ static __attribute__((noinline)) void op_copy_t2t(NvnQueueHost *q, const RecCopy
 
 static inline void op_copy_buf(NvnQueueHost *q, const RecCopyBuf *r)
 {
-    fp_note(q, true);
+    fp_copy(q);
     if (r->size && r->size <= UINT32_MAX) {
         wlog_buf(q, W_BUF, r->dst, r->size);
         dkCmdBufCopyBuffer(q->cb, r->src, r->dst, (uint32_t)r->size);
@@ -592,7 +590,7 @@ static __attribute__((noinline)) void op_resolve(NvnQueueHost *q, const RecResol
              s.samples, s.size.w, s.size.h, d.samples, d.size.w, d.size.h, layered);
         return;
     }
-    fp_note(q, true);
+    fp_copy(q);
     wlog_tex(q, W_RESOLVE, r->dst.tex, &r->dst.view, NULL);
     color_seen_note(q, r->dst.tex, &r->dst.view);
     dkCmdBufResolveImage(q->cb, &from, &to);
@@ -606,7 +604,7 @@ static __attribute__((noinline)) void op_unsupported(const RecWords *r)
     if (!(told >> what & 1)) {
         told |= 1u << what;
         O2N_ERR("NVN: the Switch 1 has nothing for %s; the command is passed over",
-                k_unsupported[what]);
+                unsupported_name(what));
     }
     g_nvn.unsupported[OP_UNSUPPORTED]++;
 }
