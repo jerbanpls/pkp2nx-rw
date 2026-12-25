@@ -1081,7 +1081,7 @@ static void opt_line(Reader *r, char *val)
         refuse(r, O2N_BAD_OPTION);
         return;
     }
-    O2nOption *o = &gi->option[gi->option_count++];
+    O2nOption *const o = &gi->option[gi->option_count++];
     o2n_strlcpy(o->name, name, sizeof o->name);
     o2n_strlcpy(o->label, rest, sizeof o->label);
     o->default_on = on;
