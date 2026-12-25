@@ -10,12 +10,6 @@
 #include "o2n/pgate.h"
 
 /* shares of the frame budget, and frames in a row */
-#define O2N_LIVE_OVER 95u
-#define O2N_LIVE_UNDER 80u
-#define O2N_LIVE_AIM 85u
-#define O2N_LIVE_OVER_N 3u
-#define O2N_LIVE_UNDER_N 15u
-
 typedef struct {
     uint32_t rw, rh;                 /* largest size */
     uint32_t sw, sh;                 /* step */

@@ -317,7 +317,7 @@ static void apply_commands(void)
                 "(present_pacing on)");
     }
     if (gi->nvn_command_min && gi->nvn_command_min != O2N_NVN_CMD_MIN_DEFAULT) {
-        o2n_nvn_set_command_min(gi->nvn_command_min);
+        g_o2n_nvn_device.command_min = gi->nvn_command_min;
         g_o2n_nvn_rec.cmd_min = gi->nvn_command_min;
         PROFILE("the device's least command memory is %u bytes, and the runtime asks the "
                 "game's command memory callback for at least that (nvn_command_min; the "

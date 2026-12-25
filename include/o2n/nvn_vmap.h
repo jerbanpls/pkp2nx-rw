@@ -10,12 +10,6 @@
 #define O2N_NVN_CLASS_DEFAULT 0x100u
 
 enum {
-    O2N_VMAP_OK = 0,
-    O2N_VMAP_RANGE,
-    O2N_VMAP_ALIGN
-};
-
-enum {
     O2N_CPUADDR_OUT = 0,
     O2N_CPUADDR_IN,
     O2N_CPUADDR_CROSS
@@ -28,9 +22,10 @@ typedef struct {
     uint32_t kind;
 } O2nVmapRun;
 
-uint32_t o2n_vmap_check(int64_t voff, uint64_t size, uint64_t vsize,
-                        bool has_phys, int64_t poff, uint64_t psize);
-const char *o2n_vmap_why(uint32_t rc);
+/* Why a mapping of size bytes at voff of a virtual pool of vsize bytes, out of
+   poff of a pool of psize bytes (has_phys), is not made; NULL: it is. */
+const char *o2n_vmap_refusal(int64_t voff, uint64_t size, uint64_t vsize,
+                             bool has_phys, int64_t poff, uint64_t psize);
 bool o2n_vmap_overlaps(const O2nVmapRun *r, uint64_t lo, uint64_t hi);
 uint32_t o2n_vmap_cut(const O2nVmapRun *r, uint64_t lo, uint64_t hi, O2nVmapRun out[2]);
 uint32_t o2n_nvn_storage_class(uint32_t nvn_format, uint32_t tex_flags, uint32_t target);
