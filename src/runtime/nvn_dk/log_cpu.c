@@ -105,13 +105,18 @@ static Result cores_idle(uint64_t idle[4], bool *has3)
     return rc;
 }
 
-/* Game threads that may run on the same of the console's cores, and for which
-   the game wanted the same core (-1 stands for more than one). */
-typedef struct CoreGroup {
-    uint64_t mask, ticks;
-    int32_t asked;
-    uint32_t threads;
-} CoreGroup;
+/* Where a thread may run: which of the console's cores, and the core the game
+   wanted for it (-1 stands for more than one). */
+typedef struct {
+    uint64_t cores; /* a mask */
+    int32_t wanted;
+} Affinity;
+
+/* Less than 0, 0 or more, as the order of the groups in a report. */
+static int affinity_cmp(Affinity a, Affinity b)
+{
+    return a.cores != b.cores ? (a.cores < b.cores ? -1 : 1) : a.wanted - b.wanted;
+}
 
 /* What the game's threads ran since the last report; g_busiest has those that
    ran most. */
@@ -119,31 +124,33 @@ typedef struct {
     uint64_t ticks;
     uint32_t ran; /* threads that ran at all */
     uint32_t nby;
-    CoreGroup by[FP_CPU_GROUPS]; /* sorted by mask, then by core */
+    struct {
+        Affinity of;
+        uint32_t threads;
+        uint64_t ran; /* ticks */
+    } by[FP_CPU_GROUPS]; /* sorted */
     uint32_t uncounted;
 } GameCpu;
 
-/* Adds d ticks of a thread to its group, which are kept in order. */
-static void game_cpu_group(GameCpu *g, uint64_t mask, int32_t asked, uint64_t d)
+/* Adds d ticks of a thread to the group of those like it. A group past the
+   last place is left out. */
+static void game_cpu_group(GameCpu *g, Affinity a, uint64_t d)
 {
     uint32_t at = 0;
-    while (at < g->nby &&
-           (g->by[at].mask < mask || (g->by[at].mask == mask && g->by[at].asked < asked))) {
+    while (at < g->nby && affinity_cmp(g->by[at].of, a) < 0) {
         at++;
     }
-    if (at == g->nby || g->by[at].mask != mask || g->by[at].asked != asked) {
+    if (at == g->nby || affinity_cmp(g->by[at].of, a) != 0) {
         if (g->nby == FP_CPU_GROUPS) {
             return;
         }
         memmove(&g->by[at + 1], &g->by[at], (g->nby - at) * sizeof(g->by[0]));
+        memset(&g->by[at], 0, sizeof(g->by[at]));
+        g->by[at].of = a;
         g->nby++;
-        g->by[at].mask = mask;
-        g->by[at].asked = asked;
-        g->by[at].ticks = 0;
-        g->by[at].threads = 0;
     }
-    g->by[at].ticks += d;
     g->by[at].threads++;
+    g->by[at].ran += d;
 }
 
 /* A thread that ended since is not in it. */
@@ -175,7 +182,7 @@ static void game_cpu_read(GameCpu *g)
             if (asked < 0) {
                 asked = __builtin_popcountll(mask) == 1 ? __builtin_ctzll(mask) : -1;
             }
-            game_cpu_group(g, mask, asked, d);
+            game_cpu_group(g, (Affinity){mask, asked}, d);
         }
     }
     g->uncounted = seen.full;
@@ -447,13 +454,13 @@ static void fp_cpu_log(uint64_t n)
         char buf[O2N_LOG_LONG_MAX - 256];
         Text t = text_in(buf, sizeof(buf));
         for (uint32_t i = 0; i < game.nby && text_room(&t, 48); i++) {
-            text_add(&t, "%s0x%lx ", i ? ", " : "", UL(game.by[i].mask));
-            if (game.by[i].asked >= 0) {
-                text_add(&t, "game core %d", (int)game.by[i].asked);
+            text_add(&t, "%s0x%lx ", i ? ", " : "", UL(game.by[i].of.cores));
+            if (game.by[i].of.wanted >= 0) {
+                text_add(&t, "game core %d", (int)game.by[i].of.wanted);
             } else {
                 text_add(&t, "several");
             }
-            text_add(&t, " %lu.%lu (%u)", TENTHS(ms10(game.by[i].ticks, n)), game.by[i].threads);
+            text_add(&t, " %lu.%lu (%u)", TENTHS(ms10(game.by[i].ran, n)), game.by[i].threads);
         }
         O2N_INFO_LONG("frame pacing:   the game's threads, by the console's cores and by the core "
                       "the game wanted, ms a frame (how many): %s",
