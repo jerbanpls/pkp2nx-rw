@@ -45,7 +45,7 @@ The game starts with its own files and the log says why:
 
 - **Made for another game version.** The pack's archive index (a file
   ending in `.IDX`) has another size than your game's. A pack for game
-  2.0.1 does not work on 3.0.0, and the other way round.
+  2.0.1 does not work on 3.0.0, and the other way around.
 - **No file the game has.** The files are not laid out as in the `romfs`
   folder: copy the contents of the pack's `romfs` folder.
 - **An empty file** or **more than 64 files** in the pack.

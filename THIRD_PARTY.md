@@ -1,12 +1,12 @@
 # Third-party code
 
-See [the build licence list](docs/licences.md) and the notices collected by
+See [the build license list](docs/licences.md) and the notices collected by
 `scripts/collect-licenses.py` for existing dependencies.
 
 [Monocypher 4.0.3](https://monocypher.org/download/monocypher-4.0.3.tar.gz)
 is used under the [BSD-2-Clause option](third_party/monocypher/LICENCE.md).
 The unmodified subset in `third_party/monocypher` contains the core and
-optional Ed25519 C sources and headers. The upstream licence is included.
+optional Ed25519 C sources and headers. The upstream license is included.
 
 Upstream archive SHA-512
 `40904ada5c7ee4f7741733e38b69a30a4b0561cbffba5ffe7c2dce16136d540251ec0d9056ff606510d3b5b708fb8a40db7e0870d4a0b2dc17ba2bfb880f8965`.
@@ -16,11 +16,11 @@ The Windows toolkit carries an unmodified prebuilt FFmpeg (LGPL-3.0, from
 `ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip`, SHA-256
 `6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7`) in
 `external/bin/ffmpeg/`, used only to re-encode a game's movies.
-`scripts/o2n_ffmpeg_win.py` pins it. Its licence text and the source and
+`scripts/o2n_ffmpeg_win.py` pins it. Its license text and the source and
 commit of every library its build recipe holds are in
 `third_party/licenses/FFmpeg-LGPL-3.0.txt` and
 `third_party/licenses/FFmpeg-Windows-sources.txt`, and in each Windows
-build's licence folder.
+build's license folder.
 
 Public CA root certificates in `src/settings/update_roots.h` (ISRG Root X1
 and X2 from Internet Security Research Group; USERTrust ECC and RSA, and
@@ -32,7 +32,7 @@ system trust store and refuses any whose pinned SHA-256 differs.
 ## Experimental frame generation
 
 [lsfg-deko3d](third_party/lsfg-deko3d/SOURCE.txt) is from NetherSX2_nx
-at commit 7538df52. Its [GPL-3.0-or-later licence](third_party/lsfg-deko3d/LICENSE.md)
+at commit 7538df52. Its [GPL-3.0-or-later license](third_party/lsfg-deko3d/LICENSE.md)
 and individual file notices apply. The build scripts and UAM integration
 carry their own notices. Users prepare shaders locally from their own
 licensed copy of Lossless Scaling. No DLL or generated shaders ship here.
@@ -48,6 +48,6 @@ tables, sprites) are used or shipped: the settings app builds the tables it
 shows on the console from the user's own game files. It edits copies of
 JKSV backups only. Where 3.0.0 saves keep the Photo Ops comes from
 [Pokopia-Editor](https://github.com/cycalo/Pokopia-Editor) by cycalo (GPL-3.0);
-none of its code or data is here. zlib (devkitPro's switch-zlib, Zlib licence) does the
+none of its code or data is here. zlib (devkitPro's switch-zlib, Zlib license) does the
 compression.
 

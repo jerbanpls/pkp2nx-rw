@@ -1,7 +1,7 @@
 # Building
 
-You need a PC with Linux (x86-64; WSL2 is one, too), your own time for a first
-setup, and for a title also the keyset of your own console.
+You need a PC with Linux (x86-64; WSL2 works, too), some time for the first
+setup, and, for a title, the keyset of your own console.
 
 ## Prerequisites
 
@@ -13,7 +13,7 @@ to get `dkp-pacman`. Then:
 sudo dkp-pacman -S devkitA64 libnx deko3d uam switch-glm switch-tools
 ```
 
-**Programs of your Linux.** On Ubuntu and Debian this is all of them:
+**Packages of your Linux distribution.** On Ubuntu and Debian this is all of them:
 
 ```bash
 sudo apt-get install -y \
@@ -37,7 +37,7 @@ source scripts/env.sh
 ```
 
 `bootstrap.sh` tells you what is missing. If nothing is, it downloads borealis,
-builds hacBrewPack, our uam, the runtime and the settings app, and makes you a
+builds hacBrewPack, our uam, the runtime and the settings app, and creates a
 file `.env` for your own settings. Have the shader tools' programs installed
 by then: without our uam the runtime still builds, but cannot upscale.
 
@@ -48,7 +48,7 @@ In `.env`:
 | Setting | Is |
 |---|---|
 | `O2N_KEYS` | the file with your keyset; normally `~/.switch/prod.keys` |
-| `O2N_OUTPUT` | where titles and shader packs go. Take a folder outside the checkout |
+| `O2N_OUTPUT` | where titles and shader packs go. Choose a folder outside the checkout |
 | `O2N_VIA` | how to get to the SD card: `ftp`, `usb`, or the folder where it is mounted. `ftp` if not set |
 | `O2N_FTP_HOST`, `O2N_FTP_PORT`, `O2N_FTP_USER`, `O2N_FTP_PASS` | the console's FTP app |
 
@@ -60,12 +60,12 @@ In `.env`:
 | `make shader-tools` | what a shader pack is built with, in `external/`: our uam, the translator, a Python for the extractor |
 | `make gui` | the desktop app: `build/gui/pkp2nx-gui`, on Windows with `.exe`. It takes the runtime from `build/`, so `make` comes first |
 | `make game PROFILE=games/<folder>` | the title of one game, `build/games/<Name>.nsp` |
-| `make check-public` | nothing. It looks for what must not be published: keys, game files, paths of your computer |
-| `make check-cave` | nothing. It looks whether the patch files made from `games/*/asm` are up to date |
-| `make clean` | room: everything built is deleted |
+| `make check-public` | nothing. It looks for what must not be published: keys, game files, paths from your computer |
+| `make check-cave` | nothing. It checks whether the patch files made from `games/*/asm` are up to date |
+| `make clean` | free space: everything built is deleted |
 
-A runtime is known by its build ID, which is in its log. It changes with the
-code only. If it is still the same after `make`, your titles are still good.
+A runtime is known by its build ID, which is in its log. It changes only when
+the code does. If it is still the same after `make`, your titles are still good.
 
 The scripts put what they download into `external/`, always the same versions:
 borealis, hacBrewPack, uam, Mbed TLS 2.16.12, portable-file-dialogs, the IBM
@@ -90,11 +90,11 @@ python3 scripts/build-toolkit.py --out dist
 ```
 
 The last three pack the tools, make the AppImage, and try it as somebody would
-who has none of all this installed. The AppImage needs two more things:
+who has none of this installed. The AppImage needs two more things:
 `mksquashfs`, and the headers for SDL2 on X11, Wayland and OpenGL; all their
 packages are in `.github/workflows/release.yml`.
 
-- **Use Ubuntu 22.04 or something as old.** What is built on a newer Linux does
+- **Use Ubuntu 22.04 or something equally old.** What is built on a newer Linux does
   not start on an older one, so the scripts refuse it. If it is only for you,
   give `build-toolkit.py` and `build-appimage.sh` the option `--allow-libs`.
 - **Use a clone**, not a downloaded archive. The source that goes into the
@@ -112,6 +112,6 @@ packages are in `.github/workflows/release.yml`.
 | `dotnet: command not found` | the .NET 10 SDK. Only shader packs need it |
 | "built without Ounce2NX's uam" in a game's log | `./scripts/build-shader-tools.sh --uam-only`, and then `make` |
 | `hacbrewpack not found` | `./scripts/build-hacbrewpack.sh` |
-| `make game` misses your keys | the right path for `O2N_KEYS` in `.env` |
+| `make game` cannot find your keys | the right path for `O2N_KEYS` in `.env` |
 | the installer does not get past "checking" | signature patches on the console |
 | "No game files for this title" on the console | the game is not on the card yet: `sdftp.py push-game` |

@@ -62,7 +62,7 @@ Questions about privacy: open an issue on this repository.
 - What it is for: getting logs from a console to a receiver for a bug report.
 - When: only when you press **Send logs** on the console and confirm.
 - What is sent: the recent PKP2NX logs of every game, the settings app version and the console's firmware
-  version, with the upload token. Logs can contain addresses and serial numbers; the confirm question says so.
+  version, with the upload token. Logs can contain addresses and serial numbers; the confirmation says so.
 - Who runs it: you, with `tools/logdrop/logdrop.py serve` on your own network.
 - What is kept, and for how long: the report, in the receiver's inbox folder, until you delete it.
 - Turn it off: do not put `logs.ini` and `logs-ca.der` on the console (they are absent by default).

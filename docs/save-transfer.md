@@ -1,7 +1,7 @@
 # Moving your Pokopia save to a Switch 1 (and back)
 
 PKP2NX runs the game's own code, so a Pokopia save is the same set of files
-everywhere: no converting needed. What you do need is to wrap the save the
+everywhere: no conversion is needed. What you do need is to wrap the save the
 way the Switch's save manager, **JKSV**, expects it, with a small header
 file that belongs to *your* console. `scripts/pkp-save.py` does that for you.
 

@@ -1,6 +1,6 @@
 # Command line
 
-Everything the [desktop app](gui.md) does, you can do in a shell, too. That is
+Everything the [desktop app](gui.md) does, you can also do in a shell. That is
 handy for scripts, and if you build PKP2NX yourself ([building.md](building.md)).
 All commands are for the folder of the checkout. In each new shell, first:
 
@@ -63,12 +63,12 @@ The first shows what is in the file. The second unpacks one update into
 game without any. If two programs are in the file, it takes the one for the
 Switch 2; to have the other, give its ID with `--title-id`.
 
-Such files are compressed with zstd. Python knows that from 3.14 on. For an older
-one there is the package `backports.zstd`; the Python that `make shader-tools`
+Such files are compressed with zstd. Python supports that from 3.14 on. For an
+older one, there is the package `backports.zstd`; the Python that `make shader-tools`
 makes, `external/shader-venv/bin/python3`, has it.
 
-(The desktop app looks for the update of the profile by itself, also when it was
-merged into the game.)
+(The desktop app finds the profile's update by itself, even when it was merged
+into the game.)
 
 ## Shader pack
 
@@ -101,14 +101,14 @@ the checkout for it.
        --pack <pack dir>/shaders.pack <extract dir> <work dir>
    ```
 
-   You can stop this and start it again. Shaders that it could not do are named
+   You can stop this and start it again. Shaders that failed are named
    in `<work dir>/failed.txt`. Some options:
 
    | Option | Meaning |
    |---|---|
-   | `-j N` | work on at most N shaders at the same time. Otherwise two less than the processor has threads, or half of up to four |
-   | `--mem-gib N` | let them use at most N GiB of memory. Otherwise what is free, less a quarter of the memory (2 GiB at least) |
-   | `--best-of-two` | compile each in two ways and take the faster result. Far slower, for very little |
+   | `-j N` | work on at most N shaders at the same time. By default, the number of processor threads minus two, or half of them if there are four or fewer |
+   | `--mem-gib N` | let them use at most N GiB of memory. By default, what is free, minus a quarter of the memory (2 GiB at least) |
+   | `--best-of-two` | compile each in two ways and take the faster result. Far slower, for very little gain |
    | `--fix-pack` | leave a finished pack alone and write what is new into a small file, see below |
 
    The finished shaders are in sixteen files in `<work dir>/store`. A work folder
@@ -132,8 +132,8 @@ The pack is made from your game, so do not give it to anybody.
 
 ### When there is a new uam
 
-uam is the compiler, and a new version of PKP2NX can have a new one. Build the
-pack again with the same folders then: only shaders that come out differently are
+uam is the compiler, and a new version of PKP2NX can have a new one. Then build
+the pack again with the same folders: only shaders that come out differently are
 compiled, and those that failed before.
 [`tools/shaders/uam/changes.json`](../tools/shaders/uam/changes.json) says for each
 version which ones these are.
@@ -141,9 +141,9 @@ version which ones these are.
 Normally the whole pack is written again. With `--fix-pack` it stays as it is, and
 everything that is new since it was written goes into `shaders.fix.pack`, next to
 it. Once that is more than a quarter of the pack, the pack is written again after
-all, and the small file is deleted; so it is when you build without the option.
+all, and the small file is deleted; the same happens when you build without the option.
 
-Next to a pack there is a `shaders.uam.json`, which says what uam it was built
+Next to a pack there is a `shaders.uam.json`, which says which uam it was built
 with. If you give the pack to the desktop app, that is how the app knows whether
 it needs building again.
 
@@ -159,7 +159,7 @@ python3 -I tools/host/o2n_movies.py <dump>/updates/<version>/romfs <work dir>
 
 The first only lists them. The second makes `<work dir>/movies.pack`; for even
 smaller ones, add for example `--max 960x540 --fps 30`. If the game loads code
-while it runs, get the modules before, as for the shader pack.
+while it runs, get the modules first, as for the shader pack.
 
 Then add `movie_pack = <work dir>/movies.pack` to `local.ini`, and copy it with
 `sdftp.py push-movies games/<folder>`.
@@ -180,10 +180,10 @@ changed. If a copy was interrupted, start it again.
 | Command | Does |
 |---|---|
 | `push-game <profile>` | copies all but the game's data: code, title, `game.ini`, shader and movie pack |
-| `push-romfs <profile>` | copies the game's data, as far as it is not there yet |
+| `push-romfs <profile>` | copies the parts of the game's data that are not there yet |
 | `push-nsp <profile>` | copies the title |
 | `push-ini <profile>` | copies `game.ini`, after you changed the profile |
-| `push-pack <profile>` | copies the shader pack and its fix pack, as far as they are new |
+| `push-pack <profile>` | copies the shader pack and its fix pack, if they are new |
 | `push-movies <profile>` | copies the movie pack |
 | `push-settings` | copies the settings app |
 | `pull-logs [dir] [--game <profile>]` | gets the logs, into `private/logs/` if you name no folder |
@@ -217,7 +217,7 @@ only know the old folder.
 
 ## Copying by hand
 
-You have a card reader? Then the tools can copy to it, and check what they copy:
+If you have a card reader, the tools can copy to it and check what they copy:
 in the desktop app choose **SD card folder** on the **Console** page, in a shell
 use `--via <card folder>`. That is easier than what follows, which is for doing
 all of it yourself.
@@ -272,7 +272,7 @@ under 99% of the bytes is refused with a message that says how many files it
 found. That catches a dump or an extraction that never finished, which the
 count on the card cannot (it only knows what your PC started with).
 
-At last, install `/switch/pkp2nx/install/<Name>.nsp` with your NSP installer.
+Finally, install `/switch/pkp2nx/install/<Name>.nsp` with your NSP installer.
 
 Two things you may want from the card:
 
@@ -283,8 +283,8 @@ Two things you may want from the card:
 ## Settings app
 
 **PKP2NX** in the homebrew menu is for settings and updates. You start games from
-the home screen. What you change here counts when the game is started the next
-time.
+the home screen. What you change here takes effect the next time the game
+starts.
 
 Choose a game, and you find **Graphics**, **Game options**, **Extras**,
 **Troubleshooting** and **Details**. In **Game options** are the rows that only
@@ -316,16 +316,16 @@ main ones:
 | `render` | `1280x720` and smaller, in 16:9 | the size of the picture that the game draws |
 | `upscaling` | `none`, or a method that the game's page offers | how a smaller picture gets to 1280x720 |
 | `dynamic`, `dynamic_floor` | `off` or `on`; a size below `render` | if the game is too slow for the limit, it draws a smaller picture, but never below the second key's size |
-| `fps_limit` | `20` to `60`, `off` | no more pictures a second than this. Without the key `30` |
+| `fps_limit` | `20` to `60`, `off` | no more frames per second than this. Without the key `30` |
 | `texture_size` | `full`, `2048`, `1024`, `512`, `256`, `128` | textures are no larger than this, which saves memory |
 | `fourth_core` | `off`, `service`, `on` | the console's fourth processor core works too: for our graphics thread (`service`), or also for threads of the game that ask for it (`on`) |
-| `ram_compression` | `off`, `on` | memory that the game does not use just now is packed when there is little left |
-| `online_events` | `off`, `on` | the game believes that it is online and that its clock is right, and so events with a date begin. Nothing is sent, unless you set up a Cloud server of your own |
+| `ram_compression` | `off`, `on` | memory that the game is not using is compressed when little is left |
+| `online_events` | `off`, `on` | the game believes that it is online and that its clock is right, so dated events begin. Nothing is sent, unless you set up a Cloud server of your own |
 | `clock_date` | `real`, `YYYY-MM-DD` | fixed start date for the game clock (noon UTC of that date) or the console's own clock (`real`) |
 | `cloud_host` | `<host or IP>` | optional IP/host of your self-hosted `pkp2nx-cloud-server` on the local network (default empty) |
 | `cloud_time_port` | `1` to `65535` | optional HTTP port for island time sync on your `cloud_host` (default `8080`) |
 | `option` | `<name> on`, `<name> off` | switches one of the game's own options |
-| `overlay` | `off`, `on` | frame rate, memory and the last lines of the log, at the lower edge of the screen |
+| `overlay` | `off`, `on` | frame rate, memory and the last lines of the log, at the bottom of the screen |
 | `loading_screen` | `light`, `dark`, `ditto`, `off` | the picture while the game starts; `ditto` is the game's own loading screen, which your console saves the first time you load a world and shows from the next start on (`light` until then; the default); `off` leaves the game's own black screen |
 | `video_capture` | `off`, `on` | lets the console record videos, for which the game gets 96 MiB less |
 | `system_language` | `on`, `off` | experimental, default on: tell the game the console's own language (fixes Korean and Chinese consoles starting in English; no rebuild needed) |
@@ -351,7 +351,7 @@ Names may use `A-Z a-z 0-9 _ - .` (1 to 31 characters); other files are
 skipped. At most 8 directories of 100 files each, 1 MiB per file and 4 MiB in
 all. The files are read once when the game starts; add or remove files with
 the game closed. The log says how many were found (`gifts: ...`) and which
-ones the game opened. The game ignores files it does not recognise. To stop,
+ones the game opened. The game ignores files it does not recognize. To stop,
 delete the `gifts` folder or turn Online events off.
 
 ## Logs
