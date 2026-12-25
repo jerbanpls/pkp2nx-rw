@@ -25,26 +25,21 @@ namespace brls
 class NotificationManager : public Box
 {
   public:
-    // the members set themselves up
-    NotificationManager()           = default;
-    ~NotificationManager() override = default;
-
     // Puts the text up, top right; it leaves by itself after a few seconds.
-    void notify(const std::string& text);
+    void notify(const std::string& words);
 
-    // borealis calls this every frame.
-    void draw(NVGcontext* vg, float x, float y, float width, float height, Style style,
-        FrameContext* ctx) override;
+    // borealis calls this every frame. The place and size are those of a view in a layout, which
+    // this is not: the cards go by the screen.
+    void draw(NVGcontext* vg, float, float, float, float, Style style, FrameContext*) override;
 
   private:
-    // One message and when it arrived, in microseconds.
     struct Message
     {
         std::string body;
-        Time posted;
+        Time posted; // in microseconds, by borealis' clock
     };
 
     std::vector<Message> messages; // oldest first
 };
 
-} // namespace brls
+}
