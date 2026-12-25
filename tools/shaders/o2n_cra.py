@@ -37,7 +37,7 @@ LOW64 = 0xffffffffffffffff
 NRO_HEAD = struct.Struct("<16x4s16xI")  # its magic and the size of its code
 
 
-class Error(ValueError):
+class Error(Exception):
     """An archive, module or member that does not read as expected."""
 
 
@@ -205,7 +205,7 @@ class _Code:
     def __init__(self, nro):
         magic, size = NRO_HEAD.unpack_from(nro.ljust(NRO_HEAD.size, b"\0"))
         if magic != b"NRO0" or len(nro) < NRO_HEAD.size:
-            raise Error("not an NRO")
+            raise Error("not an NRO module")
         self.data, self.count = nro, size // 4
         if 4 * self.count > len(nro):
             raise Error("an NRO cut short")
@@ -282,7 +282,7 @@ class Index:
             code = _Code(f.read())
         records, self.checksums = _find_records(code), _find_checksums(code)
         if records is None or self.checksums is None:
-            raise Error("this NRO has no CRA file table (or another layout of it)")
+            raise Error("%s holds no table of a CRA archive's files" % module)
         self.data = code.data
         self.table, self.count = records
         self.endings = _find_endings(code)
@@ -336,6 +336,7 @@ class Index:
                      checksum)
 
     def files(self):
+        """The archive's files, in the order of the table."""
         return [entry for entry in map(self._entry, range(self.count)) if entry]
 
 
@@ -415,7 +416,7 @@ def _undo_lz(d, at, out):
                 length = 0x110 + (d[at] | d[at + 1] << 8)
                 at += 2
             if distance > len(out):
-                raise Error("an LZ distance before the start")
+                raise Error("an LZ copy that starts before the output does")
             codec.copy_back(out, distance, length)
         if at > len(d) and control:  # only a group of all plain bytes may end early
             raise IndexError
@@ -463,7 +464,7 @@ def undo(d, zstd_decompress):
         plain = zstd_decompress(d[8:])
         if plain is not None:
             return plain
-        raise Error("a zstd member and no zstd module")
+        raise Error("packed with zstd, for which this Python has no module")
     if kind == 0x94 and size >= 8:
         return codec.lz4_block(d[8:], struct.unpack_from("<I", d, 4)[0])
     if kind == 0x50 and size >= 8:
