@@ -261,7 +261,7 @@ static bool side_free(const void *p)
     return true;
 }
 
-static uint64_t g_dk_allocs; /* for dk_clear_check */
+static uint64_t g_dk_allocs; /* blocks deko3d ever asked for, from any thread (dk_clear_check) */
 
 /* deko3d's allocator: scratch in the side range, what is large in the arena,
    the rest and what fits in neither on the runtime's heap. *mem stays as it
@@ -295,7 +295,7 @@ static void dk_free(void *user, void *mem)
 
 /* --- deko3d's errors ---------------------------------------------------------------- */
 
-static uint32_t g_dk_errors; /* all but the one the self-test provokes */
+static uint32_t g_dk_errors; /* those of a debug build, and those a guard caught */
 
 uint32_t o2n_nvn_dk_errors(void)
 {
@@ -310,8 +310,9 @@ static void dk_debug(void *user, const char *context, DkResult result, const cha
     if (n > 64) {
         return;
     }
-    O2N_ERR("deko3d: %s: %s (result %d)%s", context ? context : "?", message ? message : "?",
-            (int)result, n < 64 ? "" : "; later deko3d errors are counted only");
+    O2N_ERR("deko3d: %s reports: %s (result %d)%s", context ? context : "?",
+            message ? message : "?", (int)result,
+            n < 64 ? "" : "; later deko3d errors are counted only");
 }
 
 /* A release build of deko3d has one way to report any error, also those its
@@ -328,9 +329,11 @@ struct NvnGuard {
     NvnGuard *outer; /* the one that counts again after this */
 };
 
-static NvnGuard *volatile g_guard; /* the innermost */
-static void *g_guard_tls;          /* its thread */
-static void *g_stall_tls; /* the stall probe's thread, which has none (o2n_nvn_stall_probe) */
+/* The innermost guard that is armed. volatile: another thread and the
+   exception path read it too. */
+static NvnGuard *volatile g_guard;
+static void *g_guard_tls; /* the thread that armed it: the graphics service */
+static void *g_stall_tls; /* the stall probe's thread */
 
 /* What guards caught. While the self-test at boot provokes an error (wanted),
    that is logged as such, and is none of the GPU errors. */
@@ -401,7 +404,7 @@ static __attribute__((noreturn)) void abort_stop_game(const Abort *a)
     o2n_gate_log_backtrace(O2N_LOG_ERROR, a->frame);
     o2n_gate_stop_what(O2N_STOP_BREAK, a->res, tls, a->caller,
                        "libnx error on a runtime thread");
-    o2n_gate_park();
+    o2n_gate_park(); /* the game stops, but this thread must not return */
 }
 
 /* deko3d's error in the hands of the innermost guard, which is off then. */
