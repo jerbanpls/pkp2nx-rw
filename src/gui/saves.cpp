@@ -5,8 +5,46 @@
 
 #include "engine.hpp"
 
+#include <algorithm>
+
 using namespace o2n;
 using namespace o2n::gui;
+
+std::vector<Backup> gui::backups()
+{
+    const Task &both = task("saves"), &here = task("saves-here");
+    std::vector<Backup> all;
+    // What is here is told by the newest list alone: the card's rows may be from before a delete.
+    std::vector<std::string> keptAs;
+    for (const json::Value& row : both.result["card"].list())
+    {
+        all.push_back({row["name"].str(), row["bytes"].num(), row["time"].num(), row["path"].str(),
+                       row["place"].str() == "jksv", ""});
+        const std::string& local = row["local"].str();
+        keptAs.push_back(local.empty() ? all.back().name : local);
+    }
+    const bool newer = here.answered > both.answered;
+    for (const json::Value& row : (newer ? here : both).result["here"].list())
+    {
+        const std::string name = row["name"].str();
+        const double bytes     = row["bytes"].num();
+        bool onCard            = false;
+        // The card can have the same one in both of its folders.
+        for (size_t i = 0; i < keptAs.size(); ++i)
+        {
+            if (keptAs[i] != name || all[i].bytes != bytes)
+                continue;
+            all[i].hereAs = name;
+            onCard        = true;
+        }
+        if (!onCard)
+            all.push_back({name, bytes, row["time"].num(), "", false, name});
+    }
+    std::stable_sort(all.begin(), all.end(), [](const Backup& a, const Backup& b) { return a.time > b.time; });
+    return all;
+}
+
+bool gui::cardRead() { return task("saves").result.has("card"); }
 
 std::string gui::savesDir() { return dataDir() + "/saves"; }
 

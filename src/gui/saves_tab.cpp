@@ -25,16 +25,6 @@ using namespace o2n::gui;
 namespace
 {
 
-// One backup, wherever it is.
-struct Backup
-{
-    std::string name;
-    double bytes = 0, time = 0;
-    std::string cardPath; // empty: not on the card, as far as is known
-    bool jksv = false;    // there it is in JKSV's folder
-    bool here = false;
-};
-
 std::string dayAndTime(double at)
 {
     const auto then = static_cast<std::time_t>(at);
@@ -53,32 +43,6 @@ std::string dayAndTime(double at)
     const std::string clock = hour[0] == '0' ? hour + 1 : hour;
     return (day == dayOf(now) ? "Today" : day == dayOf(now - 24 * 60 * 60) ? "Yesterday" : day) + ", " + clock;
 }
-
-// The newest list there is of both sides, the last one made first.
-std::vector<Backup> backups()
-{
-    const Task &both = task("saves"), &here = task("saves-here");
-    std::vector<Backup> all;
-    for (const json::Value& row : both.result["card"].list())
-        all.push_back({row["name"].str(), row["bytes"].num(), row["time"].num(), row["path"].str(),
-                       row["place"].str() == "jksv", row["kept"].truthy()});
-    const bool newer = here.ok && here.finished > both.finished;
-    for (const json::Value& row : (newer ? here : both).result["here"].list())
-    {
-        const std::string name = row["name"].str();
-        const double bytes     = row["bytes"].num();
-        const auto same        = std::find_if(all.begin(), all.end(), [&](const Backup& b)
-                                              { return b.name == name && b.bytes == bytes; });
-        if (same == all.end())
-            all.push_back({name, bytes, row["time"].num(), "", false, true});
-        else
-            same->here = true;
-    }
-    std::stable_sort(all.begin(), all.end(), [](const Backup& a, const Backup& b) { return a.time > b.time; });
-    return all;
-}
-
-bool cardRead() { return task("saves").result.has("card"); }
 
 class SavesTab : public brls::Box
 {
@@ -105,6 +69,10 @@ class SavesTab : public brls::Box
                 const Task& t = task("saves");
                 if (key == "saves" && t.ran && !t.running && !t.ok && !running("saves-here"))
                     listSavesHere();
+                // It was removed by something else: the list is old.
+                const Task& here = task("saves-here");
+                if (key == "saves-here" && failed(here) && here.trouble.code == "gone")
+                    listSavesHere();
             });
         if (savesOffered())
         {
@@ -116,6 +84,8 @@ class SavesTab : public brls::Box
     }
 
   private:
+    static bool failed(const Task& t) { return t.ran && !t.running && !t.ok && t.trouble.code != "stopped"; }
+
     void buildTile(brls::Box* column)
     {
         const ui::Surface& on = ui::color.sea;
@@ -189,7 +159,8 @@ class SavesTab : public brls::Box
         if (t.running)
             bar->set(t.progress.share(), t.stopAsked ? "Stopping\u2026" : progressText(t.progress, "Connecting\u2026"));
         say->setText(status(t, offered, missing, all));
-        problem->set(t.ran && !t.running && !t.ok && t.trouble.code != "stopped" ? &t : nullptr);
+        const Task& here = task("saves-here");
+        problem->set(failed(here) && here.finished > t.finished ? &here : failed(t) ? &t : nullptr);
         showIf(connect, !missing.empty());
         fillList(all, free);
     }
@@ -218,7 +189,7 @@ class SavesTab : public brls::Box
         }
         if (!cardRead())
             return "PKP2NX and JKSV backups on your Switch, copied and checked.";
-        const auto fresh = std::count_if(all.begin(), all.end(), [](const Backup& b) { return !b.here; });
+        const auto fresh = std::count_if(all.begin(), all.end(), [](const Backup& b) { return !b.here(); });
         const std::string left =
             fresh ? count(static_cast<size_t>(fresh)) + " only on your Switch." : "Every backup on your Switch is here too.";
         return !t.running && t.trouble.code == "stopped" ? "Stopped. " + left : left;
@@ -229,14 +200,16 @@ class SavesTab : public brls::Box
         if (b.cardPath.empty())
             return cardRead() ? "Only on this PC" : "On this PC";
         const std::string by = b.jksv ? ", made by JKSV" : "";
-        return (b.here ? "On the Switch and on this PC" : "Only on the Switch") + by;
+        return (b.here() ? "On the Switch and on this PC" : "Only on the Switch") + by;
     }
 
     void fillList(const std::vector<Backup>& all, bool free)
     {
-        std::string looks = free ? "free" : "busy";
+        // While something is copied or deleted the list can be old: nothing is deleted by it then.
+        const bool still  = !running("saves") && !running("saves-here");
+        std::string looks = std::string(free ? "free" : "busy") + (still ? "" : ", at work");
         for (const Backup& b : all)
-            looks += "\n" + b.name + "|" + dayAndTime(b.time) + "|" + whereIs(b);
+            looks += "\n" + b.name + "|" + dayAndTime(b.time) + "|" + whereIs(b) + "|" + b.cardPath + "|" + b.hereAs;
         if (looks == listed)
             return;
         listed = looks;
@@ -251,10 +224,10 @@ class SavesTab : public brls::Box
             list->addView(none);
         }
         for (const Backup& b : all)
-            desk::add(list, line(b, free), desk::gap::m);
+            desk::add(list, line(b, free, still), desk::gap::m);
     }
 
-    static brls::Box* line(const Backup& b, bool free)
+    static brls::Box* line(const Backup& b, bool free, bool still)
     {
         const ui::Surface& on = ui::color.quiet;
         auto* card            = desk::plate(on);
@@ -273,7 +246,7 @@ class SavesTab : public brls::Box
         card->addView(words);
 
         desk::QuietButton* go = nullptr;
-        if (!b.here)
+        if (!b.here())
             go = new desk::QuietButton("Copy here", on, [path = b.cardPath] { fetchSaves({}, {path}); });
         else if (b.cardPath.empty() && cardRead())
             go = new desk::QuietButton("Send to Switch", on, [name = b.name] { sendSave(name); });
@@ -285,8 +258,8 @@ class SavesTab : public brls::Box
         if (savesManaged())
         {
             auto* remove = new desk::QuietButton("Delete", on, [b] { askToDelete(b); });
-            // One that is only here needs no console.
-            remove->setEnabled(free || (b.here && !running("saves") && !running("saves-here")));
+            // One that is here needs no console.
+            remove->setEnabled(still && (free || b.here()));
             card->addView(remove);
         }
         return card;
@@ -295,17 +268,17 @@ class SavesTab : public brls::Box
     static void askToDelete(const Backup& b)
     {
         const std::string which = dayAndTime(b.time) + "\n" + b.name + "\n\n";
-        if (b.cardPath.empty() || !b.here)
+        if (b.cardPath.empty() || !b.here())
         {
-            const bool only = cardRead();
-            return desk::confirm(b.here ? "Delete this backup from this PC?" : "Delete this backup from your Switch?",
-                                 which + (only ? "It's the only copy. You can't get it back."
-                                               : "You can't get it back."),
+            return desk::confirm(b.here() ? "Delete this backup from this PC?" : "Delete this backup from your Switch?",
+                                 which + (cardRead() ? "It's the only copy. You can't get it back."
+                                                     : "The backups on your Switch have not been read yet, so this "
+                                                       "may be the only copy. You can't get it back."),
                                  "Delete",
                                  [b]
                                  {
-                                     if (b.here)
-                                         deleteSaveHere(b.name);
+                                     if (b.here())
+                                         deleteSaveHere(b.hereAs);
                                      else
                                          deleteSaveOnCard(b.cardPath);
                                  },
@@ -317,9 +290,9 @@ class SavesTab : public brls::Box
                               [b, where]
                               {
                                   if (*where == 0)
-                                      deleteSaveHere(b.name);
+                                      deleteSaveHere(b.hereAs);
                                   else
-                                      deleteSaveOnCard(b.cardPath, *where == 2 ? b.name : "");
+                                      deleteSaveOnCard(b.cardPath, *where == 2 ? b.hereAs : "");
                               }};
         question.look    = desk::Kind::Danger;
         question.content = new desk::Segmented({"This PC", "Switch", "Both"}, 0, [where](int i) { *where = i; });

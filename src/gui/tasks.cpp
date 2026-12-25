@@ -48,6 +48,7 @@ Task& begin(const std::string& key, const std::string& text = "")
     next.ran      = t.ran;
     next.ok       = t.ok;
     next.finished = t.finished;
+    next.answered = t.answered;
     next.result   = std::move(t.result);
     next.progress.text = text;
     t                  = std::move(next);
@@ -60,6 +61,8 @@ void finish(Task& t, bool ok)
     t.ran      = true;
     t.ok       = ok;
     t.finished = ++g_finished;
+    if (ok)
+        t.answered = t.finished;
 }
 
 // A state asked for while it is read is read once more after that (`repeats`): what changed may
