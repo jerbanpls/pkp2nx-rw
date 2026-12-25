@@ -14,27 +14,6 @@ static void texels_move(const NvnTex *t, const NvnView *v, const NvnCopyRegion *
     }
 }
 
-/* One layer of a region in the game's memory, packed: rows of texel blocks. */
-typedef struct {
-    uint64_t row_bytes;
-    uint32_t rows, row_height; /* that in texels */
-} LayerRows;
-
-/* False: what is missing is not enough to tell. */
-static bool layer_rows(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r, LayerRows *l)
-{
-    const bool other = v && (v->set & NVN_VIEW_FORMAT);
-    const O2nNvnFormat *const f = o2n_nvn_format(other ? v->format : t ? t->format : 0);
-    const O2nBlock b = o2n_dk_block(f ? f->image : 0);
-    if (!b.bytes || !r || r->width <= 0 || r->height <= 0) {
-        return false;
-    }
-    l->row_bytes = ((uint64_t)r->width + b.w - 1) / b.w * b.bytes;
-    l->rows = (uint32_t)(((uint64_t)r->height + b.h - 1) / b.h);
-    l->row_height = b.h;
-    return true;
-}
-
 /* Where rows and layers lie in the game's memory; not above 0: packed. */
 typedef struct {
     int64_t row, image;
@@ -45,8 +24,9 @@ typedef struct {
 static void texels_strided(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r,
                            uint8_t *data, Strides by, bool read)
 {
-    LayerRows l;
-    if (!data || !layer_rows(t, v, r, &l)) {
+    const O2nTexelRows l =
+        o2n_nvn_texel_rows(texels_format(t, v), r ? r->width : 0, r ? r->height : 0);
+    if (!data || !l.row_bytes) {
         ONCE("NVN: strided texel %s left out: from the region or format its size cannot be told",
              read ? "read" : "write");
         return;
@@ -59,14 +39,14 @@ static void texels_strided(const NvnTex *t, const NvnView *v, const NvnCopyRegio
         return;
     }
     for (uint64_t i = 0, all = (uint64_t)depth * l.rows; i < all; i++) {
-        const uint32_t layer = (uint32_t)(i / l.rows), y = (uint32_t)(i % l.rows) * l.row_height;
+        const uint32_t layer = (uint32_t)(i / l.rows), y = (uint32_t)(i % l.rows) * l.block.h;
         const uint32_t left = (uint32_t)r->height - y; /* the last row may be a lower one */
         const NvnCopyRegion part = {
             .x = r->x,
             .y = r->y + (int32_t)y,
             .z = r->z + (int32_t)layer,
             .width = r->width,
-            .height = (int32_t)(left < l.row_height ? left : l.row_height),
+            .height = (int32_t)(left < l.block.h ? left : l.block.h),
             .depth = 1,
         };
         texels_move(t, v, &part, data + layer * image + i % l.rows * row, read);

@@ -150,6 +150,15 @@ O2nBlock o2n_dk_block(uint32_t dk)
     return block;
 }
 
+O2nTexelRows o2n_nvn_texel_rows(uint32_t nvn, int32_t w, int32_t h)
+{
+    const O2nNvnFormat *const f=o2n_nvn_format(nvn);
+    const O2nBlock b=o2n_dk_block(f ? f->image : 0);
+    if(!b.bytes || w<=0 || h<=0)return (O2nTexelRows){.block=b};
+    return (O2nTexelRows){.row_bytes=((uint64_t)w+b.w-1)/b.w*b.bytes,
+                          .rows=((uint32_t)h+b.h-1)/b.h, .block=b};
+}
+
 uint32_t o2n_nvn_dk_depth(uint32_t target,int32_t depth,bool *partial)
 {
     unsigned d=depth>0?(unsigned)depth:1;

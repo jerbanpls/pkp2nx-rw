@@ -4,30 +4,40 @@
 
 /* --- texels read and written by the CPU ------------------------------------------------------- */
 
-/* A region's texels where the CPU finds them in a row. No larger than two
-   registers: some games read and write texels on small stacks. */
+/* The format in which t's texels are counted: the view's, if it has one. */
+static uint32_t texels_format(const NvnTex *t, const NvnView *v)
+{
+    return v && (v->set & NVN_VIEW_FORMAT) ? v->format : t ? t->format : 0;
+}
+
+/* A region's texels where the CPU finds them in a row; the texture's stride
+   is from one row to the next. No larger than two registers: some games read
+   and write texels on small stacks. */
 typedef struct {
     uint8_t *first; /* NULL: the CPU does not */
-    uint32_t row;   /* bytes from one row to the next */
+    uint32_t rows;  /* of texel blocks */
     uint32_t bytes; /* of the region in each */
 } TexelRows;
 
-/* Region r of a linear texture; of any other texture nothing. */
-static TexelRows texel_rows(const NvnTex *t, const NvnCopyRegion *r)
+/* Region r of a linear texture, which has one level and one layer; of any
+   other texture nothing. */
+static TexelRows texel_rows(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r)
 {
     const bool linear =
         t->stride > 0 && (t->flags & (NVN_TEX_LINEAR | NVN_TEX_LINEAR_RENDER_TARGET));
     if (!r || !t->pool || !linear) {
         return (TexelRows){0};
     }
-    const uint32_t texel = t->stride / at_least_one(t->width);
-    if (!texel) {
+    /* Not from the stride, which can have padding. */
+    const O2nTexelRows l = o2n_nvn_texel_rows(texels_format(t, v), r->width, r->height);
+    if (!l.row_bytes) {
         return (TexelRows){0};
     }
     uint8_t *const level = t->pool->mem + t->off;
-    return (TexelRows){.first = level + (size_t)r->y * t->stride + (size_t)r->x * texel,
-                       .row = t->stride,
-                       .bytes = (uint32_t)r->width * texel};
+    return (TexelRows){.first = level + (size_t)(r->y / l.block.h) * t->stride +
+                                (size_t)(r->x / l.block.w) * l.block.bytes,
+                       .rows = l.rows,
+                       .bytes = (uint32_t)l.row_bytes};
 }
 
 /* Who reads and writes texels, how often and how long it takes, by the
@@ -356,9 +366,9 @@ static uint32_t tex_slot(const NvnTex *t)
 }
 
 static void copy_rows(uint8_t *dst, size_t dst_row, const uint8_t *src, size_t src_row,
-                      size_t bytes, int rows)
+                      size_t bytes, uint32_t rows)
 {
-    for (; rows > 0; rows--, dst += dst_row, src += src_row) {
+    for (; rows; rows--, dst += dst_row, src += src_row) {
         o2n_memcpy(dst, src, bytes);
     }
 }
@@ -369,14 +379,14 @@ static void nvnTextureWriteTexels(const NvnTex *t, const NvnView *v, const NvnCo
     const uint64_t start = armGetSystemTick();
     tex_gpu_written(t, "nvnTextureWriteTexels");
     uint32_t how = TEXELS_LINEAR;
-    const TexelRows to = texel_rows(t, r);
+    const TexelRows to = texel_rows(t, v, r);
     if (!to.first) {
         FIRST("nvnTextureWriteTexels, by the GPU as the texture is block-linear");
         NvnCall copy = {.op = NC_TEXELS, .a = {[1] = tex_slot(t)}, .p = {v, r, src}};
         rpc(&copy);
         how = TEXELS_GPU;
     } else {
-        copy_rows(to.first, to.row, src, to.bytes, to.bytes, r->height);
+        copy_rows(to.first, t->stride, src, to.bytes, to.bytes, to.rows);
     }
     texel_count(t, r, (uint64_t)(uintptr_t)__builtin_return_address(0), false, how, start);
 }
@@ -410,9 +420,9 @@ static void nvnTextureReadTexels(const NvnTex *t, const NvnView *v, const NvnCop
     const uint64_t start = armGetSystemTick();
     const uint64_t lr = (uint64_t)(uintptr_t)__builtin_return_address(0);
     uint32_t how = TEXELS_LINEAR;
-    const TexelRows from = texel_rows(t, r);
+    const TexelRows from = texel_rows(t, v, r);
     if (from.first) {
-        copy_rows(out, from.bytes, from.first, from.row, from.bytes, r->height);
+        copy_rows(out, from.bytes, from.first, t->stride, from.bytes, from.rows);
     } else if (bl_cpu_read(t, v, r, out)) {
         how = TEXELS_TILED;
     } else {

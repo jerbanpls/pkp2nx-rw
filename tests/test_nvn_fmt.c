@@ -22,6 +22,13 @@ int main(void)
     printf("ABI %016llx\n",(unsigned long long)digest);
     CHECK(digest==0x1039fffe0c0ee8e4ULL);
     CHECK(o2n_nvn_format(0x25)->image==28 && !o2n_nvn_format(0x9d));
+    /* Packed texels: RGBA8, whatever the stride of the texture they are in; a block-compressed
+       format (0x42 is BC1), whose last blocks may be cut; and what cannot be told. */
+    O2nTexelRows t=o2n_nvn_texel_rows(0x25,100,3);
+    CHECK(t.row_bytes==400 && t.rows==3 && t.block.w==1);
+    t=o2n_nvn_texel_rows(0x42,10,9);
+    CHECK(t.row_bytes==3*8 && t.rows==3 && t.block.h==4);
+    CHECK(!o2n_nvn_texel_rows(0x9d,4,4).row_bytes && !o2n_nvn_texel_rows(0x25,0,4).row_bytes);
     bool partial=true;
     CHECK(o2n_nvn_dk_depth(9,7,&partial)==2 && partial);
     CHECK(o2n_nvn_dk_depth(9,12,&partial)==2 && !partial);
