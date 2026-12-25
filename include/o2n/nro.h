@@ -40,9 +40,9 @@ enum {
 #define O2N_RO_PAGE         0x1000ull       /* what all sizes are multiples of */
 #define O2N_RO_MAX_NRO      64              /* modules loaded at a time */
 #define O2N_RO_MAX_NRR      64              /* hash lists registered at a time */
-#define O2N_RO_MAX_IDS      256             /* different modules that get a number in a run */
+#define O2N_RO_MAX_IDS      32              /* different modules that get a number in a run */
 #define O2N_RO_BRANCH_REACH 0x8000000ull    /* how far a b instruction can jump */
-#define O2N_RO_MAP_TRIES    8               /* before a mapping that fails is given up */
+#define O2N_RO_MAP_TRIES    4               /* before a mapping that fails is given up */
 
 /* ---- types ---- */
 

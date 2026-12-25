@@ -16,7 +16,7 @@
 /* ---- The game's log function ---- */
 
 #define O2N_GAME_LOG_LINES  2000u /* messages that are logged; later ones only count */
-#define O2N_GAME_LOG_PEEKED 16u   /* messages that come with their memory dumps */
+#define O2N_GAME_LOG_PEEKED 6u   /* messages that come with their memory dumps */
 
 /* The entry the hook jumps to, and what it calls. */
 void o2n_game_log_entry(void);
@@ -26,7 +26,7 @@ void o2n_game_log_set_peeks(const O2nPeek *peeks, uint32_t n);
 
 /* ---- Probes ---- */
 
-#define O2N_PROBE_SHOWN  16u /* hits of each probe that are logged with the registers */
+#define O2N_PROBE_SHOWN  4u  /* hits of each probe that are logged with the registers */
 #define O2N_PROBE_VALUES 64u /* different values of each that are logged */
 
 /* What hook_asm.s has for a probe: the entry that the hooks jump to, and what it calls.
