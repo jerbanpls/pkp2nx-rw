@@ -302,7 +302,7 @@ static void rb_stall_where(void)
     O2N_INFO("stall: the diagnostic readback is %s (frame %lu, %u target(s)); the screen dump is "
              "%s",
              state < 3 ? k_state[state] : "in no known state", UL(g_rb.frame), g_rb.n,
-             g_shot.armed ? "waiting for the GPU" : "not waiting");
+             g_shot.copy.under_way ? "waiting for the GPU" : "not waiting");
     for (uint32_t qi = 0; state && g_rb.block && qi < DIAG_QUEUES; qi++) {
         if (g_rb.fenced[qi]) {
             rb_stall_queue(qi, g_rb.n);

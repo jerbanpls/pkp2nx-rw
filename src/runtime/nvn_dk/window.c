@@ -196,6 +196,29 @@ static uint32_t win_fini(uint32_t slot)
     return 0;
 }
 
+/* Texels on their way from the GPU to the CPU, one copy at a time. */
+typedef struct {
+    DkFence fence;
+    bool under_way; /* from readback_send until readback_landed says yes */
+} Readback;
+
+/* After the commands that copy them. */
+static void readback_send(DkCmdBuf cb, Readback *r)
+{
+    dkCmdBufSignalFence(cb, &r->fence, true);
+    r->under_way = true;
+}
+
+/* True once for each: the GPU has written them. */
+static bool readback_landed(Readback *r)
+{
+    if (r->under_way && dkFenceWait(&r->fence, 0) == DkResult_Success) {
+        r->under_way = false;
+        return true;
+    }
+    return false;
+}
+
 /* --- present probe: what the screen shows -------------------------------------------
  *
  * Tells a game that draws black from a copy that fails: some presents copy a
@@ -221,8 +244,8 @@ static struct {
     DkMemBlock spots, grid;
     bool failed; /* no memory for spots: off for the run */
     /* One probe at a time, until it is read: */
-    bool armed, grid_armed;
-    DkFence fence;
+    Readback copy;
+    bool with_grid;
     uint32_t tslot, format; /* the window texture */
     uint64_t present;
 } g_probe;
@@ -232,7 +255,7 @@ static void probe_fini(void)
 {
     block_free(&g_probe.spots);
     block_free(&g_probe.grid);
-    g_probe.failed = g_probe.armed = g_probe.grid_armed = false;
+    g_probe.failed = g_probe.copy.under_way = false;
 }
 
 /* The first presents, one a second in, then one about every 10 s; and those
@@ -282,7 +305,7 @@ static void probe_grid_log(void)
 /* Logs an earlier present's probe once the GPU has written it. */
 static void probe_read(void)
 {
-    if (!g_probe.armed || dkFenceWait(&g_probe.fence, 0) != DkResult_Success) {
+    if (!readback_landed(&g_probe.copy)) {
         return;
     }
     const volatile ProbeSpot *const s = dkMemBlockGetCpuAddr(g_probe.spots);
@@ -295,10 +318,9 @@ static void probe_read(void)
                   /* its bytes in the order of memory */
                   __builtin_bswap32(s[PROBE_TEX].texel[0]),
                   __builtin_bswap32(s[PROBE_TEX].texel[1]));
-    if (g_probe.grid_armed) {
+    if (g_probe.with_grid) {
         probe_grid_log();
     }
-    g_probe.armed = g_probe.grid_armed = false;
 }
 
 static void texel_copy(DkCmdBuf cb, const DkImageView *v, uint32_t x, uint32_t y, DkGpuAddr to)
@@ -361,7 +383,7 @@ static bool probe_texture(DkCmdBuf cb, const NvnTexHost *t, DkGpuAddr to)
 static void probe_record(NvnQueueHost *q, const DkImageView *screen, uint32_t w, uint32_t h,
                          uint32_t strip_y, const NvnTexHost *t, uint32_t tslot, uint64_t n)
 {
-    if (g_probe.failed || g_probe.armed || !probe_due(n)) {
+    if (g_probe.failed || g_probe.copy.under_way || !probe_due(n)) {
         return;
     }
     g_probe.spots = g_probe.spots ? g_probe.spots : probe_block(PROBE_BLOCK);
@@ -374,14 +396,11 @@ static void probe_record(NvnQueueHost *q, const DkImageView *screen, uint32_t w,
     const DkGpuAddr to = dkMemBlockGetGpuAddr(g_probe.spots);
     dkCmdBufBarrier(q->cb, DkBarrier_Full, 0); /* the picture's copy comes first */
     probe_screen(q->cb, screen, w, h, strip_y, to);
-    const bool grid =
-        t && t->ok && t->width && t->height && probe_texture(q->cb, t, to);
-    dkCmdBufSignalFence(q->cb, &g_probe.fence, true);
+    g_probe.with_grid = t && t->ok && t->width && t->height && probe_texture(q->cb, t, to);
+    readback_send(q->cb, &g_probe.copy);
     g_probe.present = n;
     g_probe.format = t ? t->format : 0;
     g_probe.tslot = tslot;
-    g_probe.grid_armed = grid;
-    g_probe.armed = true;
 }
 
 /* --- screen dump (diagnostic) ----------------------------------------------------
@@ -415,15 +434,14 @@ static const uint8_t k_shot_hdr[SHOT_HDR] = {
 };
 #undef LE16
 #undef LE32
-/* The picture, made at the first dump, and the dump it holds from being armed
-   to the file's end. The launcher's main thread reads both as it writes the
+/* The picture, made at the first dump, and the dump it holds from its copy to
+   the file's end. The launcher's main thread reads both as it writes the
    file (o2n/diagfile.h): nothing changes here while that is busy. */
 static struct {
     DkMemBlock mem;
     DkImage img;
-    DkFence fence;
     bool asked, failed; /* for its memory; it got none */
-    bool armed;         /* the GPU makes it */
+    Readback copy;
     struct {
         uint32_t file; /* the number in its name */
         uint32_t slot; /* the window texture, */
@@ -509,12 +527,11 @@ static O2nDiagFile g_shot_file = {.size = SHOT_FILE, .fill = shot_fill, .done = 
 /* Hands the file over once the GPU has made the picture. */
 static void shot_send(void)
 {
-    if (!g_shot.armed || dkFenceWait(&g_shot.fence, 0) != DkResult_Success) {
+    if (!readback_landed(&g_shot.copy)) {
         return;
     }
     char *const path = g_shot_file.path;
     g_shot_file.ctx = dkMemBlockGetCpuAddr(g_shot.mem);
-    g_shot.armed = false;
     o2n_log_path(path, sizeof(g_shot_file.path), "screen-%u.bmp", g_shot.dump.file);
     if (!o2n_diagfile_post(&g_shot_file)) {
         O2N_ERR("NVN: screen dump: no %s this time, as too many diagnostic files wait to be "
@@ -585,7 +602,7 @@ static void shot_copy(DkCmdBuf cb, const NvnTexHost *t)
 static void shot_record(NvnQueueHost *q, const NvnWinHost *w, const NvnTexHost *t, uint32_t slot,
                         uint64_t n)
 {
-    const uint32_t file = g_shot.armed || g_shot.failed ? 0 : shot_file(n);
+    const uint32_t file = g_shot.copy.under_way || g_shot.failed ? 0 : shot_file(n);
     if (!file || !t || !t->ok || !t->width || !t->height) {
         return;
     }
@@ -597,12 +614,11 @@ static void shot_record(NvnQueueHost *q, const NvnWinHost *w, const NvnTexHost *
         return;
     }
     shot_copy(q->cb, t);
-    dkCmdBufSignalFence(q->cb, &g_shot.fence, true);
+    readback_send(q->cb, &g_shot.copy);
     /* For the file's log line. */
     g_shot.dump.file = file;
     g_shot.dump.present = n;
     g_shot.dump.slot = slot;
     g_shot.dump.size = (Size2){t->width, t->height};
     memcpy(g_shot.dump.crop, w->shown_crop, sizeof(g_shot.dump.crop));
-    g_shot.armed = true;
 }
