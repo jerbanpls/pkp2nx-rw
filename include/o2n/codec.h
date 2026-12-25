@@ -18,7 +18,7 @@ typedef struct {
             uint64_t total; /* bytes taken so far */
             uint8_t buf[64]; /* the total % 64 bytes that fill no block yet */
         };
-        uint64_t room[16];
+        uint8_t room[128];
     };
 } O2nSha256;
 
@@ -31,8 +31,8 @@ void o2n_sha256_final(O2nSha256 *state, uint8_t digest[32]);
 
 /* ---- LZ4 blocks ---- */
 
-#define O2N_LZ4_MAX_IN   0x10000u /* most input bytes of one compress call */
-#define O2N_LZ4_HASH_LOG 12       /* log2 of the entries in its work table */
+#define O2N_LZ4_HASH_LOG 12     /* bits of a hash: 4096 places to look for a match */
+#define O2N_LZ4_MAX_IN   65536u /* bytes of a block to pack: places are kept in 16 bits */
 
 /* The unpacked size, or a negative number if the block is damaged or dst too small. */
 long o2n_lz4_decompress(const uint8_t *src, size_t srclen, uint8_t *dst, size_t dstcap);
