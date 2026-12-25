@@ -63,7 +63,7 @@ static void threads_note(uint32_t handle)
 
 static void threads_forget(uint32_t handle)
 {
-    for (uint32_t i = 0; handle && i < O2N_GATE_MAX_THREADS; i++) {
+    for (uint32_t i = 0; i < O2N_GATE_MAX_THREADS; i++) {
         uint32_t was = __atomic_load_n(&g_thread[i].handle, __ATOMIC_ACQUIRE);
         if (was == handle) {
             __atomic_store_n(&g_thread[i].given, 0, __ATOMIC_RELEASE);
