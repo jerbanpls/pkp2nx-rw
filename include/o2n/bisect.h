@@ -11,7 +11,7 @@
 #include <stdint.h>
 
 /* Most shader keys one search can hold. */
-#define O2N_BISECT_MAX 256u
+#define O2N_BISECT_MAX 256
 
 /* Reads keys from the text of one line and appends them to keys[*n ..max). */
 bool o2n_bisect_add_keys(const char *line, uint64_t *keys, uint32_t *n, uint32_t max);
