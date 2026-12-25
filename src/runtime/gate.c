@@ -97,6 +97,15 @@ static uint64_t get64(const uint64_t *n)
     return __atomic_load_n(n, __ATOMIC_RELAXED);
 }
 
+/* The most there was: never goes down. */
+static void raise64(uint64_t *most, uint64_t to)
+{
+    uint64_t seen = get64(most);
+    while (seen < to && !__atomic_compare_exchange_n(most, &seen, to, true, __ATOMIC_RELAXED,
+                                                     __ATOMIC_RELAXED)) {
+    }
+}
+
 static uint64_t tls_base(void)
 {
     return (uint64_t)(uintptr_t)armGetTls();
@@ -547,6 +556,16 @@ static uint32_t kernel_info(uint32_t id, uint64_t handle, uint64_t *value)
 static uint64_t less(uint64_t a, uint64_t b)
 {
     return a > b ? a - b : 0;
+}
+
+/* By n, but not below 0. */
+static void lower64(uint64_t *v, uint64_t n)
+{
+    uint64_t have = get64(v), left;
+    do {
+        left = less(have, n);
+    } while (!__atomic_compare_exchange_n(v, &have, left, true, __ATOMIC_RELAXED,
+                                          __ATOMIC_RELAXED));
 }
 
 /* Of this process, without the memory the runtime took for itself. 0 if the
@@ -1551,10 +1570,7 @@ static void phys_mapped(const Call *c, uint64_t bytes)
     O2nGatePhys *p = &g_o2n_gate_phys;
     const uint64_t now = __atomic_add_fetch(&p->mapped, bytes, __ATOMIC_RELAXED);
     add64(&p->maps, 1);
-    uint64_t peak = get64(&p->peak);
-    while (now > peak && !__atomic_compare_exchange_n(&p->peak, &peak, now, true,
-                                                      __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-    }
+    raise64(&p->peak, now);
     const bool recovered = __atomic_exchange_n(&p->pending, 0, __ATOMIC_RELAXED) != 0;
     if (!recovered && (bytes < PHYS_BIG || count_one(&g_phys_big_told) >= PHYS_BIG_LINES)) {
         return;
@@ -1568,10 +1584,7 @@ static void phys_mapped(const Call *c, uint64_t bytes)
 static void phys_unmapped(const Call *c, uint64_t bytes)
 {
     O2nGatePhys *p = &g_o2n_gate_phys;
-    uint64_t have = get64(&p->mapped);
-    while (!__atomic_compare_exchange_n(&p->mapped, &have, less(have, bytes), true,
-                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-    }
+    lower64(&p->mapped, bytes);
     add64(&p->unmaps, 1);
     if (bytes >= PHYS_BIG && count_one(&g_phys_big_told) < PHYS_BIG_LINES) {
         O2N_INFO("game memory: %lu MiB unmapped at 0x%lx by %s", LU(bytes >> 20), LU(c->in[0]),
