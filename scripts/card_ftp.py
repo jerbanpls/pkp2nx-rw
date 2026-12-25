@@ -6,14 +6,19 @@ The small FTP servers of the console differ in what they answer, so this way
 asks only for what all of them do: a folder's names for "is it there", REST
 with RETR and a cut connection for a range of a file, APPE to go on with a
 file that a stopped copy left."""
+import errno
 import hashlib
 import os
 import posixpath
-from ftplib import FTP, error_perm, error_temp
+from ftplib import FTP, error_perm, error_proto, error_reply, error_temp
 
-from card_core import Card, CardError, digest, ranges_to_check, without_folder
+from card_core import Card, CardError, CardLost, digest, ranges_to_check, without_folder
 
 BLOCK = 1 << 16
+ANSWER_IN = 20  # seconds, for a new connection
+REPLY_IN = 60   # later: a console says that a file is there once its card has all of it
+# What an OSError of a network carries; one of a local file has another number.
+NETWORK = {None, errno.EHOSTUNREACH, errno.ENETUNREACH, errno.ENETDOWN, errno.ETIMEDOUT}
 
 
 def connect_from_env():
@@ -26,18 +31,20 @@ def connect_from_env():
     port = int(env("O2N_FTP_PORT", "5000"))
     link = FTP()
     try:
-        link.connect(host, port, timeout=20)
+        link.connect(host, port, timeout=ANSWER_IN)
     except UnicodeError:  # a name that can be no address, before any lookup
         raise CardError("%s is not an address. Enter the one the FTP app on the console shows."
                         % host) from None
     except ConnectionRefusedError as e:
-        raise CardError("cannot reach the console: something is at that address, but no FTP app on "
+        raise CardLost("cannot reach the console: something is at that address, but no FTP app on "
                         "port %d. Open the FTP app and compare the address it shows." % port) from e
     except OSError as e:
-        raise CardError("cannot reach the console: nothing answers at its address, port %d. Is it "
+        raise CardLost("cannot reach the console: nothing answers at its address, port %d. Is it "
                         "awake, on the same network, and its FTP app open?" % port) from e
     link.login(env("O2N_FTP_USER", "anonymous"), env("O2N_FTP_PASS", ""))
     link.set_pasv(True)
+    link.timeout = REPLY_IN  # of the connections for data
+    link.sock.settimeout(REPLY_IN)
     return link
 
 
@@ -57,7 +64,6 @@ class Window:
 class FtpWay(Card):
     label = "FTP"
     verb = "uploaded"
-    resumes = True
 
     def __init__(self, connect):
         self.connect = connect
@@ -70,6 +76,13 @@ class FtpWay(Card):
         except Exception:
             pass  # it was broken already
         self.ftp = self.connect()
+
+    def lost(self, error):
+        if isinstance(error, error_temp):
+            return not str(error).startswith("452")  # 452: the card is full
+        return super().lost(error) or \
+            isinstance(error, (EOFError, ConnectionError, TimeoutError, error_proto, error_reply)) or \
+            isinstance(error, OSError) and error.errno in NETWORK
 
     def close(self):
         try:

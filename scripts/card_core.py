@@ -30,11 +30,18 @@ RESCUE_DIR = "/switch/PKP2NX-Rescue"
 RESCUE_APP = RESCUE_DIR + "/PKP2NX-Rescue.nro"
 
 MIB = 1 << 20
+PAUSES = (2, 5, 10, 20)  # seconds before each new connection
+BROKE = ("the connection to the console broke. Check that it is awake and has a good connection, "
+         "then copy again: it goes on where it stopped")
 SAMPLES = 8  # a quick check reads this many ranges of 1 MiB
 
 
 class CardError(Exception):
     """The card cannot do what was asked; the text is for the player."""
+
+
+class CardLost(CardError):
+    """The connection to the card broke, or none could be opened."""
 
 
 @contextlib.contextmanager
@@ -150,10 +157,33 @@ class Card:
     label = ""
     verb = "copied"
     checks = ("size + sampled sha256", "sha256")  # what a quick and a full check are called
-    resumes = False  # whether send goes on where a stopped copy left a .part
 
     def reconnect(self):
         """Opens a lost connection again."""
+
+    def lost(self, error):
+        """Whether an error means that the connection broke."""
+        return isinstance(error, CardLost)
+
+    def steady(self, step):
+        """step(), and again on a new connection each time that one breaks: a
+        console's Wi-Fi drops out for some seconds now and then."""
+        broke = False
+        for pause in (*PAUSES, None):
+            try:
+                if broke:
+                    self.reconnect()
+                return step()
+            except Exception as e:
+                if not self.lost(e):
+                    raise
+                if pause is None:
+                    raise CardLost(BROKE) from e
+                print("  connection problem (%s); connecting again" % (str(e) or type(e).__name__),
+                      flush=True)
+            broke = True
+            time.sleep(pause)
+        return None
 
     def close(self):
         """Ends the connection."""
@@ -176,8 +206,13 @@ class Card:
     def put(self, local, path, full=False, base=0, size=None, done_before=0, total=None,
             quiet=False):
         """Copies a local file (or `size` bytes of it from `base`) to path in
-        the safe order above. full: checks every byte. done_before and total:
-        the bytes of the larger copy this file belongs to. Returns the size."""
+        the safe order above, and goes on with it when the connection breaks.
+        full: checks every byte. done_before and total: the bytes of the larger
+        copy this file belongs to. Returns the size."""
+        return self.steady(lambda: self._put(local, path, full, base, size, done_before, total,
+                                             quiet))
+
+    def _put(self, local, path, full, base, size, done_before, total, quiet):
         path = self.owned(path)
         if size is None:
             size = os.path.getsize(local) - base
@@ -196,8 +231,13 @@ class Card:
         part = self.part_of(path)
         began = time.time()
         resumed = self.send(local, base, size, part, progress()) or 0
+        whole = self.same(local, base, size, part, full)
+        if not whole and resumed:  # it went on with the half of another file
+            self.remove(part)
+            resumed = self.send(local, base, size, part, progress()) or 0
+            whole = self.same(local, base, size, part, full)
         took = max(time.time() - began, 1e-3)
-        if not self.same(local, base, size, part, full):
+        if not whole:
             self.remove(part)
             raise CardError("verification failed for %s (the copy differs); removed it, run "
                             "again" % path)

@@ -21,9 +21,10 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO / "scripts"), str(REPO / "tests")]
 import sdftp  # noqa: E402
+import card_core  # noqa: E402
+import card_ftp  # noqa: E402
 from card_core import CardError  # noqa: E402
 from card_ftp import connect_from_env  # noqa: E402
-import sdftp_romfs  # noqa: E402
 from ftp_fixture import FtpCard  # noqa: E402
 from sdftp_remove import rm_allowed  # noqa: E402
 
@@ -48,7 +49,7 @@ class Case(unittest.TestCase):
         self.profile = self.write("demo.ini", "name = Demo\nfolder = demo\ntitle_id = 0x0100000000abc000\n"
                                   "exefs = %s\n" % (self.tmp / "dump/exefs"))
         for change in (patch.object(sdftp, "REPO", str(self.tmp / "repo")),
-                       patch.object(sdftp_romfs, "PAUSE", 0), patch.dict(os.environ)):
+                       patch.object(card_core, "PAUSES", (0,) * 4), patch.dict(os.environ)):
             change.start()
             self.addCleanup(change.stop)
         os.environ.pop("O2N_OUTPUT", None)
@@ -110,15 +111,31 @@ class Ftp(Case):
         self.assertEqual((code, len(server.changes())), (0, 7))
         self.assertIn("  same     " + TITLE, said)
 
-    def test_a_cut_copy_leaves_the_old_file_and_goes_on(self):
+    def test_a_cut_copy_goes_on_by_itself(self):
         server = self.serve()
         server.cut = [("STOR", 100000)]
-        self.assertNotEqual(self.sdftp("push-nsp", self.profile)[0], 0)
-        self.assertEqual(self.on_card(TITLE), b"the old title")
         code, said = self.sdftp("push-nsp", self.profile)
-        self.assertEqual((code, self.on_card(TITLE)), (0, self.new))
+        self.assertEqual((code, self.on_card(TITLE)), (0, self.new), said)
         self.assertIn("resumed at 100000", said)
         self.assertIn("APPE %s.part" % TITLE, server.changes())
+
+    def test_a_connection_that_stays_away_leaves_the_old_file(self):
+        server = self.serve()
+        server.cut = [("STOR", 100000)] + [("APPE", 1000)] * 4
+        code, said = self.sdftp("push-nsp", self.profile)
+        self.assertEqual((code, self.on_card(TITLE)), (1, b"the old title"))
+        self.assertIn("goes on where it stopped", said)
+        code, said = self.sdftp("push-nsp", self.profile)
+        self.assertEqual((code, self.on_card(TITLE)), (0, self.new))
+        self.assertIn("resumed at 104000", said)
+
+    def test_a_console_that_does_not_answer_after_the_last_byte(self):
+        server = self.serve()
+        server.silent = [1.5]
+        with patch.object(card_ftp, "REPLY_IN", 0.5):
+            code, said = self.sdftp("push-nsp", self.profile)
+        self.assertEqual((code, self.on_card(TITLE), server.silent), (0, self.new, []), said)
+        self.assertIn("connecting again", said)
 
     def test_a_stop_between_removing_and_renaming(self):
         server = self.serve()
@@ -133,17 +150,14 @@ class Ftp(Case):
         self.write("card%s.part" % TITLE, b"z" * 5000)
         code, said = self.sdftp("push-nsp", self.profile)
         self.assertEqual((code, self.on_card(TITLE), self.on_card(TITLE + ".part")),
-                         (1, b"the old title", None))
-        self.assertIn("verification failed", said)
-        self.assertEqual(self.sdftp("push-nsp", self.profile)[0], 0)
-        self.assertEqual(self.on_card(TITLE), self.new)
+                         (0, self.new, None), said)
 
     def test_game_data_over_a_bad_connection(self):
         server = self.serve()
         server.cut = [("STOR", 1000), ("APPE", 3000), ("STOR", 50000), ("APPE", 100)]
         code, said = self.sdftp("push-romfs", self.profile)
         self.assertEqual(code, 0, said)
-        self.assertEqual(said.count("reconnecting to resume"), 4)
+        self.assertEqual(said.count("connecting again"), 4)
         self.assertEqual(server.cut, [])
         self.assert_romfs_whole()
         # The list of what should be there goes before the files.
@@ -155,7 +169,7 @@ class Ftp(Case):
         server.cut = [("STOR", 1000)] + [("APPE", 1)] * 4
         code, said = self.sdftp("push-romfs", self.profile)
         self.assertEqual(code, 1, said)
-        self.assertIn("run again to resume (finished files are skipped)", said)
+        self.assertIn("goes on where it stopped", said)
         server.cut = []
         self.assertEqual(self.sdftp("push-romfs", self.profile)[0], 0)
         self.assert_romfs_whole()

@@ -10,7 +10,6 @@ another backup gets a number. The save itself is only in the console, so only
 the settings app there can back it up or put one back."""
 import contextlib
 import errno
-import ftplib
 import hashlib
 import os
 import re
@@ -27,21 +26,17 @@ NEEDED = ("G00/CMNDAT.BIN", "S00/SYDAT.BIN")
 _WHEN = re.compile(r"(\d{4})-(\d\d)-(\d\d)[ _](\d\d)-(\d\d)(?:-(\d\d))?")
 _SPARE = 64 << 20  # room left on a full drive
 FULL = (errno.ENOSPC, errno.EDQUOT)
-LOST = (OSError, EOFError, ftplib.Error)  # what a broken connection raises
 
 
 def _with_card(via, work_on):
-    """with_card, and a broken connection told in plain words."""
+    """with_card, and a full drive of this computer told in plain words."""
     try:
         return engine_card.with_card(via, work_on)
-    except LOST as e:
-        if isinstance(e, OSError) and e.errno in FULL:
-            raise core.Failure("no_room", "This PC's drive is full.",
-                               "Make room, then try again. The backups on the console are "
-                               "unchanged.")
-        raise core.Failure("lost", "The connection to the console broke.",
-                           "Every backup that was there is unchanged. Check the connection, then "
-                           "try again.")
+    except OSError as e:
+        if e.errno not in FULL:
+            raise
+        raise core.Failure("no_room", "This PC's drive is full.",
+                           "Make room, then try again. The backups on the console are unchanged.")
 
 
 # --- one backup -------------------------------------------------------------------------
@@ -171,23 +166,10 @@ def cmd_saves(args, via):
     return _with_card(via, lambda sd, card: _listed(sd, card, args[0]))
 
 
-def _get(card, row, part):
-    """Copies one from the card, once more if the connection broke."""
-    try:
-        card.get(row["path"], part)
-        if os.path.getsize(part) == row["bytes"]:
-            return
-    except LOST as e:
-        if isinstance(e, OSError) and e.errno in FULL:
-            raise
-    card.reconnect()
-    card.get(row["path"], part)
-
-
 def _fetch(card, row, folder):
     part = os.path.join(folder, row["name"] + ".part")
     try:
-        _get(card, row, part)
+        card.steady(lambda: card.get(row["path"], part))
         if os.path.getsize(part) != row["bytes"]:
             raise core.Failure("short_copy", "The copy of %s is not complete." % row["name"],
                                "The backup on the console is unchanged. Try again.")

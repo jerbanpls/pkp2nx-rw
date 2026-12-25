@@ -22,8 +22,6 @@ PARTS_SUFFIX = ".o2n-parts"    # a folder with the parts of one file
 PARTS_LIMIT = 64
 EXPECT_SUFFIX = ".o2n-expect"  # what the folder should hold, for the launcher
 FOLDER_LIMIT = 32768           # files and empty folders the runtime takes
-TRIES = 5
-PAUSE = 10                     # seconds before a new connection
 
 say = functools.partial(print, flush=True)
 
@@ -60,8 +58,7 @@ def pieces(folder, cut):
 
 
 class Transfer:
-    """The copy of many files with one count of bytes. A connection that
-    breaks is opened again, and the file goes on where it stopped."""
+    """The copy of many files with one count of bytes."""
 
     def __init__(self, card, total, full):
         self.card = card
@@ -71,17 +68,11 @@ class Transfer:
         self.began = time.time()
 
     def send(self, piece, dest, called):
-        for left in reversed(range(TRIES)):
-            try:
-                self.done += self.card.put(piece.local, dest, self.full, piece.start, piece.size,
-                                           self.done, self.total)
-                return
-            except (OSError, EOFError, error_temp) as e:
-                if not left or not self.card.resumes:
-                    die("%s: %s; run again to resume (finished files are skipped)" % (called, e))
-                say("  connection problem (%s); reconnecting to resume" % e)
-            time.sleep(PAUSE)
-            self.card.reconnect()
+        try:
+            self.done += self.card.put(piece.local, dest, self.full, piece.start, piece.size,
+                                       self.done, self.total)
+        except (OSError, EOFError, error_temp) as e:
+            die("%s: %s; run again to resume (finished files are skipped)" % (called, e))
 
 
 def send_all(card, folder, found, full):

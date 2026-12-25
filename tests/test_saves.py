@@ -19,7 +19,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO / "tests")]
-from ftp_fixture import FtpCard  # noqa: E402
+from ftp_fixture import FtpCard, NO_PAUSES  # noqa: E402
 
 ENGINE = REPO / "tools/engine/o2n_engine.py"
 MORNING, EVENING = "Ann - 2026-12-24_07-05-06.zip", "2026-12-25 20-15-00.zip"
@@ -53,7 +53,7 @@ class Saves(unittest.TestCase):
         if self.server:
             env.update(self.server.environment())
             via = "ftp"
-        ran = subprocess.run([sys.executable, "-I", str(ENGINE), "--via", via, *map(str, args)],
+        ran = subprocess.run([sys.executable, "-I", "-c", NO_PAUSES, str(ENGINE), "--via", via, *map(str, args)],
                              env=env, capture_output=True, encoding="utf-8", timeout=60)
         lines = [json.loads(line) for line in ran.stdout.splitlines()]
         self.assertEqual(lines[-1]["ok"], expect, ran.stdout)
@@ -120,7 +120,7 @@ class Saves(unittest.TestCase):
         with FtpCard(str(self.sd)) as self.server:
             self.server.cut = [("RETR", 50000)] * 9
             error = self.run_engine("save-get", self.pc, expect=False)
-        self.assertIn(error["code"], ("lost", "short_copy"))
+        self.assertEqual(error["code"], "lost")
         self.assertEqual(self.on_pc(), {})
 
     def test_puts_one_on_the_card_and_never_over_another(self):

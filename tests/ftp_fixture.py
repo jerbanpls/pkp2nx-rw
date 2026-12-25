@@ -17,6 +17,12 @@ import time
 
 BLOCK = 1 << 14
 
+# For "python -c": the script given next as it is, but it opens a lost connection again at once.
+NO_PAUSES = ("import os, runpy, sys; del sys.argv[0]; "
+             "sys.path.insert(0, os.path.join(os.path.dirname(sys.argv[0]), '../../scripts')); "
+             "import card_core; card_core.PAUSES = (0,) * 4; "
+             "runpy.run_path(sys.argv[0], run_name='__main__')")
+
 
 class Session(socketserver.StreamRequestHandler):
     disable_nagle_algorithm = True
@@ -161,12 +167,12 @@ class Session(socketserver.StreamRequestHandler):
                     time.sleep(self.server.pause)
             self.server.cut.remove(room)
             return False
-        return self.transfer(take)
+        return self.transfer(take, True)
 
     def do_APPE(self, path):
         return self.do_STOR(path, "ab")
 
-    def transfer(self, run):
+    def transfer(self, run, data_arrived=False):
         """Runs the transfer on the data connection; False hangs up."""
         self.say("150 go")
         data, _ = self.passive.accept()
@@ -178,6 +184,8 @@ class Session(socketserver.StreamRequestHandler):
             return None
         if going is False:
             return False
+        if self.server.silent and data_arrived:
+            time.sleep(self.server.silent.pop(0))
         self.say("226 done")
         return None
 
@@ -192,6 +200,7 @@ class FtpCard(socketserver.ThreadingTCPServer):
         self.log = []
         self.cut = []             # [(STOR, APPE or RETR, bytes)], each once
         self.refuse = {}          # {verb or whole command: answer}
+        self.silent = []          # seconds until a STOR or APPE is answered, each once
         self.pause = 0            # seconds after each block that arrives
         self.whole_paths = False  # NLST answers with paths, not names
 

@@ -78,8 +78,14 @@ def with_card(via, work_on):
     try:
         with core.scripts_output():
             return work_on(sd, card)
-    except sd.o2n_card.CardError as e:
-        raise core.Failure("card_error", core.redact(str(e)))
+    except Exception as e:
+        if card.lost(e):
+            raise core.Failure("lost", "The connection to the console broke.",
+                               "Nothing that was on it is damaged. Check that it is awake and has a "
+                               "good connection, then try again: a copy goes on where it stopped.")
+        if isinstance(e, sd.o2n_card.CardError):
+            raise core.Failure("card_error", core.redact(str(e)))
+        raise
     finally:
         with contextlib.suppress(Exception):
             card.close()

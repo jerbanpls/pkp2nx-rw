@@ -19,7 +19,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO / "tests")]
-from ftp_fixture import FtpCard  # noqa: E402
+from ftp_fixture import FtpCard, NO_PAUSES  # noqa: E402
 
 ENGINE = REPO / "tools/engine/o2n_engine.py"
 INSTALL = "switch/pkp2nx/install/"
@@ -62,8 +62,8 @@ class Case(unittest.TestCase):
         if self.server:
             env.update(self.server.environment())
             via = "ftp"
-        ran = subprocess.run([sys.executable, "-I", str(ENGINE), "--repo", str(self.repo), "--via",
-                              via, *args], env=env, capture_output=True, encoding="utf-8",
+        ran = subprocess.run([sys.executable, "-I", "-c", NO_PAUSES, str(ENGINE), "--repo",
+                              str(self.repo), "--via", via, *args], env=env, capture_output=True, encoding="utf-8",
                              timeout=60)
         lines = [json.loads(line) for line in ran.stdout.splitlines()]
         self.assertEqual(lines[-1]["ok"], expect, ran.stdout)
@@ -120,7 +120,7 @@ class Receipt(Case):
     def test_a_cut_in_the_receipt_leaves_none(self):
         self.run_engine("push", "demo", "nsp")
         (self.sd / INSTALL / "Demo.install.ini").unlink()
-        self.serve().cut = [("STOR", 10)]  # the title is the same and does not go
+        self.serve().cut = [("STOR", 10), *[("APPE", 10)] * 4]  # the title is the same and does not go
         self.run_engine("push", "demo", "nsp", expect=False)
         self.assertIsNone(self.on_card("Demo.install.ini"))
 
