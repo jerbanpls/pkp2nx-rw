@@ -31,4 +31,6 @@ static inline bool o2n_zero_fill_entry_ok(uint32_t insn)
 
 void o2n_memset_entry(void);         /* hook entry */
 void *o2n_memset_orig(void *dst, int c, size_t n); /* the game's own */
-void *o2n_zero_fill(void *dst, int c, size_t n); /* ours */
+/* Ours, entered by a jump from the hook with memset's own registers: a zero fill of
+   [start, +size), answers start. */
+uint64_t o2n_zero_fill(uint64_t start, uint32_t zero, uint64_t size);
