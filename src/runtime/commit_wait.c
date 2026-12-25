@@ -29,7 +29,7 @@ bool o2n_commit_oom_wait(void)
     O2nCommit *const c = &g_o2n_commit;
     const uint32_t gen = __atomic_load_n(&c->oom_gen, __ATOMIC_ACQUIRE);
     __atomic_store_n(&c->oom_want, 1, __ATOMIC_RELEASE);
-    __atomic_fetch_add(&c->oom_waits, 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&c->oom_waits, 1, __ATOMIC_SEQ_CST); /* o2n_commit_oom_freed compares it */
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     if (g_o2n_oom_wake) {
         svcSignalToAddress(&c->oom_want, SignalType_Signal, 0, 1); /* the supervisor */
