@@ -31,6 +31,9 @@ enum {
     FP_PARTIAL_MIN = 60, /* o2n_nvn_left_foreground: fewer frames are not summed up */
     FP_HITCH_MS = 100,
     FP_HITCH_LINES = 16, /* long frames told in a window */
+    /* The clock runs on while the console sleeps: a frame of this and more is
+       a sleep (or a game that stood still), and no frame time. */
+    FP_PAUSE_MS = 10000,
     FP_CONTROL_EVERY = 16,
     /* Timestamps a frame has room for: the first is enough for submits and
        early lists, not for the binds and compute shaders of a busy frame. In
@@ -226,6 +229,7 @@ typedef struct {
     uint32_t probe_frames[O2N_PROBE_SLOTS]; /* and frames that had any */
     uint64_t busy;    /* GPU ticks */
     uint64_t late;    /* frames without readable timestamps */
+    uint64_t pauses;  /* frames of FP_PAUSE_MS and more, not in `frames` or any sum */
     uint64_t untimed; /* submits without room for theirs */
     uint32_t hitches; /* long frames told */
     /* The busy ticks again, without [0] and with [1] pass timestamps. */

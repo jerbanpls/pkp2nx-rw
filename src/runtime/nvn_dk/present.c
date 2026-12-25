@@ -431,6 +431,28 @@ static void fp_gate_group(const FpFrame *b, const uint64_t *d, uint64_t took_ns,
     pgate_note(b->group, &f);
 }
 
+/* Frame b, with d the totals since the present before, goes into the window's
+   sums and the frame times of the run. */
+static void fp_count(const FpFrame *a, const FpFrame *b, const uint64_t *d, uint64_t took,
+                     uint64_t ms)
+{
+    FpWindow *w = &g_fp.w;
+    for (uint32_t i = 0; i < TOT_COUNT; i++) {
+        w->tot[i] += d[i];
+    }
+    probes_add(w->probe, w->probe_frames, a, b);
+    w->frames++;
+    w->cpu += took;
+    w->cb_max = max_u64(w->cb_max, b->cb_max);
+    w->l2_frames += b->l2;
+    w->cs_frames += b->cs;
+    w->tb_frames += b->tb;
+    w->hist[ms < 20 ? 0 : ms < 34 ? 1 : ms < 50 ? 2 : ms < 67 ? 3 : ms < 100 ? 4 : ms < 200 ? 5
+                                                                                           : 6]++;
+    o2n_ft_add(&w->ft, armTicksToNs(took));
+    o2n_ft_add(&g_ft_all, armTicksToNs(took));
+}
+
 /* Frame r, FP_LAG presents after its own. */
 static void fp_read(uint64_t r)
 {
@@ -442,25 +464,19 @@ static void fp_read(uint64_t r)
     uint64_t d[TOT_COUNT];
     for (uint32_t i = 0; i < TOT_COUNT; i++) {
         d[i] = b->tot[i] - a->tot[i];
-        w->tot[i] += d[i];
-    }
-    probes_add(w->probe, w->probe_frames, a, b);
-    if (!w->frames++) {
-        w->first = r;
     }
     const uint64_t took = b->tick - a->tick, took_ns = armTicksToNs(took), ms = fp_ms(took);
-    w->cpu += took;
-    w->cb_max = max_u64(w->cb_max, b->cb_max);
-    w->l2_frames += b->l2;
-    w->cs_frames += b->cs;
-    w->tb_frames += b->tb;
-    w->hist[ms < 20 ? 0 : ms < 34 ? 1 : ms < 50 ? 2 : ms < 67 ? 3 : ms < 100 ? 4 : ms < 200 ? 5
-                                                                                           : 6]++;
-    o2n_ft_add(&w->ft, took_ns);
-    o2n_ft_add(&g_ft_all, took_ns);
-
-    FpGpu gpu;
-    fp_read_marks(b, &gpu);
+    FpGpu gpu = {0};
+    if (!w->frames && !w->pauses) {
+        w->first = r;
+    }
+    if (ms < FP_PAUSE_MS) {
+        fp_count(a, b, d, took, ms);
+        fp_read_marks(b, &gpu);
+    } else {
+        w->pauses++;
+        w->gpu0 = w->gpu1 = 0; /* the GPU's tick rate is measured from the next frame on */
+    }
     const bool timed = gpu.read && gpu.timed, whole = b->marks + 2 <= g_fp.cap;
     const uint64_t gpu_us = timed && whole ? fp_gpu_us(gpu.busy) : 0;
     if (g_nvn_gpu_time.fps && timed) {

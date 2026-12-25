@@ -559,9 +559,14 @@ static void fp_window_log(void)
     o2n_ft_text(&w->ft, lows, sizeof(lows));
     O2N_INFO("frame pacing: frames %lu-%lu: %lu.%lu ms between presents on average; under 20 ms "
              "%lu, 20-34 %lu, 34-50 %lu, 50-67 %lu, 67-100 %lu, 100-200 %lu, 200 or more %lu; %s",
-             UL(w->first), UL(w->first + n - 1), TENTHS(ms10(w->cpu, n)), UL(w->hist[0]),
-             UL(w->hist[1]), UL(w->hist[2]), UL(w->hist[3]), UL(w->hist[4]), UL(w->hist[5]),
-             UL(w->hist[6]), lows);
+             UL(w->first), UL(w->first + n + w->pauses - 1), TENTHS(ms10(w->cpu, n)),
+             UL(w->hist[0]), UL(w->hist[1]), UL(w->hist[2]), UL(w->hist[3]), UL(w->hist[4]),
+             UL(w->hist[5]), UL(w->hist[6]), lows);
+    if (w->pauses) {
+        O2N_INFO("frame pacing: %lu of these frames took %u s or more, as when the console sleeps: "
+                 "left out of all figures here and of the run's frame times",
+                 UL(w->pauses), (unsigned)FP_PAUSE_MS / 1000u);
+    }
     const SceneSummary scene = scene_summary_take();
     if (scene.frames) {
         O2N_INFO("frame pacing: scene size (the viewport most draws went to) in %u frames: smallest "
