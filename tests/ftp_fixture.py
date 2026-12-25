@@ -26,6 +26,10 @@ NO_PAUSES = ("import os, runpy, sys; del sys.argv[0]; "
              "runpy.run_path(sys.argv[0], run_name='__main__')")
 
 
+class CardIsFull(Exception):
+    """The answer to a file that the card has no room for."""
+
+
 class Session(socketserver.StreamRequestHandler):
     disable_nagle_algorithm = True
 
@@ -168,6 +172,8 @@ class Session(socketserver.StreamRequestHandler):
                     block = data.recv(BLOCK if left is None else min(BLOCK, left))
                     if not block:
                         return True
+                    if self.server.room and f.tell() + len(block) > self.server.room[0]:
+                        raise CardIsFull(self.server.room[1])
                     f.write(block)
                     left = None if left is None else left - len(block)
                     time.sleep(self.server.pause)
@@ -185,6 +191,9 @@ class Session(socketserver.StreamRequestHandler):
         try:
             with data:
                 going = run(data)
+        except CardIsFull as e:
+            self.say(str(e))
+            return None
         except OSError:
             if self.server.silent_cuts:
                 time.sleep(self.server.silent_cuts.pop(0))
@@ -207,6 +216,7 @@ class FtpCard(socketserver.ThreadingTCPServer):
         self.folder = str(folder)
         self.log = []
         self.cut = []             # [(STOR, APPE or RETR, bytes)], each once
+        self.room = None          # (size no file can grow over, the answer to one that would)
         self.refuse = {}          # {verb or whole command: answer}
         self.hang_up = set()
         self.finish_change = lambda line: True  # False: hang up at this command that changes the card

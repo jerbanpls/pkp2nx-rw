@@ -197,6 +197,30 @@ class Ftp(Case):
         self.assertIn("the SD card is full", said)
         self.assertIsNone(self.on_card(TITLE + ".part"))
 
+    def test_a_card_that_fills_up_in_the_middle_of_a_file(self):
+        big = random.Random(7).randbytes(24 << 20)  # more than waits in the connection
+        self.write("repo/build/games/Demo.nsp", big)
+        server = self.serve()
+        for answer, tries in (("452 no space", 1), ("552 no space", 1), ("426 write error", 3),
+                              ("451 write error", 3), ("550 write error", 3)):
+            for room in (0, 5 << 20):
+                server.room, server.log[:] = (room, answer), []
+                code, said = self.sdftp("push-nsp", self.profile)
+                self.assertEqual((code, self.on_card(TITLE)), (1, b"the old title"), said)
+                self.assertRegex(said, "the SD card is (probably )?full")
+                self.assertIsNone(self.on_card(TITLE + ".part"), answer)
+                self.assertLessEqual(said.count("connecting again"), tries - 1, said)
+        server.room = None
+        self.assertEqual(self.sdftp("push-nsp", self.profile)[0], 0)
+        self.assertEqual(self.on_card(TITLE), big)
+
+    def test_a_bad_connection_is_not_taken_for_a_full_card(self):
+        server = self.serve()
+        server.cut = [("STOR", 100000)] + [("APPE", 0)] * 4
+        code, said = self.sdftp("push-nsp", self.profile)
+        self.assertIn("goes on where it stopped", said)
+        self.assertEqual(self.on_card(TITLE + ".part"), self.new[:100000])
+
     def test_a_setting_is_never_written_over_a_file_that_could_not_be_read(self):
         server = self.serve()
         game = HOME + "/games/demo"
