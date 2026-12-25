@@ -102,7 +102,6 @@ void TileProgress::paint(NVGcontext* vg, const Area& at)
         const double now     = static_cast<double>(brls::getCPUTimeUsec()) / 1e6;
         part.w               = bar.w * 0.28f;
         part.x += (bar.w + part.w) * static_cast<float>(std::fmod(now, LAP) / LAP) - part.w;
-        brls::Application::setActiveEvent(true); // keep drawing
     }
     if (part.w > 0.5f)
     {

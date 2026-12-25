@@ -325,12 +325,11 @@ class StepMarker : public Drawn
     {
         const float inner = at.r - 1;
         ring(vg, at, inner, 2);
-        // A piece of the ring goes round once in 1.2 s.
+        // A piece of the ring goes round once in 1.2 s, in steps while the window rests.
         const double turn = std::fmod(brls::getCPUTimeUsec() / 1e6, 1.2) / 1.2;
         nvgLineCap(vg, NVG_ROUND);
         arc(vg, at, inner, (float)(turn * 2 * NVG_PI), NVG_PI * 0.6f, 2, color::accent());
         count(vg, at, color::text2());
-        brls::Application::setActiveEvent(true); // keep drawing
     }
     // The grey circle's line.
     void ring(NVGcontext* vg, const Disc& at, float radius, float thick)

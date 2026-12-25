@@ -562,10 +562,14 @@ bool keepFromBorealis(const SDL_Event& e)
     }
 }
 
-// SDL asks about each event before it is queued: 0 drops it.
+// SDL asks about each event before it is queued: 0 drops it. borealis does not see that one, and
+// has to be told that the window is in use.
 int sdlEventFilter(void* /*userdata*/, SDL_Event* e)
 {
-    return e && keepFromBorealis(*e) ? 0 : 1;
+    if (!e || !keepFromBorealis(*e))
+        return 1;
+    brls::Application::setActiveEvent(true);
+    return 0;
 }
 
 class PageBody : public DrawnBox
@@ -673,7 +677,6 @@ void drawBar(NVGcontext* vg, const Area& bar, float fraction, float opacity)
         part.w               = bar.w * 0.28f;
         float way            = static_cast<float>(std::fmod(nowSeconds(), LAP) / LAP);
         part.x               = bar.x - part.w + (bar.w + part.w) * way;
-        brls::Application::setActiveEvent(true); // keep drawing
     }
     else
     {
@@ -838,6 +841,11 @@ void desk::install(std::function<std::optional<Dialog>()> closing, std::function
     SDL_StopTextInput();
     SDL_SetEventFilter(sdlEventFilter, nullptr);
 
+    // With nothing moving the window is drawn a few times a second, not sixty: while a game is
+    // prepared, the processor is for that.
+    brls::Application::setDeactivatedFPS(8);
+    brls::Application::setDeactivatedTime(1000);
+    brls::Application::setAutomaticDeactivation(true);
     brls::Application::getRunLoopEvent()->subscribe([]() {
         // Keep frames coming while the caret blinks or a tooltip waits.
         if (g_typing.field || g_tipTarget)
