@@ -52,6 +52,11 @@ bool o2n_path_join(char *dst, size_t dstsz, const char *dir, const char *name);
 int o2n_snprintf(char *dst, size_t dstsz, const char *fmt, ...)
     __attribute__((format(printf, 3, 4)));
 int o2n_vsnprintf(char *dst, size_t dstsz, const char *fmt, __builtin_va_list ap);
+/* The same for a message of the game: readable is asked before a %s is read, so that an argument
+   that is no text does not end the game. */
+typedef bool (*o2n_readable_fn)(uint64_t addr, uint64_t size);
+int o2n_vsnprintf_checked(char *dst, size_t dstsz, const char *fmt, __builtin_va_list ap,
+                          o2n_readable_fn readable);
 /* For "return o2n_refuse(...)": the reason goes to err, if there is one, and the answer is -1. */
 int o2n_refuse(char *err, size_t errsz, const char *fmt, ...)
     __attribute__((format(printf, 3, 4)));

@@ -137,12 +137,13 @@ struct format_run {
     char *to;
     size_t room;   /* bytes that still fit, not counting the end mark */
     size_t wanted; /* the whole text's length, with what did not fit */
+    o2n_readable_fn readable; /* asked before a text is read; NULL: all can be */
 };
 
 /* What stands between the % and the letter. */
 struct format_spec {
-    bool left, zero, plus;
-    enum { NORMAL, LONG, WIDE, SIZE } size;
+    bool left, zero, plus, space, prefixed;
+    enum { NORMAL, LONG, WIDE, SIZE, SHORT, BYTE } size;
     unsigned width;
     int precision; /* below 0: none */
 };
@@ -189,6 +190,8 @@ static struct format_spec read_spec(struct format_run *run)
         if (*run->fmt == '-') spec.left = true;
         else if (*run->fmt == '0') spec.zero = true;
         else if (*run->fmt == '+') spec.plus = true;
+        else if (*run->fmt == ' ') spec.space = true;
+        else if (*run->fmt == '#') spec.prefixed = true;
         else break;
     }
     const int width = read_amount(run);
@@ -198,9 +201,12 @@ static struct format_spec read_spec(struct format_run *run)
         ++run->fmt;
         spec.precision = read_amount(run);
     }
-    if (*run->fmt == 'z') {
+    if (*run->fmt == 'z' || *run->fmt == 'j' || *run->fmt == 't') { /* all 64 bits here */
         ++run->fmt;
         spec.size = SIZE;
+    } else if (*run->fmt == 'h') {
+        spec.size = *++run->fmt == 'h' ? BYTE : SHORT;
+        if (spec.size == BYTE) ++run->fmt;
     }
     for (; *run->fmt == 'l' && spec.size < WIDE; ++run->fmt) ++spec.size;
     return spec;
@@ -212,6 +218,8 @@ static int64_t read_signed(struct format_run *run, int size)
     case SIZE: return va_arg(run->args, ptrdiff_t);
     case WIDE: return va_arg(run->args, long long);
     case LONG: return va_arg(run->args, long);
+    case SHORT: return (short)va_arg(run->args, int);
+    case BYTE: return (signed char)va_arg(run->args, int);
     default: return va_arg(run->args, int);
     }
 }
@@ -222,6 +230,8 @@ static uint64_t read_unsigned(struct format_run *run, int size)
     case SIZE: return va_arg(run->args, size_t);
     case WIDE: return va_arg(run->args, unsigned long long);
     case LONG: return va_arg(run->args, unsigned long);
+    case SHORT: return (unsigned short)va_arg(run->args, unsigned);
+    case BYTE: return (unsigned char)va_arg(run->args, unsigned);
     default: return va_arg(run->args, unsigned);
     }
 }
@@ -251,6 +261,18 @@ static void put_field(struct format_run *run, const struct format_spec *spec, co
     if (spec->left) put_fill(run, ' ', pad);
 }
 
+/* The text's length, most bytes at most. It ends where nothing can be read. */
+static size_t text_length(const struct format_run *run, const char *text, size_t most)
+{
+    size_t length = 0;
+    for (; length < most; ++length) {
+        const uintptr_t at = (uintptr_t)text + length;
+        if (run->readable && (!length || !(at & 0xfff)) && !run->readable(at, 1)) break;
+        if (!text[length]) break;
+    }
+    return length;
+}
+
 /* From behind a % to behind its letter. */
 static void put_conversion(struct format_run *run)
 {
@@ -266,7 +288,8 @@ static void put_conversion(struct format_run *run)
     case 's':
         text = va_arg(run->args, const char *);
         if (!text) text = "(null)";
-        length = spec.precision < 0 ? o2n_strlen(text) : o2n_strnlen(text, (size_t)spec.precision);
+        else if (run->readable && !run->readable((uintptr_t)text, 1)) text = "(unreadable)";
+        length = text_length(run, text, spec.precision < 0 ? SIZE_MAX : (size_t)spec.precision);
         spec.zero = false;
         break;
     case 'c':
@@ -276,7 +299,7 @@ static void put_conversion(struct format_run *run)
     case 'd':
     case 'i': {
         const int64_t number = read_signed(run, spec.size);
-        prefix = number < 0 ? "-" : spec.plus ? "+" : "";
+        prefix = number < 0 ? "-" : spec.plus ? "+" : spec.space ? " " : "";
         value = number < 0 ? 0 - (uint64_t)number : (uint64_t)number;
         goto digits;
     }
@@ -288,6 +311,7 @@ static void put_conversion(struct format_run *run)
     case 'x':
     case 'X':
         value = read_unsigned(run, spec.size);
+        if (spec.prefixed && value && letter != 'u') prefix = letter == 'x' ? "0x" : "0X";
     digits:
         text = digits_before(end, value, letter);
         length = (size_t)(end - text);
@@ -300,7 +324,8 @@ static void put_conversion(struct format_run *run)
     put_field(run, &spec, prefix, text, length);
 }
 
-int o2n_vsnprintf(char *dst, size_t dstsz, const char *fmt, __builtin_va_list ap)
+int o2n_vsnprintf_checked(char *dst, size_t dstsz, const char *fmt, __builtin_va_list ap,
+                          o2n_readable_fn readable)
 {
     /* Member by member: an initializer clears the rest, args too, with a call of memset. */
     struct format_run run;
@@ -308,6 +333,7 @@ int o2n_vsnprintf(char *dst, size_t dstsz, const char *fmt, __builtin_va_list ap
     run.to = dst;
     run.room = dstsz ? dstsz - 1 : 0;
     run.wanted = 0;
+    run.readable = readable;
     va_copy(run.args, ap);
     for (;;) {
         const char *const text = run.fmt;
@@ -320,6 +346,11 @@ int o2n_vsnprintf(char *dst, size_t dstsz, const char *fmt, __builtin_va_list ap
     va_end(run.args);
     if (dstsz) *run.to = 0;
     return (int)run.wanted;
+}
+
+int o2n_vsnprintf(char *dst, size_t dstsz, const char *fmt, __builtin_va_list ap)
+{
+    return o2n_vsnprintf_checked(dst, dstsz, fmt, ap, NULL);
 }
 
 int o2n_snprintf(char *dst, size_t dstsz, const char *fmt, ...)
