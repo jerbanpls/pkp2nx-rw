@@ -70,6 +70,10 @@ void o2n_summary_ids(const char **build, const char **attempt);
 /* Keeps O2N_RUNTIME_VERSION_FILE (o2n/version.h) at this version and build. */
 void o2n_version_note(const char *version, const char *build);
 
+/* A sentence that every summary of this run has at its end. In the same line:
+   the settings app takes the second one for the build and the attempt. */
+void o2n_summary_note(const char *note);
+
 /* What the settings app shows of this run: replaces the text before it, and is on the
    card when the call returns. */
 void o2n_summary_write(const char *text);

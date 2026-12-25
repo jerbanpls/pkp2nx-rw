@@ -7,6 +7,7 @@
 
 #include "boot_priv.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -94,6 +95,29 @@ static bool check_romfs(void)
            boot_fail("%s", why);
 }
 
+/* The add-ons a copy began with have such a list beside their data, too, which
+   also shows a folder that never came. Others are as they were found. */
+static bool check_add_ons(void)
+{
+    char path[O2N_PATH_MAX + 320], why[200] = "";
+    snprintf(path, sizeof(path), "%s/aoc", g_boot.dir);
+    DIR *dir = opendir(path);
+    bool whole = true;
+    for (struct dirent *de; dir && whole && (de = readdir(dir)) != NULL;) {
+        const int chars = snprintf(path, sizeof(path), "%s/aoc/%s/romfs", g_boot.dir, de->d_name);
+        whole = de->d_name[0] == '.' || chars >= (int)sizeof(path) ||
+                o2n_romfs_expect_check(path, why, sizeof(why));
+    }
+    if (dir) {
+        closedir(dir);
+    }
+    if (!whole) {
+        O2N_ERR("add-on content %s: %s", path, why);
+    }
+    return whole || boot_fail("The add-on content (DLC) on the SD card is incomplete.\nCopy the "
+                              "game again with Copy to the console in the PKP2NX app on your PC.");
+}
+
 static void log_npdm(const O2nNpdm *np)
 {
     O2N_INFO("main.npdm: %s, title %016lx, for %s, %s-bit, address space type %u; main thread: priority %u, core %u, stack "
@@ -123,6 +147,26 @@ static bool read_npdm(void)
     return g_boot.npdm.is_64bit || boot_fail("32-bit programs are not supported");
 }
 
+bool boot_main_id(const char *game_dir, uint8_t id[32])
+{
+    O2nDump dump;
+    O2nNsoHeader header;
+    char why[128], path[O2N_PATH_MAX + 32];
+    size_t len = 0;
+    if (o2n_dump_discover(game_dir, &dump, why, sizeof(why)) != 0) {
+        return false;
+    }
+    snprintf(path, sizeof(path), "%s/main", dump.exefs);
+    uint8_t *head = boot_read_file(path, &len, O2N_NSO_HEADER_SIZE);
+    const size_t have = len < O2N_NSO_HEADER_SIZE ? len : O2N_NSO_HEADER_SIZE;
+    const bool good = head && o2n_nso_parse(head, have, len, &header, why, sizeof(why)) == 0;
+    free(head);
+    if (good) {
+        memcpy(id, header.module_id, sizeof(header.module_id));
+    }
+    return good;
+}
+
 bool boot_find_game(void)
 {
     const O2nDump *dump = &g_boot.dump;
@@ -138,7 +182,7 @@ bool boot_find_game(void)
              dump->romfs[0] && dump->romfs_version != dump->exefs_version
                  ? ": the base game's, because the update has no data of its own"
                  : "");
-    return check_romfs() && read_npdm();
+    return check_romfs() && check_add_ons() && read_npdm();
 }
 
 /* --- the modules, in the heap ------------------------------------------------- */

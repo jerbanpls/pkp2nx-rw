@@ -74,6 +74,15 @@ void boot_log_header(void)
              attempt);
     O2N_INFO("firmware %u.%u.%u%s, game folder %s", HOSVER_MAJOR(hos), HOSVER_MINOR(hos),
              HOSVER_MICRO(hos), hosversionIsAtmosphere() ? " (Atmosphere)" : "", g_boot.game);
+    if (hosversionBefore(20, 0, 0)) {
+        char note[160];
+        snprintf(note, sizeof(note),
+                 "This console has firmware %u.%u.%u. The game may not start on firmware older "
+                 "than 20.0.0. If the screen stays black, update the console.",
+                 HOSVER_MAJOR(hos), HOSVER_MINOR(hos), HOSVER_MICRO(hos));
+        o2n_summary_note(note);
+        O2N_ERR("%s", note);
+    }
     const int moved = o2n_sd_move_result();
     if (moved > 0) {
         O2N_INFO("moved the folder %s to %s", O2N_SD_ROOT_OLD, O2N_SD_ROOT_NEW);

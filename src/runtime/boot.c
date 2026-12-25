@@ -458,6 +458,16 @@ static void set_probes(void)
    features switch); absent, its address is NULL. */
 extern bool o2n_mods_want_log(const char *game_dir) __attribute__((weak));
 
+/* Whether the mods work with this build of the game; absent, they do. */
+extern bool o2n_mods_fit(const uint8_t *main_build_id) __attribute__((weak));
+
+static bool mods_run(const char *game_dir)
+{
+    uint8_t id[32];
+    /* With no id to be had the start fails, and a log is of use. */
+    return !o2n_mods_fit || !boot_main_id(game_dir, id) || o2n_mods_fit(id);
+}
+
 static int log_level(void)
 {
     char dir[O2N_PATH_MAX];
@@ -466,7 +476,7 @@ static int log_level(void)
         return set;
     }
     snprintf(dir, sizeof(dir), "%s/%s", O2N_GAMES_DIR, g_boot.game);
-    return o2n_mods_want_log(dir) ? O2N_LOG_INFO : set;
+    return o2n_mods_want_log(dir) && mods_run(dir) ? O2N_LOG_INFO : set;
 }
 
 static bool open_log(O2nLogPrint mirror)
@@ -525,6 +535,13 @@ static bool prepare(void)
     return boot_find_game() && boot_load_modules() && map_game();
 }
 
+/* What the user reads if the game never comes back here; the app knows the text. */
+void boot_summary_entered(void)
+{
+    o2n_summary_write("Game entered but the runtime did not write a final report. It was closed "
+                      "from outside, or it hung. See last.log.");
+}
+
 /* Does not come back once the game's thread is there. */
 static int enter_game(const O2nBootHooks *hooks)
 {
@@ -537,9 +554,7 @@ static int enter_game(const O2nBootHooks *hooks)
     if (!thread) {
         return finish_failed();
     }
-    /* What the user reads if the game never comes back here; the app knows the text. */
-    o2n_summary_write("Game entered but the runtime did not write a final report. It was closed "
-                      "from outside, or it hung. See last.log.");
+    boot_summary_entered();
     o2n_logfile_pump();
     if (!start_graphics(hooks->release_display)) {
         svcCloseHandle(thread); /* it never ran */

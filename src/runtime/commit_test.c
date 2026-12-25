@@ -177,8 +177,10 @@ static bool test_fault(O2nCommit *c)
              "means that the exception entry did not come back)",
              LU(c->base));
     o2n_logfile_pump();
-    o2n_summary_write("Stopped in the lazy memory self-test at boot (a write to memory that was not "
-                      "there yet never ended). See last.log.");
+    o2n_summary_write("Stopped in the lazy memory self-test at boot. A setting on the SD card can "
+                      "cause this: in exosphere.ini, disable_user_exception_handlers must be 0; "
+                      "in bootloader/hekate_ipl.ini, nouserexceptions must be 0 or not there. "
+                      "Restart the console after a change. See last.log.");
     o2n_commit_test_regs(c->base);
     const bool kept = registers_kept(c->base, &m);
     O2N_INFO("lazy memory test: %s; %lu faults, %lu again",

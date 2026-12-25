@@ -27,6 +27,7 @@ enum {
 
 #define NS_PER_MS 1000000ull
 #define CALL_SPIN_NS 20000ull
+#define CALL_SLICE_NS 1000000000ull /* between two looks at the request */
 
 /* How far it is. */
 enum {
@@ -128,13 +129,13 @@ static bool unanswered(uint32_t *state, u64 *now) {
     return true;
 }
 
-/* False: the deadline came first. Most answers come within microseconds, which
-   is less than a sleep takes. */
+/* False: the time was up first. Most answers come within microseconds, which
+   is less than a sleep takes. The clock runs on while the console sleeps, and
+   that is no waiting: so each look counts at most what was to be waited. */
 static bool answered(Call *c) {
-    const u64 deadline = c->posted + armNsToTicks(c->timeout_ms * NS_PER_MS);
-    u64 spin_end = c->posted + armNsToTicks(CALL_SPIN_NS);
-    if (spin_end > deadline)
-        spin_end = deadline;
+    const u64 spin_end = c->posted + armNsToTicks(CALL_SPIN_NS);
+    const u64 slice = armNsToTicks(CALL_SLICE_NS);
+    u64 left = armNsToTicks(c->timeout_ms * NS_PER_MS);
 
     uint32_t state;
     u64 now = 0;
@@ -143,12 +144,14 @@ static bool answered(Call *c) {
         __asm__ volatile("yield");
 
     /* Once, also when the kernel refuses. */
-    if (waiting && now < deadline && c->ran_at == NOT_RAISED)
+    if (waiting && left && c->ran_at == NOT_RAISED)
         c->ran_at = prio_raise();
-    while (waiting && now < deadline) {
+    while (waiting && left) {
+        const u64 from = now, most = left < slice ? left : slice;
         svcWaitForAddress(&g_box.phase, ArbitrationType_WaitIfEqual, (s32)state,
-                          (s64)armTicksToNs(deadline - now));
+                          (s64)armTicksToNs(most));
         waiting = unanswered(&state, &now);
+        left -= now - from < most ? now - from : most;
     }
     return !waiting;
 }
