@@ -596,7 +596,8 @@ static void clear_slices(NvnQueueHost *q, const ClearPlan *p, uint32_t mask,
     }
     uint32_t bw, bh;
     const uint32_t bytes = o2n_dk_format_block(p->format, &bw, &bh);
-    const CopySide image = {.v = &flat, .r = {0, 0, 0, want.width, want.height, 1}, .bw = 1, .bh = 1};
+    const CopySide image = {
+        .v = &flat, .r = {0, 0, 0, want.width, want.height, 1}, .bw = 1, .bh = 1};
     CopySide slice = {.v = &p->view, .r = slice_texels(box, 1, 1, box->z), .bw = 1, .bh = 1};
     r->clr_filled = false;
     bool ok = true;

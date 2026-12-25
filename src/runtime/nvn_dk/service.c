@@ -283,8 +283,8 @@ static void fault_seen(uint32_t qi, const NvnQueueHost *q, struct QueueFault *f)
                 qi + 1, f->behind, UL(f->behind_at));
         list_table_log(qi, r, true);
         wlog_dump(qi, done + 1, g_fault_addr);
-        fr_dump(qi, (FrRange){done + 1, end, true}, "records of the lists the GPU did not report as "
-                                                    "done; what failed is one of these");
+        fr_dump(qi, (FrRange){done + 1, end, true},
+                "records of the lists the GPU did not report as done; what failed is one of these");
     } else {
         if (back) {
             O2N_ERR("NVN: queue %u: all lists sent were reported as done, up to list %u and its "

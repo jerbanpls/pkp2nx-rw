@@ -2,8 +2,9 @@
 /* Copyright (C) 2026 PKP2NX contributors */
 /* A part of nvn_dk.c, which includes it. */
 
-/* The draw dump, a diagnostic. Writes all that is replayed in N presents to logs/draw-dump.bin, whatever
- * the diagnostics setting is: each record as a line of text (rec_text),
+/* The draw dump, a diagnostic. Writes all that is replayed in N presents to
+ * logs/draw-dump.bin, whatever the diagnostics setting is: each record as a
+ * line of text (rec_text),
  * and for each draw its indices, the vertices in its range from every vertex
  * buffer, and the buffers of its vertex and fragment stages; for each
  * texture bind the texture's and the sampler's descriptor. It is for a

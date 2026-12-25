@@ -649,8 +649,8 @@ static void rb_log(const RbEnt *e, const volatile uint8_t *grid)
     O2N_INFO("NVN rb q%u pass %u %s tex %u (level %u layer %u, %ux%u fmt 0x%x, in %ux%u): "
              "%u B/texel; %u of %u zero; %s%u distinct: %s %s %s",
              e->q, e->pass, rb_kind(e->kind), e->tex, e->level, e->layer, e->w, e->h, e->fmt,
-             e->sw, e->sh, bpp, zero, RB_GRID * RB_GRID, over ? "over " : "", nvalue, hex[0], hex[1],
-             hex[2]);
+             e->sw, e->sh, bpp, zero, RB_GRID * RB_GRID, over ? "over " : "", nvalue, hex[0],
+             hex[1], hex[2]);
 }
 
 /* At present n: the readback that waits for the GPU is logged once that is
