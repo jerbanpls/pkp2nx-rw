@@ -288,7 +288,12 @@ def pack_files(pack):
         yield path
 
 
-class NotAPack(ValueError):
+class BadPack(ValueError):
+    """A pack that cannot be read, and why. Ends the program where it is one
+    that the command line names."""
+
+
+class NotAPack(BadPack):
     """The file does not begin as a shader pack does."""
 
     def __str__(self):
@@ -308,7 +313,7 @@ class PackReader:
             _magic, count, self.scratch = PACK_HEAD.unpack(head)
             places = self.file.read(count * PLACE.size)
             if len(places) != count * PLACE.size:
-                raise ValueError("%s: cut short" % path)
+                raise BadPack("%s: cut short" % path)
             self.places = [("%016x" % key, at, size)
                            for key, at, size in PLACE.iter_unpack(places)]
         except BaseException:
@@ -334,11 +339,19 @@ def all_shaders(pack):
             for key, at, size in part.places:
                 shader = part.read(at, size)
                 if len(shader) != size:
-                    raise ValueError("%s: cut short" % path)
+                    raise BadPack("%s: cut short" % path)
                 found.setdefault(key, shader)
     if not found and not os.path.exists(pack):
-        raise ValueError("%s: no such pack" % pack)
+        raise BadPack("%s: no such pack" % pack)
     return found
+
+
+def replace_file(path, pieces):
+    """The file has all of the pieces or stays what it was."""
+    fresh = path + ".tmp"
+    with open(fresh, "wb") as f:
+        f.writelines(pieces)
+    os.replace(fresh, path)
 
 
 def holds(path, pieces, size):
@@ -361,15 +374,13 @@ def write_pack_file(path, shaders):
         body += [bytes(gap), shader]
         places.append((int(key, 16), at + gap, len(shader)))
         at += gap + len(shader)
-        if at >> 32:
-            sys.exit("pack part over 4 GiB")
+    if at >> 32:   # neither FAT32 nor the 32-bit places take more
+        sys.exit("pack part over 4 GiB")
     scratch = SCRATCH_KNOWN | graphics_scratch(shader for _key, shader in shaders)
     pieces = [PACK_HEAD.pack(PACK_MAGIC, len(shaders), scratch)]
     pieces += [PLACE.pack(*place) for place in places] + body
     if not holds(path, pieces, at):
-        with open(path + ".tmp", "wb") as f:
-            f.writelines(pieces)
-        os.replace(path + ".tmp", path)
+        replace_file(path, pieces)
     return at
 
 
@@ -505,11 +516,7 @@ def write_sbuf_table(out, pack, folders):
     rows, right, unknown = [], 0, 0
     stores = [Store(folder) for folder in folders]
     for path in pack_files(pack):
-        try:
-            part = PackReader(path)
-        except ValueError as e:
-            sys.exit(str(e))
-        with part:
+        with PackReader(path) as part:
             for key, at, _size in part.places:
                 stage, cb, tx, im, sb, _flags, _bank2 = SHADER_HEAD.unpack(
                     part.read(at, SHADER_HEAD.size))
@@ -526,12 +533,11 @@ def write_sbuf_table(out, pack, folders):
                     rows.append((int(key, 16), want))
     for store in stores:
         store.close()
-    with open(out + ".tmp", "wb") as f:
-        f.write(PACK_HEAD.pack(TABLE_MAGIC, len(rows), 0))
-        for key, pairs in sorted(rows):
-            flat = bytes(number for pair in pairs for number in pair)
-            f.write(struct.pack("<QB7x32s", key, len(pairs), flat))
-    os.replace(out + ".tmp", out)
+    table = [PACK_HEAD.pack(TABLE_MAGIC, len(rows), 0)]
+    for key, pairs in sorted(rows):
+        flat = bytes(number for pair in pairs for number in pair)
+        table.append(struct.pack("<QB7x32s", key, len(pairs), flat))
+    replace_file(out, table)
     print("%s: %d correction(s); %d entr(ies) already right, %d without matching "
           "bindings" % (out, len(rows), right, unknown))
 
@@ -631,10 +637,7 @@ def make_pack(out, folders, limit, base, fix):
         built[key] = bindings.packed() + module
     kept = 0
     if base:
-        try:
-            older = all_shaders(base)
-        except ValueError as e:
-            sys.exit(str(e))
+        older = all_shaders(base)
         kept = len(older.keys() - built.keys())
         built = {**older, **built}
     if not built:
@@ -658,11 +661,8 @@ def make_pack(out, folders, limit, base, fix):
     report.print_whole(out, size, kept, base)
 
 
-def main():
-    args = sys.argv[1:]
-    if args[:1] == ["--sbuf-table"] and len(args) >= 4:
-        write_sbuf_table(args[1], args[2], args[3:])
-        return
+def pack_order(args):
+    """What the command line asks of make_pack, as its arguments."""
     limit, base, fix = 3584, None, False
     while args and args[0].startswith("--"):
         option = args.pop(0)
@@ -678,8 +678,18 @@ def main():
             sys.exit(__doc__)
     if len(args) < 2 or limit <= 0 or (base and fix):
         sys.exit(__doc__)
-    make_pack(args[0], args[1:], limit << 20, base, fix)
+    return args[0], args[1:], limit << 20, base, fix
+
+
+def main(args):
+    try:
+        if len(args) > 3 and args[0] == "--sbuf-table":
+            write_sbuf_table(args[1], args[2], args[3:])
+        else:
+            make_pack(*pack_order(args))
+    except BadPack as why:
+        sys.exit(str(why))
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])
