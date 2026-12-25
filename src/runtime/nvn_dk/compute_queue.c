@@ -27,7 +27,7 @@
  * stand for a newer dispatch of another queue, and if that one waits for
  * something after this wait, neither would ever run. */
 #define BIG_SLICE (16u << 10) /* a dispatch's commands, all its bindings too */
-#define BIG_SLICES 8u         /* dispatches on their way to the GPU at a time */
+#define BIG_SLICES 16u        /* dispatches on their way to the GPU at a time */
 #define BIG_IDLE_PRESENTS 600u /* presents without a dispatch until a queue goes */
 #define BIG_AGAIN_PRESENTS 300u /* from a queue that could not be made to the next try */
 #define BIG_TRIES 20u           /* in a row, as a failed one may cost some memory */
@@ -235,7 +235,7 @@ static void big_send(BigQueue *b, uint32_t s, NvnReplayState *rs, uint32_t qi,
     emit_compute(cb, rs, NULL);
     cs_binds(CS_NO_QUEUE); /* no game queue has these bindings */
     dkCmdBufDispatchCompute(cb, groups[0], groups[1], groups[2]);
-    dkCmdBufBarrier(cb, DkBarrier_Full, 0); /* the fences are for work that is done */
+    dkCmdBufBarrier(cb, DkBarrier_Primitives, 0); /* the fences are for work that is done */
     dkCmdBufSignalFence(cb, &b->around[qi].done, true);
     dkCmdBufSignalFence(cb, &b->dk.slice[s].done, false);
     dkQueueSubmitCommands(b->dk.q, dkCmdBufFinishList(cb));
