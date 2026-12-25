@@ -17,16 +17,16 @@ import engine_tools as tools
 _AGAIN = "Choose the NUP file again."
 _ELSEWHERE = "Extract to another folder."
 NUP_FIX = {
-    "bad_nup": "The file is damaged or not a NUP: copy it again.",
+    "bad_nup": "The file is damaged or not complete: copy or make it again.",
     "no_file": _AGAIN,
-    "no_room": "Free room on that drive, or extract to another folder.",
+    "io": "Check that the drive is connected, then try again.",
     "exists": _ELSEWHERE,
     "no_write": _ELSEWHERE,
-    "no_package": "Choose a NUP of the update the profile is made for.",
-    "other_game": "Choose this game's NUP.",
-    "several_programs": "Extract it with tools/host/o2n_nup.py --title-id (docs/usage.md).",
-    "no_code": "Choose a NUP with the game's code.",
-    "no_romfs": "Choose a NUP with the game's data.",
+    "no_room": "Free some space, or extract to a folder on another drive.",
+    "no_package": "Choose a NUP of the version that the profile is made for.",
+    "no_code": "Choose a NUP that holds the whole game or update.",
+    "no_romfs": "Choose a NUP that also holds the base game.",
+    "other_game": "Choose a NUP of this game.",
 }
 _PROGRESS = re.compile(r"o2n_nup: progress (\d+) (\d+)$")
 _ERROR = re.compile(r"o2n_nup: error: (\w+): (.*)")
@@ -45,8 +45,8 @@ def nup_tool(argv, progress=None, need_zstd=True):
     python = nup_python(need_zstd)
     if python is None:
         raise core.Failure("no_zstd", "Reading a NUP needs Python's zstd module.",
-                           "Set up the shader extractor's Python under Setup (it has zstd), or "
-                           "use Python 3.14.")
+                           "Under Setup, press Set it up for the shader extractor's Python: it "
+                           "brings the module.")
     tool = os.environ.get("O2N_NUP") or \
         os.path.join(core.OWN_REPO, "tools", "host", "o2n_nup.py")
     program = core.Running(core.python_argv(python, "-u", tool, *argv, "--json"))
