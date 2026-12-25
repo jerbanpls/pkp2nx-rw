@@ -26,6 +26,7 @@ import card_ftp  # noqa: E402
 from card_core import CardError  # noqa: E402
 from card_ftp import FtpWay, connect_from_env  # noqa: E402
 from ftp_fixture import FtpCard  # noqa: E402
+from o2n_card import LocalCard  # noqa: E402
 from sdftp_remove import rm_allowed  # noqa: E402
 
 HOME = "/switch/pkp2nx"
@@ -415,6 +416,19 @@ class Folder(Case):
                          (0, ["2026010303040500-A.mp4", "2026010403040500-B.jpg"]), said)
         self.assertEqual(self.sdftp("--via", self.sd, "pull-album", out)[0], 0)
         self.assertEqual(len(list(out.iterdir())), 3)
+
+    def test_removed_settings_do_not_come_back(self):
+        ini = "%s/games/demo/settings.ini" % HOME
+        for name in ini, ini + ".new", ini + ".part":
+            self.write("card" + name, b"x")
+        removed = []
+        with patch.object(LocalCard, "remove", autospec=True,
+                          side_effect=lambda card, path: removed.append(path) or True):
+            self.sdftp("--via", self.sd, "rm-game", self.profile, "settings", "--yes")
+        # A cut after the first one leaves nothing that the console would take for the settings.
+        self.assertEqual(removed, [ini + ".new", ini, ini + ".part"])
+        self.assertEqual(self.sdftp("--via", self.sd, "rm-game", self.profile, "settings", "--yes")[0], 0)
+        self.assertEqual(list(self.sd.rglob("settings.ini*")), [])
 
     def test_removing_a_game(self):
         self.assertEqual(self.sdftp("--via", self.sd, "push-romfs", self.profile)[0], 0)

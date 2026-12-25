@@ -1947,7 +1947,7 @@ void o2n_config_game_defaults(O2nConfig *cfg, const O2nGameInfo *gi)
 
 bool o2n_config_reset(O2nConfig *cfg, const O2nGameInfo *gi, const char *path)
 {
-    if (remove(path) != 0 && errno != ENOENT)
+    if (!o2n_file_remove(path))
         return false;
     o2n_config_defaults(cfg);
     if (gi)

@@ -106,6 +106,31 @@ int main(void)
         }
         CHECK(cuts >= 5);
     }
+    /* Removed is removed, also with half of a cut save beside it: the old text or none is read. */
+    for (int kind = 0; kind < 2; ++kind) {
+        for (long at = 1; at < 4; ++at) {
+            setup();
+            FILE *f = fopen("s.ini.new", "w");
+            fputs("half of", f);
+            fclose(f);
+            const pid_t child = fork();
+            if (!child) {
+                calls = 0;
+                *(kind ? &fail_at : &cut_at) = at;
+                _exit(o2n_file_remove("s.ini") ? 2 : 3);
+            }
+            int how = 0;
+            waitpid(child, &how, 0);
+            CHECK(WEXITSTATUS(how) == (at == 3 ? 2 : kind ? 3 : 7));
+            f = o2n_file_open("s.ini");
+            CHECK(!f == (at == 3));
+            if (f) {
+                fclose(f);
+                CHECK(reads(OLD));
+            }
+        }
+    }
+    CHECK(o2n_file_remove("s.ini"));
     remove("s.ini");
     remove("s.ini.new");
     if (chdir("/") || rmdir(dir))

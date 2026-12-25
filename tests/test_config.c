@@ -239,6 +239,9 @@ static void preferences(void)
     CHECK(c.log_level==1);
     CHECK(!o2n_config_save(&c,"missing/path.ini"));
     CHECK(o2n_config_reset(&c,NULL,"absent.ini") && c.log_level==O2N_LOG_OFF);
+    put("cut.ini","fps_limit=40\n");
+    put("cut.ini.new","fps_limit=5");
+    CHECK(o2n_config_reset(&c,NULL,"cut.ini") && access("cut.ini",F_OK) && access("cut.ini.new",F_OK));
     O2nUpdateConfig update={.enabled=true,.url="https://example.invalid/test"};
     CHECK(o2n_update_save(&update,"update.ini"));
     O2nUpdateConfig restored;

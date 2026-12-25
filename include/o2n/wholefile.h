@@ -18,6 +18,9 @@ extern "C" {
 bool o2n_file_replace(const char *path, const void *data, size_t len);
 /* NULL with errno ENOENT: there is no such file. */
 FILE *o2n_file_open(const char *path);
+/* Removes the file, and before it what a cut left under "<path>.new": alone,
+   that would be read as the file. True also when there was none. */
+bool o2n_file_remove(const char *path);
 
 #ifdef __cplusplus
 }
