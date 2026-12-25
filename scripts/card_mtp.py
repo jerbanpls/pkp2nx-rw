@@ -6,6 +6,7 @@ gvfs-mtp does the USB part. Any other gio URI works the same way.
 MTP moves whole files only. So a quick check compares sizes, a full check
 reads the file back into a temporary file, and a part of a big file is cut
 out into a temporary file before it goes."""
+import contextlib
 import os
 import posixpath
 import shutil
@@ -15,6 +16,8 @@ from card_core import (ROOT_NEW, ROOT_OLD, Card, CardError, cut_out, digest, wit
                        work_folder)
 
 SPARE = 256 << 20  # what a temporary file must leave free
+# How gio's complaint ends when there is nothing at a place.
+NOT_THERE = (": No such file or directory", ": File not found")
 
 
 class WholeFileWay(Card):
@@ -41,9 +44,11 @@ class WholeFileWay(Card):
 
 
 def gio(*args, check=True):
-    """Runs `gio args`. The finished process; with check a failure raises."""
+    """Runs `gio args`. The finished process; with check a failure raises.
+    LANGUAGE: its messages are not to be translated (NOT_THERE)."""
     try:
-        done = subprocess.run(["gio", *args], capture_output=True, text=True)
+        done = subprocess.run(["gio", *args], capture_output=True, text=True,
+                              env={**os.environ, "LANGUAGE": "C"})
     except OSError as e:
         raise CardError("USB copies need the program gio, which does not start (%s)" % e) from e
     if check and done.returncode:
@@ -120,27 +125,59 @@ class GioWay(WholeFileWay):
     def own(self, path):
         return self.at(self.owned(path))
 
-    # Reading.
+    # Reading. "Could not look" must not pass for "nothing there": what is on
+    # the card would be written anew.
+    def absent(self, path, done):
+        """Whether nothing is at path, after a gio that failed there. The part
+        of gio that talks to the console may answer in another language: then
+        the folder above tells."""
+        if complaint(done).endswith(NOT_THERE):
+            return True
+        folder, name = posixpath.split(path.rstrip("/"))
+        if not name:
+            return False
+        above = gio("list", "-h", self.at(folder), check=False)
+        if above.returncode:
+            return self.absent(folder, above)
+        return name not in map(str.strip, above.stdout.splitlines())
+
+    @staticmethod
+    def unsure(path, done):
+        return CardError("could not tell over USB what is at %s (%s). Reconnect the cable, then "
+                         "try again" % (path, complaint(done) or "no size"))
+
+    def about(self, path):
+        """What gio says of a path; None when nothing is there."""
+        done = gio("info", "-a", "standard::size,standard::type", self.at(path), check=False)
+        if not done.returncode:
+            return done
+        if self.absent(path, done):
+            return None
+        raise self.unsure(path, done)
+
     def list(self, path):
         done = gio("list", self.at(path), check=False)
         if done.returncode:
+            if self.is_dir(path):
+                raise self.unsure(path, done)
             return []
         return sorted(filter(None, map(str.strip, done.stdout.splitlines())))
 
     def exists(self, path):
-        return works("info", self.at(path))
+        return self.about(path) is not None
 
     def is_dir(self, path):
-        done = gio("info", "-a", "standard::type", self.at(path), check=False)
-        return done.returncode == 0 and self.FOLDER in done.stdout
+        done = self.about(path)
+        return done is not None and self.FOLDER in done.stdout
 
     def size(self, path):
-        done = gio("info", "-a", "standard::size,standard::type", self.at(path), check=False)
-        if done.returncode == 0 and self.FOLDER not in done.stdout:
-            for line in done.stdout.splitlines():
-                if line.strip().startswith("standard::size:"):
-                    return int(line.rsplit(":", 1)[1])
-        return None
+        done = self.about(path)
+        if done is None or self.FOLDER in done.stdout:
+            return None
+        for line in done.stdout.splitlines():
+            if line.strip().startswith("standard::size:"):
+                return int(line.rsplit(":", 1)[1])
+        raise self.unsure(path, done)
 
     def get(self, path, local):
         done = gio("copy", self.at(path), local, check=False)
@@ -177,7 +214,8 @@ class GioWay(WholeFileWay):
     def upload(self, local, part):
         done = gio("copy", local, self.own(part), check=False)
         if done.returncode:
-            self.remove(part)
+            with contextlib.suppress(CardError):
+                self.remove(part)
             raise CardError("%s did not get to the card: %s (run it again; finished files are "
                             "skipped)" % (part, complaint(done)))
 
