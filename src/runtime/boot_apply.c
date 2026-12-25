@@ -246,7 +246,9 @@ static void apply_scene(void)
     }
     /* The runtime's own controller: it starts at the render size, and the GPU
        time moves it. */
-    o2n_nvn_live_setup(sc.rw, sc.rh, sc.fw, sc.fh, gi->scene_step_w, gi->scene_step_h, dynamic);
+    const O2nLiveRange range = {sc.rw, sc.rh, sc.fw, sc.fh, gi->scene_step_w, gi->scene_step_h,
+                                dynamic};
+    o2n_nvn_live_setup(&range);
     if (!dynamic) {
         PROFILE("live scene size: %ux%u, fixed (dynamic resolution is off)", sc.rw, sc.rh);
         return;

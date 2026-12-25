@@ -209,9 +209,13 @@ void o2n_nvn_frame_steps(uint64_t *reg);
 void o2n_nvn_scene_gpu_time_setup(uint32_t fps_limit, uint32_t aim, const O2nSceneGpuHold *hold);
 void o2n_nvn_scene_gpu_time(uint64_t *reg);
 
-/* the render size the game reads while running */
-void o2n_nvn_live_setup(uint32_t rw, uint32_t rh, uint32_t fw, uint32_t fh,
-                        uint32_t sw, uint32_t sh, bool dynamic);
+/* the render size the game reads while running, and where it may go */
+typedef struct {
+    uint32_t w, h;
+    uint32_t floor_w, floor_h, step_w, step_h;
+    bool dynamic;               /* else it stays */
+} O2nLiveRange;
+void o2n_nvn_live_setup(const O2nLiveRange *range);
 uint64_t o2n_nvn_live_addr(void);
 
 /* ---- NVN: settings, from game.ini and settings.ini ---- */
