@@ -175,6 +175,13 @@ typedef struct {
     char text[152]; /* cut to this */
 } DdLine;
 
+/* A queue's binding for vertices, and how many slots NVN has. */
+#define DD_VB_SLOTS 16u
+typedef struct {
+    uint64_t addr, size;
+    uint32_t stride, divisor;
+} DdVb;
+
 /* What the present gate did with the draws of a queue, as last marked. */
 enum { DD_FATE_NONE, DD_FATE_RUNS, DD_FATE_LEFT_OUT };
 
@@ -186,12 +193,7 @@ static struct {
     DdLine *before; /* a ring, NULL for none */
     uint32_t nbefore; /* lines so far */
     uint64_t tick;    /* of the last present */
-    /* What is bound to each queue's vertex buffer slots, kept from the arming
-       on. */
-    struct {
-        uint64_t addr, size;
-        uint32_t stride, divisor;
-    } vb[NVN_MAX_QUEUES][16];
+    DdVb vb[NVN_MAX_QUEUES][DD_VB_SLOTS]; /* kept from the arming on */
     uint8_t fate[NVN_MAX_QUEUES];
 } g_dd;
 
@@ -364,16 +366,16 @@ static bool dd_tex_live(DdTexHdr *hd)
 }
 
 /* Writes one texture's first level, as much of it as fits DD_TEX_BYTES and
-   *left. True: it was read. */
-static bool dd_texture(DdTexHdr hd, uint8_t *buf, uint64_t *left)
+   left. Returns the bytes that were read. */
+static uint64_t dd_texture(DdTexHdr hd, uint8_t *buf, uint64_t left)
 {
     const DdBlocks b = dd_tex_blocks(&hd);
     const bool can = dd_tex_live(&hd) && buf && b.row;
     uint64_t n = 0; /* rows of blocks that were read */
-    if (can && *left < b.row) {
+    if (can && left < b.row) {
         hd.flags |= DD_TEX_FULL;
     } else if (can) {
-        const uint64_t fit = (*left < DD_TEX_BYTES ? *left : DD_TEX_BYTES) / b.row;
+        const uint64_t fit = (left < DD_TEX_BYTES ? left : DD_TEX_BYTES) / b.row;
         n = fit < b.rows ? fit : b.rows;
         hd.rows = n * hd.bh < hd.h ? (uint32_t)n * hd.bh : hd.h;
         const NvnCopyRegion r = {0, 0, 0, (int32_t)hd.w, (int32_t)hd.rows, 1};
@@ -383,9 +385,8 @@ static bool dd_texture(DdTexHdr hd, uint8_t *buf, uint64_t *left)
             n = 0;
         }
     }
-    *left -= n * b.row;
     dump_entry(&g_run.out, DD_TAG_TEX, &hd, sizeof(hd), buf, (uint32_t)(n * b.row));
-    return n != 0;
+    return n * b.row;
 }
 
 /* Small textures first, or a few targets of a frame's size would take all of
@@ -407,9 +408,9 @@ static void dd_textures(void)
     if (!n || g_run.out.failed) {
         return;
     }
-    for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
-        if (g_nvn.queues[i].q) {
-            dkQueueWaitIdle(g_nvn.queues[i].q);
+    for (const NvnQueueHost *q = g_nvn.queues; q < g_nvn.queues + NVN_MAX_QUEUES; q++) {
+        if (q->q) {
+            dkQueueWaitIdle(q->q);
         }
     }
     for (uint32_t i = 0; i < n; i++) {
@@ -418,10 +419,12 @@ static void dd_textures(void)
     }
     qsort(g_run.tex, n, sizeof(g_run.tex[0]), dd_tex_order);
     uint32_t read = 0;
-    uint64_t left = DD_TEX_TOTAL;
+    uint64_t bytes = 0;
     uint8_t *const room = malloc(DD_TEX_BYTES);
     for (uint32_t i = 0; i < n; i++) {
-        read += dd_texture(g_run.tex[i].hdr, room, &left);
+        const uint64_t got = dd_texture(g_run.tex[i].hdr, room, DD_TEX_TOTAL - bytes);
+        bytes += got;
+        read += got != 0;
     }
     free(room);
     O2N_INFO("NVN draw dump: it has the contents of %u textures, of %u that its draws read",
@@ -740,46 +743,45 @@ static void dd_present(uint64_t n)
     }
 }
 
-/* DD_ON_SIZE: whether a texture the record writes has the size. A bind of
-   targets names up to 9, all others one. */
+/* DD_ON_SIZE: whether the texture has the size. */
+static bool dd_size_wanted(uint32_t slot)
+{
+    const NvnTexHost *const h = slot ? nvn_tex_host(slot) : NULL;
+    return h && h->width == g_dd.ask.w && h->height == g_dd.ask.h;
+}
+
+/* And whether the record writes into one that has: a target it binds, an
+   image, or where a copy or clear goes. */
 static bool dd_writes_size(const CapRec *rec)
 {
-    uint32_t slot[9], n = 0;
-    switch (rec->op) {
-    case OP_RENDER_TARGETS: {
-        const RecRenderTargets *const r = rec->pl;
-        slot[n++] = r->depth.tex;
-        while (n <= r->ncolor && n < 9) {
-            slot[n] = r->color[n - 1].tex;
-            n++;
-        }
-        break;
-    }
-    case OP_COPY_B2T:
-        slot[n++] = ((const RecCopyB2T *)rec->pl)->dst.tex;
-        break;
-    case OP_COPY_T2T:
-        slot[n++] = ((const RecCopyT2T *)rec->pl)->dst.tex;
-        break;
-    case OP_CLEAR_TEX:
-        slot[n++] = ((const RecClearTex *)rec->pl)->dst.tex;
-        break;
-    case OP_IMAGE: {
-        const NvnRegEntry *const e = handle_reg(OP_IMAGE, ((const RecHandle *)rec->pl)->handle);
-        slot[n++] = e ? e->slot : 0;
-        break;
-    }
-    default:
-        break;
-    }
-    while (n) {
-        const uint32_t s = slot[--n];
-        const NvnTexHost *const h = s ? nvn_tex_host(s) : NULL;
-        if (h && h->width == g_dd.ask.w && h->height == g_dd.ask.h) {
-            return true;
+    static const struct {
+        uint16_t op, slot_at;
+    } k_to[] = {
+        {OP_COPY_B2T, offsetof(RecCopyB2T, dst.tex)},
+        {OP_COPY_T2T, offsetof(RecCopyT2T, dst.tex)},
+        {OP_CLEAR_TEX, offsetof(RecClearTex, dst.tex)},
+    };
+    for (uint32_t i = 0; i < sizeof(k_to) / sizeof(k_to[0]); i++) {
+        if (rec->op == k_to[i].op) {
+            uint32_t slot;
+            memcpy(&slot, (const uint8_t *)rec->pl + k_to[i].slot_at, sizeof(slot));
+            return dd_size_wanted(slot);
         }
     }
-    return false;
+    if (rec->op == OP_IMAGE) {
+        const RecHandle *const r = rec->pl;
+        const NvnRegEntry *const e = handle_reg(rec->op, r->handle);
+        return e && dd_size_wanted(e->slot);
+    }
+    if (rec->op != OP_RENDER_TARGETS) {
+        return false;
+    }
+    const RecRenderTargets *const r = rec->pl;
+    bool any = dd_size_wanted(r->depth.tex);
+    for (uint32_t i = 0; !any && i < r->ncolor && i < 8; i++) {
+        any = dd_size_wanted(r->color[i].tex);
+    }
+    return any;
 }
 
 /* Whether a loaded program has a shader of that key. */
@@ -839,27 +841,22 @@ static void dd_gated(const NvnQueueHost *q, uint32_t op, bool left_out)
     }
 }
 
-/* Follows what is bound for vertices (RX_DD_VB). */
+/* Follows what is bound for vertices (RX_DD_VB): a buffer comes with one
+   record, strides and divisors of all slots with another, two words each as in
+   DkVtxBufferState. */
 static void dd_follow_vb(const NvnQueueHost *q, uint32_t op, const void *pl)
 {
-    enum { SLOTS = sizeof(g_dd.vb[0]) / sizeof(g_dd.vb[0][0]) };
-    const uint32_t qi = queue_index(q);
-    if (qi >= NVN_MAX_QUEUES) {
-        return;
+    DdVb *const vb = g_dd.vb[queue_index(q)];
+    const RecBuffer *const b = pl;
+    const RecWords *const w = pl;
+    if (op == OP_VBUF && b->slot < DD_VB_SLOTS) {
+        vb[b->slot].addr = b->addr;
+        vb[b->slot].size = b->size;
     }
-    if (op == OP_VBUF) {
-        const RecBuffer *const r = pl;
-        if (r->slot < SLOTS) {
-            g_dd.vb[qi][r->slot].addr = r->addr;
-            g_dd.vb[qi][r->slot].size = r->size;
-        }
-    } else if (op == OP_VSTREAM) {
-        const RecWords *const r = pl; /* two words a slot, as DkVtxBufferState */
-        for (uint32_t i = 0; i < SLOTS; i++) {
-            const bool set = i < r->n;
-            g_dd.vb[qi][i].stride = set ? r->words[2 * i] : 0;
-            g_dd.vb[qi][i].divisor = set ? r->words[2 * i + 1] : 0;
-        }
+    for (uint32_t i = 0; op == OP_VSTREAM && i < DD_VB_SLOTS; i++) {
+        const bool set = i < w->n;
+        vb[i].stride = set ? w->words[2 * i] : 0;
+        vb[i].divisor = set ? w->words[2 * i + 1] : 0;
     }
 }
 
@@ -916,9 +913,8 @@ static DdRows dd_instances(uint32_t base, uint32_t n)
 /* The rows of each bound vertex buffer, as far as the buffer goes. */
 static void dd_vertices(const NvnQueueHost *q, DdRows vertices, DdRows instances)
 {
-    enum { SLOTS = sizeof(g_dd.vb[0]) / sizeof(g_dd.vb[0][0]) };
-    for (uint32_t slot = 0; slot < SLOTS; slot++) {
-        const __typeof__(g_dd.vb[0][0]) b = g_dd.vb[queue_index(q)][slot];
+    for (uint32_t slot = 0; slot < DD_VB_SLOTS; slot++) {
+        const DdVb b = g_dd.vb[queue_index(q)][slot];
         DdRows rows = vertices;
         if (b.divisor) { /* an instance reads row base + instance / divisor */
             rows.lo = instances.lo;

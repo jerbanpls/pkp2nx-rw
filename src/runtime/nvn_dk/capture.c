@@ -7,7 +7,7 @@
    a time, on the service thread. */
 enum {
     CAP_NONE,
-    CAP_FRAME,   /* all records of the frame after the presents in k_cap_at */
+    CAP_FRAME,   /* all records of the frame after present 60, and after 1800 */
     CAP_LATER,   /* the same, 300 presents after the game's first image */
     CAP_COMPUTE, /* compute work, for CAP_COMPUTE_FRAMES from the first image on */
     /* The periodic diagnostic frames, without the passes that have no colour
@@ -25,7 +25,6 @@ enum {
        The snapshots that go with it make the game stand still for seconds. */
     CAP_ALPHA,
 };
-static const uint64_t k_cap_at[] = {60, 1800};
 #define CAP_COMPUTE_FRAMES 3u
 #define HL_BEFORE 96u
 
@@ -43,6 +42,10 @@ static struct {
     uint32_t records, lines;
     bool skip; /* this pass is left out */
 } g_cap;
+
+/* The game's queues that recorder, pass summary and readback follow: its first
+   ones. */
+#define DIAG_QUEUES 4u
 
 /* What the destination-alpha capture goes by, until it is over. */
 enum { HL_WAITS, HL_RUNS, HL_OVER };
@@ -319,6 +322,8 @@ enum {
     REC_LOOKS = 8,  /* it only changes how later draws look or where in their targets they
                        reach: no matter for what memory they write */
     REC_COMPUTE = 16, /* compute work, or what that needs: CAP_COMPUTE logs it */
+    REC_CLEARS = 32,  /* targets and textures; the pass summary counts these, */
+    REC_COPIES = 64,  /* and copies, among them buffer clears and resolves */
 };
 
 /* All the diagnostics know of an op: its name in the log, what it is, and who
@@ -332,11 +337,12 @@ static const struct {
 } k_op[OP_COUNT] = {
     /* targets and clears */
     [OP_RENDER_TARGETS] = {"render targets", REC_WRITES, .say = text_targets},
-    [OP_CLEAR_COLOR] = {"clear colour", REC_WRITES, .say = text_clear},
-    [OP_CLEAR_DS] = {"clear depth/stencil", REC_WRITES, .say = text_clear},
-    [OP_CLEAR_TEX] = {"clear texture", REC_WRITES, .say = text_clear, .whole = sizeof(RecClearTex)},
-    [OP_CLEAR_BUF] = {"clear buffer", REC_WRITES},
-    [OP_RESOLVE] = {"multisample resolve", REC_WRITES,
+    [OP_CLEAR_COLOR] = {"clear colour", REC_WRITES | REC_CLEARS, .say = text_clear},
+    [OP_CLEAR_DS] = {"clear depth/stencil", REC_WRITES | REC_CLEARS, .say = text_clear},
+    [OP_CLEAR_TEX] = {"clear texture", REC_WRITES | REC_CLEARS,
+                      .say = text_clear, .whole = sizeof(RecClearTex)},
+    [OP_CLEAR_BUF] = {"clear buffer", REC_WRITES | REC_COPIES},
+    [OP_RESOLVE] = {"multisample resolve", REC_WRITES | REC_COPIES,
                     .say = text_copy, .whole = sizeof(RecResolve)},
     /* bindings */
     [OP_PROGRAM] = {"program", REC_WRITES | REC_COMPUTE, .say = text_program},
@@ -379,12 +385,12 @@ static const struct {
     [OP_MULTI_DRAW_COUNT] = {"DRAW indirect count", REC_DRAWS},
     [OP_DISPATCH] = {"DISPATCH", REC_WRITES | REC_COMPUTE},
     [OP_DISPATCH_INDIRECT] = {"DISPATCH indirect", REC_WRITES | REC_COMPUTE},
-    [OP_COPY_BUF] = {"copy buffer", REC_WRITES | REC_COMPUTE},
-    [OP_COPY_B2T] = {"copy buffer to texture", REC_WRITES | REC_COMPUTE,
+    [OP_COPY_BUF] = {"copy buffer", REC_WRITES | REC_COMPUTE | REC_COPIES},
+    [OP_COPY_B2T] = {"copy buffer to texture", REC_WRITES | REC_COMPUTE | REC_COPIES,
                      .say = text_copy, .whole = sizeof(RecCopyB2T)},
-    [OP_COPY_T2T] = {"copy texture", REC_WRITES | REC_COMPUTE,
+    [OP_COPY_T2T] = {"copy texture", REC_WRITES | REC_COMPUTE | REC_COPIES,
                      .say = text_copy, .whole = sizeof(RecCopyT2T)},
-    [OP_COPY_T2B] = {"copy texture to buffer", REC_WRITES | REC_COMPUTE,
+    [OP_COPY_T2B] = {"copy texture to buffer", REC_WRITES | REC_COMPUTE | REC_COPIES,
                      .say = text_copy, .whole = sizeof(RecCopyT2B)},
     /* order and reports */
     [OP_BARRIER] = {"barrier", REC_COMPUTE},

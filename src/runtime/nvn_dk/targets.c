@@ -14,7 +14,7 @@ static void hl_start(const NvnQueueHost *q, uint32_t qi)
              LU(q->records), qi + 1, g_hl.tex, HL_BEFORE);
     if (g_cap.kind == CAP_NONE) { /* else the capture that runs logs them */
         cap_start(CAP_ALPHA, 1, g_presents_seen + 1);
-        hl_dump(q, q->records > HL_BEFORE ? q->records - HL_BEFORE : 1, q->records - 1);
+        hl_led_to(q, HL_BEFORE);
     }
 }
 
@@ -341,6 +341,27 @@ static bool layered_target(uint32_t target)
     }
 }
 
+/* A copy's source from layer r->z on, in texture h: the view starts there
+   instead, which deko3d does heed. False (logged): the texture has not got
+   those layers. Any other than a layered texture is left as it is. */
+static bool view_layers_moved(DkImageView *v, DkImageRect *r, const NvnTexHost *h)
+{
+    if (!layered_target(h->target)) {
+        return true;
+    }
+    const uint32_t count = r->depth ? r->depth : 1;
+    const uint32_t first = v->layerOffset + r->z, end = first + count;
+    if (h->layers && end > h->layers) {
+        ONCE("NVN: a copy names layers %u to %u, but the texture has only %u; it is not made",
+             first, end - 1, h->layers);
+        return false;
+    }
+    v->layerOffset = (uint16_t)first;
+    v->layerCount = (uint16_t)count;
+    r->z = 0;
+    return true;
+}
+
 /* dkCmdBufCopyImage that heeds the source's z, which deko3d ignores (see
    copy_slices). A layered source: its view is moved to that layer, whole
    layers being what deko3d does move by. With a 3D texture on a side (and,
@@ -365,18 +386,8 @@ static void copy_image(NvnQueueHost *q, const CopySide *src, const CopySide *dst
         return;
     }
     DkImageView sv = *src->v;
-    if (h && layered_target(h->target)) {
-        const uint32_t count = sr.depth ? sr.depth : 1;
-        const uint32_t first = (uint32_t)sv.layerOffset + sr.z;
-        if (h->layers && first + count > h->layers) {
-            ONCE("NVN: a copy names layers %u to %u, but the texture has only %u; it is not made",
-                 first,
-                 first + count - 1, h->layers);
-            return;
-        }
-        sv.layerOffset = (uint16_t)first;
-        sv.layerCount = (uint16_t)count;
-        sr.z = 0;
+    if (h && !view_layers_moved(&sv, &sr, h)) {
+        return;
     }
     dkCmdBufCopyImage(q->cb, &sv, &sr, dst->v, &dst->r, flip_z);
 }

@@ -4,32 +4,33 @@
 
 /* The passes of a diagnostic frame. */
 
-static void pass_log(uint32_t qi, const PassSum *p)
+static void pass_log(const NvnQueueHost *q, const PassSum *p)
 {
+    const __typeof__(p->draws) *const d = &p->draws;
     char past[96] = "";
-    if (p->vp_over) {
+    if (d->past) {
         snprintf(past, sizeof(past),
                  "; in %u draws the viewport was larger than the target of %ux%u (at most %dx%d)",
-                 p->vp_over, p->tw, p->th, p->over_w, p->over_h);
+                 d->past, p->tw, p->th, d->right, d->bottom);
     }
     O2N_INFO("NVN pass q%u: %u draws (%lu skipped), %u dispatches, %u clears, %u copies; tex %u "
              "(%ux%u fmt 0x%x, first of %u colour), depth tex %u, viewport %dx%d%s",
-             qi + 1, p->draws, LU(g_nvn.queues[qi].skipped_draws - p->skipped0), p->dispatches,
-             p->clears, p->copies, p->tex, p->w, p->h, p->fmt, p->ncolor, p->depth, p->view[0],
-             p->view[1], past);
+             queue_index(q) + 1, d->n, LU(q->skipped_draws - d->skipped_before), p->dispatches,
+             p->clears, p->copies, p->rt.ncolor ? p->rt.color[0].tex : 0, p->w, p->h, p->fmt,
+             p->rt.ncolor, p->rt.depth.tex, p->view[0], p->view[1], past);
 }
 
-/* Ends queue qi's pass, if it has one. It counts, and may be read back,
-   without a line too. */
-static void pass_end(uint32_t qi)
+/* Ends the pass of q, one of the first DIAG_QUEUES, if it has one. It counts,
+   and may be read back, without a line too. */
+static void pass_end(NvnQueueHost *q)
 {
-    PassSum *const p = &g_sum.of[qi];
+    PassSum *const p = &g_sum.of[queue_index(q)];
     if (p->open) {
         const uint32_t number = g_sum.passes++;
         p->open = false;
-        rb_pass(qi, p, number);
+        rb_pass(q, p, number);
         if (number < PASS_MAX_LINES) {
-            pass_log(qi, p);
+            pass_log(q, p);
         }
     }
 }
@@ -37,28 +38,21 @@ static void pass_end(uint32_t qi)
 /* A pass with the targets r, or none: work before the frame's first bind. */
 static void pass_begin(PassSum *p, const NvnQueueHost *q, const RecRenderTargets *r)
 {
-    memset(p, 0, sizeof(*p));
-    p->open = true;
-    p->view[0] = p->view[1] = -1;
-    p->skipped0 = q->skipped_draws;
+    *p = (PassSum){.open = true, .view = {-1, -1}, .draws.skipped_before = q->skipped_draws};
     if (!r) {
         return;
     }
-    p->ncolor = r->ncolor;
-    memcpy(p->color, r->color, (r->ncolor < 8 ? r->ncolor : 8) * sizeof(p->color[0]));
-    p->depthrt = r->depth;
-    p->depth = r->depth.tex;
-    p->tex = r->ncolor ? r->color[0].tex : 0;
-    const NvnTexHost *t = nvn_tex_host(p->tex);
-    if (t) {
-        p->w = t->width;
-        p->h = t->height;
-        p->fmt = t->format;
+    p->rt = *r;
+    const NvnTexHost *const colour = r->ncolor ? nvn_tex_host(r->color[0].tex) : NULL;
+    if (colour) {
+        p->w = colour->width;
+        p->h = colour->height;
+        p->fmt = colour->format;
     }
-    t = r->ncolor ? t : nvn_tex_host(p->depth);
-    if (t) {
-        p->tw = t->width;
-        p->th = t->height;
+    const NvnTexHost *const first = r->ncolor ? colour : nvn_tex_host(r->depth.tex);
+    if (first) {
+        p->tw = first->width;
+        p->th = first->height;
     }
 }
 
@@ -80,7 +74,7 @@ static void pass_ids(uint32_t ids[4], uint32_t *count, const uint64_t *handles, 
 
 static void pass_draw(PassSum *p, const NvnReplayState *rs)
 {
-    if (!p->draws++) {
+    if (!p->draws.n++) {
         pass_ids(p->tin_id, &p->ntin, rs->bound.tex[1], 1); /* of the fragment stage */
     }
     if (!p->tw || !p->th) {
@@ -94,10 +88,10 @@ static void pass_draw(PassSum *p, const NvnReplayState *rs)
     if (right <= (int32_t)p->tw && bottom <= (int32_t)p->th) {
         return;
     }
-    p->vp_over++;
-    if (right * bottom > p->over_w * p->over_h) {
-        p->over_w = right;
-        p->over_h = bottom;
+    p->draws.past++;
+    if (right * bottom > p->draws.right * p->draws.bottom) {
+        p->draws.right = right;
+        p->draws.bottom = bottom;
     }
 }
 
@@ -112,29 +106,24 @@ static void pass_viewport(PassSum *p, const RecFloats *r)
 }
 
 /* A record of a frame with summaries. */
-static void pass_record(const NvnQueueHost *q, const CapRec *rec)
+static void pass_record(NvnQueueHost *q, const CapRec *rec)
 {
     const uint32_t qi = queue_index(q);
-    if (qi >= PASS_QUEUES) {
+    if (qi >= DIAG_QUEUES) {
         return;
     }
     PassSum *const p = &g_sum.of[qi];
     if (rec->op == OP_RENDER_TARGETS) {
-        pass_end(qi);
+        pass_end(q);
         pass_begin(p, q, rec->pl);
         return;
     }
     if (!p->open) {
         pass_begin(p, q, NULL);
     }
+    p->copies += rec_is(rec->op, REC_COPIES);
+    p->clears += rec_is(rec->op, REC_CLEARS);
     switch (rec->op) {
-    case OP_COPY_B2T: case OP_COPY_BUF: case OP_COPY_T2B: case OP_COPY_T2T:
-    case OP_CLEAR_BUF: case OP_RESOLVE:
-        p->copies++;
-        break;
-    case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_CLEAR_TEX:
-        p->clears++;
-        break;
     case OP_DISPATCH: case OP_DISPATCH_INDIRECT:
         pass_ids(p->img_id, &p->nimg, q->rs.bound.img[5], 2); /* of the compute stage */
         pass_ids(p->tin_id, &p->ntin, q->rs.bound.tex[5], 2);
@@ -168,8 +157,8 @@ static void pass_frame_end(uint64_t n)
         g_rb.state = RB_ON_GPU;
         g_rb.due = n + 2;
     }
-    for (uint32_t qi = 0; qi < PASS_QUEUES; qi++) {
-        pass_end(qi);
+    for (uint32_t qi = 0; qi < DIAG_QUEUES; qi++) {
+        pass_end(&g_nvn.queues[qi]);
     }
     g_sum.on = false;
     O2N_INFO("NVN pass: frame %lu ends: %u passes (%u not logged)", LU(n), g_sum.passes,
@@ -562,11 +551,9 @@ static void cap_next(uint64_t n)
                  LU(n + 1));
         return;
     }
-    for (uint32_t i = 0; i < sizeof(k_cap_at) / sizeof(k_cap_at[0]); i++) {
-        if (n == k_cap_at[i]) {
-            cap_start(CAP_FRAME, 1, n + 1);
-            O2N_INFO("NVN cap: here are all commands of frame %lu, up to its present", LU(n + 1));
-        }
+    if (n == 60 || n == 1800) {
+        cap_start(CAP_FRAME, 1, n + 1);
+        O2N_INFO("NVN cap: here are all commands of frame %lu, up to its present", LU(n + 1));
     }
 }
 
@@ -593,12 +580,13 @@ static void cap_present(uint64_t n)
     }
 }
 
-/* Logs the records first to last of q as a capture does, from the flight
-   recorder. Vertex buffer 0 is followed on the way, for the draws among
-   them. */
-static void hl_dump(const NvnQueueHost *q, uint64_t first, uint64_t last)
+/* Logs the n records of q before its newest as a capture does, from the
+   flight recorder. Vertex buffer 0 is followed on the way, for the draws
+   among them. */
+static void hl_led_to(const NvnQueueHost *q, uint32_t n)
 {
-    for (uint64_t i = first; i <= last && cap_room(); i++) {
+    const uint64_t newest = q->records;
+    for (uint64_t i = newest > n ? newest - n : 1; i < newest && cap_room(); i++) {
         FrEntry e;
         FrPayload pl;
         CapRec rec;

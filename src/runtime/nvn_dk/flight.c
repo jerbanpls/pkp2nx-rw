@@ -2,7 +2,7 @@
 /* Copyright (C) 2026 PKP2NX contributors */
 /* A part of nvn_dk.c, which includes it. */
 
-/* The flight recorder: what the first FR_QUEUES queues replayed last, for the
+/* The flight recorder: what the first DIAG_QUEUES queues replayed last, for the
    report about a dead GPU channel, the one about a stall, and the
    destination-alpha capture. To keep it cheap, an entry is only the address
    of the record in the game's command memory, and the contents are fetched
@@ -10,7 +10,6 @@
    case they are left out. The printouts are info lines, so without those in
    the log nothing is recorded (RX_FR). Written on the service thread; the
    watchdog's reads without a lock, so it copies an entry before it looks. */
-#define FR_QUEUES 4u
 #define FR_N 32768u         /* a power of two; the GPU can be ten lists behind, 17600 records */
 #define FR_FAULT_MAX 24000u /* the most a report lists of what the GPU had not finished */
 typedef struct {
@@ -25,12 +24,12 @@ _Static_assert(O2N_NVN_REC_MAX - 8 <= UINT16_MAX, "size");
 /* Not on a heap, which may be what is broken. */
 static struct {
     FrEntry ring[FR_N];
-} g_flight[FR_QUEUES];
+} g_flight[DIAG_QUEUES];
 
 /* Where record rec of queue qi has its entry; NULL if that queue has none. */
 static inline FrEntry *fr_slot(uint32_t qi, uint64_t rec)
 {
-    return qi < FR_QUEUES ? &g_flight[qi].ring[rec % FR_N] : NULL;
+    return qi < DIAG_QUEUES ? &g_flight[qi].ring[rec % FR_N] : NULL;
 }
 
 /* For each record, the newest of q. Inlined, as a call would be a good part
@@ -154,7 +153,7 @@ static void fr_line(const NvnQueueHost *q, uint64_t rec, const FrEntry *e)
 /* Logs the records of a range that queue qi's ring still has. */
 static void fr_dump(uint32_t qi, FrRange r, const char *why)
 {
-    if (qi >= FR_QUEUES || r.first > r.last) {
+    if (qi >= DIAG_QUEUES || r.first > r.last) {
         return;
     }
     const NvnQueueHost *const q = &g_nvn.queues[qi];
@@ -227,29 +226,31 @@ static DiagPlan diag_plan(uint64_t n)
 }
 
 /* The pass summary: a line for each pass, from one bind of render targets to
-   the next, on the first PASS_QUEUES queues, and one for the frame. The
+   the next, on the first DIAG_QUEUES queues, and one for the frame. The
    picture probe looks at the same frames. */
-#define PASS_QUEUES 4u
 #define PASS_MAX_LINES 400u /* a frame */
 typedef struct {
     bool open;
-    uint32_t ncolor;
-    RecTarget color[8], depthrt;
-    uint32_t tex, w, h, fmt;  /* colour 0 */
-    uint32_t depth;           /* the depth texture */
-    uint32_t tw, th;          /* the size of colour 0, or of the depth target if there is none */
-    int32_t view[2];          /* width and height of the first viewport, -1: none yet */
-    uint32_t draws, clears, dispatches, copies;
-    uint64_t skipped0;        /* the queue's skipped draws before */
-    uint32_t vp_over;         /* draws with a viewport that ends outside tw x th, */
-    int32_t over_w, over_h;   /* and the farthest such end */
+    RecRenderTargets rt; /* none for work before the frame's first bind */
+    uint32_t w, h, fmt;  /* of colour 0 */
+    uint32_t tw, th;     /* the size of colour 0, or of the depth target if there is none */
+    int32_t view[2];     /* width and height of the first viewport, -1: none yet */
+    struct {
+        uint32_t n;
+        uint32_t past;           /* with a viewport that ends outside tw x th, */
+        int32_t right, bottom;   /* and the farthest such end */
+        uint64_t skipped_before; /* the queue's count at the start */
+    } draws;
+    uint32_t dispatches;
+    uint32_t clears;
+    uint32_t copies;
     uint32_t nimg, img_id[4]; /* images its dispatches had bound */
     uint32_t ntin, tin_id[4]; /* textures they and its first draw had */
 } PassSum;
 static struct {
     bool on;         /* the frame that is replayed has one */
     uint32_t passes; /* ended in it, logged or not */
-    PassSum of[PASS_QUEUES];
+    PassSum of[DIAG_QUEUES];
 } g_sum;
 
 /* The readback: which pass is the first to write black, or nothing? At the
@@ -296,8 +297,8 @@ static struct {
     uint32_t n;
     RbEnt ent[RB_MAX];
     bool full; /* there were more */
-    DkFence fence[PASS_QUEUES];
-    bool fenced[PASS_QUEUES];
+    DkFence fence[DIAG_QUEUES];
+    bool fenced[DIAG_QUEUES];
     struct {
         DkMemBlock block;
         bool failed;
@@ -489,22 +490,23 @@ static void rb_take(NvnQueueHost *q, RbEnt e, const RecTarget *rt, const int32_t
     g_rb.ent[g_rb.n++] = e;
 }
 
-/* The pass p of queue qi has ended. */
-static void rb_pass(uint32_t qi, const PassSum *p, uint32_t pass)
+/* The number-th pass of the frame, p, has ended on q. */
+static void rb_pass(NvnQueueHost *q, const PassSum *p, uint32_t number)
 {
-    NvnQueueHost *q = &g_nvn.queues[qi];
-    if (g_rb.state != RB_RECORDS || !(p->draws || p->nimg || p->ntin) || !q->cb) {
+    const bool worked = p->draws.n || p->nimg || p->ntin;
+    if (g_rb.state != RB_RECORDS || !worked || !q->cb) {
         return;
     }
+    const uint32_t before = g_rb.n, qi = queue_index(q);
+    const uint32_t ncolor = p->rt.ncolor < 8 ? p->rt.ncolor : 8;
+    RbEnt e = {.q = qi + 1, .pass = number, .kind = RB_TARGET};
     dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
-    const uint32_t before = g_rb.n;
-    RbEnt e = {.q = qi + 1, .pass = pass, .kind = RB_TARGET};
-    for (uint32_t i = 0; i < p->ncolor && i < 8; i++) {
-        rb_take(q, e, &p->color[i], p->view);
+    for (const RecTarget *t = p->rt.color; t < p->rt.color + ncolor; t++) {
+        rb_take(q, e, t, p->view);
     }
     e.kind = RB_DEPTH;
-    rb_take(q, e, &p->depthrt, p->view);
-    const uint32_t used = p->draws <= 2 ? p->nimg + p->ntin : 0; /* fullscreen work */
+    rb_take(q, e, &p->rt.depth, p->view);
+    const uint32_t used = p->draws.n <= 2 ? p->nimg + p->ntin : 0; /* fullscreen work */
     for (uint32_t i = 0; i < used; i++) {
         const bool image = i < p->nimg;
         const NvnRegEntry *reg = image ? nvn_reg_find_image(p->img_id[i])
@@ -658,12 +660,12 @@ static void rb_poll(uint64_t n)
     if (g_rb.state != RB_ON_GPU || n < g_rb.due) {
         return;
     }
-    uint32_t behind = 0; /* the first queue that is, PASS_QUEUES: none */
-    while (behind < PASS_QUEUES && (!g_rb.fenced[behind] ||
+    uint32_t behind = 0; /* the first queue that is, DIAG_QUEUES: none */
+    while (behind < DIAG_QUEUES && (!g_rb.fenced[behind] ||
                                     dkFenceWait(&g_rb.fence[behind], 0) == DkResult_Success)) {
         behind++;
     }
-    if (behind < PASS_QUEUES) {
+    if (behind < DIAG_QUEUES) {
         if (n < g_rb.due + 120) {
             return;
         }
