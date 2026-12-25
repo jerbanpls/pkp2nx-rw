@@ -39,7 +39,7 @@ def pull_logs(card, dest, profile, repo):
             print("  %s/%s (%d bytes)" % (target, name, os.path.getsize(local)))
             count += 1
     if not count:
-        print("  no logs on the card yet")
+        print("  no logs on the card")
     os.makedirs(dest, exist_ok=True)
     titles = {"%016x" % read_profile(profile)["title_id"]} if profile else known_titles(repo)
     for source in REPORTS:
@@ -133,10 +133,9 @@ def pull_modules(card, profile, dest=None):
     source = "%s/%s" % (game_folder(card, prof), MODULE_DIR)
     names = [n for n in card.list(source) if n.endswith(".nro")]
     if not names:
-        die("no modules in %s: the runtime saves each module the game loads with nn::ro "
-            "there when the game starts; start it once on the console, then run this again "
-            "(a game that loads none needs none). If it has run and this stays empty, turn on "
-            "the log (settings app, Troubleshooting) and look for 'is not saved' in "
+        die("no modules in %s. The runtime saves each module there when the game loads it: "
+            "start the game on the console, play until it has loaded what you are after, then "
+            "run this again. If there is still nothing, the game's log tells what went wrong: "
             "pull-logs" % source)
     # The card's folder has what every update loaded that ever ran. An
     # update's game data lists the SHA-256 of the modules it may load.
@@ -151,7 +150,7 @@ def pull_modules(card, profile, dest=None):
         size = card.size(remote)
         if os.path.exists(local) and not module_fault(local, name, size):
             if is_listed(local, listed):
-                print("  have     %s" % local)
+                print("  same     %s" % local)
                 count += 1
             continue
         coming = local + ".part"
@@ -161,7 +160,7 @@ def pull_modules(card, profile, dest=None):
             os.remove(coming)
             if fault:
                 die("%s: %s" % (remote, fault))
-            print("  skipped  %s (another update's)" % name)
+            print("  left out %s: not a module of the chosen update" % name)
             continue
         os.replace(coming, local)
         say_file(local, size)
@@ -189,11 +188,11 @@ def module_fault(path, name, size):
     with open(path, "rb") as f:
         head = f.read(0x60)
     if head[0x10:0x14] != b"NRO0" or len(head) != 0x60:
-        return "not an NRO (no NRO0 magic)"
+        return "not an NRO"
     if int.from_bytes(head[0x18:0x1C], "little") != size:
-        return "its header gives another size"
+        return "its header tells another size than it has"
     if head[0x40:0x50].hex() + ".nro" != name:
-        return "its build ID is not the one in its name"
+        return "it holds another build ID than its name says"
     return None
 
 
@@ -205,7 +204,7 @@ def pull_album(card, dest, last=None):
     albums = [path for path in ["/emuMMC/%s/Nintendo/Album" % n for n in card.list("/emuMMC")] +
               ["/Nintendo/Album"] if card.list(path)]
     if not albums:
-        die("no Album folder found (/Nintendo/Album, /emuMMC/*/Nintendo/Album)")
+        die("no Album on the card, neither in /Nintendo nor in a folder of /emuMMC")
     folders = albums
     for _ in ("year", "month", "day"):
         folders = ["%s/%s" % (f, name) for f in folders for name in card.list(f)]
