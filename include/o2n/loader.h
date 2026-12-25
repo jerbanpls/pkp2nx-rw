@@ -12,6 +12,7 @@
 /* Of the heap, the start is the launcher's and the runtime's own: malloc, and the
    graphics driver's memory. */
 #define O2N_LAUNCHER_HEAP (80ull << 20)
+#define O2N_HEAP_ALIGN    0x200000ull /* svcSetHeapSize takes only multiples of 2 MiB */
 
 uint32_t o2n_own_process(uint32_t *handle); /* a real handle; 0 with a failure */
 /* Connects to sm again. o2n_own_process does it itself: it needs sm's session slot. */
