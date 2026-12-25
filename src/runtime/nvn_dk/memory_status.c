@@ -472,8 +472,7 @@ static void own_look_log(const OwnLook *k, bool final)
    pools, and what compressing it could save. */
 static void own_memory_log(bool final)
 {
-    if (!g_o2n_gfx.diagnostics ||
-        !gb_up()) {
+    if (!g_o2n_gfx.diagnostics || !o2n_commit_safe_reads() || !gb_up()) {
         return;
     }
     OwnLook k = {.base = g_o2n_gb.base, .gate = sample_gate()};
