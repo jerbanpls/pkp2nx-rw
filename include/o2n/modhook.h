@@ -73,6 +73,10 @@ void o2n_mods_background(void);
  * whatever Log detail says (Pokopia: the Testing features switch in
  * mods.ini). game_dir is as O2nModHost.game_dir. */
 bool o2n_mods_want_log(const char *game_dir);
+/* Weak and early in the same way: whether the mod folder has anything for the
+ * game's main module with this build ID. If not, o2n_mods_want_log does not
+ * count: nobody could switch it off in the game. */
+bool o2n_mods_fit(const uint8_t *main_build_id);
 uint64_t o2n_mod_reserve_words(void);
 const char *o2n_mod_unmovable(uint32_t insn);
 bool o2n_mod_encode(uint64_t at_addr, uint32_t insn, uint64_t veneer_addr,

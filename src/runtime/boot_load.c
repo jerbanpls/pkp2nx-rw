@@ -147,6 +147,26 @@ static bool read_npdm(void)
     return g_boot.npdm.is_64bit || boot_fail("32-bit programs are not supported");
 }
 
+bool boot_main_id(const char *game_dir, uint8_t id[32])
+{
+    O2nDump dump;
+    O2nNsoHeader header;
+    char why[128], path[O2N_PATH_MAX + 32];
+    size_t len = 0;
+    if (o2n_dump_discover(game_dir, &dump, why, sizeof(why)) != 0) {
+        return false;
+    }
+    snprintf(path, sizeof(path), "%s/main", dump.exefs);
+    uint8_t *head = boot_read_file(path, &len, O2N_NSO_HEADER_SIZE);
+    const size_t have = len < O2N_NSO_HEADER_SIZE ? len : O2N_NSO_HEADER_SIZE;
+    const bool good = head && o2n_nso_parse(head, have, len, &header, why, sizeof(why)) == 0;
+    free(head);
+    if (good) {
+        memcpy(id, header.module_id, sizeof(header.module_id));
+    }
+    return good;
+}
+
 bool boot_find_game(void)
 {
     const O2nDump *dump = &g_boot.dump;

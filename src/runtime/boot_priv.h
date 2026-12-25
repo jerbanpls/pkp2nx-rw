@@ -77,6 +77,8 @@ void boot_summary_entered(void);
 /* boot_load.c. The two steps, in this order: what the folder has, then the
    modules in the heap. False: boot_fail was called. */
 bool boot_find_game(void);
+/* The build of the game's main module, before any of that; nothing is logged. */
+bool boot_main_id(const char *game_dir, uint8_t id[32]);
 bool boot_load_modules(void);
 /* A whole file, or its first `limit` bytes (0: all), from malloc. *len is the
    file's size. NULL: not readable. */
