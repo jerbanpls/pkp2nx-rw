@@ -38,19 +38,19 @@ static uint32_t skip_left(const O2nSpanSet *set, uint64_t address)
     return begin;
 }
 
-bool o2n_spanset_add(O2nSpanSet *s, uint64_t lo, uint64_t hi, uint32_t tag, uint32_t aux)
+bool o2n_spanset_add(O2nSpanSet *s, O2nSpan span)
 {
-    if (hi <= lo) return true;
-    uint32_t position = skip_left(s, lo);
+    if (span.hi <= span.lo) return true;
+    uint32_t position = skip_left(s, span.lo);
     uint32_t count = read_field(&s->n);
     bool fits = count < O2N_SPANSET_CAP &&
-                (position == count || read_field(&s->e[position].lo) >= hi);
+                (position == count || read_field(&s->e[position].lo) >= span.hi);
     uint32_t epoch = read_field(&s->seq);
     publish(&s->seq, epoch + 1);
     if (fits) {
         for (uint32_t i = count; i > position; --i)
             replace(&s->e[i], snapshot(&s->e[i-1]));
-        replace(&s->e[position], (O2nSpan){lo, hi, tag, aux});
+        replace(&s->e[position], span);
         publish(&s->n, count + 1);
     } else {
         publish(&s->lost, 1);
@@ -72,28 +72,31 @@ uint32_t o2n_spanset_drop(O2nSpanSet *s, uint32_t tag)
     return count - kept;
 }
 
-int o2n_spanset_find_span(const O2nSpanSet *s, uint64_t a, O2nSpan *out)
+/* Whether no edit began since the epoch was read. All reads of the entries are over
+ * before this one. */
+static bool undisturbed(const O2nSpanSet *set, uint32_t epoch)
 {
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    return read_field(&set->seq) == epoch;
+}
+
+/* A reader does not wait for the writer: after a few tries it does not know. */
+O2nSpanAnswer o2n_spanset_find(const O2nSpanSet *s, uint64_t address)
+{
+    O2nSpanAnswer answer;
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
         uint32_t epoch = __atomic_load_n(&s->seq, __ATOMIC_ACQUIRE);
         if (epoch & 1) continue;
-        if (read_field(&s->lost)) return -1;
-        uint32_t at = skip_left(s, a);
-        O2nSpan found = {0};
-        if (at < O2N_SPANSET_CAP && at < read_field(&s->n)) found = snapshot(&s->e[at]);
-        __atomic_thread_fence(__ATOMIC_ACQUIRE);
-        if (read_field(&s->seq) != epoch) continue;
-        bool inside = a >= found.lo && a < found.hi;
-        if (out) *out = inside ? found : (O2nSpan){0};
-        return inside;
+        if (read_field(&s->lost)) break;
+        uint32_t at = skip_left(s, address); /* the first that ends behind the address */
+        bool there = at < O2N_SPANSET_CAP && at < read_field(&s->n);
+        if (there) answer.span = snapshot(&s->e[at]);
+        if (!undisturbed(s, epoch)) continue;
+        there = there && address >= answer.span.lo && address < answer.span.hi;
+        if (!there) answer.span = (O2nSpan){0};
+        answer.found = there;
+        return answer;
     }
-    return -1;
-}
-
-int o2n_spanset_find(const O2nSpanSet *s, uint64_t a, uint32_t *tag)
-{
-    O2nSpan found;
-    int result = o2n_spanset_find_span(s, a, &found);
-    if (result >= 0 && tag) *tag = found.tag;
-    return result;
+    answer.found = -1;
+    return answer;
 }
