@@ -475,6 +475,7 @@ constexpr struct
 } kSettings[] = {
     {"repo", &Settings::repo},
     {"python", &Settings::python},
+    {"adopt_from", &Settings::adoptFrom},
     {"via", &Settings::via},
     {"host", &Settings::host},
     {"port", &Settings::port},

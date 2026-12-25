@@ -47,6 +47,8 @@ struct Settings
     std::string repo;
     std::vector<std::string> trusted;
     std::string python;
+    // The checkout whose games' paths are still to be copied to the one in use.
+    std::string adoptFrom;
 
     // How the console is reached.
     std::string via;
