@@ -52,16 +52,16 @@ The scripts expect a dump like this one:
 The game starts now, with a black screen. For a picture it needs a
 [shader pack](#shader-pack).
 
-### A dump in a NUP file
+## If your dump is a NUP file
 
 ```bash
-python3 -I tools/host/o2n_nup.py info <game>.nup
-python3 -I tools/host/o2n_nup.py extract <game>.nup <dump> [--version <version>]
+python3 -I tools/host/o2n_nup.py info <file.nup>
+python3 -I tools/host/o2n_nup.py extract <file.nup> <dump> [--version <version>]
 ```
 
 The first shows what is in the file. The second unpacks one update into
-`<dump>/updates/<version>/`: the newest one, or the one you name, with `0` for the
-game without any. If two programs are in the file, it takes the one for the
+`<dump>/updates/<version>/`: the newest one, or the one you name. The game without
+any update is version `0` and goes into `<dump>/base/`. If two programs are in the file, it takes the one for the
 Switch 2; to have the other, give its ID with `--title-id`.
 
 Such files are compressed with zstd. Python supports that from 3.14 on. For an
@@ -165,7 +165,7 @@ while it runs, get the modules first, as for the shader pack.
 Then add `movie_pack = <work dir>/movies.pack` to `local.ini`, and copy it with
 `sdftp.py push-movies games/<folder>`.
 
-## Copying to the console
+## How files get to the SD card
 
 `scripts/sdftp.py` gets to the SD card in one of three ways:
 
@@ -255,8 +255,8 @@ into it in pieces of 4294901760 bytes. The pieces are called `0`, `1`, `2` ...; 
 game sees one file. This makes up to ten of them:
 
 ```bash
-mkdir "<name>.o2n-parts"
-split -b 4294901760 -d -a 1 "<name>" "<name>.o2n-parts/"
+mkdir <file>.o2n-parts
+split -b 4294901760 -d -a 1 <file> <file>.o2n-parts/
 ```
 
 A copy by hand is not checked at start. The desktop app writes
@@ -395,7 +395,7 @@ Testing tab's **Testing features** switch is on, the game logs at Normal
 anyway.)
 
 ```bash
-python3 -I scripts/sdftp.py pull-logs --game <profile>
+python3 -I scripts/sdftp.py pull-logs
 ```
 
 On the card they are in `games/<folder>/logs/`. `last.log` is from the last time you

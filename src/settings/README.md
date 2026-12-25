@@ -15,7 +15,7 @@ It is a C++17 program on xfangfang's fork of
 `scripts/bootstrap.sh` puts a pinned commit of it in `external/borealis`.
 `scripts/build-settings.sh switch` makes the console build (deko3d),
 `scripts/build-settings.sh desktop` one for the PC (SDL2, with
-AddressSanitizer).
+AddressSanitizer on Linux and macOS), to look at the pages without a console.
 
 ## Files
 

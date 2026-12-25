@@ -1,27 +1,27 @@
 # FAQ
 
-### How does it work?
+### Is PKP2NX an emulator?
 
 A Switch 1 can run most of a Switch 2 game's code as it is, so nothing is
 emulated. PKP2NX replaces the rest: some CPU instructions the older chip does
 not know, the system calls and services that are new, and all of the graphics.
 
-### Which games work?
+### How many games does it run?
 
 One: Pokopia, with its profile in [`games/`](../games/). For any other game, look
 at [Ounce2NX](https://github.com/traumzip/Ounce2NX), which PKP2NX comes from.
 
-### Does it work on stock firmware?
+### Can I use it without custom firmware?
 
 No. You need Atmosphère with signature patches. The title you install is one you
 made yourself, and the stock firmware takes only what Nintendo has signed.
 
-### Why do I need my console's keys?
+### What does PKP2NX need my keys for?
 
 A title (NSP) is encrypted, and your PC needs the keys to pack it. Nothing else
 uses them, not even reading your dump. Do not give them to anybody.
 
-### Why does building the shader pack take so long?
+### Why must my PC build a shader pack, and why does that take hours?
 
 The GPU of the Switch 1 does not understand the game's shaders. Your PC has to
 translate and compile all of them, thousands in a large game. It does that once,
@@ -87,7 +87,7 @@ On Windows with PKP1.2.2 or newer, the app brings its own ffmpeg: just click
 **Re-encode movies**. Otherwise, follow the [movie guide](movies.md). It
 shows each click for Windows, Linux and Mac.
 
-### The screen stays black.
+### I hear the game, but the screen stays black.
 
 Is the shader pack on the console? Without it the game runs, but nothing can be
 drawn. Build it in the desktop app and copy it.
@@ -156,7 +156,7 @@ You can also pick any picture yourself (JPG, PNG, WebP, HEIC and more).
 Deleted the app's work folder? You only need to build the title again: your
 Switch keeps the shader pack and movie pack you copied to it before.
 
-### The game shows the wrong icon or name on the home screen.
+### The HOME menu shows an old icon or an old name.
 
 The console keeps old icons and names, even if you delete the title and install
 it again. To make it forget them:
@@ -165,7 +165,7 @@ it again. To make it forget them:
 2. Under **HOME menu icons** press **Check icons**, and empty the cache.
 3. Restart the console.
 
-### Does it run docked?
+### What about a TV, with the console in its dock?
 
 Nobody has tested it. The picture is 1280x720 there, too; the console enlarges it
 for the TV.
@@ -175,13 +175,13 @@ for the TV.
 For the settings of your games, which it keeps in `sdmc:/switch/pkp2nx/games/`, and
 for updates. You start a game from the home screen, like every other title.
 
-### Does it run on Windows?
+### Is there a desktop app for Windows?
 
 Yes: download `PKP2NX-windows-x86_64.zip` (see the [README](../README.md#getting-started)).
 If it gives you trouble, the Linux app in WSL2 is the fallback
 ([README](../README.md#getting-started)).
 
-### How do I report a problem?
+### The game crashed or looks wrong. How do I report it?
 
 1. In the PKP2NX app, open the game's **Troubleshooting** settings and turn on
    **Log detail**.
@@ -190,7 +190,7 @@ If it gives you trouble, the Linux app in WSL2 is the fallback
    `sdftp.py pull-logs`.
 4. Send `last.log` with your report. Never send game files.
 
-### Does it support piracy?
+### Can I use PKP2NX for a game I do not own?
 
 No. It is for games you have bought, dumped by yourself, on your own console. You
 will find no game files, keys or certificates here, and nobody will tell you where to
