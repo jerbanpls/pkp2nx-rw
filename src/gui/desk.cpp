@@ -83,6 +83,8 @@ int g_activeCursor       = -1;
 
 std::function<std::optional<Dialog>()> g_closing;
 bool g_mayClose = false; // it was asked, or nothing had to be
+std::function<bool()> g_saving;
+double g_closeBy = 0; // it waits for what is saved until then; 0: it does not wait
 std::function<void()> g_escape; // see install()
 
 bool g_focusVisible = false;
@@ -499,12 +501,17 @@ void keyPressed(const SDL_Keysym& key)
     }
 }
 
-void closeWindow()
+void pushQuit()
 {
-    g_mayClose = true;
     SDL_Event quit{};
     quit.type = SDL_QUIT;
     SDL_PushEvent(&quit);
+}
+
+void closeWindow()
+{
+    g_mayClose = true;
+    pushQuit();
 }
 
 // Whether the window has to stay open for now, as there is something to ask first.
@@ -519,6 +526,33 @@ bool askBeforeClosing()
     return question.has_value();
 }
 
+// Whether the window closes a little later, as what was typed or chosen last is still to be saved.
+bool savesBeforeClosing()
+{
+    constexpr double AT_MOST = 5.0; // seconds
+    if (g_typing.field)
+    {
+        g_typing.field->keep(); // told after the frame, and so before this
+        brls::sync(pushQuit);
+        return true;
+    }
+    if (!g_saving || !g_saving())
+    {
+        g_closeBy = 0;
+        return false;
+    }
+    if (g_closeBy == 0)
+        g_closeBy = nowSeconds() + AT_MOST;
+    if (nowSeconds() > g_closeBy)
+    {
+        g_closeBy = 0;
+        brls::Logger::warning("closing: a choice was not saved within {} s", AT_MOST);
+        return false;
+    }
+    brls::delay(50, pushQuit);
+    return true;
+}
+
 // Whether an event is the app's alone. Of the keyboard borealis gets nothing:
 // it would take the keys for a gamepad's buttons.
 bool keepFromBorealis(const SDL_Event& e)
@@ -526,7 +560,7 @@ bool keepFromBorealis(const SDL_Event& e)
     switch (e.type)
     {
     case SDL_QUIT:
-        return askBeforeClosing();
+        return savesBeforeClosing() || askBeforeClosing();
 
     case SDL_WINDOWEVENT:
         g_mouseInside = g_mouseInside && e.window.event != SDL_WINDOWEVENT_LEAVE;
@@ -830,9 +864,11 @@ void fitToScreen(SDL_Window* window)
 }
 } // namespace
 
-void desk::install(std::function<std::optional<Dialog>()> closing, std::function<void()> escape)
+void desk::install(std::function<std::optional<Dialog>()> closing, std::function<bool()> saving,
+                   std::function<void()> escape)
 {
     g_closing = std::move(closing);
+    g_saving  = std::move(saving);
     g_escape  = std::move(escape);
     loadFonts();
     createCursors();

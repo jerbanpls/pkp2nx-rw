@@ -35,6 +35,7 @@ struct Task
     bool ran                    = false;
     bool ok                     = false;
     unsigned long long finished = 0;
+    unsigned long long answered = 0; // `finished` of the run that gave the result: the last that went well
     Trouble trouble; // when not ok
     json::Value result;
 };
@@ -88,5 +89,6 @@ void refreshGame(const std::string& folder); // and follows a shader build that 
 void buildShaders(const std::string& folder);
 // The build runs on its own, so stopping the task that follows it would not stop it.
 void stopShaders(const std::string& folder);
+bool buildingShaders(); // for any game; the build and its end are looked for in the work folder
 
 } // namespace o2n::gui

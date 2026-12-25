@@ -4,6 +4,7 @@
 #include "game_state.hpp"
 #include "desk.hpp"
 #include "saves.hpp"
+#include "widgets.hpp"
 
 #include "icon.hpp"
 
@@ -124,8 +125,10 @@ namespace
 // Which step's button started a game's last copy, by folder. Also kept while the
 // page is not shown.
 std::map<std::string, std::string> g_copyFrom;
-// The games whose copy waits for the save backups.
-std::set<std::string> g_held;
+// The games whose copy waits for the save backups, and those that got none as these failed: with
+// `finished` of that run.
+std::set<std::string> g_waits;
+std::map<std::string, unsigned long long> g_held;
 
 // The same as dumpChanging, and says why nothing starts.
 bool waitsForDump(const std::string& folder)
@@ -161,9 +164,16 @@ void copyNow(const std::string& folder, bool all)
 }
 } // namespace
 
+bool gui::copyWaits(const std::string& folder)
+{
+    return g_waits.count(folder) > 0;
+}
+
 bool gui::copyHeld(const std::string& folder)
 {
-    return backsUpFirst() && g_held.count(folder) > 0;
+    const auto held   = g_held.find(folder);
+    const Task& saves = task("saves");
+    return backsUpFirst() && held != g_held.end() && !saves.running && saves.finished == held->second;
 }
 
 std::string gui::copyStartedOn(const std::string& folder)
@@ -174,21 +184,29 @@ std::string gui::copyStartedOn(const std::string& folder)
 // Copies what changed, or all of it. `step` is the one it is started on, which shows it.
 void gui::startCopy(const std::string& folder, const char* step, bool all)
 {
+    // With another checkout nobody tells how the backups went.
+    static const TaskListener forget = tasksChanged().listen([](const std::string& key) {
+        if (key.empty()) {
+            g_waits.clear();
+        }
+    });
     g_copyFrom[folder] = step;
     if (!backsUpFirst()) {
-        g_held.erase(folder);
         copyNow(folder, all);
         return;
     }
-    g_held.insert(folder);
+    if (running("saves")) { // it would not start again, nor the copy after it
+        return;
+    }
+    g_waits.insert(folder);
     fetchSaves([folder, all](const Task& t) {
-        // After a failure it stays held, and a stop here stops the copy too.
-        if (t.ok || t.trouble.code == "stopped") {
-            g_held.erase(folder);
-        }
+        g_waits.erase(folder);
         if (t.ok) {
             copyNow(folder, all);
+        } else if (t.trouble.code != "stopped") { // a stop here stops the copy too
+            g_held[folder] = t.finished;
         }
+        tasksChanged().tell("state:" + folder); // the pages look at the game again
     });
 }
 
@@ -234,6 +252,31 @@ void gui::buildPack(const std::string& folder)
     if (!waitsForDump(folder)) {
         buildShaders(folder);
     }
+}
+
+std::string gui::buildGoesOn(const std::string& folder)
+{
+    const Task& halt = task("stop:" + folder);
+    if (!halt.ran || halt.running || halt.finished < task("shaders:" + folder).finished) {
+        return "";
+    }
+    if (!halt.ok) {
+        return errorText(halt);
+    }
+    return halt.result["stopped"].truthy() ? "" : "Stop found no running build. It may have just ended.";
+}
+
+// A build is stopped and followed by what it keeps there: with another folder that is not found.
+void gui::setWorkFolder(const std::string& path)
+{
+    if (buildingShaders()) { // it can start while the folder is being chosen
+        desk::alert("The work folder was not changed",
+                    "The shader pack is being built in the one from before. Change it when the build is done.");
+        return;
+    }
+    settings().work = path;
+    saveSettings();
+    refreshAll();
 }
 
 // The key of the task to show out of several: one that runs, else the one

@@ -18,6 +18,22 @@ namespace o2n::gui
 // and here ("here"), and whether a backup is asked for ("asked"). "saves-here" has only those
 // here, without the card.
 
+// One backup, wherever it is.
+struct Backup
+{
+    std::string name;
+    double bytes = 0, time = 0;
+    std::string cardPath; // empty: not on the card, as far as is known
+    bool jksv = false;    // there it is in JKSV's folder
+    std::string hereAs;   // its name here, which has a number when its own was taken; empty: not here
+
+    bool here() const { return !hereAs.empty(); }
+};
+
+// From the newest lists there are, the last one made first.
+std::vector<Backup> backups();
+bool cardRead(); // the card's list was read
+
 std::string savesDir(); // where they are kept here
 bool savesOffered();    // the engine can do it (protocol 1.14)
 bool savesManaged();    // it can delete backups and ask for one, too (1.15)

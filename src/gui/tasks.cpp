@@ -48,6 +48,7 @@ Task& begin(const std::string& key, const std::string& text = "")
     next.ran      = t.ran;
     next.ok       = t.ok;
     next.finished = t.finished;
+    next.answered = t.answered;
     next.result   = std::move(t.result);
     next.progress.text = text;
     t                  = std::move(next);
@@ -60,6 +61,8 @@ void finish(Task& t, bool ok)
     t.ran      = true;
     t.ok       = ok;
     t.finished = ++g_finished;
+    if (ok)
+        t.answered = t.finished;
 }
 
 // A state asked for while it is read is read once more after that (`repeats`): what changed may
@@ -247,6 +250,7 @@ void gui::resetTasks()
 {
     abandonAll();
     g_tasks.clear();
+    g_watchedJobs.clear(); // a build that goes on is found again
     g_changed.tell("");
 }
 
@@ -301,8 +305,18 @@ void gui::refreshGame(const std::string& folder)
 
 void gui::stopShaders(const std::string& folder)
 {
+    // While it starts there is nothing to stop yet, and without the starter it would go on unseen:
+    // buildShaders() comes back here then.
+    if (const std::string start = "shaders:" + folder; running(start))
+    {
+        g_tasks[start].task.stopAsked = true;
+        g_changed.tell(start);
+        return;
+    }
     startTask("stop:" + folder, {"job-stop", folder});
 }
+
+bool gui::buildingShaders() { return anyRunning("shaders:") || anyRunning("watch:"); }
 
 void gui::buildShaders(const std::string& folder)
 {
@@ -310,7 +324,10 @@ void gui::buildShaders(const std::string& folder)
     if (task("state:" + folder).result["job"]["state"].str() == "running")
         return watchShaders(folder);
     startTask("shaders:" + folder, {"shaders", folder}, [folder](const Task& t) {
+        const bool stopIt = t.stopAsked;
         if (t.ok)
             watchShaders(folder);
+        if (stopIt) // also after a failure: the build may only have been slow to start
+            stopShaders(folder);
     });
 }

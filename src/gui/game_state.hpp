@@ -58,12 +58,17 @@ std::function<void(const Task&)> readAgain(const std::string& folder);
 // Copies what changed, or all of it. `step` is the one it is started on, which shows it.
 void startCopy(const std::string& folder, const char* step, bool all);
 std::string copyStartedOn(const std::string& folder); // that step
-// The save backups are copied here before a copy, and that has not gone well yet: no copy so far.
+// The save backups are copied here before a copy: that runs now, and the copy starts right after.
+bool copyWaits(const std::string& folder);
+// It failed, so there was no copy. Until the backups are looked at again, for whatever reason.
 bool copyHeld(const std::string& folder);
 void fetchModules(const std::string& folder);
 void buildTitle(const std::string& folder);
 void encodeMovies(const std::string& folder);
 void buildPack(const std::string& folder); // the shader pack
+// Why the last Stop did not end the shader build, "" if it did or there was none.
+std::string buildGoesOn(const std::string& folder);
+void setWorkFolder(const std::string& path); // empty: the default. Not while shaders build
 // Does anything run that reads the dump chosen now?
 bool dumpInUse(const std::string& folder);
 // Is a NUP being unpacked that can make another version the game's dump at its end? What reads the

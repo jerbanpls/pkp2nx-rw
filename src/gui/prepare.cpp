@@ -117,7 +117,7 @@ void gui::stopPreparing(const std::string& folder)
         const std::string key = stepTask(folder, step);
         if (!running(key))
             continue;
-        if (key == "watch:" + folder)
+        if (key == "watch:" + folder || key == "shaders:" + folder)
             stopShaders(folder);
         else
             stopTask(key);

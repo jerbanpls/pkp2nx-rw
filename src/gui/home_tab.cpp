@@ -216,7 +216,7 @@ Now copyNow(const GameState& g)
         return waiting("Your Switch is busy", "Something else is being copied\u2026");
     if (consoleReach() == Reach::Bad)
         return notAnswering(folder);
-    if (copyHeld(folder) && failed(saves))
+    if (copyHeld(folder))
         return wrong("Your saves come first",
                      errorText(saves) + "\nSo the copy did not start. You can switch this off on the Saves page.",
                      {"Try again", [folder] { startCopy(folder, "copy", false); }},
@@ -348,7 +348,7 @@ Now gameNow(const std::string& folder)
 
     const GameState g(folder);
     const CopyKeys keys(folder);
-    if (copyHeld(folder) && running("saves"))
+    if (copyWaits(folder))
         return follow("Copying new save backups first", "The copy to your Switch starts right after.", task("saves"),
                       {"Stop", [] { stopTask("saves"); }});
     for (const std::string& key : {keys.changed, keys.game, keys.data, keys.title})
@@ -359,9 +359,12 @@ Now gameNow(const std::string& folder)
     const std::string step = stepAtWork(folder);
     const Deed stop{"Stop", [folder] { stopPreparing(folder); }};
     if (!step.empty())
-        return follow("Preparing " + g.name(),
-                      "Now: " + (step == "movies" ? MOVIE_STEP : stepName(step, "")) + ". Keep this app open.",
-                      task(stepTask(folder, step)), stop);
+    {
+        std::string say = "Now: " + (step == "movies" ? MOVIE_STEP : stepName(step, "")) + ". Keep this app open.";
+        if (const std::string why = buildGoesOn(folder); step == "shaders" && !why.empty())
+            say += "\n" + why;
+        return follow("Preparing " + g.name(), say, task(stepTask(folder, step)), stop);
+    }
     if (preparing(folder))
     {
         Now now   = waiting("Preparing " + g.name(), "Looking at what comes next\u2026");

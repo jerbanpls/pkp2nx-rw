@@ -613,7 +613,8 @@ void ask(const std::string& title, const std::string& current, const std::string
 // Once, after borealis has its fonts and before the first page.
 // `closing` is asked before the window closes: a question if that needs one, and
 // then the window closes with its yes. `escape` is what Escape does when no dialog
-// or field takes it.
-void install(std::function<std::optional<Dialog>()> closing, std::function<void()> escape);
+// or field takes it. While `saving` says yes, the window waits a few seconds before it closes.
+void install(std::function<std::optional<Dialog>()> closing, std::function<bool()> saving,
+             std::function<void()> escape);
 
 } // namespace o2n::desk
