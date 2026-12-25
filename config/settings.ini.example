@@ -1,5 +1,6 @@
 # Example game settings. The settings app writes this file itself as
 #   sdmc:/switch/pkp2nx/games/<folder>/settings.ini
+# with the keys the player changed; a key that is not there is at its default.
 # Unknown keys and invalid values are ignored (the default is used).
 # The comment above each key says what it does (docs/usage.md lists the main ones).
 

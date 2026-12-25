@@ -14,7 +14,7 @@
 #include "o2n/config.h"
 
 #include <errno.h>
-#include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,7 +31,7 @@
 #define UPDATE_LINE_BUF 256
 
 /* What a saved settings.ini says about itself; nothing reads it back. */
-#define SAVED_VERSION 3
+#define SAVED_VERSION "3"
 /* retry_stop: "off" or 0 never stops */
 #define RETRY_STOP_MAX 100000
 
@@ -52,6 +52,7 @@ static const Words k_words[] = {
     [O2N_WORDS_BOOT_STOP] = {0, 3, {"selftest", "map", "run"}},
     [O2N_WORDS_LOADING] = {0, O2N_LOADING_CHOICES, {"light", "dark", "ditto", "off"}},
     [O2N_WORDS_FOURTH_CORE] = {0, 3, {"off", "on", "service"}},
+    [O2N_WORDS_GPU_TIMING] = {0, 3, {"auto", "on", "off"}},
 };
 
 const char *o2n_setting_word(O2nWordList list, int value)
@@ -385,143 +386,167 @@ static bool take_texture_size(const char *val, uint32_t *size)
 }
 
 /* The upscaler by its name, which the profile may bring; "none" is kept as no name. */
-static void take_upscaling(O2nConfig *cfg, const char *val)
+static bool take_upscaling(O2nConfig *cfg, const char *val)
 {
     size_t n = 0;
     while (is_alnum(val[n]) || val[n] == '_')
         n++;
     if (!n || val[n] || n >= sizeof cfg->upscaling)
-        return;
+        return false;
     const bool none = !strcmp(val, "none");
     o2n_strlcpy(cfg->upscaling, none ? "" : val, sizeof cfg->upscaling);
-    cfg->chosen |= O2N_CHOSE_UPSCALING;
+    return true;
 }
 
-static void settings_line(O2nConfig *cfg, const char *key, char *val)
-{
-    int c;
-    bool b;
-    uint32_t n;
+/* How the value of a key is written, and what holds it. */
+typedef enum {
+    SET_ONOFF,     /* bool */
+    SET_WORDS,     /* an int or enum with the words of a list */
+    SET_TIMING,    /* gpu_timing: the same in a byte */
+    SET_LIMIT,     /* uint32_t from low to high; "off" is 0 */
+    SET_SIZE,      /* O2nSize */
+    SET_TEXTURE,
+    SET_UPSCALING,
+    SET_DATE,
+    SET_DOCKED,
+    SET_HOST,
+    SET_PORT
+} SettingKind;
 
-    if (!strcmp(key, "log_level")) {
-        take_word(val, O2N_WORDS_LOG_LEVEL, &cfg->log_level);
-    } else if (!strcmp(key, "svc_trace")) {
-        if (take_word(val, O2N_WORDS_TRACE, &c))
-            cfg->svc_trace = (O2nTraceMode)c;
-    } else if (!strcmp(key, "ipc_trace")) {
-        if (take_word(val, O2N_WORDS_TRACE, &c))
-            cfg->ipc_trace = (O2nTraceMode)c;
-    } else if (!strcmp(key, "boot_stop")) {
-        if (take_word(val, O2N_WORDS_BOOT_STOP, &c))
-            cfg->boot_stop = (O2nBootStop)c;
-    } else if (!strcmp(key, "retry_stop")) {
-        if (!strcmp(val, "off"))
-            cfg->retry_stop = 0;
-        else if (parse_num_in(val, 0, RETRY_STOP_MAX, &n))
-            cfg->retry_stop = n;
-    } else if (!strcmp(key, "overlay")) {
-        if (parse_onoff(val, &b))
-            cfg->overlay = b;
-    } else if (!strcmp(key, "video_capture")) {
-        if (parse_onoff(val, &b))
-            cfg->video_capture = b;
-    } else if (!strcmp(key, "system_language")) {
-        if (parse_onoff(val, &b))
-            cfg->system_language = b;
-    } else if (!strcmp(key, "loading_screen")) {
-        if (take_word(val, O2N_WORDS_LOADING, &c))
-            cfg->loading_screen = (uint32_t)c;
-    } else if (!strcmp(key, "fps_limit")) {
-        if (!strcmp(val, "off"))
-            cfg->fps_limit = 0;
-        else if (parse_num_in(val, O2N_FPS_LIMIT_MIN, O2N_FPS_LIMIT_MAX, &n))
-            cfg->fps_limit = n;
-    } else if (!strcmp(key, "render")) {
-        if (take_size(val, &cfg->render))
-            cfg->chosen |= O2N_CHOSE_RENDER;
-    } else if (!strcmp(key, "upscaling")) {
-        take_upscaling(cfg, val);
-    } else if (!strcmp(key, "dynamic")) {
-        if (parse_onoff(val, &b)) {
-            cfg->dynamic = b;
-            cfg->chosen |= O2N_CHOSE_DYNAMIC;
-        }
-    } else if (!strcmp(key, "dynamic_floor")) {
-        if (take_size(val, &cfg->floor))
-            cfg->chosen |= O2N_CHOSE_FLOOR;
-    } else if (!strcmp(key, "texture_size")) {
-        if (take_texture_size(val, &cfg->texture_size))
-            cfg->chosen |= O2N_CHOSE_TEXTURE_SIZE;
-    } else if (!strcmp(key, "ram_compression")) {
-        if (parse_onoff(val, &b)) {
-            cfg->ram_compression = b;
-            cfg->chosen |= O2N_CHOSE_RAM_COMPRESSION;
-        }
-    } else if (!strcmp(key, "romfs_read_ahead")) {
-        if (parse_onoff(val, &b))
-            cfg->romfs_read_ahead = b;
-    } else if (!strcmp(key, "gpu_pool_premap")) {
-        if (parse_onoff(val, &b))
-            cfg->gpu_pool_premap = b;
-    } else if (!strcmp(key, "frame_gen")) {
-        if (parse_onoff(val, &b))
-            cfg->frame_gen = b;
-    } else if (!strcmp(key, "fourth_core")) {
-        if (take_word(val, O2N_WORDS_FOURTH_CORE, &c)) {
-            cfg->fourth_core = (uint32_t)c;
-            cfg->chosen |= O2N_CHOSE_FOURTH_CORE;
-        }
-    } else if (!strcmp(key, "online_events")) {
-        if (parse_onoff(val, &b)) {
-            cfg->online_events = b;
-            cfg->chosen |= O2N_CHOSE_ONLINE_EVENTS;
-        }
-    } else if (!strcmp(key, "clock_date")) {
-        if (!strcmp(val, "real"))
-            cfg->clock_date = 0;
-        else if (o2n_parse_date(val, &n))
-            cfg->clock_date = n;
-    } else if (!strcmp(key, "docked_output")) {
-        if (!strcmp(val, "720"))
-            cfg->docked_output = 720;
-        else if (!strcmp(val, "1080"))
-            cfg->docked_output = 1080;
-    } else if (!strcmp(key, "cloud_host")) {
-        if (strlen(val) < sizeof cfg->cloud_host)
-            o2n_strlcpy(cfg->cloud_host, val, sizeof cfg->cloud_host);
-    } else if (!strcmp(key, "cloud_time_port")) {
-        if (parse_num_in(val, 1, 65535, &n))
-            cfg->cloud_time_port = (uint16_t)n;
-    } else if (!strcmp(key, "diagnostics")) {
-        if (parse_onoff(val, &b))
-            cfg->diagnostics = b;
-    } else if (!strcmp(key, "draw_timing")) {
-        if (parse_onoff(val, &b))
-            cfg->draw_timing = b;
-    } else if (!strcmp(key, "gpu_timing")) {
-        if (!strcmp(val, "auto"))
-            cfg->gpu_timing = 0;
-        else if (!strcmp(val, "on"))
-            cfg->gpu_timing = 1;
-        else if (!strcmp(val, "off"))
-            cfg->gpu_timing = 2;
-    } else if (!strcmp(key, "draw_dump_sticks")) {
-        if (parse_onoff(val, &b))
-            cfg->draw_dump_sticks = b;
-    } else if (!strcmp(key, "option")) {
-        char *rest = val;
-        char *name = next_word(&rest);
-        char *state = next_word(&rest);
-        if (name && state && !*rest && parse_onoff(state, &b))
-            o2n_config_set_option(cfg, name, b);
+typedef struct {
+    const char *key;
+    SettingKind kind;
+    size_t at;            /* of the member in O2nConfig */
+    uint32_t chose;       /* its O2N_CHOSE_* bit; 0: it has none */
+    O2nWordList words;
+    uint32_t low, high;
+} Setting;
+
+#define SETTING(key_, kind_, member, ...) \
+    {.key = key_, .kind = kind_, .at = offsetof(O2nConfig, member), __VA_ARGS__}
+/* In the order in which a save adds them. */
+static const Setting k_settings[] = {
+    SETTING("log_level", SET_WORDS, log_level, .words = O2N_WORDS_LOG_LEVEL),
+    SETTING("svc_trace", SET_WORDS, svc_trace, .words = O2N_WORDS_TRACE),
+    SETTING("ipc_trace", SET_WORDS, ipc_trace, .words = O2N_WORDS_TRACE),
+    SETTING("boot_stop", SET_WORDS, boot_stop, .words = O2N_WORDS_BOOT_STOP),
+    SETTING("retry_stop", SET_LIMIT, retry_stop, .low = 0, .high = RETRY_STOP_MAX),
+    SETTING("overlay", SET_ONOFF, overlay),
+    SETTING("video_capture", SET_ONOFF, video_capture),
+    SETTING("system_language", SET_ONOFF, system_language),
+    SETTING("loading_screen", SET_WORDS, loading_screen, .words = O2N_WORDS_LOADING),
+    SETTING("render", SET_SIZE, render, .chose = O2N_CHOSE_RENDER),
+    SETTING("upscaling", SET_UPSCALING, upscaling, .chose = O2N_CHOSE_UPSCALING),
+    SETTING("dynamic", SET_ONOFF, dynamic, .chose = O2N_CHOSE_DYNAMIC),
+    SETTING("dynamic_floor", SET_SIZE, floor, .chose = O2N_CHOSE_FLOOR),
+    SETTING("texture_size", SET_TEXTURE, texture_size, .chose = O2N_CHOSE_TEXTURE_SIZE),
+    SETTING("ram_compression", SET_ONOFF, ram_compression, .chose = O2N_CHOSE_RAM_COMPRESSION),
+    SETTING("romfs_read_ahead", SET_ONOFF, romfs_read_ahead),
+    SETTING("gpu_pool_premap", SET_ONOFF, gpu_pool_premap),
+    SETTING("frame_gen", SET_ONOFF, frame_gen),
+    SETTING("fourth_core", SET_WORDS, fourth_core, .chose = O2N_CHOSE_FOURTH_CORE,
+            .words = O2N_WORDS_FOURTH_CORE),
+    SETTING("online_events", SET_ONOFF, online_events, .chose = O2N_CHOSE_ONLINE_EVENTS),
+    SETTING("cloud_host", SET_HOST, cloud_host),
+    SETTING("cloud_time_port", SET_PORT, cloud_time_port),
+    SETTING("clock_date", SET_DATE, clock_date),
+    SETTING("docked_output", SET_DOCKED, docked_output),
+    SETTING("fps_limit", SET_LIMIT, fps_limit, .chose = O2N_CHOSE_FPS_LIMIT,
+            .low = O2N_FPS_LIMIT_MIN, .high = O2N_FPS_LIMIT_MAX),
+    SETTING("diagnostics", SET_ONOFF, diagnostics),
+    SETTING("draw_timing", SET_ONOFF, draw_timing),
+    SETTING("draw_dump_sticks", SET_ONOFF, draw_dump_sticks),
+    SETTING("gpu_timing", SET_TIMING, gpu_timing, .words = O2N_WORDS_GPU_TIMING),
+};
+#undef SETTING
+enum { SETTING_COUNT = O2N_ARRAY_SIZE(k_settings) };
+
+/* The number of a key in k_settings, or -1. */
+static int setting_of(const char *key)
+{
+    for (int i = 0; i < SETTING_COUNT; i++) {
+        if (!strcmp(key, k_settings[i].key))
+            return i;
     }
+    return -1;
+}
+
+static bool take_value(O2nConfig *cfg, const Setting *s, const char *val)
+{
+    void *const to = (char *)cfg + s->at;
+    int word;
+    uint32_t n;
+    switch (s->kind) {
+    case SET_ONOFF: return parse_onoff(val, to);
+    case SET_WORDS:
+        if (!take_word(val, s->words, &word))
+            return false;
+        memcpy(to, &word, sizeof word);
+        return true;
+    case SET_TIMING:
+        if (!take_word(val, s->words, &word))
+            return false;
+        *(uint8_t *)to = (uint8_t)word;
+        return true;
+    case SET_LIMIT:
+        if (strcmp(val, "off"))
+            return parse_num_in(val, s->low, s->high, to);
+        *(uint32_t *)to = 0;
+        return true;
+    case SET_SIZE: return take_size(val, to);
+    case SET_TEXTURE: return take_texture_size(val, to);
+    case SET_UPSCALING: return take_upscaling(cfg, val);
+    case SET_DATE:
+        if (strcmp(val, "real"))
+            return o2n_parse_date(val, to);
+        *(uint32_t *)to = 0;
+        return true;
+    case SET_DOCKED:
+        if (strcmp(val, "720") && strcmp(val, "1080"))
+            return false;
+        return parse_num(val, to);
+    case SET_HOST:
+        if (strlen(val) >= sizeof cfg->cloud_host)
+            return false;
+        o2n_strlcpy(cfg->cloud_host, val, sizeof cfg->cloud_host);
+        return true;
+    case SET_PORT:
+        if (!parse_num_in(val, 1, 65535, &n))
+            return false;
+        cfg->cloud_time_port = (uint16_t)n;
+        return true;
+    }
+    return false;
+}
+
+/* False: the line says nothing that counts, and changes nothing. */
+static bool take_setting(O2nConfig *cfg, int i, const char *val)
+{
+    if (!take_value(cfg, &k_settings[i], val))
+        return false;
+    cfg->chosen |= k_settings[i].chose;
+    return true;
+}
+
+/* An option line's name and state; false when it has not just these two. */
+static bool split_option(char *val, char **name, bool *on)
+{
+    *name = next_word(&val);
+    const char *const state = next_word(&val);
+    return *name && state && !*val && parse_onoff(state, on);
 }
 
 static bool settings_file_line(void *cfg, char *line)
 {
-    char *key, *val;
-    if (split_line(line, &key, &val))
-        settings_line(cfg, key, val);
+    char *key, *val, *name;
+    bool on;
+    if (!split_line(line, &key, &val))
+        return true;
+    const int i = setting_of(key);
+    if (i >= 0)
+        take_setting(cfg, i, val);
+    else if (!strcmp(key, "option") && split_option(val, &name, &on))
+        o2n_config_set_option(cfg, name, on);
     return true;
 }
 
@@ -539,23 +564,14 @@ typedef struct {
     bool bad;
 } Out;
 
-static void out_add(Out *o, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-static void out_add(Out *o, const char *fmt, ...)
+static void out_put(Out *o, const char *text)
 {
+    const size_t n = strlen(text);
     if (o->bad)
         return;
-    char line[512];
-    __builtin_va_list ap;
-    __builtin_va_start(ap, fmt);
-    int n = vsnprintf(line, sizeof line, fmt, ap);
-    __builtin_va_end(ap);
-    if (n < 0 || (size_t)n >= sizeof line) {
-        o->bad = true;
-        return;
-    }
-    if (o->len + (size_t)n + 1 > o->cap) {
+    if (o->len + n + 1 > o->cap) {
         size_t cap = o->cap ? o->cap * 2 : 2048;
-        while (cap < o->len + (size_t)n + 1)
+        while (cap < o->len + n + 1)
             cap *= 2;
         char *p = realloc(o->p, cap);
         if (!p) {
@@ -565,8 +581,19 @@ static void out_add(Out *o, const char *fmt, ...)
         o->p = p;
         o->cap = cap;
     }
-    memcpy(o->p + o->len, line, (size_t)n + 1);
-    o->len += (size_t)n;
+    memcpy(o->p + o->len, text, n + 1);
+    o->len += n;
+}
+
+/* A line of its own, whatever the text ends with. */
+static void out_line(Out *o, const char *key, const char *val)
+{
+    if (o->len && o->p[o->len - 1] != '\n')
+        out_put(o, "\n");
+    out_put(o, key);
+    out_put(o, " = ");
+    out_put(o, val);
+    out_put(o, "\n");
 }
 
 static const char *onoff(bool v)
@@ -574,68 +601,144 @@ static const char *onoff(bool v)
     return v ? "on" : "off";
 }
 
+typedef char SettingText[96];
+
+/* The value of a key as a save writes it. */
+static void tell_setting(const O2nConfig *cfg, int i, SettingText text)
+{
+    const Setting *const s = &k_settings[i];
+    const void *const from = (const char *)cfg + s->at;
+    const char *word = NULL;
+    O2nSize size;
+    int value = 0;
+    uint32_t n = 0;
+    if (s->kind == SET_WORDS)
+        memcpy(&value, from, sizeof value);
+    if (s->kind == SET_LIMIT || s->kind == SET_TEXTURE || s->kind == SET_DATE || s->kind == SET_DOCKED)
+        memcpy(&n, from, sizeof n);
+    switch (s->kind) {
+    case SET_ONOFF: word = onoff(*(const bool *)from); break;
+    case SET_WORDS: word = o2n_setting_word(s->words, value); break;
+    case SET_TIMING: word = o2n_setting_word(s->words, cfg->gpu_timing); break;
+    case SET_LIMIT: word = n ? NULL : "off"; break;
+    case SET_TEXTURE: word = n ? NULL : "full"; break;
+    case SET_UPSCALING: word = cfg->upscaling[0] ? cfg->upscaling : "none"; break;
+    case SET_HOST: word = cfg->cloud_host; break;
+    case SET_PORT: n = cfg->cloud_time_port; break;
+    case SET_DOCKED: break;
+    case SET_SIZE:
+        memcpy(&size, from, sizeof size);
+        o2n_snprintf(text, sizeof(SettingText), "%ux%u", (unsigned)size.w, (unsigned)size.h);
+        return;
+    case SET_DATE:
+        word = "real";
+        if (!n)
+            break;
+        o2n_snprintf(text, sizeof(SettingText), "%04u-%02u-%02u", (unsigned)(n / 10000),
+                     (unsigned)(n / 100 % 100), (unsigned)(n % 100));
+        return;
+    }
+    if (word)
+        o2n_strlcpy(text, word, sizeof(SettingText));
+    else
+        o2n_snprintf(text, sizeof(SettingText), "%u", (unsigned)n);
+}
+
+static void option_line(Out *o, const O2nConfig *cfg, int k)
+{
+    char text[O2N_OPTION_NAME_MAX + 8];
+    o2n_snprintf(text, sizeof text, "%s %s", cfg->option_name[k], onoff(cfg->option_on[k]));
+    out_line(o, "option", text);
+}
+
+/* A save goes through the file there is and puts the new values into its lines. */
+typedef struct {
+    const O2nConfig *cfg;
+    O2nConfig usual; /* the defaults */
+    Out out;
+    bool written[SETTING_COUNT];
+    bool option_written[O2N_OPTION_MAX];
+} Saver;
+
+/* Whether a setting that has no line gets one. */
+static bool wants_line(const Saver *s, int i)
+{
+    SettingText now, usual;
+    if (k_settings[i].chose)
+        return s->cfg->chosen & k_settings[i].chose;
+    tell_setting(s->cfg, i, now);
+    tell_setting(&s->usual, i, usual);
+    return strcmp(now, usual) != 0;
+}
+
+/* One line of the old file. What this version does not know stays as it is: a comment, a key or
+   a value of a later version, an option the game no longer has. */
+static bool save_over_line(void *ctx, char *line)
+{
+    Saver *const s = ctx;
+    char text[LINE_BUF], *key, *val, *name;
+    bool on;
+    o2n_strlcpy(text, line, sizeof text);
+    if (!split_line(line, &key, &val)) {
+        out_put(&s->out, text);
+        return true;
+    }
+    const int i = setting_of(key);
+    if (i >= 0) {
+        O2nConfig said = s->usual;
+        const bool good = take_setting(&said, i, val);
+        if (!good && !wants_line(s, i)) {
+            out_put(&s->out, text);
+        } else if (!s->written[i]) {
+            SettingText now, before;
+            tell_setting(s->cfg, i, now);
+            tell_setting(&said, i, before);
+            s->written[i] = true;
+            if (good && !strcmp(now, before))
+                out_put(&s->out, text);
+            else
+                out_line(&s->out, key, now);
+        }
+        return true;
+    }
+    if (!strcmp(key, "option") && split_option(val, &name, &on)) {
+        const int k = cfg_option_index(s->cfg, name);
+        if (k >= 0) {
+            if (!s->option_written[k] && on == s->cfg->option_on[k])
+                out_put(&s->out, text);
+            else if (!s->option_written[k])
+                option_line(&s->out, s->cfg, k);
+            s->option_written[k] = true;
+            return true;
+        }
+    }
+    out_put(&s->out, text);
+    return true;
+}
+
 bool o2n_config_save(const O2nConfig *cfg, const char *path)
 {
-    Out o = {0};
-    out_add(&o, "# PKP2NX game settings. Written by the settings app.\n");
-    out_add(&o, "version = %d\n", SAVED_VERSION);
-    out_add(&o, "log_level = %s\n", o2n_setting_word(O2N_WORDS_LOG_LEVEL, cfg->log_level));
-    out_add(&o, "svc_trace = %s\n", o2n_setting_word(O2N_WORDS_TRACE, (int)cfg->svc_trace));
-    out_add(&o, "ipc_trace = %s\n", o2n_setting_word(O2N_WORDS_TRACE, (int)cfg->ipc_trace));
-    out_add(&o, "boot_stop = %s\n", o2n_setting_word(O2N_WORDS_BOOT_STOP, (int)cfg->boot_stop));
-    if (cfg->retry_stop)
-        out_add(&o, "retry_stop = %u\n", (unsigned)cfg->retry_stop);
-    else
-        out_add(&o, "retry_stop = off\n");
-    out_add(&o, "overlay = %s\n", onoff(cfg->overlay));
-    out_add(&o, "video_capture = %s\n", onoff(cfg->video_capture));
-    out_add(&o, "system_language = %s\n", onoff(cfg->system_language));
-    out_add(&o, "loading_screen = %s\n",
-            o2n_setting_word(O2N_WORDS_LOADING,
-                             cfg->loading_screen < O2N_LOADING_CHOICES ? (int)cfg->loading_screen : 0));
-    out_add(&o, "render = %ux%u\n", (unsigned)cfg->render.w, (unsigned)cfg->render.h);
-    out_add(&o, "upscaling = %s\n", cfg->upscaling[0] ? cfg->upscaling : "none");
-    out_add(&o, "dynamic = %s\n", onoff(cfg->dynamic));
-    out_add(&o, "dynamic_floor = %ux%u\n", (unsigned)cfg->floor.w, (unsigned)cfg->floor.h);
-    if (cfg->texture_size)
-        out_add(&o, "texture_size = %u\n", (unsigned)cfg->texture_size);
-    else
-        out_add(&o, "texture_size = full\n");
-    out_add(&o, "ram_compression = %s\n", onoff(cfg->ram_compression));
-    out_add(&o, "romfs_read_ahead = %s\n", onoff(cfg->romfs_read_ahead));
-    out_add(&o, "gpu_pool_premap = %s\n", onoff(cfg->gpu_pool_premap));
-    out_add(&o, "frame_gen = %s\n", onoff(cfg->frame_gen));
-    out_add(&o, "fourth_core = %s\n",
-            o2n_setting_word(O2N_WORDS_FOURTH_CORE,
-                             cfg->fourth_core <= 2 ? (int)cfg->fourth_core : 0));
-    out_add(&o, "online_events = %s\n", onoff(cfg->online_events));
-    if (cfg->cloud_host[0]) {
-        out_add(&o, "cloud_host = %s\n", cfg->cloud_host);
-        if (cfg->cloud_time_port != 8080)
-            out_add(&o, "cloud_time_port = %u\n", (unsigned)cfg->cloud_time_port);
+    Saver s = {.cfg = cfg};
+    o2n_config_defaults(&s.usual);
+    bool ok = each_line(path, LINE_BUF, save_over_line, &s);
+    if (!s.out.len) {
+        out_put(&s.out, "# PKP2NX game settings. Written by the settings app: what is not here "
+                        "is at its default.\n");
+        out_line(&s.out, "version", SAVED_VERSION);
     }
-    if (cfg->clock_date)
-        out_add(&o, "clock_date = %04u-%02u-%02u\n", (unsigned)(cfg->clock_date / 10000),
-                (unsigned)(cfg->clock_date / 100 % 100), (unsigned)(cfg->clock_date % 100));
-    else
-        out_add(&o, "clock_date = real\n");
-    if (cfg->docked_output == 1080)
-        out_add(&o, "docked_output = 1080\n");
-    if (cfg->fps_limit)
-        out_add(&o, "fps_limit = %u\n", (unsigned)cfg->fps_limit);
-    else
-        out_add(&o, "fps_limit = off\n");
-    out_add(&o, "diagnostics = %s\n", onoff(cfg->diagnostics));
-    out_add(&o, "draw_timing = %s\n", onoff(cfg->draw_timing));
-    out_add(&o, "draw_dump_sticks = %s\n", onoff(cfg->draw_dump_sticks));
-    if (cfg->gpu_timing == 1)
-        out_add(&o, "gpu_timing = on\n");
-    else if (cfg->gpu_timing == 2)
-        out_add(&o, "gpu_timing = off\n");
-    for (uint32_t i = 0; i < cfg->option_count && i < O2N_OPTION_MAX; i++)
-        out_add(&o, "option = %s %s\n", cfg->option_name[i], onoff(cfg->option_on[i]));
-    bool ok = !o.bad && o2n_file_replace(path, o.p, o.len);
-    free(o.p);
+    for (int i = 0; i < SETTING_COUNT; i++) {
+        SettingText now;
+        if (s.written[i] || !wants_line(&s, i))
+            continue;
+        tell_setting(cfg, i, now);
+        out_line(&s.out, k_settings[i].key, now);
+    }
+    for (uint32_t k = 0; k < cfg->option_count && k < O2N_OPTION_MAX; k++) {
+        if (!s.option_written[k])
+            option_line(&s.out, cfg, (int)k);
+    }
+    ok = ok && !s.out.bad && o2n_file_replace(path, s.out.p, s.out.len);
+    free(s.out.p);
     return ok;
 }
 
@@ -1839,7 +1942,6 @@ void o2n_config_game_defaults(O2nConfig *cfg, const O2nGameInfo *gi)
         }
         o2n_strlcpy(cfg->upscaling, upscaler ? upscaler : "", sizeof cfg->upscaling);
     }
-    cfg->chosen = O2N_CHOSE_ALL;
 }
 
 bool o2n_config_reset(O2nConfig *cfg, const O2nGameInfo *gi, const char *path)

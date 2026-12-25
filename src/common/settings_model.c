@@ -534,7 +534,10 @@ bool o2n_row_choose(const O2nGameInfo *gi, O2nConfig *cfg, const O2nRow *row, ui
         cfg->texture_size = o2n_texture_size(choice);
         cfg->chosen |= O2N_CHOSE_TEXTURE_SIZE;
         break;
-    case O2N_ROW_FPS: cfg->fps_limit = fps_of_choice(gi, choice); break;
+    case O2N_ROW_FPS:
+        cfg->fps_limit = fps_of_choice(gi, choice);
+        cfg->chosen |= O2N_CHOSE_FPS_LIMIT;
+        break;
     case O2N_ROW_RETRY: cfg->retry_stop = retry_of_choice(choice); break;
     }
     return true;

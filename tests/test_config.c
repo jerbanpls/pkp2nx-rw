@@ -14,6 +14,7 @@ static int failures;
 
 #include <o2n/log.h>
 #include <o2n/upscale.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static O2nGameInfo game;
@@ -215,7 +216,7 @@ static void preferences(void)
     CHECK(c.draw_dump_sticks && c.option_count==1 && !c.option_on[0]);
     CHECK(!o2n_config_set_option(&c,"bad name",true));
     CHECK(o2n_config_set_option(&c,"detail",true) && c.option_count==1 && c.option_on[0]);
-    /* Original: last duplicate wins, unknown keys disappear on save.
+    /* The last duplicate wins, and a save keeps a line that this version does not know.
        A leftover temp file must never replace a completed save. */
     put("settings.ini.tmp","fps_limit=21\n");
     CHECK(o2n_config_save(&c,"settings.ini"));
@@ -225,8 +226,10 @@ static void preferences(void)
     FILE *fp=fopen("settings.ini","r");
     if (!fp) exit(2);
     char line[512];
-    while (fgets(line,sizeof line,fp)) CHECK(!strstr(line,"unknown"));
+    int unknown=0;
+    while (fgets(line,sizeof line,fp)) unknown+=!strcmp(line,"unknown=stored\n");
     fclose(fp);
+    CHECK(unknown==1);
     fp=fopen("long.ini","w");
     if (!fp) exit(2);
     fprintf(fp,"cloud_host=%05000d\nfps_limit=100\nversion=2\nlog_level=info\n",1);
@@ -240,6 +243,81 @@ static void preferences(void)
     O2nUpdateConfig restored;
     o2n_update_load(&restored,"update.ini");
     CHECK(restored.enabled && !strcmp(restored.url,update.url));
+}
+
+static bool holds(const char *path, const char *want)
+{
+    char text[4096];
+    FILE *f=fopen(path,"r");
+    if (!f) return false;
+    text[fread(text,1,sizeof text-1,f)]=0;
+    fclose(f);
+    if (!strcmp(text,want)) return true;
+    fprintf(stderr,"%s holds:\n%s",path,text);
+    return false;
+}
+
+#define HEAD "# PKP2NX game settings. Written by the settings app: what is not here is at its default.\nversion = 3\n"
+/* What a save writes: the player's choices only, into the lines there are. */
+static void saving(void)
+{
+    static O2nGameInfo older, newer;
+    O2nConfig c;
+    put("game.ini","title_id=1\nrender=960x540\ntexture_size=512\nfourth_core=service\nonline_events=on\n");
+    CHECK(o2n_profile_load(&older,"game.ini"));
+    put("game.ini","title_id=1\nrender=864x486\ntexture_size=256\nfourth_core=on\ndynamic=off\n");
+    CHECK(o2n_profile_load(&newer,"game.ini"));
+
+    /* One change leaves the rest open: a later version's defaults still count. */
+    remove("s.ini");
+    CHECK(o2n_config_load(&c,"s.ini"));
+    o2n_config_game_defaults(&c,&older);
+    CHECK(!c.chosen && c.render.w==960);
+    c.overlay=true;
+    CHECK(o2n_config_save(&c,"s.ini") && holds("s.ini",HEAD "overlay = on\n"));
+    CHECK(o2n_config_load(&c,"s.ini") && !c.chosen);
+    o2n_config_game_defaults(&c,&newer);
+    CHECK(c.overlay && c.render.w==864 && c.texture_size==256 && c.fourth_core==1 && !c.dynamic && !c.online_events);
+
+    /* A choice stays one, also when it is the default, and when it goes back to it. */
+    c.texture_size=512;
+    c.fps_limit=30;
+    c.chosen|=O2N_CHOSE_TEXTURE_SIZE|O2N_CHOSE_FPS_LIMIT;
+    c.overlay=false;
+    CHECK(o2n_config_set_option(&c,"detail",true));
+    CHECK(o2n_config_save(&c,"s.ini"));
+    CHECK(holds("s.ini",HEAD "overlay = off\ntexture_size = 512\nfps_limit = 30\noption = detail on\n"));
+    CHECK(o2n_config_load(&c,"s.ini") && c.chosen==(O2N_CHOSE_TEXTURE_SIZE|O2N_CHOSE_FPS_LIMIT));
+    o2n_config_game_defaults(&c,&newer);
+    CHECK(c.texture_size==512 && c.render.w==864);
+
+    /* The player's file: only what changed changes. Not known here: a key, a value and an option
+       of a later version. The last line has no end. */
+    put("s.ini","# mine\n\nlater = 1\nrender=1024x576\nfps_limit=25\n  overlay=on\r\nloading_screen = aurora\n"
+                "log_level = loud\nfps_limit = 40\noption = later:x on\noption = detail  off\ntexture_size=128");
+    CHECK(o2n_config_load(&c,"s.ini") && c.fps_limit==40 && c.option_count==2);
+    c.option_count=1; /* as o2n_config_prune_options leaves out what the profile does not have */
+    strcpy(c.option_name[0],"detail");
+    c.option_on[0]=true;
+    c.log_level=1;
+    c.frame_gen=true;
+    CHECK(o2n_config_save(&c,"s.ini"));
+    CHECK(holds("s.ini","# mine\n\nlater = 1\nrender=1024x576\nfps_limit = 40\n  overlay=on\r\nloading_screen = aurora\n"
+                "log_level = info\noption = later:x on\noption = detail on\ntexture_size=128\nframe_gen = on\n"));
+
+    /* A file of an older version has every key: it says the same after a load and a save. */
+    put("full.ini",settings);
+    O2nConfig before;
+    CHECK(o2n_config_load(&before,"full.ini") && o2n_config_save(&before,"full.ini"));
+    CHECK(o2n_config_load(&c,"full.ini") && c.chosen==O2N_CHOSE_ALL && !memcmp(&c,&before,sizeof c));
+
+    /* After a cut only the new file may be left (o2n/wholefile.h): a save starts from that. */
+    CHECK(!rename("s.ini","s.ini.new") && o2n_config_load(&c,"s.ini") && c.frame_gen);
+    c.frame_gen=false;
+    CHECK(!rename("s.ini","s.ini.new") && o2n_config_save(&c,"s.ini"));
+    CHECK(o2n_config_load(&c,"s.ini") && !c.frame_gen && c.fps_limit==40 && access("s.ini.new",F_OK));
+    /* One that cannot be read is not written over. */
+    CHECK(!mkdir("folder.ini",0777) && !o2n_config_save(&c,"folder.ini"));
 }
 
 static void profile_fields(void)
@@ -367,6 +445,7 @@ int main(int argc, char **argv)
     if (!mkdtemp(root) || chdir(root)) return 2;
     if (argc>1 && !strcmp(argv[1],"bench")) { benchmark(); return 0; }
     preferences();
+    saving();
     profile_fields();
     choices();
     receipt();

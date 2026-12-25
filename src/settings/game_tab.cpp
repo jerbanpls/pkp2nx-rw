@@ -280,7 +280,7 @@ class GameTab : public Page
         addSetting(cell, [cell, read](bool) { cell->setOn(read(), false); }, remarks);
     }
 
-    // For a switch that is no more than one flag of the settings.
+    // For a switch that is no more than one flag of the settings, without a bit in `chosen`.
     void addSwitch(const std::string& title, bool O2nConfig::*flag, Remarks remarks)
     {
         addSwitch(
@@ -408,7 +408,10 @@ class GameTab : public Page
         if (sized && o2n_row_state(info, &cfg, &floor).shown)
         {
             const O2nRow dynamic{O2N_ROW_DYNAMIC};
-            addSwitch("Dynamic resolution", &O2nConfig::dynamic, remarksOf(dynamic));
+            addSwitch(
+                "Dynamic resolution", [this] { return cfg.dynamic; },
+                [this, dynamic](bool on) { o2n_row_choose(info, &cfg, &dynamic, on); },
+                remarksOf(dynamic));
             addRow("Lowest resolution", floor);
         }
         addRow("Texture size", {O2N_ROW_TEXTURE});
@@ -453,10 +456,15 @@ class GameTab : public Page
     void addMemoryAndCpu()
     {
         add({section("Memory and CPU")});
-        addSwitch("RAM compression", &O2nConfig::ram_compression,
-                  always("Does: when memory runs short, packs away memory the game is not using, "
-                         "with short pauses. Does not: add memory, or change anything while memory "
-                         "is not short"));
+        addSwitch(
+            "RAM compression", [this] { return cfg.ram_compression; },
+            [this](bool on) {
+                cfg.ram_compression = on;
+                cfg.chosen |= O2N_CHOSE_RAM_COMPRESSION;
+            },
+            always("Does: when memory runs short, packs away memory the game is not using, "
+                   "with short pauses. Does not: add memory, or change anything while memory "
+                   "is not short"));
 
         // What the settings call them, in the order of the words.
         static constexpr uint32_t CORE[] = {0, 2, 1};
@@ -467,8 +475,8 @@ class GameTab : public Page
                 return at == std::end(CORE) ? 0u : static_cast<uint32_t>(at - CORE);
             },
             [this](uint32_t chosen) {
-                cfg.fourth_core     = CORE[chosen];
-                cfg.chosen |= O2N_CHOSE_FOURTH_CORE; // or a game's own default would replace it
+                cfg.fourth_core = CORE[chosen];
+                cfg.chosen |= O2N_CHOSE_FOURTH_CORE;
             },
             always("Does: lets part of the game use the console's 4th CPU core, which a Switch 1 "
                    "game normally cannot. Runtime: the graphics helper only. Runtime + game: also "
@@ -483,7 +491,7 @@ class GameTab : public Page
         addSwitch(
             "Online events", [this] { return cfg.online_events; },
             [this](bool on) {
-                cfg.online_events     = on;
+                cfg.online_events = on;
                 cfg.chosen |= O2N_CHOSE_ONLINE_EVENTS;
             },
             always("The game sees a network and a checked clock; needed for online events and "

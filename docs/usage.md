@@ -338,8 +338,10 @@ receipt. **Uninstall game** takes all of it. The title on the home screen stays 
 the console's own System Settings, under Data Management.
 
 Each game has its settings in a file, `sdmc:/switch/pkp2nx/games/<folder>/settings.ini`,
-which you can also edit. `config/settings.ini.example` explains every key. The
-main ones:
+which you can also edit. `config/settings.ini.example` explains every key. The app writes
+down what you chose; what is not in the file is at its default, which a new version can
+improve. Lines the app does not know stay as they are. A file from an older version names every
+key: **Reset to defaults** opens them again. The main ones:
 
 | Key | Values | Effect |
 |---|---|---|
