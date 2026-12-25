@@ -50,6 +50,7 @@ typedef struct {
     float misc[4];                   /* strength and sizes */
     int32_t box[4];                  /* the source part's first texel and last */
 } O2nUpUniforms;
+_Static_assert(sizeof(O2nUpUniforms) == 80, "five vec4 in the shaders' std140 block");
 
 /* ---- names of the modes ---- */
 /* A number that is no mode counts as O2N_UP_NONE. */
