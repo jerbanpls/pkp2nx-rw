@@ -122,6 +122,17 @@ void vd_event_dec_gone(const VdDec *d)
     }
 }
 
+/* As above, for a handle of a buffer that is unregistered: nothing can fill it. */
+void vd_event_buffer_gone(const VdDec *d, uint32_t buffer)
+{
+    for (uint32_t k = 0; k < ARMED_MAX; k++) {
+        SyncPoint *e = g_armed[k];
+        if (e && e->want.key == d->key && e->want.ticket.buf == buffer) {
+            fire(e);
+        }
+    }
+}
+
 /* --- the notifier ------------------------------------------------------------- */
 
 static void notifier_main(void *arg)
@@ -197,7 +208,9 @@ static Sync sync_state(const VdSync *s)
     if (k >= VD_MAX_DEC || g_vd.dec[k].key != s->key) {
         return REACHED;
     }
-    return o2n_vd_reached(&g_vd.dec[k].core, s->ticket) ? REACHED : WAITING;
+    const O2nVdCore *c = &g_vd.dec[k].core;
+    const bool gone = s->ticket.buf < O2N_VD_BUFS && !c->buf[s->ticket.buf].reg;
+    return gone || o2n_vd_reached(c, s->ticket) ? REACHED : WAITING;
 }
 
 static void tell_foreign(const VdSync *s)
@@ -221,10 +234,18 @@ bool vd_sync_trywait(const VdSync *s)
 }
 
 #define LOOK_NS 1000000
+#define LOOKS_LATE 5000 /* 5 s or a little more: worth a line */
 
+/* With no limit, as the SDK's: a player that goes on without its picture shows a
+   wrong one. */
 void vd_sync_wait(const VdSync *s)
 {
-    while (!vd_sync_trywait(s)) {
+    for (uint32_t looks = 1; !vd_sync_trywait(s); looks++) {
+        if (looks == LOOKS_LATE) {
+            O2N_ERR("vdec: decoder %u: the game waits for the picture of buffer %u since 5 s; "
+                    "none comes after a Stop or Flush until new packets do",
+                    s->key & 0xff, s->ticket.buf);
+        }
         svcSleepThread(LOOK_NS);
     }
 }
