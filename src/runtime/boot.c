@@ -253,9 +253,9 @@ static bool start_lazy_memory(const O2nGameInfo *gi)
 static void start_heap(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
-    if (gi->mem_bad_line) {
+    if (gi->bad_line[O2N_BAD_MEMORY]) {
         O2N_ERR("game.ini line %u: invalid memory setting; the default is used",
-                gi->mem_bad_line);
+                gi->bad_line[O2N_BAD_MEMORY]);
     }
     if (!start_lazy_memory(gi)) {
         return;

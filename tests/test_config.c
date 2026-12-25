@@ -252,7 +252,7 @@ static void profile_fields(void)
     put("game.ini",profile);
     CHECK(o2n_game_info_load(g,"game.ini"));
     CHECK(g->title_id==0x0100000000000123ULL && !strcmp(g->name,"Synthetic profile"));
-    CHECK(!g->option_bad_line && g->option_count==3 && !strcmp(g->option[0].note,"Sample label"));
+    CHECK(!g->bad_line[O2N_BAD_OPTION] && g->option_count==3 && !strcmp(g->option[0].note,"Sample label"));
     CHECK(g->patch_count==1 && g->patch[0].option==1 && g->code.count==1);
     CHECK(g->scene_site_count==6 && g->scene_step_w==32 && g->scene_aim==85);
     CHECK(g->memory==1 && g->lazy_heap_mib==4096 && g->lazy_chunk_kib==128);
@@ -317,9 +317,9 @@ static void choices(void)
                   "lazy_heap_mib=1\nlazy_chunk_kib=5\nsize=old\nreclaim_own=on\n"
                   "option=foo on First\noption=foo off Second\nromfs_hide=/wrong\n");
     CHECK(o2n_game_info_load(&game,"bad.ini"));
-    CHECK(game.patch_bad==1 && game.patch_bad_line==2 && game.code_bad_line==3);
-    CHECK(game.mem_bad_line==4 && game.size_old_line==6 && game.gone_line==7);
-    CHECK(game.option_bad_line==9 && game.romfs_hide_bad_line==10);
+    CHECK(game.patch_bad==1 && game.bad_line[O2N_BAD_PATCH]==2 && game.bad_line[O2N_BAD_CODE]==3);
+    CHECK(game.bad_line[O2N_BAD_MEMORY]==4 && game.bad_line[O2N_BAD_SIZE_KEY]==6 && game.bad_line[O2N_BAD_GONE_KEY]==7);
+    CHECK(game.bad_line[O2N_BAD_OPTION]==9 && game.bad_line[O2N_BAD_ROMFS_HIDE]==10);
     const O2nGoneKey *gone=o2n_config_gone(game.gone_key);
     CHECK(!strcmp(gone->name,"reclaim_own") && *gone->why);
 }

@@ -8,8 +8,8 @@
  *
  * Reading is lenient: a line that is not understood is skipped, a value that
  * is not valid leaves the earlier one (or the default) in place. game.ini
- * also notes the first bad line of each key family (the *_bad_line fields),
- * so the boot can refuse a profile it cannot trust.
+ * also notes the first line with each O2nProfileFault, so the boot can refuse a
+ * profile it cannot trust.
  */
 #include "o2n/config.h"
 
@@ -725,11 +725,12 @@ typedef struct {
     uint32_t keep_line; /* the first present_gate_keep line, 0 if none */
 } Reader;
 
-#define MARK_BAD(r, field)         \
-    do {                           \
-        if (!(r)->gi->field)       \
-            (r)->gi->field = (r)->line; \
-    } while (0)
+/* Only the first line with a fault is worth telling. */
+static void refuse(Reader *r, O2nProfileFault fault)
+{
+    uint32_t *const first = &r->gi->bad_line[fault];
+    *first = *first ? *first : r->line;
+}
 
 /* The keys that are one value out of a short list of words, or a number in a
    range, are described by a row of this table. */
@@ -740,7 +741,7 @@ typedef struct {
     uint8_t kind;
     uint8_t size;      /* bytes of the field: 1, 4 */
     uint32_t off;      /* where the field is in O2nGameInfo */
-    uint32_t bad_off;  /* the *_bad_line field; 0 for none */
+    O2nProfileFault fault;
     uint32_t lo, hi;   /* KIND_RANGE, KIND_POW2: the numbers allowed */
     const char *words; /* KIND_WORDS: the words, '|' between; the value is
                           the index unless `vals` is set */
@@ -748,93 +749,92 @@ typedef struct {
 } Plain;
 
 #define F(f) (uint32_t)offsetof(O2nGameInfo, f)
-#define BAD(f) (uint32_t)offsetof(O2nGameInfo, f)
 
 static const uint8_t v_l2wait[] = {0, 1, 3};
 
 static const Plain k_plain[] = {
-    /* memory (mem_bad_line) */
-    {"memory", KIND_WORDS, 4, F(memory), BAD(mem_bad_line), 0, 0, "lazy|real", NULL},
-    {"lazy_heap_mib", KIND_EVEN, 4, F(lazy_heap_mib), BAD(mem_bad_line), O2N_LAZY_HEAP_MIB_MIN,
+    /* memory */
+    {"memory", KIND_WORDS, 4, F(memory), O2N_BAD_MEMORY, 0, 0, "lazy|real", NULL},
+    {"lazy_heap_mib", KIND_EVEN, 4, F(lazy_heap_mib), O2N_BAD_MEMORY, O2N_LAZY_HEAP_MIB_MIN,
      O2N_LAZY_HEAP_MIB_MAX, NULL, NULL},
-    {"lazy_chunk_kib", KIND_POW2, 4, F(lazy_chunk_kib), BAD(mem_bad_line), 4, 2048, NULL, NULL},
-    {"lazy_alias", KIND_ONOFF, 1, F(lazy_alias), BAD(mem_bad_line), 0, 0, NULL, NULL},
-    {"zram_pools", KIND_ONOFF, 1, F(zram_pools), BAD(mem_bad_line), 0, 0, NULL, NULL},
-    {"gpu_map_headroom_mib", KIND_RANGE, 4, F(map_headroom_mib), BAD(mem_bad_line), 0, 1024, NULL,
+    {"lazy_chunk_kib", KIND_POW2, 4, F(lazy_chunk_kib), O2N_BAD_MEMORY, 4, 2048, NULL, NULL},
+    {"lazy_alias", KIND_ONOFF, 1, F(lazy_alias), O2N_BAD_MEMORY, 0, 0, NULL, NULL},
+    {"zram_pools", KIND_ONOFF, 1, F(zram_pools), O2N_BAD_MEMORY, 0, 0, NULL, NULL},
+    {"gpu_map_headroom_mib", KIND_RANGE, 4, F(map_headroom_mib), O2N_BAD_MEMORY, 0, 1024, NULL,
      NULL},
-    {"gpu_map_quick", KIND_ONOFF_OR_OFF, 1, F(map_quick), BAD(mem_bad_line), 0, 0, NULL, NULL},
-    {"zram_hot_backoff", KIND_ONOFF_OR_OFF, 1, F(zram_hot_backoff), BAD(mem_bad_line), 0, 0, NULL, NULL},
-    {"shader_prefetch_mib", KIND_RANGE, 4, F(shader_prefetch_mib), BAD(mem_bad_line), 0, 64, NULL,
+    {"gpu_map_quick", KIND_ONOFF_OR_OFF, 1, F(map_quick), O2N_BAD_MEMORY, 0, 0, NULL, NULL},
+    {"zram_hot_backoff", KIND_ONOFF_OR_OFF, 1, F(zram_hot_backoff), O2N_BAD_MEMORY, 0, 0, NULL, NULL},
+    {"shader_prefetch_mib", KIND_RANGE, 4, F(shader_prefetch_mib), O2N_BAD_MEMORY, 0, 64, NULL,
      NULL},
-    {"reclaim_urgent_below_mib", KIND_RANGE, 4, F(reclaim_urgent_below_mib), BAD(mem_bad_line), 0,
+    {"reclaim_urgent_below_mib", KIND_RANGE, 4, F(reclaim_urgent_below_mib), O2N_BAD_MEMORY, 0,
      1024, NULL, NULL},
-    {"memory_wait_wake", KIND_ONOFF_OR_OFF, 1, F(memory_wait_wake), BAD(mem_bad_line), 0, 0, NULL, NULL},
-    {"ram_compression", KIND_ONOFF_OR_OFF, 1, F(ram_compression), BAD(mem_bad_line), 0, 0, NULL, NULL},
-    /* the rest, each with its own bad line */
-    {"handheld_clocks", KIND_WORDS, 4, F(handheld_clocks), BAD(clocks_bad_line), 0, 0,
+    {"memory_wait_wake", KIND_ONOFF_OR_OFF, 1, F(memory_wait_wake), O2N_BAD_MEMORY, 0, 0, NULL, NULL},
+    {"ram_compression", KIND_ONOFF_OR_OFF, 1, F(ram_compression), O2N_BAD_MEMORY, 0, 0, NULL, NULL},
+    /* the rest, each with a fault of its own */
+    {"handheld_clocks", KIND_WORDS, 4, F(handheld_clocks), O2N_BAD_CLOCKS, 0, 0,
      "retail|memory_1600|system", NULL},
-    {"gpu_barrier_l2", KIND_WORDS, 4, F(barrier_l2), BAD(barrier_l2_bad_line), 0, 0,
+    {"gpu_barrier_l2", KIND_WORDS, 4, F(barrier_l2), O2N_BAD_BARRIER_L2, 0, 0,
      "off|on|alternate", NULL},
-    {"gpu_bind_cache", KIND_WORDS, 4, F(bind_cache), BAD(bind_cache_bad_line), 0, 0,
+    {"gpu_bind_cache", KIND_WORDS, 4, F(bind_cache), O2N_BAD_BIND_CACHE, 0, 0,
      "off|on|alternate", NULL},
-    {"gpu_gs_fold", KIND_WORDS, 4, F(gs_fold), BAD(gs_fold_bad_line), 0, 0, "off|on|alternate",
+    {"gpu_gs_fold", KIND_WORDS, 4, F(gs_fold), O2N_BAD_GS_FOLD, 0, 0, "off|on|alternate",
      NULL},
-    {"lock_spin", KIND_WORDS, 4, F(lock_spin), BAD(lock_spin_bad_line), 0, 0, "off|on|alternate",
+    {"lock_spin", KIND_WORDS, 4, F(lock_spin), O2N_BAD_LOCK_SPIN, 0, 0, "off|on|alternate",
      NULL},
-    {"nvn_command_ask", KIND_WORDS, 4, F(nvn_command_ask), BAD(nvn_command_ask_bad_line), 0, 0,
+    {"nvn_command_ask", KIND_WORDS, 4, F(nvn_command_ask), O2N_BAD_NVN_COMMAND_ASK, 0, 0,
      "driver|remember|spill|alternate", NULL},
-    {"present_pacing", KIND_ONOFF, 1, F(present_pacing), BAD(present_pacing_bad_line), 0, 0, NULL,
+    {"present_pacing", KIND_ONOFF, 1, F(present_pacing), O2N_BAD_PRESENT_PACING, 0, 0, NULL,
      NULL},
-    {"gpu_clear_skip", KIND_WORDS, 4, F(clear_skip), BAD(clear_skip_bad_line), 0, 0,
+    {"gpu_clear_skip", KIND_WORDS, 4, F(clear_skip), O2N_BAD_CLEAR_SKIP, 0, 0,
      "on|off|alternate", NULL},
-    {"gpu_sync_ahead", KIND_WORDS, 4, F(sync_ahead), BAD(sync_ahead_bad_line), 0, 0,
+    {"gpu_sync_ahead", KIND_WORDS, 4, F(sync_ahead), O2N_BAD_SYNC_AHEAD, 0, 0,
      "off|on|alternate", NULL},
-    {"gpu_frame_ahead", KIND_WORDS, 4, F(frame_ahead), BAD(frame_ahead_bad_line), 0, 0,
+    {"gpu_frame_ahead", KIND_WORDS, 4, F(frame_ahead), O2N_BAD_FRAME_AHEAD, 0, 0,
      "off|on|alternate", NULL},
-    {"gpu_render_condition", KIND_WORDS, 4, F(render_cond), BAD(render_cond_bad_line), 0, 0,
+    {"gpu_render_condition", KIND_WORDS, 4, F(render_cond), O2N_BAD_RENDER_COND, 0, 0,
      "on|off|alternate", NULL},
-    {"gpu_tiled_cache", KIND_WORDS, 4, F(tiled_cache), BAD(tiled_cache_bad_line), 0, 0,
+    {"gpu_tiled_cache", KIND_WORDS, 4, F(tiled_cache), O2N_BAD_TILED_CACHE, 0, 0,
      "off|on|alternate", NULL},
-    {"gpu_cached_pools", KIND_WORDS, 4, F(cached_pools), BAD(cached_pools_bad_line), 0, 0,
+    {"gpu_cached_pools", KIND_WORDS, 4, F(cached_pools), O2N_BAD_CACHED_POOLS, 0, 0,
      "uncached|cached", NULL},
-    {"gpu_uncached_pools", KIND_WORDS, 4, F(uncached_pools), BAD(uncached_pools_bad_line), 0, 0,
+    {"gpu_uncached_pools", KIND_WORDS, 4, F(uncached_pools), O2N_BAD_UNCACHED_POOLS, 0, 0,
      "uncached|cached", NULL},
-    {"gpu_ordered_dither", KIND_WORDS, 4, F(dither), BAD(dither_bad_line), 0, 0, "keep|flat",
+    {"gpu_ordered_dither", KIND_WORDS, 4, F(dither), O2N_BAD_DITHER, 0, 0, "keep|flat",
      NULL},
-    {"gpu_timestamps", KIND_WORDS, 4, F(timestamps), BAD(timestamps_bad_line), 0, 0, "ns|raw",
+    {"gpu_timestamps", KIND_WORDS, 4, F(timestamps), O2N_BAD_TIMESTAMPS, 0, 0, "ns|raw",
      NULL},
-    {"gpu_marks", KIND_WORDS, 4, F(marks), BAD(marks_bad_line), 0, 0, "off|on", NULL},
-    {"fourth_core", KIND_WORDS, 4, F(fourth_core), BAD(fourth_core_bad_line), 0, 0,
+    {"gpu_marks", KIND_WORDS, 4, F(marks), O2N_BAD_MARKS, 0, 0, "off|on", NULL},
+    {"fourth_core", KIND_WORDS, 4, F(fourth_core), O2N_BAD_FOURTH_CORE, 0, 0,
      "off|on|service", NULL},
-    {"online_events", KIND_ONOFF_OR_OFF, 1, F(online_events), BAD(events_bad_line), 0, 0, NULL, NULL},
-    {"gpu_readback", KIND_WORDS, 4, F(readback), BAD(readback_bad_line), 0, 0, "off|on", NULL},
-    {"gpu_passthrough_test", KIND_WORDS, 4, F(passthrough_test), BAD(passthrough_test_bad_line),
+    {"online_events", KIND_ONOFF_OR_OFF, 1, F(online_events), O2N_BAD_EVENTS, 0, 0, NULL, NULL},
+    {"gpu_readback", KIND_WORDS, 4, F(readback), O2N_BAD_READBACK, 0, 0, "off|on", NULL},
+    {"gpu_passthrough_test", KIND_WORDS, 4, F(passthrough_test), O2N_BAD_PASSTHROUGH_TEST,
      0, 0, "off|on", NULL},
-    {"zalias_probe", KIND_WORDS, 4, F(zalias_probe), BAD(zalias_probe_bad_line), 0, 0, "off|on",
+    {"zalias_probe", KIND_WORDS, 4, F(zalias_probe), O2N_BAD_ZALIAS_PROBE, 0, 0, "off|on",
      NULL},
-    {"gpu_present_wait", KIND_WORDS, 4, F(present_wait), BAD(present_wait_bad_line), 0, 0,
+    {"gpu_present_wait", KIND_WORDS, 4, F(present_wait), O2N_BAD_PRESENT_WAIT, 0, 0,
      "service|game", NULL},
-    {"gpu_serialize", KIND_WORDS, 4, F(serialize), BAD(serialize_bad_line), 0, 0,
+    {"gpu_serialize", KIND_WORDS, 4, F(serialize), O2N_BAD_SERIALIZE, 0, 0,
      "off|lists|calls|queues|kick|own", NULL},
-    {"gpu_zcull", KIND_WORDS, 4, F(zcull), BAD(zcull_bad_line), 0, 0, "all|main|off", NULL},
-    {"gpu_target_barrier", KIND_WORDS, 4, F(target_barrier), BAD(target_barrier_bad_line), 0, 0,
+    {"gpu_zcull", KIND_WORDS, 4, F(zcull), O2N_BAD_ZCULL, 0, 0, "all|main|off", NULL},
+    {"gpu_target_barrier", KIND_WORDS, 4, F(target_barrier), O2N_BAD_TARGET_BARRIER, 0, 0,
      "on|off|alternate", NULL},
-    {"gpu_l2_wait", KIND_WORDS, 4, F(l2_wait), BAD(l2_wait_bad_line), 0, 0, "off|barriers|lists",
+    {"gpu_l2_wait", KIND_WORDS, 4, F(l2_wait), O2N_BAD_L2_WAIT, 0, 0, "off|barriers|lists",
      v_l2wait},
-    {"gpu_list_split", KIND_WORDS, 4, F(list_split_off), BAD(list_split_bad_line), 0, 0,
+    {"gpu_list_split", KIND_WORDS, 4, F(list_split_off), O2N_BAD_LIST_SPLIT, 0, 0,
      "on|off", NULL},
-    {"gpu_kick_split", KIND_WORDS, 4, F(kick_split_on), BAD(kick_split_bad_line), 0, 0,
+    {"gpu_kick_split", KIND_WORDS, 4, F(kick_split_on), O2N_BAD_KICK_SPLIT, 0, 0,
      "off|on", NULL},
-    {"gpu_dry_fence", KIND_WORDS, 4, F(dry_fence_off), BAD(dry_fence_bad_line), 0, 0, "on|off",
+    {"gpu_dry_fence", KIND_WORDS, 4, F(dry_fence_off), O2N_BAD_DRY_FENCE, 0, 0, "on|off",
      NULL},
-    {"gpu_replay_rare", KIND_WORDS, 4, F(replay_rare_off), BAD(replay_rare_bad_line), 0, 0,
+    {"gpu_replay_rare", KIND_WORDS, 4, F(replay_rare_off), O2N_BAD_REPLAY_RARE, 0, 0,
      "on|off", NULL},
-    {"gpu_async_submit", KIND_WORDS, 4, F(async_submit_off), BAD(async_submit_bad_line), 0, 0,
+    {"gpu_async_submit", KIND_WORDS, 4, F(async_submit_off), O2N_BAD_ASYNC_SUBMIT, 0, 0,
      "on|off", NULL},
-    {"caller_priority", KIND_WORDS, 4, F(caller_prio_own), BAD(caller_prio_bad_line), 0, 0,
+    {"caller_priority", KIND_WORDS, 4, F(caller_prio_own), O2N_BAD_CALLER_PRIO, 0, 0,
      "current|own", NULL},
-    {"dynamic", KIND_WORDS, 1, F(dynamic_off), BAD(dynamic_bad_line), 0, 0, "on|off", NULL},
-    {"vibration_gain", KIND_RANGE, 4, F(vibration_gain), 0, 10, 1000, NULL, NULL},
+    {"dynamic", KIND_WORDS, 1, F(dynamic_off), O2N_BAD_DYNAMIC, 0, 0, "on|off", NULL},
+    {"vibration_gain", KIND_RANGE, 4, F(vibration_gain), O2N_BAD_PASSED_OVER, 10, 1000, NULL, NULL},
 };
 
 static void store(void *field, uint8_t size, uint32_t v)
@@ -902,11 +902,7 @@ static bool plain_line(Reader *r, const char *key, const char *val)
         } else {
             if (p->kind == KIND_ONOFF_OR_OFF)
                 store((uint8_t *)r->gi + p->off, p->size, 0);
-            if (p->bad_off) {
-                uint32_t *bad = (uint32_t *)((uint8_t *)r->gi + p->bad_off);
-                if (!*bad)
-                    *bad = r->line;
-            }
+            refuse(r, p->fault);
         }
         return true;
     }
@@ -956,7 +952,7 @@ static void opt_line(Reader *r, char *val)
         }
     }
     if (!ok) {
-        MARK_BAD(r, option_bad_line);
+        refuse(r, O2N_BAD_OPTION);
         return;
     }
     O2nOption *o = &gi->option[gi->option_count++];
@@ -973,7 +969,7 @@ static void note_line(Reader *r, char *val)
     char *name = next_word(&rest);
     int idx = name ? gi_option_index(gi, name) : -1;
     if (idx < 0 || !*rest || strlen(rest) >= O2N_OPTION_NOTE_MAX || gi->option[idx].note[0]) {
-        MARK_BAD(r, option_bad_line);
+        refuse(r, O2N_BAD_OPTION);
         return;
     }
     o2n_strlcpy(gi->option[idx].note, rest, sizeof gi->option[idx].note);
@@ -984,7 +980,7 @@ static void patch_line(Reader *r, char *val)
     O2nGameInfo *gi = r->gi;
     int opt = take_option(gi, &val);
     if (opt < 0)
-        MARK_BAD(r, option_bad_line);
+        refuse(r, O2N_BAD_OPTION);
     bool ok = false;
     if (opt >= 0 && gi->patch_count < O2N_PATCH_MAX) {
         O2nPatch *p = &gi->patch[gi->patch_count];
@@ -996,7 +992,7 @@ static void patch_line(Reader *r, char *val)
     }
     if (!ok) {
         gi->patch_bad++;
-        MARK_BAD(r, patch_bad_line);
+        refuse(r, O2N_BAD_PATCH);
     }
 }
 
@@ -1117,7 +1113,7 @@ static void scene_line(Reader *r, char *val)
     if (ok)
         gi->scene_site[gi->scene_site_count++] = site;
     else
-        MARK_BAD(r, scene_bad_line);
+        refuse(r, O2N_BAD_SCENE);
 }
 
 /* ---- lines that hook an instruction of the game ---- */
@@ -1171,7 +1167,6 @@ static void gate_like_line(Reader *r, char *val, bool is_gate)
     uint8_t *reg = is_gate ? &gi->present_gate_reg : &gi->frame_steps_reg;
     uint8_t *kmax = is_gate ? &gi->present_gate_kmax : &gi->frame_steps_kmax;
     bool *has = is_gate ? &gi->has_present_gate : &gi->has_frame_steps;
-    uint32_t *bad = is_gate ? &gi->present_gate_bad_line : &gi->frame_steps_bad_line;
     char *rest = val;
     char *where = next_word(&rest);
     char *word = next_word(&rest);
@@ -1189,8 +1184,7 @@ static void gate_like_line(Reader *r, char *val, bool is_gate)
     memset(&tmp, 0, sizeof tmp);
     ok = ok && parse_hook(&tmp, where, word, tail, (size_t)(rest - tail_start));
     if (!ok) {
-        if (!*bad)
-            *bad = r->line;
+        refuse(r, is_gate ? O2N_BAD_PRESENT_GATE : O2N_BAD_FRAME_STEPS);
         return;
     }
     *hook = tmp;
@@ -1268,7 +1262,7 @@ static void gpu_time_line(Reader *r, char *val)
     memset(&tmp, 0, sizeof tmp);
     ok = ok && parse_hook(&tmp, where, word, tail, (size_t)(rest - tail_start));
     if (!ok) {
-        MARK_BAD(r, scene_gpu_time_bad_line);
+        refuse(r, O2N_BAD_SCENE_GPU_TIME);
         return;
     }
     gi->scene_gpu_time = tmp;
@@ -1322,7 +1316,7 @@ static void swap_line(Reader *r, char *val)
     bool ok = opt >= 0 && gi->shader_swap_count < O2N_SHADER_SWAP_MAX && take_key(&rest, &from) &&
               take_key(&rest, &to) && from != to;
     if (!ok) {
-        MARK_BAD(r, shader_swap_bad_line);
+        refuse(r, O2N_BAD_SHADER_SWAP);
         return;
     }
     s->from = from;
@@ -1344,7 +1338,7 @@ static void depth_off_line(Reader *r, char *val)
             ok = false;
     }
     if (!ok) {
-        MARK_BAD(r, shader_depth_off_bad_line);
+        refuse(r, O2N_BAD_SHADER_DEPTH_OFF);
         return;
     }
     gi->shader_depth_off[gi->shader_depth_off_count].key = key;
@@ -1358,7 +1352,7 @@ static void max_aniso_line(Reader *r, char *val)
     int opt = take_option(gi, &val);
     uint32_t n;
     if (opt < 0 || !parse_dec(val, &n) || val[0] == '0' || (n != 1 && n != 2 && n != 4 && n != 8 && n != 16)) {
-        MARK_BAD(r, max_aniso_bad_line);
+        refuse(r, O2N_BAD_MAX_ANISO);
         return;
     }
     if (opt)
@@ -1372,7 +1366,7 @@ static void fxaa_line(Reader *r, char *val)
     O2nGameInfo *gi = r->gi;
     int opt = take_option(gi, &val);
     if (opt < 0 || strcmp(val, "on") || gi->scene_fxaa) {
-        MARK_BAD(r, scene_fxaa_bad_line);
+        refuse(r, O2N_BAD_SCENE_FXAA);
         return;
     }
     gi->scene_fxaa = true;
@@ -1403,7 +1397,7 @@ static void upscale_line(Reader *r, char *val)
         ok = strlen(group) + 1 + strlen(plain) < O2N_OPTION_NAME_MAX && gi_option_index(gi, full) >= 0;
     }
     if (!ok) {
-        MARK_BAD(r, option_bad_line);
+        refuse(r, O2N_BAD_OPTION);
         return;
     }
     o2n_strlcpy(gi->upscale_group, group, sizeof gi->upscale_group);
@@ -1416,7 +1410,7 @@ static void on_flag_line(Reader *r, char *val, bool *flag)
     if (!*flag && !strcmp(val, "on"))
         *flag = true;
     else
-        MARK_BAD(r, option_bad_line);
+        refuse(r, O2N_BAD_OPTION);
 }
 
 /* A path inside the RomFS: names with one '/' between them, none of them "." or "..". */
@@ -1455,7 +1449,7 @@ static void event_line(Reader *r, char *val)
     uint32_t da, db;
     if (!a || !b || !*rest || strlen(rest) >= O2N_EVENT_LABEL_MAX || !o2n_parse_date(a, &da) ||
         !o2n_parse_date(b, &db) || da > db || gi->event_count >= O2N_EVENT_MAX) {
-        MARK_BAD(r, events_bad_line);
+        refuse(r, O2N_BAD_EVENTS);
         return;
     }
     gi->event_start[gi->event_count] = da;
@@ -1464,15 +1458,14 @@ static void event_line(Reader *r, char *val)
     gi->event_count++;
 }
 
-/* A list of numbered slots filled by a parser that takes the whole value. */
-#define LIST_LINE(r, val, arr, count, max, bad, call)  \
-    do {                                               \
-        if ((r)->gi->count < (max) && (call)) {        \
-            (r)->gi->count++;                          \
-        } else {                                       \
-            MARK_BAD(r, bad);                          \
-        }                                              \
-    } while (0)
+/* Keeps an entry that was read into the first free place of a list, if it was good. */
+static void keep_entry(Reader *r, uint32_t *count, bool good, O2nProfileFault fault)
+{
+    if (good)
+        ++*count;
+    else
+        refuse(r, fault);
+}
 
 static bool parse_two_numbers(const char *v, uint32_t lo, uint32_t hi, uint32_t out[2])
 {
@@ -1507,7 +1500,7 @@ static void game_line(Reader *r, const char *key, char *val)
         patch_line(r, val);
     } else if (!strcmp(key, "code")) {
         if (!o2n_code_parse(val, &gi->code))
-            MARK_BAD(r, code_bad_line);
+            refuse(r, O2N_BAD_CODE);
     } else if (!strcmp(key, "scene_size")) {
         scene_line(r, val);
     } else if (plain_line(r, key, val)) {
@@ -1529,16 +1522,15 @@ static void game_line(Reader *r, const char *key, char *val)
             gi->scene_step_w = (uint16_t)w;
             gi->scene_step_h = (uint16_t)h;
         } else {
-            MARK_BAD(r, scene_bad_line);
+            refuse(r, O2N_BAD_SCENE);
         }
     } else if (!strcmp(key, "scene_aim")) {
         if (!gi->scene_aim && parse_dec(val, &n) && n >= 50 && n <= 100)
             gi->scene_aim = (uint8_t)n;
         else
-            MARK_BAD(r, scene_bad_line);
+            refuse(r, O2N_BAD_SCENE);
     } else if (!strcmp(key, "size")) {
-        if (!gi->size_old_line)
-            gi->size_old_line = r->line;
+        refuse(r, O2N_BAD_SIZE_KEY);
     } else if (!strcmp(key, "present_gate")) {
         gate_like_line(r, val, true);
     } else if (!strcmp(key, "frame_steps")) {
@@ -1550,7 +1542,7 @@ static void game_line(Reader *r, const char *key, char *val)
             r->keep_line = r->line;
         if (!*val || !o2n_bisect_add_keys(val, gi->present_gate_keep, &gi->present_gate_keep_n,
                                           O2N_PGATE_KEEP_MAX))
-            MARK_BAD(r, present_gate_keep_bad_line);
+            refuse(r, O2N_BAD_PRESENT_GATE_KEEP);
     } else if (!strcmp(key, "shader_swap")) {
         swap_line(r, val);
     } else if (!strcmp(key, "shader_depth_off")) {
@@ -1566,21 +1558,21 @@ static void game_line(Reader *r, const char *key, char *val)
             if (i >= 0)
                 gi->texture_size = o2n_texture_sizes[i];
             else
-                MARK_BAD(r, texture_size_bad_line);
+                refuse(r, O2N_BAD_TEXTURE_SIZE);
         }
     } else if (!strcmp(key, "render")) {
         if (!take_size(val, &gi->render_w, &gi->render_h))
-            MARK_BAD(r, render_bad_line);
+            refuse(r, O2N_BAD_RENDER);
     } else if (!strcmp(key, "dynamic_floor")) {
         if (!take_size(val, &gi->floor_w, &gi->floor_h))
-            MARK_BAD(r, floor_bad_line);
+            refuse(r, O2N_BAD_FLOOR);
     } else if (!strcmp(key, "gpu_swapchain_images")) {
         static const char *const names[] = {"game", "2", "3", "4"};
         int i = find_choice(val, names, 4);
         if (i >= 0)
             gi->swapchain_images = i ? (uint32_t)(i + 1) : 0;
         else
-            MARK_BAD(r, swapchain_images_bad_line);
+            refuse(r, O2N_BAD_SWAPCHAIN_IMAGES);
     } else if (!strcmp(key, "nvn_command_min")) {
         static const uint32_t ok[] = {512, 1024, 2048, 4096, 8192, 16384};
         bool found = false;
@@ -1593,18 +1585,18 @@ static void game_line(Reader *r, const char *key, char *val)
         if (found)
             gi->nvn_command_min = n;
         else
-            MARK_BAD(r, nvn_command_min_bad_line);
+            refuse(r, O2N_BAD_NVN_COMMAND_MIN);
     } else if (!strcmp(key, "nvn_discard_pool")) {
         if (val[0] != '0' && parse_dec(val, &n) && n >= 1 && n <= 7)
             gi->nvn_discard_pool = n;
         else
-            MARK_BAD(r, nvn_discard_bad_line);
+            refuse(r, O2N_BAD_NVN_DISCARD);
     } else if (!strcmp(key, "stall_samples")) {
         if (parse_two_numbers(val, 5, 3600, two)) {
             gi->stall_sample_s[0] = two[0];
             gi->stall_sample_s[1] = two[1];
         } else {
-            MARK_BAD(r, stall_samples_bad_line);
+            refuse(r, O2N_BAD_STALL_SAMPLES);
         }
     } else if (!strcmp(key, "local_comm_id")) {
         u = strtoull(val, &end, 16);
@@ -1614,40 +1606,50 @@ static void game_line(Reader *r, const char *key, char *val)
         if (valid_language(val))
             o2n_strlcpy(gi->language, val, sizeof gi->language);
         else
-            MARK_BAD(r, language_bad_line);
+            refuse(r, O2N_BAD_LANGUAGE);
     } else if (!strcmp(key, "romfs_hide")) {
         if (gi->romfs_hide_count < O2N_ROMFS_HIDE_MAX && valid_hide_path(val))
             o2n_strlcpy(gi->romfs_hide[gi->romfs_hide_count++], val, sizeof gi->romfs_hide[0]);
         else
-            MARK_BAD(r, romfs_hide_bad_line);
+            refuse(r, O2N_BAD_ROMFS_HIDE);
     } else if (!strcmp(key, "event")) {
         event_line(r, val);
     } else if (!strcmp(key, "stall_dump")) {
-        LIST_LINE(r, val, stall_dump, stall_dump_count, O2N_PEEK_MAX, stall_dump_bad_line,
-                  o2n_peek_parse(val, &gi->stall_dump[gi->stall_dump_count]));
+        keep_entry(r, &gi->stall_dump_count,
+                   gi->stall_dump_count < O2N_PEEK_MAX &&
+                       o2n_peek_parse(val, &gi->stall_dump[gi->stall_dump_count]),
+                   O2N_BAD_STALL_DUMP);
     } else if (!strcmp(key, "game_log")) {
-        LIST_LINE(r, val, game_log, game_log_count, O2N_GAME_LOG_MAX, game_log_bad_line,
-                  o2n_patch_parse_entry(val, &gi->game_log[gi->game_log_count]));
+        keep_entry(r, &gi->game_log_count,
+                   gi->game_log_count < O2N_GAME_LOG_MAX &&
+                       o2n_patch_parse_entry(val, &gi->game_log[gi->game_log_count]),
+                   O2N_BAD_GAME_LOG);
     } else if (!strcmp(key, "probe")) {
-        LIST_LINE(r, val, probe, probe_count, O2N_PROBE_MAX, probe_bad_line,
-                  o2n_patch_parse_entry(val, &gi->probe[gi->probe_count]));
+        keep_entry(r, &gi->probe_count,
+                   gi->probe_count < O2N_PROBE_MAX &&
+                       o2n_patch_parse_entry(val, &gi->probe[gi->probe_count]),
+                   O2N_BAD_PROBE);
     } else if (!strcmp(key, "probe_if")) {
-        LIST_LINE(r, val, probe_if, probe_if_count, O2N_PROBE_MAX, probe_if_bad_line,
-                  o2n_peek_parse_cond(val, &gi->probe_if[gi->probe_if_count]));
+        keep_entry(r, &gi->probe_if_count,
+                   gi->probe_if_count < O2N_PROBE_MAX &&
+                       o2n_peek_parse_cond(val, &gi->probe_if[gi->probe_if_count]),
+                   O2N_BAD_PROBE_IF);
     } else if (!strcmp(key, "probe_values")) {
-        LIST_LINE(r, val, probe_values, probe_values_count, O2N_PROBE_MAX, probe_values_bad_line,
-                  o2n_peek_parse_value(val, &gi->probe_values[gi->probe_values_count]));
+        keep_entry(r, &gi->probe_values_count,
+                   gi->probe_values_count < O2N_PROBE_MAX &&
+                       o2n_peek_parse_value(val, &gi->probe_values[gi->probe_values_count]),
+                   O2N_BAD_PROBE_VALUES);
     } else if (!strcmp(key, "gpu_bisect")) {
         if (!o2n_bisect_add_keys(val, gi->bisect, &gi->bisect_n, 256))
-            MARK_BAD(r, bisect_bad_line);
+            refuse(r, O2N_BAD_BISECT);
     } else if (!strcmp(key, "gpu_bisect_ms")) {
         if (val[0] != '+' && parse_num_in(val, 100, 60000, &n) && parse_dec(val, &n))
             gi->bisect_ms = n;
         else
-            MARK_BAD(r, bisect_bad_line);
+            refuse(r, O2N_BAD_BISECT);
     } else if (!strcmp(key, "gpu_skip")) {
         if (!o2n_bisect_add_keys(val, gi->skip, &gi->skip_n, 64))
-            MARK_BAD(r, skip_bad_line);
+            refuse(r, O2N_BAD_SKIP);
     } else if (!strcmp(key, "upscale")) {
         upscale_line(r, val);
     } else if (!strcmp(key, "scene_upscale")) {
@@ -1658,8 +1660,8 @@ static void game_line(Reader *r, const char *key, char *val)
         fxaa_line(r, val);
     } else {
         for (uint32_t i = 0; i < O2N_ARRAY_SIZE(k_gone_keys); i++) {
-            if (!strcmp(key, k_gone_keys[i].name) && !gi->gone_line) {
-                gi->gone_line = r->line;
+            if (!strcmp(key, k_gone_keys[i].name) && !gi->bad_line[O2N_BAD_GONE_KEY]) {
+                refuse(r, O2N_BAD_GONE_KEY);
                 gi->gone_key = i;
             }
         }
@@ -1688,8 +1690,10 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
     Reader r = {.gi = gi};
     each_line(path, LINE_BUF, game_file_line, &r);
     /* Shaders to keep mean nothing without the gate, which may be on a later line. */
-    if (r.keep_line && !gi->has_present_gate && !gi->present_gate_keep_bad_line)
-        gi->present_gate_keep_bad_line = r.keep_line;
+    if (r.keep_line && !gi->has_present_gate) {
+        r.line = r.keep_line;
+        refuse(&r, O2N_BAD_PRESENT_GATE_KEEP);
+    }
     return gi->title_id != 0;
 }
 

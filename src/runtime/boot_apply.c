@@ -791,10 +791,10 @@ static bool ask_memory_1600(void)
 void boot_handheld_clocks(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
-    if (gi->clocks_bad_line) {
+    if (gi->bad_line[O2N_BAD_CLOCKS]) {
         O2N_ERR("%s line %u: handheld_clocks must be retail, memory_1600 or system; retail is "
                 "used",
-                O2N_GAME_INFO_NAME, gi->clocks_bad_line);
+                O2N_GAME_INFO_NAME, gi->bad_line[O2N_BAD_CLOCKS]);
     }
     /* Left open, in case the configuration ends with the session. */
     Result rc = apmInitialize();

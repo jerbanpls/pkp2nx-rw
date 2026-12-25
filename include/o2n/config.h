@@ -3,8 +3,7 @@
 
 /* What one game is run with. Two files feed it: settings.ini holds the
    player's choices (O2nConfig), game.ini is the game's profile (O2nGameInfo).
-   A line with a bad value leaves its number in a *_bad_line member so that the
-   boot can report it. */
+   The number of a line with a bad value is kept so that the boot can report it. */
 
 #pragma once
 
@@ -232,29 +231,52 @@ typedef struct {
     uint8_t option;     /* as above */
 } O2nShaderDepthOff;
 
+/* What can be wrong in game.ini: a key, or a few keys with one message. */
+typedef enum {
+    O2N_BAD_PASSED_OVER, /* a mistake that nobody is told */
+    /* the game does not start with one of these */
+    O2N_BAD_PATCH, O2N_BAD_OPTION, O2N_BAD_CODE, O2N_BAD_SIZE_KEY, O2N_BAD_SCENE,
+    O2N_BAD_ROMFS_HIDE, O2N_BAD_LANGUAGE, O2N_BAD_GAME_LOG, O2N_BAD_PROBE, O2N_BAD_PROBE_IF,
+    O2N_BAD_PROBE_VALUES, O2N_BAD_PRESENT_GATE, O2N_BAD_PRESENT_GATE_KEEP,
+    O2N_BAD_FRAME_STEPS, O2N_BAD_SCENE_GPU_TIME, O2N_BAD_NVN_DISCARD, O2N_BAD_TEXTURE_SIZE,
+    O2N_BAD_RENDER, O2N_BAD_DYNAMIC, O2N_BAD_FLOOR, O2N_BAD_MAX_ANISO, O2N_BAD_SCENE_FXAA,
+    O2N_BAD_BARRIER_L2, O2N_BAD_BIND_CACHE, O2N_BAD_GS_FOLD, O2N_BAD_LOCK_SPIN,
+    O2N_BAD_NVN_COMMAND_ASK, O2N_BAD_SWAPCHAIN_IMAGES, O2N_BAD_PRESENT_PACING,
+    O2N_BAD_NVN_COMMAND_MIN, O2N_BAD_CLEAR_SKIP, O2N_BAD_ASYNC_SUBMIT, O2N_BAD_FRAME_AHEAD,
+    O2N_BAD_SYNC_AHEAD, O2N_BAD_RENDER_COND, O2N_BAD_TILED_CACHE, O2N_BAD_CACHED_POOLS,
+    O2N_BAD_UNCACHED_POOLS, O2N_BAD_SHADER_SWAP, O2N_BAD_SHADER_DEPTH_OFF,
+    O2N_BAD_TIMESTAMPS, O2N_BAD_DITHER, O2N_BAD_BISECT, O2N_BAD_MARKS, O2N_BAD_READBACK,
+    O2N_BAD_PASSTHROUGH_TEST, O2N_BAD_ZALIAS_PROBE, O2N_BAD_PRESENT_WAIT, O2N_BAD_EVENTS,
+    O2N_BAD_FOURTH_CORE, O2N_BAD_SERIALIZE, O2N_BAD_ZCULL, O2N_BAD_TARGET_BARRIER,
+    O2N_BAD_L2_WAIT, O2N_BAD_LIST_SPLIT, O2N_BAD_DRY_FENCE, O2N_BAD_REPLAY_RARE,
+    O2N_BAD_KICK_SPLIT, O2N_BAD_SKIP, O2N_BAD_STALL_SAMPLES, O2N_BAD_CALLER_PRIO,
+    O2N_BAD_STALL_DUMP,
+    O2N_BAD_GONE_KEY,    /* a key that profiles no longer have */
+    /* with these it starts on defaults */
+    O2N_BAD_MEMORY, O2N_BAD_CLOCKS,
+    O2N_BAD_COUNT
+} O2nProfileFault;
+
 typedef struct {
+    uint32_t bad_line[O2N_BAD_COUNT];    /* first line with each fault, 0: none */
+
     /* the title and its options */
     uint64_t title_id;                   /* 0 rejects the profile */
     char name[O2N_NAME_MAX];
     O2nOption option[O2N_OPTION_MAX];
     uint32_t option_count;               /* entries of option[] */
-    uint32_t option_bad_line;            /* also upscale and flag lines */
 
     /* changes to the game's code */
     O2nPatch patch[O2N_PATCH_MAX];       /* patch = lines */
     uint32_t patch_count;                /* entries of patch[] */
     uint32_t patch_bad;                  /* patch lines refused */
-    uint32_t patch_bad_line;             /* the first of them */
     O2nCode code;                        /* code = lines */
-    uint32_t code_bad_line;              /* first bad code line */
 
     /* the scene's size */
     O2nSceneSite scene_site[O2N_SCENE_SITE_MAX];
     uint32_t scene_site_count;           /* entries of scene_site[] */
     uint16_t scene_step_w, scene_step_h; /* size_step */
     uint8_t scene_aim;                   /* 50 to 100, 0 = unset */
-    uint32_t scene_bad_line;             /* any of the three keys */
-    uint32_t size_old_line;              /* the retired size = key */
 
     /* memory */
     O2nMemoryMode memory;                /* how the heap is backed */
@@ -268,89 +290,54 @@ typedef struct {
     uint32_t shader_prefetch_mib;        /* shaders read ahead */
     uint32_t reclaim_urgent_below_mib;   /* reclaim faster below this */
     bool memory_wait_wake;               /* memory_wait_wake */
-    uint32_t gone_line;                  /* first line with a retired key */
     uint32_t gone_key;                   /* for o2n_config_gone() */
-    uint32_t mem_bad_line;               /* any key of this group */
 
     O2nHandheldClocks handheld_clocks;   /* clocks in handheld play */
-    uint32_t clocks_bad_line;
 
     /* files and language */
     char romfs_hide[O2N_ROMFS_HIDE_MAX][O2N_ROMFS_HIDE_LEN]; /* paths */
     uint32_t romfs_hide_count;           /* entries of romfs_hide[] */
-    uint32_t romfs_hide_bad_line;
     char language[8];                    /* language code for the game */
-    uint32_t language_bad_line;
 
     /* stall reports */
     O2nPeek stall_dump[O2N_PEEK_MAX];    /* memory to print */
     uint32_t stall_dump_count;           /* stall_dump lines */
-    uint32_t stall_dump_bad_line;
     uint32_t stall_sample_s[2];          /* stall_samples, two times in s */
-    uint32_t stall_samples_bad_line;
 
     /* GPU and timing switches, each with its bad line */
     uint32_t nvn_discard_pool;           /* 1 to 7 */
-    uint32_t nvn_discard_bad_line;
     uint32_t barrier_l2;                 /* gpu_barrier_l2 */
-    uint32_t barrier_l2_bad_line;
     uint32_t bind_cache;                 /* gpu_bind_cache */
-    uint32_t bind_cache_bad_line;
     uint32_t gs_fold;                    /* gpu_gs_fold, default on */
-    uint32_t gs_fold_bad_line;
     uint32_t lock_spin;                  /* lock_spin */
-    uint32_t lock_spin_bad_line;
     uint32_t nvn_command_ask;            /* O2N_NVN_ASK_* */
-    uint32_t nvn_command_ask_bad_line;
     uint32_t nvn_command_min;            /* bytes, a power of two */
-    uint32_t nvn_command_min_bad_line;
     bool present_pacing;                 /* start frames later */
-    uint32_t present_pacing_bad_line;
     uint32_t swapchain_images;           /* 2 to 4, 0 = the game's */
-    uint32_t swapchain_images_bad_line;
     uint32_t clear_skip;                 /* gpu_clear_skip */
-    uint32_t clear_skip_bad_line;
     uint32_t async_submit_off;           /* gpu_async_submit */
-    uint32_t async_submit_bad_line;
     uint32_t sync_ahead;                 /* gpu_sync_ahead */
-    uint32_t sync_ahead_bad_line;
     uint32_t frame_ahead;                /* gpu_frame_ahead */
-    uint32_t frame_ahead_bad_line;
     uint32_t render_cond;                /* gpu_render_condition */
-    uint32_t render_cond_bad_line;
     uint32_t tiled_cache;                /* gpu_tiled_cache */
-    uint32_t tiled_cache_bad_line;
     uint32_t cached_pools;               /* gpu_cached_pools */
-    uint32_t cached_pools_bad_line;
     uint32_t uncached_pools;             /* gpu_uncached_pools */
-    uint32_t uncached_pools_bad_line;
     uint32_t max_aniso;                  /* gpu_max_anisotropy, 0 = unset */
-    uint32_t max_aniso_bad_line;
     uint8_t max_aniso_opt[O2N_OPTION_MAX]; /* the same, per option */
     uint32_t texture_size;               /* the profile's default */
-    uint32_t texture_size_bad_line;
     bool ram_compression;                /* the profile's default */
     uint16_t render_w, render_h;         /* default render size */
-    uint32_t render_bad_line;
     uint16_t floor_w, floor_h;           /* default dynamic floor */
-    uint32_t floor_bad_line;
     bool dynamic_off;                    /* dynamic = off */
-    uint32_t dynamic_bad_line;
     uint32_t dither;                     /* O2N_DITHER_* */
-    uint32_t dither_bad_line;
     uint32_t timestamps;                 /* O2N_TS_* */
-    uint32_t timestamps_bad_line;
     uint64_t bisect[256];                /* gpu_bisect shader keys */
     uint32_t bisect_n;                   /* how many */
     uint32_t bisect_ms;                  /* gpu_bisect_ms */
-    uint32_t bisect_bad_line;
     uint64_t skip[64];                   /* gpu_skip shader keys */
     uint32_t skip_n;                     /* how many */
-    uint32_t skip_bad_line;
     uint32_t marks;                      /* gpu_marks */
-    uint32_t marks_bad_line;
     uint32_t fourth_core;                /* as in settings.ini */
-    uint32_t fourth_core_bad_line;
     uint32_t vibration_gain;             /* 10 to 1000 */
     uint64_t local_comm_id;              /* id for local play */
 
@@ -360,72 +347,49 @@ typedef struct {
     uint32_t event_end[O2N_EVENT_MAX];   /* last day */
     char event_label[O2N_EVENT_MAX][O2N_EVENT_LABEL_MAX]; /* its name */
     uint32_t event_count;                /* event lines */
-    uint32_t events_bad_line;            /* also online_events */
 
     /* more switches and tests */
     uint32_t readback;                   /* gpu_readback */
-    uint32_t readback_bad_line;
     uint32_t passthrough_test;           /* gpu_passthrough_test */
-    uint32_t passthrough_test_bad_line;
     uint32_t zalias_probe;               /* zalias_probe */
-    uint32_t zalias_probe_bad_line;
     uint32_t present_wait;               /* gpu_present_wait */
-    uint32_t present_wait_bad_line;
     uint32_t serialize;                  /* gpu_serialize */
-    uint32_t serialize_bad_line;
     uint32_t zcull;                      /* gpu_zcull: all, main, off */
-    uint32_t zcull_bad_line;
     uint32_t target_barrier;             /* gpu_target_barrier */
-    uint32_t target_barrier_bad_line;
     uint32_t l2_wait;                    /* gpu_l2_wait */
-    uint32_t l2_wait_bad_line;
     uint32_t list_split_off;             /* gpu_list_split */
-    uint32_t list_split_bad_line;
     uint32_t kick_split_on;              /* gpu_kick_split */
-    uint32_t kick_split_bad_line;
     uint32_t dry_fence_off;              /* gpu_dry_fence */
-    uint32_t dry_fence_bad_line;
     uint32_t replay_rare_off;            /* gpu_replay_rare */
-    uint32_t replay_rare_bad_line;
 
     /* hooks into the game's code */
     O2nPatch game_log[O2N_GAME_LOG_MAX]; /* the game's messages */
     uint32_t game_log_count;             /* game_log lines */
-    uint32_t game_log_bad_line;
     O2nPatch probe[O2N_PROBE_SLOTS];     /* calls to count and print */
     uint32_t probe_count;                /* probe lines */
-    uint32_t probe_bad_line;
     O2nPatch present_gate;               /* drop frames over the limit */
     uint8_t present_gate_reg, present_gate_kmax; /* register, max<k> */
     bool has_present_gate;
-    uint32_t present_gate_bad_line;
     uint64_t present_gate_keep[O2N_PGATE_KEEP_MAX]; /* compute shaders kept */
     uint32_t present_gate_keep_n;        /* how many */
-    uint32_t present_gate_keep_bad_line;
     O2nPatch frame_steps;                /* several game steps per frame */
     uint8_t frame_steps_reg, frame_steps_kmax; /* as above */
     bool has_frame_steps;
-    uint32_t frame_steps_bad_line;
     O2nPatch scene_gpu_time;             /* tells the game the GPU time */
     uint8_t scene_gpu_time_reg;          /* holds the value */
     bool has_scene_gpu_time;
-    uint32_t scene_gpu_time_bad_line;
     uint16_t scene_gpu_over, scene_gpu_under, scene_gpu_hold; /* 0.1 % */
     uint8_t scene_gpu_over_n, scene_gpu_under_n; /* frames in a row */
     O2nPeekCond probe_if[O2N_PROBE_MAX]; /* conditions of probes */
     uint32_t probe_if_count;             /* probe_if lines */
-    uint32_t probe_if_bad_line;
     O2nPeek probe_values[O2N_PROBE_MAX]; /* values probes print */
     uint32_t probe_values_count;         /* probe_values lines */
-    uint32_t probe_values_bad_line;
 
     /* replaced shaders */
     O2nShaderSwap shader_swap[O2N_SHADER_SWAP_MAX];
     uint32_t shader_swap_count;          /* entries of shader_swap[] */
-    uint32_t shader_swap_bad_line;
     O2nShaderDepthOff shader_depth_off[O2N_SHADER_DEPTH_OFF_MAX];
     uint32_t shader_depth_off_count;     /* entries of the above */
-    uint32_t shader_depth_off_bad_line;
 
     /* upscaling */
     char upscale_group[O2N_OPTION_NAME_MAX]; /* option group of upscalers */
@@ -434,10 +398,8 @@ typedef struct {
     bool upscale_always;                 /* picture always full size */
     bool scene_fxaa;                     /* FXAA on the scene */
     uint32_t scene_fxaa_opt;             /* 0 or option index + 1 */
-    uint32_t scene_fxaa_bad_line;
 
     uint32_t caller_prio_own;            /* caller_priority */
-    uint32_t caller_prio_bad_line;
 } O2nGameInfo;
 
 /* ---- the files ---- */
