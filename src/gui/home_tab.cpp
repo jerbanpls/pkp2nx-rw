@@ -323,8 +323,8 @@ Now prepareNow(const GameState& g, const std::string& step)
                     "PKP2NX or the icon changed since it was made. This takes about a minute.",
                     {"Make the title", go.act}, details(folder));
     return next("Prepare " + g.name(),
-                "PKP2NX makes the files your Switch needs from your dump. The first time takes a while; you can stop "
-                "and go on later.",
+                "PKP2NX makes the files your Switch needs from your dump. The first time can take hours; you can "
+                "stop and go on later.",
                 go, details(folder));
 }
 
