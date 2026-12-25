@@ -271,12 +271,12 @@ static bool hook_wanted(const char *name)
 static bool install_graphics(bool runtime_vdec)
 {
     bool done[O2N_HOOK_TABLE_MAX] = {false};
-    const uint32_t n = g_o2n_gfx_hook_count;
+    const uint32_t n = g_o2n_gfx_sdk.hook_count;
     if (n > O2N_ARRAY_SIZE(done)) {
         return code_fail("graphics: %u hooks, flags for %u", n, (unsigned)O2N_ARRAY_SIZE(done));
     }
     for (uint32_t k = 0; k < n; k++) {
-        const char *name = g_o2n_gfx_hooks[k].name;
+        const char *name = g_o2n_gfx_sdk.hooks[k].name;
         done[k] = !hook_wanted(name);
         /* The table stops the game at nn::codec calls; not where the runtime's
            decoder answers them. */
@@ -284,12 +284,12 @@ static bool install_graphics(bool runtime_vdec)
             done[k] = strcmp(name, g_o2n_vdec_player.hooks[v].name) == 0;
         }
     }
-    if (install_table("graphics", g_o2n_gfx_hooks, n, done) < 0) {
+    if (install_table("graphics", g_o2n_gfx_sdk.hooks, n, done) < 0) {
         return false;
     }
     for (uint32_t k = 0; k < n; k++) {
         if (!done[k]) {
-            O2N_INFO("graphics hook %s: no module defines it", g_o2n_gfx_hooks[k].name);
+            O2N_INFO("graphics hook %s: no module defines it", g_o2n_gfx_sdk.hooks[k].name);
         }
     }
     return true;
@@ -389,7 +389,7 @@ static void sdk_functions(void)
         nifmExit();
     }
     o2n_mods_set_cloud(g_boot.cfg->cloud_host, g_boot.cfg->cloud_time_port);
-    o2n_gfx_set_attach_event(symbol(O2N_SDK_ATTACH_EVENT, false));
+    g_o2n_gfx_sdk.attach_event = symbol(O2N_SDK_ATTACH_EVENT, false);
 }
 
 /* The SDK's memset, for zero fills of lazy memory (o2n/zerofill.h): the sdk
@@ -757,7 +757,7 @@ static bool apply_patches(uint32_t *cave)
 bool boot_patch_words(uint64_t *words)
 {
     const O2nGameInfo *gi = g_boot.gi;
-    const uint32_t hooks[] = {g_o2n_gfx_hook_count, g_o2n_movie_player.hook_count,
+    const uint32_t hooks[] = {g_o2n_gfx_sdk.hook_count, g_o2n_movie_player.hook_count,
                               g_o2n_vdec_player.hook_count, O2N_GAME_LOG_MAX, 1 /* memset */};
     for (size_t i = 0; i < O2N_ARRAY_SIZE(hooks); i++) {
         *words += o2n_hook_room(hooks[i], O2N_HOOK_VENEER_WORDS);

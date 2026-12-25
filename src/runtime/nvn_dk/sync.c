@@ -8,7 +8,7 @@
  * until the display lets one go, and the GPU would have nothing to do. So it
  * is put on a list, and the replay goes on with the frame after it. Presents
  * leave the list first in, first out, as images come free; that is checked by
- * o2n_nvn_post_step ahead of every queued call, and by the idle service loop
+ * o2n_nvn_work ahead of every queued call, and by the idle service loop
  * at intervals of IMAGE_LOOK_NS (gfx_service.c). presents_run counts a present
  * when it leaves the list.
  *

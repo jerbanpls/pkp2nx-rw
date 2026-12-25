@@ -122,7 +122,7 @@ bool boot_find_game(void)
 {
     const O2nDump *dump = &g_boot.dump;
     snprintf(g_boot.dir, sizeof(g_boot.dir), "%s/%s", O2N_GAMES_DIR, g_boot.game);
-    o2n_nvn_set_game_dir(g_boot.dir); /* where the shader pack is */
+    g_o2n_gfx.game_dir = g_boot.dir; /* where the shader pack is */
     if (o2n_dump_discover(g_boot.dir, &g_boot.dump, g_boot.err, g_boot.errsz) != 0) {
         O2N_ERR("boot failed: %s", g_boot.err);
         return false;

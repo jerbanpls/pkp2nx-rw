@@ -433,14 +433,14 @@ unsigned o2n_nvn_implemented(void)
 static const uint32_t k_bad_input = MAKERESULT(Module_Libnx, LibnxError_BadInput);
 
 /* Whether p is an initialized texture, and which. */
-bool o2n_nvn_movie_texture(const void *p, int *w, int *h, uint32_t *format)
+bool o2n_nvn_movie_texture(O2nNvnTarget *out)
 {
-    const NvnTex *const t = p;
+    const NvnTex *const t = out->tex;
     const bool ours = t && tex_slot(t);
     if (ours) {
-        *format = t->format;
-        *w = t->width;
-        *h = t->height;
+        out->format = t->format;
+        out->w = t->width;
+        out->h = t->height;
     }
     return ours;
 }

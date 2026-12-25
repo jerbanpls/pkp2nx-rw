@@ -72,25 +72,12 @@ static int32_t key_add(KeySet *s, uint64_t key)
 
 /* --- shader pack ---------------------------------------------------------------- */
 
-/* The game's folder on the SD card: its packs, captures and lists. */
-static char g_game_dir[O2N_PATH_MAX];
-
-const char *o2n_nvn_game_dir(void)
-{
-    return g_game_dir;
-}
-
-void o2n_nvn_set_game_dir(const char *path)
-{
-    snprintf(g_game_dir, sizeof(g_game_dir), "%s", path);
-}
-
 /* The path of a file in the game's folder, good until the next call; NULL: too
    long. Service thread. */
 static const char *game_path(const char *name)
 {
     static char path[O2N_PATH_MAX];
-    const int n = snprintf(path, sizeof(path), "%s/%s", g_game_dir, name);
+    const int n = snprintf(path, sizeof(path), "%s/%s", g_o2n_gfx.game_dir, name);
     return n < (int)sizeof(path) ? path : NULL;
 }
 

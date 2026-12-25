@@ -370,8 +370,10 @@ uint32_t o2n_gfx_vsync_handle(void *out)
 #define STALL_LOOK_NS 250000000 /* with the overlay: looks for a game that stopped */
 #define IMAGE_LOOK_NS 250000    /* a present waits for a free image; new work wakes at once */
 
-static Result serve(uint32_t op, const uint64_t arg[2])
+static Result serve(const O2nGfxRequest *r)
 {
+    const uint32_t op = r->op;
+    const uint64_t *const arg = r->arg;
     /* Nearly all of them: each rpc of nvn.c. */
     if (op == O2N_GFX_OP_RUN) {
         const O2nGfxFn job = (O2nGfxFn)(uintptr_t)arg[0];
@@ -394,16 +396,15 @@ static Result serve(uint32_t op, const uint64_t arg[2])
    False: there was nothing. */
 static bool step(void)
 {
-    uint64_t arg[2];
-    uint32_t seq;
-    const uint32_t op = o2n_gfx_peek(arg, &seq);
-    if (op == O2N_GFX_OP_NONE) {
-        return o2n_nvn_post_step();
-    }
-    if (o2n_nvn_before_request()) {
+    O2nGfxRequest *const asked = o2n_gfx_request();
+    if (o2n_nvn_work(asked != NULL)) {
         return true;
     }
-    o2n_gfx_serve_done(serve(op, arg));
+    if (!asked) {
+        return false;
+    }
+    asked->result = serve(asked);
+    o2n_gfx_answered();
     return true;
 }
 
@@ -510,38 +511,22 @@ uint32_t o2n_gfx_service_handle(void)
 #define NV_MEMORY_LIBNX (8u << 20)
 u32 __nx_nv_transfermem_size = NV_MEMORY;
 
-/* The answer of nvdrv's GetStatus (6), as the SDK's nv::GetGraphicsMemoryInfo
-   reads it. */
-typedef struct {
-    uint32_t size[4], unknown[4], error;
-} NvStatus;
-
-/* All zero when it fails. */
-static Result nv_status(NvStatus *is)
+/* GetStatus (6), as the SDK's nv::GetGraphicsMemoryInfo reads it. */
+uint32_t o2n_nv_status(O2nNvStatus *is)
 {
     Service *const nv = nvGetServiceSession();
-    NvStatus answer = {0};
+    O2nNvStatus answer = {0};
     Result rc = libnx_error(LibnxError_NotInitialized);
     if (nv && serviceIsActive(nv)) {
         rc = serviceDispatchOut(nv, 6, answer);
     }
-    *is = R_SUCCEEDED(rc) ? answer : (NvStatus){0};
+    *is = R_SUCCEEDED(rc) ? answer : (O2nNvStatus){0};
     return rc;
 }
 
-static bool nv_full(const NvStatus *is)
+static bool nv_full(const O2nNvStatus *is)
 {
     return is->error == O2N_NV_OUT_OF_MEMORY;
-}
-
-/* For those outside: the sizes and the error. */
-uint32_t o2n_nv_status(uint32_t sizes[4], uint32_t *nv_error)
-{
-    NvStatus is;
-    const Result rc = nv_status(&is);
-    memcpy(sizes, is.size, sizeof(is.size));
-    *nv_error = is.error;
-    return rc;
 }
 
 /* The four sizes as log lines show them. */
@@ -549,7 +534,7 @@ typedef struct {
     char s[48];
 } NvSizes;
 
-static NvSizes nv_sizes(const NvStatus *is)
+static NvSizes nv_sizes(const O2nNvStatus *is)
 {
     NvSizes text;
     snprintf(text.s, sizeof(text.s), "%u/%u/%u/%u KiB", is->size[0] >> 10, is->size[1] >> 10,
@@ -559,8 +544,8 @@ static NvSizes nv_sizes(const NvStatus *is)
 
 void o2n_nv_status_text(char *buf, size_t cap)
 {
-    NvStatus is;
-    const Result rc = nv_status(&is);
+    O2nNvStatus is;
+    const Result rc = o2n_nv_status(&is);
     if (R_FAILED(rc)) {
         snprintf(buf, cap, "nvdrv gave no status: 0x%x", rc);
         return;
@@ -573,8 +558,8 @@ void o2n_nv_status_text(char *buf, size_t cap)
 bool o2n_nv_out_of_memory(const char *what)
 {
     static bool stopped;
-    NvStatus is;
-    if (R_FAILED(nv_status(&is)) || !nv_full(&is)) {
+    O2nNvStatus is;
+    if (R_FAILED(o2n_nv_status(&is)) || !nv_full(&is)) {
         return false;
     }
     if (!__atomic_exchange_n(&stopped, true, __ATOMIC_ACQ_REL)) {

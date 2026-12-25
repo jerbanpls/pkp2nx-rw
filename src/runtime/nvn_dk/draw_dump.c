@@ -667,8 +667,8 @@ static bool dd_ask_log(const DdAsk *ask)
 static bool dd_request_read(char *text, size_t size)
 {
     FILE *f = NULL;
-    if (g_game_dir[0]) {
-        o2n_snprintf(g_dd.request, sizeof(g_dd.request), "%s/%s", g_game_dir, O2N_DRAWDUMP_NAME);
+    if (g_o2n_gfx.game_dir[0]) {
+        o2n_snprintf(g_dd.request, sizeof(g_dd.request), "%s/%s", g_o2n_gfx.game_dir, O2N_DRAWDUMP_NAME);
         f = fopen(g_dd.request, "r");
     }
     if (!f) {

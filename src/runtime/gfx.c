@@ -28,13 +28,6 @@ enum {
 #define NS_PER_MS 1000000ull
 #define CALL_SPIN_NS 20000ull
 
-/* What is asked for. */
-typedef struct {
-    uint32_t op;
-    uint32_t number; /* one more than the request before it */
-    uint64_t with[2];
-} Request;
-
 /* How far it is. */
 enum {
     PHASE_IDLE,
@@ -49,7 +42,7 @@ typedef struct {
     u64 asked, posted; /* ticks: when it came, and when it had the mailbox */
 } Call;
 
-O2nGfxRuntime g_o2n_gfx;
+O2nGfxRuntime g_o2n_gfx = {.game_dir = ""};
 
 static bool g_stuck; /* a deadline passed; for the rest of the run */
 /* The mailbox and the bell are written by both sides all the time, so each has
@@ -57,8 +50,7 @@ static bool g_stuck; /* a deadline passed; for the rest of the run */
 static _Alignas(64) struct {
     uint32_t taken; /* by a caller for its whole call (word_lock.h) */
     uint32_t phase; /* the caller sleeps on it */
-    uint32_t answer;
-    Request request;
+    O2nGfxRequest request;
 } g_box;
 static _Alignas(64) uint32_t g_bell;
 
@@ -118,7 +110,8 @@ static bool mailbox_take(Call *c) {
 
 static void post(Call *c, uint64_t arg0, uint64_t arg1) {
     g_box.request =
-        (Request){.op = c->op, .number = g_box.request.number + 1, .with = {arg0, arg1}};
+        (O2nGfxRequest){
+        .op = c->op, .number = g_box.request.number + 1, .arg = {arg0, arg1}};
     __atomic_store_n(&g_box.phase, PHASE_ASKED, __ATOMIC_RELEASE);
     o2n_gfx_kick();
     c->posted = armGetSystemTick();
@@ -175,7 +168,7 @@ static uint32_t collect(const Call *c) {
     const bool lower_last = g_prio_own;
     if (!lower_last)
         prio_lower(c->ran_at);
-    const uint32_t answer = g_box.answer;
+    const uint32_t answer = g_box.request.result;
     __atomic_store_n(&g_box.phase, PHASE_IDLE, __ATOMIC_RELAXED);
     word_lock_drop(&g_box.taken);
     if (lower_last)
@@ -244,18 +237,12 @@ bool o2n_gfx_busy(uint32_t *op) {
 
 /* --- on the service thread ------------------------------------------------------ */
 
-uint32_t o2n_gfx_peek(uint64_t arg[2], uint32_t *seq) {
-    if (__atomic_load_n(&g_box.phase, __ATOMIC_ACQUIRE) != PHASE_ASKED)
-        return O2N_GFX_OP_NONE;
-    const Request asked = g_box.request;
-    arg[0] = asked.with[0];
-    arg[1] = asked.with[1];
-    *seq = asked.number;
-    return asked.op;
+O2nGfxRequest *o2n_gfx_request(void) {
+    const bool asked = __atomic_load_n(&g_box.phase, __ATOMIC_ACQUIRE) == PHASE_ASKED;
+    return asked ? &g_box.request : NULL;
 }
 
-void o2n_gfx_serve_done(uint32_t result) {
-    g_box.answer = result;
+void o2n_gfx_answered(void) {
     __atomic_store_n(&g_box.phase, PHASE_ANSWERED, __ATOMIC_RELEASE);
     wake_all(&g_box.phase);
 }

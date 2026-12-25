@@ -41,9 +41,40 @@ enum {
 /* A function to be run on the service thread. */
 typedef uint32_t (*O2nGfxFn)(void *ctx);
 
+/* The mailbox's request. The calling side writes it, the service thread reads
+   it where it lies and puts the answer into it. */
+typedef struct {
+    uint32_t op;     /* O2N_GFX_OP_* */
+    uint32_t number; /* one more than the request before it */
+    uint64_t arg[2];
+    uint32_t result; /* 0 until the service thread says otherwise */
+} O2nGfxRequest;
+
+/* What the graphics side replaces in the SDK, as boot sees it. */
+typedef struct {
+    const O2nHookDef *hooks; /* functions by name, and ours for them */
+    uint32_t hook_count;
+    uint64_t attach_event;   /* O2N_SDK_ATTACH_EVENT, which ours call; boot
+                                fills it in, 0: the game has none */
+} O2nGfxSdk;
+
+/* The driver's answer to nvdrv's GetStatus, as it comes. */
+typedef struct {
+    uint32_t size[4], unknown[4], error;
+} O2nNvStatus;
+
+/* A texture of the game, for a picture that the runtime makes. */
+typedef struct {
+    void *tex; /* what the game gave: it may be no texture */
+    int w, h;
+    uint32_t format;
+} O2nNvnTarget;
+
 /* The state shared by the graphics units. */
 typedef struct {
     bool ready;                 /* the service thread takes calls */
+    const char *game_dir;       /* the game's folder on the SD card: packs,
+                                   captures, lists; "" until boot knows it */
     void *window;               /* the display window */
     uint32_t frames;            /* frames shown */
     bool overlay;               /* draw the status strip */
@@ -79,9 +110,7 @@ typedef struct {
 
 extern O2nGfxRuntime g_o2n_gfx;
 
-/* SDK functions the graphics side replaces, and their number */
-extern const O2nHookDef g_o2n_gfx_hooks[];
-extern const uint32_t g_o2n_gfx_hook_count;
+extern O2nGfxSdk g_o2n_gfx_sdk;
 
 /* the entries for missing NVN calls, and what they jump to */
 extern const uint8_t o2n_nvn_missing_stubs[];
@@ -96,9 +125,8 @@ uint32_t o2n_gfx_service_handle(void);
 void *o2n_gfx_take_window(void);
 bool o2n_gfx_image_wait(uint64_t ns);
 
-/* The display's vsync event (*out: handle), and the SDK's attach function. */
+/* The display's vsync event (*out: handle). */
 uint32_t o2n_gfx_vsync_handle(void *out);
-void o2n_gfx_set_attach_event(uint64_t fn);
 
 /* ---- the mailbox ---- */
 
@@ -110,9 +138,10 @@ bool o2n_gfx_stuck(void);
 /* Stuck, a call under way (*op: which) or queued work left. */
 bool o2n_gfx_busy(uint32_t *op);
 
-/* Serving side: the waiting operation, or O2N_GFX_OP_NONE; then its result. */
-uint32_t o2n_gfx_peek(uint64_t arg[2], uint32_t *seq);
-void o2n_gfx_serve_done(uint32_t result);
+/* Serving side: the request that waits, or NULL; then, with its result set,
+   the caller may have it. */
+O2nGfxRequest *o2n_gfx_request(void);
+void o2n_gfx_answered(void);
 
 /* The bell wakes the service thread: ring it, read its count, and sleep until
    the count differs from seen (false: timed out; UINT64_MAX: no limit). */
@@ -128,13 +157,13 @@ void o2n_gfx_set_caller_priority(bool own);
 
 /* ---- NVN: work of the service thread ---- */
 
-/* queued calls and presents set aside: run one; is any left */
-bool o2n_nvn_post_step(void);
-bool o2n_nvn_post_busy(void);
+/* Does one piece of queued work: a queued call, or a present set aside. With a
+   request waiting (asked), only what comes before it, or an answer ahead of
+   queued work if that has no say in the answer. False: there was nothing to
+   do, and a request is to be served now. */
+bool o2n_nvn_work(bool asked);
+bool o2n_nvn_post_busy(void);        /* is any queued work left */
 bool o2n_nvn_presents_pending(void); /* not yet shown */
-/* a mailbox request waits: do one thing that comes before it (false: serve it),
-   or answer it ahead of queued work if that has no say in the answer */
-bool o2n_nvn_before_request(void);
 bool o2n_nvn_serve_early(void);
 void o2n_nvn_ts_serve(void);          /* sync time reports wanted */
 void o2n_nvn_show_stall(void);        /* the last picture again, if the game stalls */
@@ -145,18 +174,15 @@ uint32_t o2n_nvn_left_foreground(uint32_t wait_ms);
 
 void *o2n_nvn_lookup(const char *name); /* our function of an NVN name */
 unsigned o2n_nvn_implemented(void);     /* how many there are */
-/* the game's folder on the SD card: packs, captures, lists */
-void o2n_nvn_set_game_dir(const char *dir);
-const char *o2n_nvn_game_dir(void);
 /* at start */
 void o2n_nvn_selftest(void); /* logged */
 void o2n_nvn_clocks_open(void);
 
 /* ---- NVN: movies ---- */
 
-/* Is p a texture, and its size and format; put a w x h picture of 4-byte
-   texels into it; signal a sync. */
-bool o2n_nvn_movie_texture(const void *p, int *w, int *h, uint32_t *format);
+/* Is t->tex a texture, and then its size and format; put a w x h picture of
+   4-byte texels into it; signal a sync. */
+bool o2n_nvn_movie_texture(O2nNvnTarget *t);
 uint32_t o2n_nvn_movie_write(const void *p, const void *rgba, int w, int h); /* from rgba */
 uint32_t o2n_nvn_movie_signal(void *sync);
 
@@ -193,7 +219,7 @@ void o2n_nvn_hang_report(void);
 void o2n_nvn_fault_report_wait(uint32_t ms);
 
 /* the Switch graphics driver's memory: status, and whether it ran out */
-uint32_t o2n_nv_status(uint32_t sizes[4], uint32_t *nv_error);
+uint32_t o2n_nv_status(O2nNvStatus *out); /* all zero when it fails */
 void o2n_nv_status_text(char *buf, size_t cap);
 bool o2n_nv_out_of_memory(const char *what);
 
