@@ -302,7 +302,12 @@ static void put_conversion(struct format_run *run)
 
 int o2n_vsnprintf(char *dst, size_t dstsz, const char *fmt, __builtin_va_list ap)
 {
-    struct format_run run = {.fmt = fmt, .to = dst, .room = dstsz ? dstsz - 1 : 0};
+    /* Member by member: an initializer clears the rest, args too, with a call of memset. */
+    struct format_run run;
+    run.fmt = fmt;
+    run.to = dst;
+    run.room = dstsz ? dstsz - 1 : 0;
+    run.wanted = 0;
     va_copy(run.args, ap);
     for (;;) {
         const char *const text = run.fmt;
