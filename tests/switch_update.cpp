@@ -387,6 +387,107 @@ static void replacedTests(const string &dir, Fresh fresh, Installed installed,
   }
   std::cout << "REPLACED_OUTSIDE_PASS" << std::endl;
 }
+// Downloads that break and are tried again: they leave nothing more on the card
+// each time, and the recovery kit, right from the first try on, is not made
+// again. A cut anywhere in a retry leaves the old files, Rescue's kit whole and
+// a next try that works; Undo and Rescue then go back.
+template <class Fresh, class Original, class Installed>
+static void retryTests(const string &dir, Fresh fresh, Original original,
+                       Installed installed, const Source &src) {
+  auto listing = [](const Paths &p) {
+    std::vector<string> names;
+    for (auto &folder : {p.root + "/", p.work(), p.rescue})
+      for (auto &e : fs::directory_iterator(folder))
+        names.push_back(e.path().string());
+    std::sort(names.begin(), names.end());
+    return names;
+  };
+  sample = dir + "/mini";
+  auto p = fresh("retry");
+  auto r = check(p, src);
+  auto broken = [&](const Paths &card) {
+    corrupt = true;
+    rejected([&] { stage(card, src, r); });
+    corrupt = false;
+  };
+  broken(p);
+  assert(fs::exists(p.root + "/PKP2NX.nro.part") && scan(p).changes.empty());
+  auto kit = p.rescue + "original-0.bin";
+  fs::last_write_time(kit, fs::file_time_type(std::chrono::hours(1)));
+  const auto written = fs::last_write_time(kit);
+  // A download that is right and was not installed goes the same way.
+  for (int again = 0; again < 4; ++again) {
+    auto before = listing(p);
+    if (again % 2)
+      stage(p, src, r);
+    else
+      broken(p);
+    for (auto &name : listing(p)) // the journal has two files, by turns
+      assert(name.find("journal.") != string::npos ||
+             std::count(before.begin(), before.end(), name));
+    assert(fs::last_write_time(kit) == written && original(p));
+  }
+  broken(p);
+  // A kit that is damaged, or for another release, is made anew.
+  {
+    auto good = readFile(kit, 256);
+    put(kit, "damaged");
+    broken(p);
+    assert(readFile(kit, 256) == good && scan(p).changes.empty());
+  }
+  bool ended = false;
+  for (int cut = 1; !ended; ++cut) {
+    assert(cut < 200);
+    auto name = p.root + "-cut" + std::to_string(cut);
+    Paths c{name, name + "-exefs", 1, name + "-rescue/"};
+    fs::copy(p.root, c.root, fs::copy_options::recursive);
+    fs::copy(p.exefs, c.exefs, fs::copy_options::recursive);
+    fs::copy(p.rescue, c.rescue, fs::copy_options::recursive);
+    auto pid = fork();
+    assert(pid >= 0);
+    if (!pid) {
+      int count = 0;
+      injection = [&](const char *) {
+        if (++count == cut)
+          _exit(42);
+      };
+      stage(c, src, r);
+      _exit(0);
+    }
+    int result;
+    assert(waitpid(pid, &result, 0) == pid && WIFEXITED(result));
+    assert(WEXITSTATUS(result) == 0 || WEXITSTATUS(result) == 42);
+    ended = WEXITSTATUS(result) == 0;
+    assert(original(c) && !status(c).empty() && !canUndo(c));
+    assert(scan(c).changes.empty()); // the kit was whole at every moment
+    stage(c, src, check(c, src));
+    finish(c, false, &r);
+    assert(installed(c, r) && canUndo(c));
+    if (cut % 2) {
+      finish(c, true);
+    } else {
+      repair(c, scan(c));
+      assert(status(c) == "Previous installation restored.");
+    }
+    assert(original(c));
+    if (ended)
+      std::cout << "Retry restart points " << cut - 1 << std::endl;
+  }
+  // Another release after a broken download: its own kit, and the first one's
+  // download is gone.
+  sample = dir + "/mini2";
+  auto other = check(p, src);
+  stage(p, src, other);
+  assert(scan(p).kit.sequence == other.sequence);
+  for (auto &e : fs::directory_iterator(p.work()))
+    assert(e.path().filename().string().find("retained-") == string::npos);
+  finish(p, false, &other);
+  assert(installed(p, other));
+  finish(p, true);
+  assert(original(p));
+  sample = dir + "/mini";
+  std::cout << "RETRY_PASS" << std::endl;
+}
 static void consoleTests(const string &dir) {
   const string plain = dir + "/plain";
   auto fresh = [&](const string &name) {
@@ -648,6 +749,7 @@ static void consoleTests(const string &dir) {
     }
     assert(cut < 399);
   }
+  retryTests(dir, fresh, original, installed, src);
   // Power cuts while installing and undoing (the same checks as the PC's).
   auto k = fresh("console-cuts");
   auto rk = check(k, src);

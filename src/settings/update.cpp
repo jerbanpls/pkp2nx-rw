@@ -658,10 +658,28 @@ static void closeCycle(const Paths &p, Record &tx) {
   }
 }
 
+// Whether the kit on the card is the console's own, whole, and the one for
+// this update; throws when it is none. inspectKit reads and checks all of it,
+// as Rescue does.
+static bool kitIsFor(const Paths &p, const Release &r, const Record &tx) {
+  auto kit = inspectKit(p);
+  return !exists(p.rescue + "inventory.sig") &&
+         readFile(p.rescue + "release.json", 8192) == r.msg &&
+         kit.sequence == r.sequence && kit.to == r.build &&
+         kit.old == tx.old && kit.fresh == tx.fresh;
+}
+
 // The console's own recovery kit, as the PC's (rescue.cpp inspectKit) but
 // bound to the signed manifest instead of a PC signature. Written after the
-// "fetch" record, so an interrupted kit is rewritten on the next try.
+// "fetch" record, so an interrupted kit is rewritten on the next try. A whole
+// one stays as it is: another try of the same update needs no second copy.
 static void writeKit(const Paths &p, const Release &r, const Record &tx) {
+  try {
+    if (kitIsFor(p, r, tx))
+      return;
+  } catch (const std::runtime_error &) {
+    // None yet, or not whole.
+  }
   kitAside(p);
   require(!mkdir(p.rescue.c_str(), 0777) || errno == EEXIST, storage);
   Targets f(p);
@@ -704,10 +722,7 @@ static void writeKit(const Paths &p, const Release &r, const Record &tx) {
   writeFile(p.rescue + "release.sig", r.sig);
   writeFile(p.rescue + "inventory.part", inventory);
   moveFile(p.rescue + "inventory.part", p.rescue + "inventory");
-  auto kit = inspectKit(p);
-  require(kit.sequence == r.sequence && kit.to == r.build &&
-              kit.old == tx.old && kit.fresh == tx.fresh,
-          conflict);
+  require(kitIsFor(p, r, tx), conflict);
 }
 
 void stage(const Paths &p, const Source &src, const Release &r) {
@@ -716,6 +731,16 @@ void stage(const Paths &p, const Source &src, const Release &r) {
   auto tx = loadReconciled(p);
   compatible(p, r, tx);
   withdrawMove(p);
+  Targets f(p);
+  // What an earlier try downloaded, broken or never installed. In these two
+  // states no .part is anything else, and nothing goes back to one.
+  if (tx.state == "fetch" || tx.state == "ready")
+    for (auto &part : f.part)
+      if (exists(part)) {
+        point("before remove");
+        require(!remove(part.c_str()), storage);
+        point("after remove");
+      }
   space(r.runtime.size + 2 * r.app.size);
   bool console = !pcProvisioned(p);
   bool resume = sameRelease(tx, r);
@@ -724,15 +749,11 @@ void stage(const Paths &p, const Source &src, const Release &r) {
     if (!resume)
       closeCycle(p, tx);
   }
-  Targets f(p);
   auto payload = src;
   if (src.ca.empty())
     payload.base = pinnedRelease(payload.base, r.version);
   for (int i = 0; i < 3; i++) {
-    if (exists(f.part[i])) {
-      require(tx.state == "fetch" || tx.state == "ready", conflict);
-      moveFile(f.part[i], retained(p, i));
-    }
+    require(!exists(f.part[i]), conflict);
     tx.old[i] = fingerprint(f.live[i]);
   }
   // The settings app has one name now: an old Ounce2NX.nro is backed up
