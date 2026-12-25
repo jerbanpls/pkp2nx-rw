@@ -231,7 +231,7 @@ class EditorPage : public Page
                            "backup with JKSV to use it."));
         info->addView(spaced(18.0f, note("While you use the editor it writes a short check log (the save version, "
                                          "checks as numbers, which fields changed; no names or values). It is "
-                                         "only sent if you use Send Logs.", 15)));
+                                         "only sent if you use Send logs.", 15)));
         if (!problem.empty()) {
             info->addView(spaced(18.0f, note("Names are not available (" + problem +
                                              "). Items show as numbers; editing still works.", 15)));
@@ -555,9 +555,9 @@ class EditorPage : public Page
         }
         content->addView(ab);
 
-        content->addView(section("Catalogue"));
+        content->addView(section("Catalog"));
         auto* cat = card();
-        if (s.available("Catalogue") && st->names.loaded()) {
+        if (s.available("Catalog") && st->names.loaded()) {
             cat->addView(note("Select a list to unlock every entry in it. Each list becomes one change "
                               "below; Discard takes it back.", 15));
             using o2n::save::CatalogueType;
@@ -591,9 +591,9 @@ class EditorPage : public Page
                 cat->addView(pick);
             }
         } else if (!st->names.loaded()) {
-            cat->addView(note("The catalogue needs the names from your game files.", 15));
+            cat->addView(note("The catalog needs the names from your game files.", 15));
         } else {
-            cat->addView(note(std::string("Catalogue: ") + kNotConfirmed));
+            cat->addView(note(std::string("Catalog: ") + kNotConfirmed));
         }
         content->addView(cat);
 

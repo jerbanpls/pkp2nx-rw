@@ -47,7 +47,7 @@ class TableFacts final : public GameFacts
 // One open-time check that the save matches what the editor expects at its places (numbers
 // only: nothing from the save but counts). A failed check turns its group off for this save.
 struct LayoutCheck {
-    std::string group; // a Group name ("Bag", "Catalogue", "Cooking", ...)
+    std::string group; // a Group name ("Bag", "Catalog", "Cooking", ...)
     bool ok;
     std::string detail; // "bag items not marked obtained: 0"
 };

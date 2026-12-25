@@ -456,7 +456,7 @@ std::vector<uint8_t> buildings(GameArchive& a, const ArchiveLayout& l)
 // GameCatalogueDumper.GetPokedexMap
 std::vector<uint16_t> dex_rows(GameArchive& a, const ArchiveLayout& l)
 {
-    auto t = param_table(a, l.dex, 1024, 3, 104, 0, "catalogue");
+    auto t = param_table(a, l.dex, 1024, 3, 104, 0, "catalog");
     std::vector<uint16_t> out(1024, 0xFFFF);
     for (int i = 0; i < 1024; i++) {
         const uint8_t* row = t.data() + 64 + i * 104;
@@ -476,7 +476,7 @@ std::vector<uint16_t> dex_rows(GameArchive& a, const ArchiveLayout& l)
 std::vector<uint16_t> item_map(GameArchive& a, int index, int count, int stride, int offset, int padding,
                                int item_count)
 {
-    auto t = param_table(a, index, count, 0, stride, padding, "catalogue");
+    auto t = param_table(a, index, count, 0, stride, padding, "catalog");
     std::vector<uint16_t> out(count);
     for (int i = 0; i < count; i++) {
         uint16_t item = rd16(t.data() + 64 + size_t(i) * stride + offset);
@@ -531,14 +531,14 @@ GameTables build_tables(GameArchive& a, const std::string& language)
     t.recipes = item_map(a, l->recipes, 1500, 44, 18, 0, l->item_count);
     t.cooking = item_map(a, l->cooking, 101, 20, 0, 4, l->item_count);
     // GetPokedexList: names by table row, placed at each dex slot.
-    auto dex_names = text_table(a, l->dex_names + lang, 1024, 8, 1024, "catalogue");
+    auto dex_names = text_table(a, l->dex_names + lang, 1024, 8, 1024, "catalog");
     t.dex.assign(1024, "");
     for (int i = 0; i < 1024; i++) {
         if (t.dex_rows[i] != 0xFFFF) {
             t.dex[i] = strip_tags(dex_names[t.dex_rows[i]]);
         }
     }
-    t.habitats = text_table(a, l->habitat_names + lang, 501, 12, 501, "catalogue");
+    t.habitats = text_table(a, l->habitat_names + lang, 501, 12, 501, "catalog");
     for (std::string& h : t.habitats) {
         h = strip_tags(h);
     }

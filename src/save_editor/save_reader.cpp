@@ -173,7 +173,7 @@ SaveReport read_jksv_backup(const std::string &zip_path) {
     const uint64_t tail_len = std::min<uint64_t>(size, 65557);
     std::vector<uint8_t> tail;
     if (!read_at(in, size - tail_len, static_cast<size_t>(tail_len), tail)) {
-        r.error = "Failed reading backup archive.";
+        r.error = "Could not read the backup archive.";
         return r;
     }
     size_t eocd = std::string::npos;
@@ -201,7 +201,7 @@ SaveReport read_jksv_backup(const std::string &zip_path) {
     }
     std::vector<uint8_t> cd;
     if (!read_at(in, cd_off, cd_size, cd)) {
-        r.error = "Failed reading the ZIP directory.";
+        r.error = "Could not read the ZIP directory.";
         return r;
     }
 
@@ -283,7 +283,7 @@ SaveReport read_jksv_backup(const std::string &zip_path) {
                     cmndat_bytes.swap(packed);
                 } else if (!inflate_exact(packed.data(), comp_sz, -MAX_WBITS, uncomp_sz,
                                           cmndat_bytes)) {
-                    r.error = "Failed inflating CMNDAT.BIN.";
+                    r.error = "Could not decompress CMNDAT.BIN.";
                     return r;
                 }
                 if (crc32(0L, cmndat_bytes.data(), static_cast<uInt>(cmndat_bytes.size())) != crc) {

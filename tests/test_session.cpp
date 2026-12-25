@@ -280,7 +280,7 @@ int main(int argc, char** argv)
             all_ok = all_ok && k.ok;
             CHECK(k.detail.find("Tess") == std::string::npos);
         }
-        CHECK(all_ok && c->available("Bag") && c->available("Catalogue"));
+        CHECK(all_ok && c->available("Bag") && c->available("Catalog"));
     }
     // A bag stack with count 0 fails its check: the bag is off for that save, the rest stays.
     {
@@ -468,7 +468,7 @@ int main(int argc, char** argv)
         std::string p = jk + "/odd-dex.zip";
         write_zip(p, { { "G00/CMNDAT.BIN", make_file(full->version, r) } });
         auto o = EditSession::open(p, cn);
-        CHECK(!o->available("Catalogue") && o->available("Bag"));
+        CHECK(!o->available("Catalog") && o->available("Bag"));
         CHECK(throws([&] { o->unlock_all(CatalogueType::Pokedex); }));
         unlink(p.c_str());
     }
