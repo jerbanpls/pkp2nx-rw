@@ -41,6 +41,8 @@
     {"id": "ce9331b3ed9f14d2", "rule": [],
      "what": "the changes to uam written again as our own code; every module stays the same"},
     {"id": "63aa4036debe59cd", "rule": [],
-     "what": "faster: its own memory pool, plain arrays in the register allocator, option --serve; every module stays the same"}
+     "what": "faster: its own memory pool, plain arrays in the register allocator, option --serve; every module stays the same"},
+    {"id": "4f6d057acf50efbd", "rule": [],
+     "what": "faster again: a pass that found nothing waits for a change, notes about variables are kept in them; every module stays the same"}
   ]
 }

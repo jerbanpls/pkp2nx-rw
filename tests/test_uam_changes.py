@@ -48,7 +48,8 @@ class Changes(unittest.TestCase):
             self.assertIsNotNone(self.now.steps(old), old)
 
     def test_own_implementation_and_faster_uam_change_no_module(self):
-        self.assertEqual(self.now.steps(SEEN[-2]), [[], []])
+        since = len(self.ids) - self.ids.index(SEEN[-2]) - 1
+        self.assertEqual(self.now.steps(SEEN[-2]), [[]] * since)
         for text in (b"void main() {}", b"#pragma o2n_omap f\ndFdy(x)", b"#pragma o2n_gs_passthrough\n"):
             self.assertTrue(self.keeps(SEEN[-2], text))
 

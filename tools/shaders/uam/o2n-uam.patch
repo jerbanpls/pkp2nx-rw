@@ -2236,6 +2236,532 @@ index d6d5da7..5e10cd3 100644
 -}
 -
  class MemoryPool
+diff --git a/mesa-imported/glsl/glsl_parser_extras.cpp b/mesa-imported/glsl/glsl_parser_extras.cpp
+index 575e896..bef644c 100644
+--- a/mesa-imported/glsl/glsl_parser_extras.cpp
++++ b/mesa-imported/glsl/glsl_parser_extras.cpp
+@@ -41,2 +41,3 @@
+ #include "loop_analysis.h"
++#include "o2n_history.h"
+ #include "builtin_functions.h"
+@@ -2015,8 +2016,10 @@ opt_shader_and_create_symbol_table(struct gl_context *ctx,
+       /* Run it just once. */
++      o2n_history past;
+       do_common_optimization(shader->ir, false, false, options,
+-                             ctx->Const.NativeIntegers);
++                             ctx->Const.NativeIntegers, past);
+    } else {
+       /* Repeat it until it stops making changes. */
++      o2n_history past;
+       while (do_common_optimization(shader->ir, false, false, options,
+-                                    ctx->Const.NativeIntegers))
++                                    ctx->Const.NativeIntegers, past))
+          ;
+@@ -2176,2 +2179,35 @@ _mesa_glsl_compile_shader(struct gl_context *ctx, struct gl_shader *shader,
+ } /* extern "C" */
++
++unsigned o2n_quiet_changes;
++
++namespace {
++
++bool spread_invariance(exec_list *ir)
++{
++   propagate_invariance(ir);
++   return false; // it was never counted as progress
++}
++
++/* False in any case, as before; a loop that was unrolled is a quiet change. */
++bool unroll(exec_list *ir, const struct gl_shader_compiler_options *options)
++{
++   loop_state *ls = analyze_loop_variables(ir);
++   if (ls->loop_found) {
++      bool again = unroll_loops(ir, ls, options);
++      o2n_quiet_changes += again;
++      while (again) {
++         again = do_constant_propagation(ir);
++         again |= do_if_simplification(ir);
++         /* After an unrolling a jump need not be the last instruction of its
++          * block any more. */
++         again |= do_lower_jumps(ir, true, true, options->EmitNoMainReturn,
++                                 options->EmitNoCont, options->EmitNoLoops);
++      }
++   }
++   delete ls;
++   return false;
++}
++
++} // namespace
++
+ /**
+@@ -2199,19 +2235,16 @@ do_common_optimization(exec_list *ir, bool linked,
+                        const struct gl_shader_compiler_options *options,
+-                       bool native_integers)
++                       bool native_integers, o2n_history &past)
+ {
+-   const bool debug = false;
+    GLboolean progress = GL_FALSE;
++   enum { first_pass = __COUNTER__ + 1 };
+ 
+ #define OPT(PASS, ...) do {                                             \
+-      if (debug) {                                                      \
+-         fprintf(stderr, "START GLSL optimization %s\n", #PASS);        \
+-         const bool opt_progress = PASS(__VA_ARGS__);                   \
+-         progress = opt_progress || progress;                           \
+-         if (opt_progress)                                              \
+-            _mesa_print_ir(stderr, ir, NULL);                           \
+-         fprintf(stderr, "GLSL optimization %s: %s progress\n",         \
+-                 #PASS, opt_progress ? "made" : "no");                  \
+-      } else {                                                          \
+-         progress = PASS(__VA_ARGS__) || progress;                      \
+-      }                                                                 \
++      enum { pass = __COUNTER__ - first_pass };                         \
++      static_assert(+pass < +o2n_history::PASSES, "too many passes"); \
++      if (past.nothing_new(pass))                                       \
++         break;                                                         \
++      const unsigned quiet = o2n_quiet_changes;                         \
++      const bool opt_progress = PASS(__VA_ARGS__);                      \
++      past.ran(pass, opt_progress || quiet != o2n_quiet_changes);       \
++      progress = opt_progress || progress;                              \
+    } while (false)
+@@ -2225,3 +2258,3 @@ do_common_optimization(exec_list *ir, bool linked,
+    }
+-   propagate_invariance(ir);
++   OPT(spread_invariance, ir);
+    OPT(do_if_simplification, ir);
+@@ -2262,33 +2295,4 @@ do_common_optimization(exec_list *ir, bool linked,
+ 
+-   if (options->MaxUnrollIterations) {
+-      loop_state *ls = analyze_loop_variables(ir);
+-      if (ls->loop_found) {
+-         bool loop_progress = unroll_loops(ir, ls, options);
+-         while (loop_progress) {
+-            loop_progress = false;
+-            loop_progress |= do_constant_propagation(ir);
+-            loop_progress |= do_if_simplification(ir);
+-
+-            /* Some drivers only call do_common_optimization() once rather
+-             * than in a loop. So we must call do_lower_jumps() after
+-             * unrolling a loop because for drivers that use LLVM validation
+-             * will fail if a jump is not the last instruction in the block.
+-             * For example the following will fail LLVM validation:
+-             *
+-             *   (loop (
+-             *      ...
+-             *   break
+-             *   (assign  (x) (var_ref v124)  (expression int + (var_ref v124)
+-             *      (constant int (1)) ) )
+-             *   ))
+-             */
+-            loop_progress |= do_lower_jumps(ir, true, true,
+-                                            options->EmitNoMainReturn,
+-                                            options->EmitNoCont,
+-                                            options->EmitNoLoops);
+-         }
+-         progress |= loop_progress;
+-      }
+-      delete ls;
+-   }
++   if (options->MaxUnrollIterations)
++      OPT(unroll, ir, options);
+ 
+diff --git a/mesa-imported/glsl/ir.cpp b/mesa-imported/glsl/ir.cpp
+index f5aa1be..0fe5634 100644
+--- a/mesa-imported/glsl/ir.cpp
++++ b/mesa-imported/glsl/ir.cpp
+@@ -1717,2 +1717,3 @@ ir_variable::ir_variable(const struct glsl_type *type, const char *name,
+ 
++   this->o2n_pass = 0;
+    this->u.max_ifc_array_access = NULL;
+diff --git a/mesa-imported/glsl/ir.h b/mesa-imported/glsl/ir.h
+index 8b32ed8..ea72750 100644
+--- a/mesa-imported/glsl/ir.h
++++ b/mesa-imported/glsl/ir.h
+@@ -1056,2 +1056,6 @@ public:
+    static bool temporaries_allocate_names;
++
++   /* What the pass numbered o2n_pass notes about it (o2n_vars.h). */
++   void *o2n_note;
++   unsigned o2n_pass;
+ };
+diff --git a/mesa-imported/glsl/ir_optimization.h b/mesa-imported/glsl/ir_optimization.h
+index ef68b93..4a489a8 100644
+--- a/mesa-imported/glsl/ir_optimization.h
++++ b/mesa-imported/glsl/ir_optimization.h
+@@ -94,3 +94,4 @@ bool do_common_optimization(exec_list *ir, bool linked,
+                             const struct gl_shader_compiler_options *options,
+-                            bool native_integers);
++                            bool native_integers,
++                            struct o2n_history &past);
+ 
+diff --git a/mesa-imported/glsl/ir_variable_refcount.cpp b/mesa-imported/glsl/ir_variable_refcount.cpp
+index 47e9d0c..b23c145 100644
+--- a/mesa-imported/glsl/ir_variable_refcount.cpp
++++ b/mesa-imported/glsl/ir_variable_refcount.cpp
+@@ -35,58 +35,4 @@
+ #include "compiler/glsl_types.h"
+-#include "util/hash_table.h"
+-
+-ir_variable_refcount_visitor::ir_variable_refcount_visitor()
+-{
+-   this->mem_ctx = ralloc_context(NULL);
+-   this->ht = _mesa_pointer_hash_table_create(NULL);
+-}
+-
+-static void
+-free_entry(struct hash_entry *entry)
+-{
+-   ir_variable_refcount_entry *ivre = (ir_variable_refcount_entry *) entry->data;
+-
+-   /* Free assignment list */
+-   exec_node *n;
+-   while ((n = ivre->assign_list.pop_head()) != NULL) {
+-      struct assignment_entry *assignment_entry =
+-         exec_node_data(struct assignment_entry, n, link);
+-      free(assignment_entry);
+-   }
+-
+-   delete ivre;
+-}
+-
+-ir_variable_refcount_visitor::~ir_variable_refcount_visitor()
+-{
+-   ralloc_free(this->mem_ctx);
+-   _mesa_hash_table_destroy(this->ht, free_entry);
+-}
+-
+-// constructor
+-ir_variable_refcount_entry::ir_variable_refcount_entry(ir_variable *var)
+-{
+-   this->var = var;
+-   assigned_count = 0;
+-   declaration = false;
+-   referenced_count = 0;
+-}
+-
+-
+-ir_variable_refcount_entry *
+-ir_variable_refcount_visitor::get_variable_entry(ir_variable *var)
+-{
+-   assert(var);
+-
+-   struct hash_entry *e = _mesa_hash_table_search(this->ht, var);
+-   if (e)
+-      return (ir_variable_refcount_entry *)e->data;
+-
+-   ir_variable_refcount_entry *entry = new ir_variable_refcount_entry(var);
+-   assert(entry->referenced_count == 0);
+-   _mesa_hash_table_insert(this->ht, var, entry);
+-
+-   return entry;
+-}
+ 
++unsigned o2n_owner::passes;
+ 
+@@ -143,6 +89,6 @@ ir_variable_refcount_visitor::visit_leave(ir_assignment *ir)
+       if (entry->referenced_count == entry->assigned_count) {
+-         struct assignment_entry *assignment_entry =
+-            (struct assignment_entry *)calloc(1, sizeof(*assignment_entry));
+-         assignment_entry->assign = ir;
+-         entry->assign_list.push_head(&assignment_entry->link);
++         assignment_entry *made = entries.node<assignment_entry>();
++         made->assign = ir;
++         made->next = entry->assignments;
++         entry->assignments = made;
+       }
+diff --git a/mesa-imported/glsl/ir_variable_refcount.h b/mesa-imported/glsl/ir_variable_refcount.h
+index 4a90f08..9ca0c0d 100644
+--- a/mesa-imported/glsl/ir_variable_refcount.h
++++ b/mesa-imported/glsl/ir_variable_refcount.h
+@@ -37,5 +37,6 @@
+ #include "compiler/glsl_types.h"
++#include "o2n_vars.h"
+ 
+ struct assignment_entry {
+-   exec_node link;
++   assignment_entry *next;
+    ir_assignment *assign;
+@@ -46,3 +47,4 @@ class ir_variable_refcount_entry
+ public:
+-   ir_variable_refcount_entry(ir_variable *var);
++   ir_variable_refcount_entry()
++      : var(NULL), assignments(NULL), referenced_count(0), assigned_count(0), declaration(false) {}
+ 
+@@ -55,3 +57,3 @@ public:
+     */
+-   exec_list assign_list;
++   assignment_entry *assignments;
+ 
+@@ -68,5 +70,2 @@ class ir_variable_refcount_visitor : public ir_hierarchical_visitor {
+ public:
+-   ir_variable_refcount_visitor(void);
+-   ~ir_variable_refcount_visitor(void);
+-
+    virtual ir_visitor_status visit(ir_variable *);
+@@ -78,12 +77,10 @@ public:
+    /**
+-    * Find variable in the hash table, and insert it if not present
+-    */
+-   ir_variable_refcount_entry *get_variable_entry(ir_variable *var);
+-
+-   /**
+-    * Hash table mapping ir_variable to ir_variable_refcount_entry.
++    * The variable's entry, a new one if there is none yet
+     */
+-   struct hash_table *ht;
++   ir_variable_refcount_entry *get_variable_entry(ir_variable *var)
++   {
++      return entries.of(var);
++   }
+ 
+-   void *mem_ctx;
++   o2n_notes<ir_variable_refcount_entry> entries;
+ };
+diff --git a/mesa-imported/glsl/linker.cpp b/mesa-imported/glsl/linker.cpp
+index 116f605..3ca9669 100644
+--- a/mesa-imported/glsl/linker.cpp
++++ b/mesa-imported/glsl/linker.cpp
+@@ -81,2 +81,3 @@
+ #include "ir_optimization.h"
++#include "o2n_history.h"
+ #include "ir_rvalue_visitor.h"
+@@ -4880,2 +4881,3 @@ linker_optimisation_loop(struct gl_context *ctx, exec_list *ir,
+ {
++      o2n_history past;
+       if (ctx->Const.GLSLOptimizeConservatively) {
+@@ -4884,3 +4886,3 @@ linker_optimisation_loop(struct gl_context *ctx, exec_list *ir,
+                                 &ctx->Const.ShaderCompilerOptions[stage],
+-                                ctx->Const.NativeIntegers);
++                                ctx->Const.NativeIntegers, past);
+       } else {
+@@ -4889,3 +4891,3 @@ linker_optimisation_loop(struct gl_context *ctx, exec_list *ir,
+                                        &ctx->Const.ShaderCompilerOptions[stage],
+-                                       ctx->Const.NativeIntegers))
++                                       ctx->Const.NativeIntegers, past))
+             ;
+diff --git a/mesa-imported/glsl/loop_unroll.cpp b/mesa-imported/glsl/loop_unroll.cpp
+index 874f418..02bb2e2 100644
+--- a/mesa-imported/glsl/loop_unroll.cpp
++++ b/mesa-imported/glsl/loop_unroll.cpp
+@@ -25,2 +25,3 @@
+ #include "loop_analysis.h"
++#include "o2n_history.h"
+ #include "ir_hierarchical_visitor.h"
+@@ -204,2 +205,3 @@ loop_unroll_visitor::simple_unroll(ir_loop *ir, int iterations)
+          ir_if_last->remove();
++         ++o2n_quiet_changes;
+       } else {
+@@ -214,2 +216,3 @@ loop_unroll_visitor::simple_unroll(ir_loop *ir, int iterations)
+          ir_if_last->remove();
++         ++o2n_quiet_changes;
+       }
+@@ -539,2 +542,3 @@ loop_unroll_visitor::visit_leave(ir_loop *ir)
+          ir_if_last->remove();
++         ++o2n_quiet_changes;
+          if (term_count == 1) {
+@@ -557,2 +561,3 @@ loop_unroll_visitor::visit_leave(ir_loop *ir)
+             ir_if_last->remove();
++            ++o2n_quiet_changes;
+             if (term_count == 1) {
+diff --git a/mesa-imported/glsl/lower_jumps.cpp b/mesa-imported/glsl/lower_jumps.cpp
+index 3286a1c..d0457cf 100644
+--- a/mesa-imported/glsl/lower_jumps.cpp
++++ b/mesa-imported/glsl/lower_jumps.cpp
+@@ -61,2 +61,3 @@
+ #include "ir.h"
++#include "o2n_history.h"
+ 
+@@ -346,2 +347,3 @@ struct ir_lower_jumps_visitor : public ir_control_flow_visitor {
+       }
++      ++o2n_quiet_changes;
+       insert_lowered_return((ir_return*)ir);
+@@ -870,2 +872,3 @@ lower_continue:
+          ir_last->remove();
++         ++o2n_quiet_changes;
+       }
+@@ -904,2 +907,3 @@ lower_continue:
+           */
++         ++o2n_quiet_changes;
+          lower_final_breaks(&ir->body_instructions);
+@@ -918,2 +922,3 @@ lower_continue:
+          assert(this->function.return_flag);
++         ++o2n_quiet_changes;
+          /* Generate the if statement to check the return flag */
+@@ -998,6 +1003,9 @@ lower_continue:
+          jump->remove();
++         ++o2n_quiet_changes;
+       }
+ 
+-      if(this->function.return_value)
++      if(this->function.return_value) {
++         ++o2n_quiet_changes;
+          ir->body.push_tail(new(ir) ir_return(new (ir) ir_dereference_variable(this->function.return_value)));
++      }
+ 
+diff --git a/mesa-imported/glsl/o2n_history.h b/mesa-imported/glsl/o2n_history.h
+new file mode 100644
+index 0000000..1071623
+--- /dev/null
++++ b/mesa-imported/glsl/o2n_history.h
+@@ -0,0 +1,23 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++//
++// do_common_optimization() runs some thirty passes in turn, and again until none
++// makes progress. Most of those runs find nothing, and each still goes through the
++// whole shader, which with a compiler on every core is what the memory cannot keep
++// up with. A pass that found nothing to do need not run again before the shader has
++// changed.
++#pragma once
++
++struct o2n_history {
++   enum { PASSES = 40 };
++
++   unsigned version = 1;           // of the shader: another one after each change
++   unsigned done_for[PASSES] = {};   // by pass: the version it found nothing to do in
++
++   bool nothing_new(int pass) const { return done_for[pass] == version; }
++   void ran(int pass, bool changed) { changed ? (void)++version : (void)(done_for[pass] = version); }
++};
++
++// Counts the changes that a pass makes without calling them progress. The loops
++// around the passes go by progress, which therefore stays as it is.
++extern unsigned o2n_quiet_changes;
+diff --git a/mesa-imported/glsl/o2n_vars.h b/mesa-imported/glsl/o2n_vars.h
+new file mode 100644
+index 0000000..8bf22a3
+--- /dev/null
++++ b/mesa-imported/glsl/o2n_vars.h
+@@ -0,0 +1,130 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++//
++// What a pass notes about each variable, found through the variable itself. A hash
++// table for it is several reads all over the memory at each mention of a variable,
++// and the passes mention them millions of times. One pass at a time: a second table
++// takes the variables over from the first.
++#pragma once
++
++#include <vector>
++#include "ir.h"
++#include "util/ralloc.h"
++
++class o2n_owner {
++protected:
++   o2n_owner() : pass(++passes), pool(ralloc_context(NULL)), used(PER_BLOCK), block(NULL) {}
++   ~o2n_owner() { ralloc_free(pool); }
++
++   template <class T> T *mine(ir_variable *var) const
++   {
++      return var->o2n_pass == pass ? static_cast<T *>(var->o2n_note) : NULL;
++   }
++   template <class T> T *claim(ir_variable *var)
++   {
++      T *note = make<T>();
++      var->o2n_note = note;
++      var->o2n_pass = pass;
++      return note;
++   }
++   // Memory until this table ends. No destructor runs.
++   template <class T> T *make()
++   {
++      const size_t size = (sizeof(T) + 15) & ~size_t(15);
++      if (used + size > PER_BLOCK) {
++         block = static_cast<char *>(ralloc_size(pool, PER_BLOCK));
++         used = 0;
++      }
++      T *made = new (block + used) T();
++      used += size;
++      return made;
++   }
++
++private:
++   o2n_owner(const o2n_owner &);
++   o2n_owner &operator=(const o2n_owner &);
++
++   enum { PER_BLOCK = 16000 };
++   static unsigned passes;
++   const unsigned pass;
++   void *pool;
++   size_t used;
++   char *block;
++};
++
++// A T for each variable that was asked for, in that order in `all`.
++template <class T> class o2n_notes : o2n_owner {
++public:
++   std::vector<T *> all;
++
++   T *known(ir_variable *var) const { return mine<T>(var); }
++   T *of(ir_variable *var)
++   {
++      if (T *note = mine<T>(var))
++         return note;
++      T *note = claim<T>(var);
++      note->var = var;
++      all.push_back(note);
++      return note;
++   }
++   template <class N> N *node() { return this->template make<N>(); }
++};
++
++// A T for each variable that goes by where in the shader the pass is: what is
++// changed inside a block is as before after it. A T begins as T().
++template <class T> class o2n_scoped_notes : o2n_owner {
++   struct cell {
++      T value;
++      unsigned era;   // of another one than now: forgotten
++      unsigned scope; // in which `value` was last kept for later
++      cell() : value(), era(0), scope(0) {}
++   };
++
++public:
++   struct mark { size_t kept; unsigned era, scope; };
++
++   o2n_scoped_notes() : era(1), eras(1), scope(1), scopes(1) {}
++
++   const T *look(ir_variable *var) const
++   {
++      const cell *at = mine<cell>(var);
++      return at && at->era == era ? &at->value : NULL;
++   }
++   // To be changed. It stays where it is until leave().
++   T &edit(ir_variable *var)
++   {
++      cell *at = mine<cell>(var);
++      if (!at)
++         at = claim<cell>(var);
++      if (at->scope != scope) {
++         kept.push_back(std::make_pair(at, *at));
++         at->scope = scope;
++      }
++      if (at->era != era) {
++         at->era = era;
++         at->value = T();
++      }
++      return at->value;
++   }
++   void forget_all() { era = ++eras; }
++
++   mark enter()
++   {
++      const mark before = { kept.size(), era, scope };
++      scope = ++scopes;
++      return before;
++   }
++   void leave(const mark &before)
++   {
++      for (; kept.size() > before.kept; kept.pop_back())
++         *kept.back().first = kept.back().second;
++      era = before.era;
++      scope = before.scope;
++   }
++
++   template <class N> N *node() { return this->template make<N>(); }
++
++private:
++   std::vector<std::pair<cell *, cell> > kept;
++   unsigned era, eras, scope, scopes;
++};
 diff --git a/mesa-imported/glsl/opt_algebraic.cpp b/mesa-imported/glsl/opt_algebraic.cpp
 index ff4be26..c5f4ae2 100644
 --- a/mesa-imported/glsl/opt_algebraic.cpp
@@ -2253,6 +2779,1144 @@ index ff4be26..c5f4ae2 100644
 +         break;
 +
        switch (op_expr[0]->operation) {
+diff --git a/mesa-imported/glsl/opt_constant_propagation.cpp b/mesa-imported/glsl/opt_constant_propagation.cpp
+index cc57c48..729a052 100644
+--- a/mesa-imported/glsl/opt_constant_propagation.cpp
++++ b/mesa-imported/glsl/opt_constant_propagation.cpp
+@@ -42,3 +42,3 @@
+ #include "compiler/glsl_types.h"
+-#include "util/hash_table.h"
++#include "o2n_vars.h"
+ 
+@@ -46,34 +46,14 @@ namespace {
+ 
+-class acp_entry : public exec_node
+-{
+-public:
+-   /* override operator new from exec_node */
+-   DECLARE_LINEAR_ZALLOC_CXX_OPERATORS(acp_entry)
+-
+-   acp_entry(ir_variable *var, unsigned write_mask, ir_constant *constant)
+-   {
+-      assert(var);
+-      assert(constant);
+-      this->var = var;
+-      this->write_mask = write_mask;
+-      this->constant = constant;
+-      this->initial_values = write_mask;
+-   }
+-
+-   acp_entry(const acp_entry *src)
+-   {
+-      this->var = src->var;
+-      this->write_mask = src->write_mask;
+-      this->constant = src->constant;
+-      this->initial_values = src->initial_values;
+-   }
++/* The constant in each channel of a variable, and which of the constant's. */
++struct acp_entry {
++   ir_constant *constant[4];
++   unsigned char rhs_channel[4];
++};
+ 
++struct kill_entry {
+    ir_variable *var;
+-   ir_constant *constant;
+    unsigned write_mask;
+-
+-   /** Mask of values initially available in the constant. */
+-   unsigned initial_values;
+ };
+ 
++typedef std::vector<kill_entry> kill_list;
+ 
+@@ -85,10 +65,3 @@ public:
+       killed_all = false;
+-      mem_ctx = ralloc_context(0);
+-      this->lin_ctx = linear_alloc_parent(this->mem_ctx, 0);
+-      this->acp = new(mem_ctx) exec_list;
+-      this->kills = _mesa_pointer_hash_table_create(mem_ctx);
+-   }
+-   ~ir_constant_propagation_visitor()
+-   {
+-      ralloc_free(mem_ctx);
++      this->kills = &outer_kills;
+    }
+@@ -106,3 +79,3 @@ public:
+    void kill(ir_variable *ir, unsigned write_mask);
+-   void handle_if_block(exec_list *instructions, hash_table *kills, bool *killed_all);
++   void handle_if_block(exec_list *instructions, kill_list *kills, bool *killed_all);
+    void handle_loop(class ir_loop *, bool keep_acp);
+@@ -110,9 +83,8 @@ public:
+ 
+-   /** List of acp_entry: The available constants to propagate */
+-   exec_list *acp;
++   /** The available constants to propagate */
++   o2n_scoped_notes<acp_entry> acp;
+ 
+-   /**
+-    * Hash table of killed entries: maps variables to the mask of killed channels.
+-    */
+-   hash_table *kills;
++   /** What was assigned to in this block. */
++   kill_list *kills;
++   kill_list outer_kills;
+ 
+@@ -121,5 +93,2 @@ public:
+    bool killed_all;
+-
+-   void *mem_ctx;
+-   void *lin_ctx;
+ };
+@@ -169,2 +138,6 @@ ir_constant_propagation_visitor::constant_propagation(ir_rvalue **rvalue) {
+ 
++   const acp_entry *known = acp.look(deref->var);
++   if (!known)
++      return;
++
+    ir_constant_data data;
+@@ -174,3 +147,2 @@ ir_constant_propagation_visitor::constant_propagation(ir_rvalue **rvalue) {
+       int channel;
+-      acp_entry *found = NULL;
+ 
+@@ -188,19 +160,7 @@ ir_constant_propagation_visitor::constant_propagation(ir_rvalue **rvalue) {
+ 
+-      foreach_in_list(acp_entry, entry, this->acp) {
+-	 if (entry->var == deref->var && entry->write_mask & (1 << channel)) {
+-	    found = entry;
+-	    break;
+-	 }
+-      }
+-
+-      if (!found)
++      const ir_constant *const constant = known->constant[channel];
++      if (!constant)
+ 	 return;
+ 
+-      int rhs_channel = 0;
+-      for (int j = 0; j < 4; j++) {
+-	 if (j == channel)
+-	    break;
+-	 if (found->initial_values & (1 << j))
+-	    rhs_channel++;
+-      }
++      const int rhs_channel = known->rhs_channel[channel];
+ 
+@@ -208,21 +168,21 @@ ir_constant_propagation_visitor::constant_propagation(ir_rvalue **rvalue) {
+       case GLSL_TYPE_FLOAT:
+-	 data.f[i] = found->constant->value.f[rhs_channel];
++	 data.f[i] = constant->value.f[rhs_channel];
+ 	 break;
+       case GLSL_TYPE_DOUBLE:
+-	 data.d[i] = found->constant->value.d[rhs_channel];
++	 data.d[i] = constant->value.d[rhs_channel];
+ 	 break;
+       case GLSL_TYPE_INT:
+-	 data.i[i] = found->constant->value.i[rhs_channel];
++	 data.i[i] = constant->value.i[rhs_channel];
+ 	 break;
+       case GLSL_TYPE_UINT:
+-	 data.u[i] = found->constant->value.u[rhs_channel];
++	 data.u[i] = constant->value.u[rhs_channel];
+ 	 break;
+       case GLSL_TYPE_BOOL:
+-	 data.b[i] = found->constant->value.b[rhs_channel];
++	 data.b[i] = constant->value.b[rhs_channel];
+ 	 break;
+       case GLSL_TYPE_UINT64:
+-	 data.u64[i] = found->constant->value.u64[rhs_channel];
++	 data.u64[i] = constant->value.u64[rhs_channel];
+ 	 break;
+       case GLSL_TYPE_INT64:
+-	 data.i64[i] = found->constant->value.i64[rhs_channel];
++	 data.i64[i] = constant->value.i64[rhs_channel];
+ 	 break;
+@@ -252,14 +212,16 @@ ir_constant_propagation_visitor::visit_enter(ir_function_signature *ir)
+     */
+-   exec_list *orig_acp = this->acp;
+-   hash_table *orig_kills = this->kills;
++   kill_list *orig_kills = this->kills;
+    bool orig_killed_all = this->killed_all;
++   kill_list new_kills;
+ 
+-   this->acp = new(mem_ctx) exec_list;
+-   this->kills = _mesa_pointer_hash_table_create(mem_ctx);
++   this->kills = &new_kills;
+    this->killed_all = false;
+ 
++   const o2n_scoped_notes<acp_entry>::mark before = acp.enter();
++   acp.forget_all();
++
+    visit_list_elements(this, &ir->body);
+ 
++   acp.leave(before);
+    this->kills = orig_kills;
+-   this->acp = orig_acp;
+    this->killed_all = orig_killed_all;
+@@ -332,3 +294,3 @@ ir_constant_propagation_visitor::visit_enter(ir_call *ir)
+     */
+-   acp->make_empty();
++   acp.forget_all();
+    this->killed_all = true;
+@@ -339,9 +301,7 @@ ir_constant_propagation_visitor::visit_enter(ir_call *ir)
+ void
+-ir_constant_propagation_visitor::handle_if_block(exec_list *instructions, hash_table *kills, bool *killed_all)
++ir_constant_propagation_visitor::handle_if_block(exec_list *instructions, kill_list *kills, bool *killed_all)
+ {
+-   exec_list *orig_acp = this->acp;
+-   hash_table *orig_kills = this->kills;
++   kill_list *orig_kills = this->kills;
+    bool orig_killed_all = this->killed_all;
+ 
+-   this->acp = new(mem_ctx) exec_list;
+    this->kills = kills;
+@@ -349,6 +309,3 @@ ir_constant_propagation_visitor::handle_if_block(exec_list *instructions, hash_t
+ 
+-   /* Populate the initial acp with a constant of the original */
+-   foreach_in_list(acp_entry, a, orig_acp) {
+-      this->acp->push_tail(new(this->lin_ctx) acp_entry(a));
+-   }
++   const o2n_scoped_notes<acp_entry>::mark before = acp.enter();
+ 
+@@ -356,5 +313,6 @@ ir_constant_propagation_visitor::handle_if_block(exec_list *instructions, hash_t
+ 
++   acp.leave(before);
++
+    *killed_all = this->killed_all;
+    this->kills = orig_kills;
+-   this->acp = orig_acp;
+    this->killed_all = orig_killed_all;
+@@ -368,3 +326,3 @@ ir_constant_propagation_visitor::visit_enter(ir_if *ir)
+ 
+-   hash_table *new_kills = _mesa_pointer_hash_table_create(mem_ctx);
++   kill_list new_kills;
+    bool then_killed_all = false;
+@@ -372,15 +330,13 @@ ir_constant_propagation_visitor::visit_enter(ir_if *ir)
+ 
+-   handle_if_block(&ir->then_instructions, new_kills, &then_killed_all);
+-   handle_if_block(&ir->else_instructions, new_kills, &else_killed_all);
++   handle_if_block(&ir->then_instructions, &new_kills, &then_killed_all);
++   handle_if_block(&ir->else_instructions, &new_kills, &else_killed_all);
+ 
+    if (then_killed_all || else_killed_all) {
+-      acp->make_empty();
++      acp.forget_all();
+       killed_all = true;
+    } else {
+-      hash_table_foreach(new_kills, htk)
+-         kill((ir_variable *) htk->key, (uintptr_t) htk->data);
++      for (const kill_entry &k : new_kills)
++         kill(k.var, k.write_mask);
+    }
+ 
+-   _mesa_hash_table_destroy(new_kills, NULL);
+-
+    /* handle_if_block() already descended into the children. */
+@@ -392,15 +348,12 @@ ir_constant_propagation_visitor::handle_loop(ir_loop *ir, bool keep_acp)
+ {
+-   exec_list *orig_acp = this->acp;
+-   hash_table *orig_kills = this->kills;
++   kill_list *orig_kills = this->kills;
+    bool orig_killed_all = this->killed_all;
++   kill_list new_kills;
+ 
+-   this->acp = new(mem_ctx) exec_list;
+-   this->kills = _mesa_pointer_hash_table_create(mem_ctx);
++   this->kills = &new_kills;
+    this->killed_all = false;
+ 
+-   if (keep_acp) {
+-      foreach_in_list(acp_entry, a, orig_acp) {
+-         this->acp->push_tail(new(this->lin_ctx) acp_entry(a));
+-      }
+-   }
++   const o2n_scoped_notes<acp_entry>::mark before = acp.enter();
++   if (!keep_acp)
++      acp.forget_all();
+ 
+@@ -408,14 +361,12 @@ ir_constant_propagation_visitor::handle_loop(ir_loop *ir, bool keep_acp)
+ 
+-   if (this->killed_all) {
+-      orig_acp->make_empty();
+-   }
++   acp.leave(before);
++
++   if (this->killed_all)
++      acp.forget_all();
+ 
+-   hash_table *new_kills = this->kills;
+    this->kills = orig_kills;
+-   this->acp = orig_acp;
+    this->killed_all = this->killed_all || orig_killed_all;
+ 
+-   hash_table_foreach(new_kills, htk) {
+-      kill((ir_variable *) htk->key, (uintptr_t) htk->data);
+-   }
++   for (const kill_entry &k : new_kills)
++      kill(k.var, k.write_mask);
+ }
+@@ -449,21 +400,10 @@ ir_constant_propagation_visitor::kill(ir_variable *var, unsigned write_mask)
+    /* Remove any entries currently in the ACP for this kill. */
+-   foreach_in_list_safe(acp_entry, entry, this->acp) {
+-      if (entry->var == var) {
+-	 entry->write_mask &= ~write_mask;
+-	 if (entry->write_mask == 0)
+-	    entry->remove();
+-      }
++   const acp_entry *known = acp.look(var);
++   for (int i = 0; known && i < 4; i++) {
++      if (known->constant[i] && (write_mask & (1 << i)))
++	 acp.edit(var).constant[i] = NULL;
+    }
+ 
+-   /* Add this writemask of the variable to the hash table of killed
+-    * variables in this block.
+-    */
+-   hash_entry *kill_hash_entry = _mesa_hash_table_search(this->kills, var);
+-   if (kill_hash_entry) {
+-      uintptr_t new_write_mask = ((uintptr_t) kill_hash_entry->data) | write_mask;
+-      kill_hash_entry->data = (void *) new_write_mask;
+-      return;
+-   }
+-   /* Not already in the hash table.  Make new entry. */
+-   _mesa_hash_table_insert(this->kills, var, (void *) uintptr_t(write_mask));
++   const kill_entry k = { var, write_mask };
++   this->kills->push_back(k);
+ }
+@@ -477,4 +417,2 @@ ir_constant_propagation_visitor::add_constant(ir_assignment *ir)
+ {
+-   acp_entry *entry;
+-
+    if (ir->condition)
+@@ -506,4 +444,9 @@ ir_constant_propagation_visitor::add_constant(ir_assignment *ir)
+ 
+-   entry = new(this->lin_ctx) acp_entry(deref->var, ir->write_mask, constant);
+-   this->acp->push_tail(entry);
++   acp_entry &entry = acp.edit(deref->var);
++   for (int i = 0, from = 0; i < 4; i++) {
++      if (ir->write_mask & (1 << i)) {
++	 entry.constant[i] = constant;
++	 entry.rhs_channel[i] = from++;
++      }
++   }
+ }
+diff --git a/mesa-imported/glsl/opt_constant_variable.cpp b/mesa-imported/glsl/opt_constant_variable.cpp
+index a1fffd4..abc9ca8 100644
+--- a/mesa-imported/glsl/opt_constant_variable.cpp
++++ b/mesa-imported/glsl/opt_constant_variable.cpp
+@@ -38,3 +38,3 @@
+ #include "compiler/glsl_types.h"
+-#include "util/hash_table.h"
++#include "o2n_vars.h"
+ 
+@@ -56,3 +56,3 @@ public:
+ 
+-   struct hash_table *ht;
++   o2n_notes<assignment_entry> entries;
+ };
+@@ -61,19 +61,2 @@ public:
+ 
+-static struct assignment_entry *
+-get_assignment_entry(ir_variable *var, struct hash_table *ht)
+-{
+-   struct hash_entry *hte = _mesa_hash_table_search(ht, var);
+-   struct assignment_entry *entry;
+-
+-   if (hte) {
+-      entry = (struct assignment_entry *) hte->data;
+-   } else {
+-      entry = (struct assignment_entry *) calloc(1, sizeof(*entry));
+-      entry->var = var;
+-      _mesa_hash_table_insert(ht, var, entry);
+-   }
+-
+-   return entry;
+-}
+-
+ ir_visitor_status
+@@ -81,3 +64,3 @@ ir_constant_variable_visitor::visit(ir_variable *ir)
+ {
+-   struct assignment_entry *entry = get_assignment_entry(ir, this->ht);
++   struct assignment_entry *entry = entries.of(ir);
+    entry->our_scope = true;
+@@ -100,3 +83,3 @@ ir_constant_variable_visitor::visit_enter(ir_assignment *ir)
+ 
+-   entry = get_assignment_entry(ir->lhs->variable_referenced(), this->ht);
++   entry = entries.of(ir->lhs->variable_referenced());
+    assert(entry);
+@@ -161,3 +144,3 @@ ir_constant_variable_visitor::visit_enter(ir_call *ir)
+ 	 assert(var);
+-	 entry = get_assignment_entry(var, this->ht);
++	 entry = entries.of(var);
+ 	 entry->assignment_count++;
+@@ -172,3 +155,3 @@ ir_constant_variable_visitor::visit_enter(ir_call *ir)
+       assert(var);
+-      entry = get_assignment_entry(var, this->ht);
++      entry = entries.of(var);
+       entry->assignment_count++;
+@@ -188,8 +171,5 @@ do_constant_variable(exec_list *instructions)
+ 
+-   v.ht = _mesa_pointer_hash_table_create(NULL);
+    v.run(instructions);
+ 
+-   hash_table_foreach(v.ht, hte) {
+-      struct assignment_entry *entry = (struct assignment_entry *) hte->data;
+-
++   for (assignment_entry *entry : v.entries.all) {
+       if (entry->assignment_count == 1 && entry->constval && entry->our_scope) {
+@@ -198,6 +178,3 @@ do_constant_variable(exec_list *instructions)
+       }
+-      hte->data = NULL;
+-      free(entry);
+    }
+-   _mesa_hash_table_destroy(v.ht, NULL);
+ 
+diff --git a/mesa-imported/glsl/opt_copy_propagation_elements.cpp b/mesa-imported/glsl/opt_copy_propagation_elements.cpp
+index 0819099..03b5552 100644
+--- a/mesa-imported/glsl/opt_copy_propagation_elements.cpp
++++ b/mesa-imported/glsl/opt_copy_propagation_elements.cpp
+@@ -39,4 +39,3 @@
+ #include "compiler/glsl_types.h"
+-#include "util/hash_table.h"
+-#include "util/set.h"
++#include "o2n_vars.h"
+ 
+@@ -46,2 +45,9 @@ namespace {
+ 
++/* The variables that a variable is the source of. A list is never changed, but
++ * begun anew: the same one may still hold outside of the block. */
++struct reader {
++   ir_variable *var;
++   const reader *next;
++};
++
+ class acp_entry
+@@ -49,4 +55,2 @@ class acp_entry
+ public:
+-   DECLARE_LINEAR_ZALLOC_CXX_OPERATORS(acp_entry)
+-
+    /* If set, rhs_full indicates that this ACP entry represents a
+@@ -57,3 +61,2 @@ public:
+     */
+-
+    ir_variable *rhs_full;
+@@ -62,37 +65,31 @@ public:
+ 
+-   /* Set of variables that use the variable associated with this acp_entry as
+-    * RHS.  This has the "reverse references" of rhs_full/rhs_element.  It is
+-    * used to speed up invalidating those references when the acp_entry
+-    * changes.
+-    */
+-   set *dsts;
++   /* Those that use this variable as RHS, to find them when it changes. */
++   const reader *dsts;
+ };
+ 
++/* What is known where the pass is. Same rules as ever, but noted at the variables
++ * and taken back at the end of a block, in place of hash tables that are copied at
++ * its start. */
+ class copy_propagation_state {
+ public:
+-   DECLARE_RZALLOC_CXX_OPERATORS(copy_propagation_state);
++   typedef o2n_scoped_notes<acp_entry>::mark mark;
+ 
+-   static
+-   copy_propagation_state* create(void *mem_ctx)
+-   {
+-      return new (mem_ctx) copy_propagation_state(NULL);
+-   }
++   mark enter() { return notes.enter(); }
++   void leave(const mark &before) { notes.leave(before); }
++   void erase_all() { notes.forget_all(); }
++   const acp_entry *read(ir_variable *var) const { return notes.look(var); }
+ 
+-   copy_propagation_state* clone()
++   void erase(ir_variable *var, unsigned write_mask)
+    {
+-      return new (ralloc_parent(this)) copy_propagation_state(this);
+-   }
++      const acp_entry *known = notes.look(var);
++      if (!known)
++         return;
+ 
+-   void erase_all()
+-   {
+-      /* Individual elements were allocated from a linear allocator, so will
+-       * be destroyed when the state is destroyed.
+-       */
+-      _mesa_hash_table_clear(acp, NULL);
+-      fallback = NULL;
+-   }
++      bool copied = known->rhs_full != NULL;
++      for (int i = 0; i < 4; i++)
++         copied |= (write_mask & (1 << i)) && known->rhs_element[i];
++      if (!copied && !known->dsts)
++         return;
+ 
+-   void erase(ir_variable *var, unsigned write_mask)
+-   {
+-      acp_entry *entry = pull_acp(var);
++      acp_entry *entry = &notes.edit(var);
+       entry->rhs_full = NULL;
+@@ -113,5 +110,4 @@ public:
+       /* For any usage of our variable on the RHS, clear it out. */
+-      set_foreach(entry->dsts, set_entry) {
+-         ir_variable *dst_var = (ir_variable *)set_entry->key;
+-         acp_entry *dst_entry = pull_acp(dst_var);
++      for (const reader *r = entry->dsts; r; r = r->next) {
++         acp_entry *dst_entry = &notes.edit(r->var);
+          for (int i = 0; i < 4; i++) {
+@@ -122,14 +118,4 @@ public:
+             dst_entry->rhs_full = NULL;
+-         _mesa_set_remove(entry->dsts, set_entry);
+       }
+-   }
+-
+-   acp_entry *read(ir_variable *var)
+-   {
+-      for (copy_propagation_state *s = this; s != NULL; s = s->fallback) {
+-         hash_entry *ht_entry = _mesa_hash_table_search(s->acp, var);
+-         if (ht_entry)
+-            return (acp_entry *) ht_entry->data;
+-      }
+-      return NULL;
++      entry->dsts = NULL;
+    }
+@@ -138,3 +124,3 @@ public:
+    {
+-      acp_entry *lhs_entry = pull_acp(lhs);
++      acp_entry *lhs_entry = &notes.edit(lhs);
+       lhs_entry->rhs_full = NULL;
+@@ -151,4 +137,3 @@ public:
+ 
+-      acp_entry *rhs_entry = pull_acp(rhs);
+-      _mesa_set_add(rhs_entry->dsts, lhs);
++      add_to_dsts(rhs, lhs);
+    }
+@@ -157,3 +142,3 @@ public:
+    {
+-      acp_entry *lhs_entry = pull_acp(lhs);
++      acp_entry *lhs_entry = &notes.edit(lhs);
+       if (lhs_entry->rhs_full == rhs)
+@@ -171,4 +156,3 @@ public:
+       lhs_entry->rhs_full = rhs;
+-      acp_entry *rhs_entry = pull_acp(rhs);
+-      _mesa_set_add(rhs_entry->dsts, lhs);
++      add_to_dsts(rhs, lhs);
+ 
+@@ -182,2 +166,3 @@ public:
+ 
++private:
+    void remove_unused_var_from_dsts(acp_entry *lhs_entry, ir_variable *lhs, ir_variable *var)
+@@ -193,81 +178,53 @@ public:
+ 
+-      acp_entry *element = pull_acp(var);
+-      assert(element);
+-      _mesa_set_remove_key(element->dsts, lhs);
++      remove_from_dsts(var, lhs);
+    }
+ 
+-private:
+-   explicit copy_propagation_state(copy_propagation_state *fallback)
++   /* One that is in there already may be so twice. */
++   void add_to_dsts(ir_variable *var, ir_variable *lhs)
+    {
+-      this->fallback = fallback;
+-      /* Use 'this' as context for the table, no explicit destruction
+-       * needed later.
+-       */
+-      acp = _mesa_pointer_hash_table_create(this);
+-      lin_ctx = linear_alloc_parent(this, 0);
++      acp_entry *entry = &notes.edit(var);
++      if (entry->dsts && entry->dsts->var == lhs)
++         return;
++      reader *r = notes.node<reader>();
++      r->var = lhs;
++      r->next = entry->dsts;
++      entry->dsts = r;
+    }
+ 
+-   acp_entry *pull_acp(ir_variable *var)
++   void remove_from_dsts(ir_variable *var, ir_variable *to_remove)
+    {
+-      hash_entry *ht_entry = _mesa_hash_table_search(acp, var);
+-      if (ht_entry)
+-         return (acp_entry *) ht_entry->data;
+-
+-      /* If not found, create one and copy data from fallback if available. */
+-      acp_entry *entry = new(lin_ctx) acp_entry();
+-      _mesa_hash_table_insert(acp, var, entry);
+-
+-      bool found = false;
+-      for (copy_propagation_state *s = fallback; s != NULL; s = s->fallback) {
+-         hash_entry *fallback_ht_entry = _mesa_hash_table_search(s->acp, var);
+-         if (fallback_ht_entry) {
+-            acp_entry *fallback_entry = (acp_entry *) fallback_ht_entry->data;
+-            *entry = *fallback_entry;
+-            entry->dsts = _mesa_set_clone(fallback_entry->dsts, this);
+-            found = true;
+-            break;
+-         }
++      const reader *last = NULL;
++      const acp_entry *known = notes.look(var);
++      for (const reader *r = known ? known->dsts : NULL; r; r = r->next) {
++         if (r->var == to_remove)
++            last = r;
+       }
++      if (!last)
++         return;
+ 
+-      if (!found) {
+-         entry->dsts = _mesa_pointer_set_create(this);
++      /* The list up to the last such one again, without any of them. */
++      acp_entry *entry = &notes.edit(var);
++      const reader *r = entry->dsts;
++      const reader **end = &entry->dsts;
++      for (; r != last->next; r = r->next) {
++         if (r->var == to_remove)
++            continue;
++         reader *copy = notes.node<reader>();
++         copy->var = r->var;
++         *end = copy;
++         end = &copy->next;
+       }
+-
+-      return entry;
++      *end = last->next;
+    }
+ 
+-   void
+-   remove_from_dsts(ir_variable *var, ir_variable *to_remove)
+-   {
+-      acp_entry *entry = pull_acp(var);
+-      assert(entry);
+-      _mesa_set_remove_key(entry->dsts, to_remove);
+-   }
+-
+-   /** Available Copy to Propagate table, from variable to the entry
+-    *  containing the current sources that can be used. */
+-   hash_table *acp;
+-
+-   /** When a state is cloned, entries are copied on demand from fallback. */
+-   copy_propagation_state *fallback;
+-
+-   void *lin_ctx;
++   o2n_scoped_notes<acp_entry> notes;
+ };
+ 
+-class kill_entry : public exec_node
+-{
+-public:
+-   /* override operator new from exec_node */
+-   DECLARE_LINEAR_ZALLOC_CXX_OPERATORS(kill_entry)
+-
+-   kill_entry(ir_variable *var, int write_mask)
+-   {
+-      this->var = var;
+-      this->write_mask = write_mask;
+-   }
+-
++struct kill_entry {
+    ir_variable *var;
+-   unsigned int write_mask;
++   unsigned write_mask;
+ };
+ 
++typedef std::vector<kill_entry> kill_list;
++
+ class ir_copy_propagation_elements_visitor : public ir_rvalue_visitor {
+@@ -278,11 +235,4 @@ public:
+       this->killed_all = false;
+-      this->mem_ctx = ralloc_context(NULL);
+-      this->lin_ctx = linear_alloc_parent(this->mem_ctx, 0);
+       this->shader_mem_ctx = NULL;
+-      this->kills = new(mem_ctx) exec_list;
+-      this->state = copy_propagation_state::create(mem_ctx);
+-   }
+-   ~ir_copy_propagation_elements_visitor()
+-   {
+-      ralloc_free(mem_ctx);
++      this->kills = &outer_kills;
+    }
+@@ -302,6 +252,6 @@ public:
+    void add_copy(ir_assignment *ir);
+-   void kill(kill_entry *k);
+-   void handle_if_block(exec_list *instructions, exec_list *kills, bool *killed_all);
++   void kill(ir_variable *var, unsigned write_mask);
++   void handle_if_block(exec_list *instructions, kill_list *kills, bool *killed_all);
+ 
+-   copy_propagation_state *state;
++   copy_propagation_state state;
+ 
+@@ -311,3 +261,4 @@ public:
+     */
+-   exec_list *kills;
++   kill_list *kills;
++   kill_list outer_kills;
+ 
+@@ -317,5 +268,2 @@ public:
+ 
+-   /* Context for our local data structures. */
+-   void *mem_ctx;
+-   void *lin_ctx;
+    /* Context for allocating new shader nodes. */
+@@ -332,3 +280,3 @@ ir_copy_propagation_elements_visitor::visit(ir_dereference_variable *ir)
+ 
+-   const acp_entry *entry = state->read(ir->var);
++   const acp_entry *entry = state.read(ir->var);
+    if (entry && entry->rhs_full) {
+@@ -348,10 +296,11 @@ ir_copy_propagation_elements_visitor::visit_enter(ir_function_signature *ir)
+     */
+-   exec_list *orig_kills = this->kills;
++   kill_list *orig_kills = this->kills;
+    bool orig_killed_all = this->killed_all;
++   kill_list new_kills;
+ 
+-   this->kills = new(mem_ctx) exec_list;
++   this->kills = &new_kills;
+    this->killed_all = false;
+ 
+-   copy_propagation_state *orig_state = state;
+-   this->state = copy_propagation_state::create(mem_ctx);
++   const copy_propagation_state::mark before = state.enter();
++   state.erase_all();
+ 
+@@ -359,6 +308,4 @@ ir_copy_propagation_elements_visitor::visit_enter(ir_function_signature *ir)
+ 
+-   delete this->state;
+-   this->state = orig_state;
++   state.leave(before);
+ 
+-   ralloc_free(this->kills);
+    this->kills = orig_kills;
+@@ -375,10 +322,3 @@ ir_copy_propagation_elements_visitor::visit_leave(ir_assignment *ir)
+ 
+-   kill_entry *k;
+-
+-   if (lhs && var->type->is_vector())
+-      k = new(this->lin_ctx) kill_entry(var, ir->write_mask);
+-   else
+-      k = new(this->lin_ctx) kill_entry(var, ~0);
+-
+-   kill(k);
++   kill(var, lhs && var->type->is_vector() ? ir->write_mask : ~0u);
+ 
+@@ -450,3 +390,3 @@ ir_copy_propagation_elements_visitor::handle_rvalue(ir_rvalue **ir)
+ 
+-   const acp_entry *entry = state->read(var);
++   const acp_entry *entry = state.read(var);
+    if (entry) {
+@@ -518,3 +458,3 @@ ir_copy_propagation_elements_visitor::visit_enter(ir_call *ir)
+    if (!ir->callee->is_intrinsic()) {
+-      state->erase_all();
++      state.erase_all();
+       this->killed_all = true;
+@@ -522,3 +462,3 @@ ir_copy_propagation_elements_visitor::visit_enter(ir_call *ir)
+       if (ir->return_deref) {
+-         kill(new(this->lin_ctx) kill_entry(ir->return_deref->var, ~0));
++         kill(ir->return_deref->var, ~0u);
+       }
+@@ -532,3 +472,3 @@ ir_copy_propagation_elements_visitor::visit_enter(ir_call *ir)
+             ir_variable *var = ir->variable_referenced();
+-            kill(new(this->lin_ctx) kill_entry(var, ~0));
++            kill(var, ~0u);
+          }
+@@ -541,5 +481,5 @@ ir_copy_propagation_elements_visitor::visit_enter(ir_call *ir)
+ void
+-ir_copy_propagation_elements_visitor::handle_if_block(exec_list *instructions, exec_list *kills, bool *killed_all)
++ir_copy_propagation_elements_visitor::handle_if_block(exec_list *instructions, kill_list *kills, bool *killed_all)
+ {
+-   exec_list *orig_kills = this->kills;
++   kill_list *orig_kills = this->kills;
+    bool orig_killed_all = this->killed_all;
+@@ -549,5 +489,3 @@ ir_copy_propagation_elements_visitor::handle_if_block(exec_list *instructions, e
+ 
+-   /* Populate the initial acp with a copy of the original */
+-   copy_propagation_state *orig_state = state;
+-   this->state = orig_state->clone();
++   const copy_propagation_state::mark before = state.enter();
+ 
+@@ -555,4 +493,3 @@ ir_copy_propagation_elements_visitor::handle_if_block(exec_list *instructions, e
+ 
+-   delete this->state;
+-   this->state = orig_state;
++   state.leave(before);
+ 
+@@ -568,3 +505,3 @@ ir_copy_propagation_elements_visitor::visit_enter(ir_if *ir)
+ 
+-   exec_list *new_kills = new(mem_ctx) exec_list;
++   kill_list new_kills;
+    bool then_killed_all = false;
+@@ -572,15 +509,13 @@ ir_copy_propagation_elements_visitor::visit_enter(ir_if *ir)
+ 
+-   handle_if_block(&ir->then_instructions, new_kills, &then_killed_all);
+-   handle_if_block(&ir->else_instructions, new_kills, &else_killed_all);
++   handle_if_block(&ir->then_instructions, &new_kills, &then_killed_all);
++   handle_if_block(&ir->else_instructions, &new_kills, &else_killed_all);
+ 
+    if (then_killed_all || else_killed_all) {
+-      state->erase_all();
++      state.erase_all();
+       killed_all = true;
+    } else {
+-      foreach_in_list_safe(kill_entry, k, new_kills)
+-         kill(k);
++      for (const kill_entry &k : new_kills)
++         kill(k.var, k.write_mask);
+    }
+ 
+-   ralloc_free(new_kills);
+-
+    /* handle_if_block() already descended into the children. */
+@@ -592,16 +527,12 @@ ir_copy_propagation_elements_visitor::handle_loop(ir_loop *ir, bool keep_acp)
+ {
+-   exec_list *orig_kills = this->kills;
++   kill_list *orig_kills = this->kills;
+    bool orig_killed_all = this->killed_all;
++   kill_list new_kills;
+ 
+-   this->kills = new(mem_ctx) exec_list;
++   this->kills = &new_kills;
+    this->killed_all = false;
+ 
+-   copy_propagation_state *orig_state = state;
+-
+-   if (keep_acp) {
+-      /* Populate the initial acp with a copy of the original */
+-      this->state = orig_state->clone();
+-   } else {
+-      this->state = copy_propagation_state::create(mem_ctx);
+-   }
++   const copy_propagation_state::mark before = state.enter();
++   if (!keep_acp)
++      state.erase_all();
+ 
+@@ -609,9 +540,7 @@ ir_copy_propagation_elements_visitor::handle_loop(ir_loop *ir, bool keep_acp)
+ 
+-   delete this->state;
+-   this->state = orig_state;
++   state.leave(before);
+ 
+    if (this->killed_all)
+-      this->state->erase_all();
++      state.erase_all();
+ 
+-   exec_list *new_kills = this->kills;
+    this->kills = orig_kills;
+@@ -619,7 +548,4 @@ ir_copy_propagation_elements_visitor::handle_loop(ir_loop *ir, bool keep_acp)
+ 
+-   foreach_in_list_safe(kill_entry, k, new_kills) {
+-      kill(k);
+-   }
+-
+-   ralloc_free(new_kills);
++   for (const kill_entry &k : new_kills)
++      kill(k.var, k.write_mask);
+ }
+@@ -638,11 +564,8 @@ ir_copy_propagation_elements_visitor::visit_enter(ir_loop *ir)
+ void
+-ir_copy_propagation_elements_visitor::kill(kill_entry *k)
++ir_copy_propagation_elements_visitor::kill(ir_variable *var, unsigned write_mask)
+ {
+-   state->erase(k->var, k->write_mask);
+-
+-   /* If we were on a list, remove ourselves before inserting */
+-   if (k->next)
+-      k->remove();
++   state.erase(var, write_mask);
+ 
+-   this->kills->push_tail(k);
++   const kill_entry k = { var, write_mask };
++   this->kills->push_back(k);
+ }
+@@ -671,3 +594,3 @@ ir_copy_propagation_elements_visitor::add_copy(ir_assignment *ir)
+          }
+-         state->write_full(lhs_var, rhs->var);
++         state.write_full(lhs_var, rhs->var);
+          return;
+@@ -733,3 +656,3 @@ ir_copy_propagation_elements_visitor::add_copy(ir_assignment *ir)
+ 
+-   state->write_elements(lhs->var, rhs->var, write_mask, swizzle);
++   state.write_elements(lhs->var, rhs->var, write_mask, swizzle);
+ }
+diff --git a/mesa-imported/glsl/opt_dead_code.cpp b/mesa-imported/glsl/opt_dead_code.cpp
+index 1eff3f2..f23c6ea 100644
+--- a/mesa-imported/glsl/opt_dead_code.cpp
++++ b/mesa-imported/glsl/opt_dead_code.cpp
+@@ -33,3 +33,2 @@
+ #include "compiler/glsl_types.h"
+-#include "util/hash_table.h"
+ 
+@@ -52,4 +51,3 @@ do_dead_code(exec_list *instructions, bool uniform_locations_assigned)
+ 
+-   hash_table_foreach(v.ht, e) {
+-      ir_variable_refcount_entry *entry = (ir_variable_refcount_entry *)e->data;
++   for (ir_variable_refcount_entry *entry : v.entries.all) {
+ 
+@@ -90,3 +88,3 @@ do_dead_code(exec_list *instructions, bool uniform_locations_assigned)
+ 
+-      if (!entry->assign_list.is_empty()) {
++      if (entry->assignments) {
+ 	 /* Remove all the dead assignments to the variable we found.
+@@ -99,17 +97,4 @@ do_dead_code(exec_list *instructions, bool uniform_locations_assigned)
+ 
+-            while (!entry->assign_list.is_empty()) {
+-               struct assignment_entry *assignment_entry =
+-                  exec_node_data(struct assignment_entry,
+-                                 entry->assign_list.get_head_raw(), link);
+-
+-	       assignment_entry->assign->remove();
+-
+-	       if (debug) {
+-	          printf("Removed assignment to %s@%p\n",
+-		         entry->var->name, (void *) entry->var);
+-               }
+-
+-               assignment_entry->link.remove();
+-               free(assignment_entry);
+-            }
++            for (; entry->assignments; entry->assignments = entry->assignments->next)
++               entry->assignments->assign->remove();
+             progress = true;
+@@ -118,3 +103,3 @@ do_dead_code(exec_list *instructions, bool uniform_locations_assigned)
+ 
+-      if (entry->assign_list.is_empty()) {
++      if (!entry->assignments) {
+ 	 /* If there are no assignments or references to the variable left,
+diff --git a/mesa-imported/glsl/opt_dead_code_local.cpp b/mesa-imported/glsl/opt_dead_code_local.cpp
+index 3cbc441..88909c1 100644
+--- a/mesa-imported/glsl/opt_dead_code_local.cpp
++++ b/mesa-imported/glsl/opt_dead_code_local.cpp
+@@ -38,24 +38,11 @@
+ #include "ir_optimization.h"
++#include "o2n_history.h"
++#include "o2n_vars.h"
+ #include "compiler/glsl_types.h"
+ 
+-static bool debug = false;
+-
+ namespace {
+ 
+-class assignment_entry : public exec_node
+-{
+-public:
+-   /* override operator new from exec_node */
+-   DECLARE_LINEAR_ZALLOC_CXX_OPERATORS(assignment_entry)
+-
+-   assignment_entry(ir_variable *lhs, ir_assignment *ir)
+-   {
+-      assert(lhs);
+-      assert(ir);
+-      this->lhs = lhs;
+-      this->ir = ir;
+-      this->unused = ir->write_mask;
+-   }
+-
+-   ir_variable *lhs;
++/* An assignment of this basic block that may turn out to be for nothing. */
++struct assignment_entry {
++   assignment_entry *next;
+    ir_assignment *ir;
+@@ -66,5 +53,11 @@ public:
+ 
++/* Those of one variable, the oldest first. */
++struct assigned {
++   ir_variable *var;
++   assignment_entry *first;
++};
++
+ class kill_for_derefs_visitor : public ir_hierarchical_visitor {
+ public:
+-   kill_for_derefs_visitor(exec_list *assignments)
++   kill_for_derefs_visitor(o2n_notes<assigned> *assignments)
+    {
+@@ -75,17 +68,15 @@ public:
+    {
+-      foreach_in_list_safe(assignment_entry, entry, this->assignments) {
+-	 if (entry->lhs == var) {
+-	    if (var->type->is_scalar() || var->type->is_vector()) {
+-	       if (debug)
+-		  printf("used %s (0x%01x - 0x%01x)\n", entry->lhs->name,
+-			 entry->unused, used & 0xf);
+-	       entry->unused &= ~used;
+-	       if (!entry->unused)
+-		  entry->remove();
+-	    } else {
+-	       if (debug)
+-		  printf("used %s\n", entry->lhs->name);
+-	       entry->remove();
+-	    }
+-	 }
++      assigned *const of_var = assignments->known(var);
++      if (!of_var)
++         return;
++      if (!var->type->is_scalar() && !var->type->is_vector()) {
++         of_var->first = NULL;
++         return;
++      }
++      for (assignment_entry **at = &of_var->first; *at;) {
++         (*at)->unused &= ~used;
++         if ((*at)->unused)
++            at = &(*at)->next;
++         else
++            *at = (*at)->next;
+       }
+@@ -125,8 +116,5 @@ public:
+        */
+-      foreach_in_list_safe(assignment_entry, entry, this->assignments) {
+-         if (entry->lhs->data.mode == ir_var_shader_out) {
+-            if (debug)
+-               printf("kill %s\n", entry->lhs->name);
+-            entry->remove();
+-         }
++      for (assigned *of_var : assignments->all) {
++         if (of_var->var->data.mode == ir_var_shader_out)
++            of_var->first = NULL;
+       }
+@@ -137,3 +125,3 @@ public:
+ private:
+-   exec_list *assignments;
++   o2n_notes<assigned> *assignments;
+ };
+@@ -169,3 +157,3 @@ public:
+ static bool
+-process_assignment(void *lin_ctx, ir_assignment *ir, exec_list *assignments)
++process_assignment(ir_assignment *ir, o2n_notes<assigned> *assignments)
+ {
+@@ -197,2 +185,3 @@ process_assignment(void *lin_ctx, ir_assignment *ir, exec_list *assignments)
+    assert(var);
++   assigned *const of_var = assignments->of(var);
+ 
+@@ -208,9 +197,6 @@ process_assignment(void *lin_ctx, ir_assignment *ir, exec_list *assignments)
+ 
+-	 if (debug)
+-	    printf("looking for %s.0x%01x to remove\n", var->name,
+-		   ir->write_mask);
+-
+-	 foreach_in_list_safe(assignment_entry, entry, assignments) {
+-	    if (entry->lhs != var)
+-	       continue;
++	 for (assignment_entry **at = &of_var->first; *at;) {
++	    assignment_entry *const entry = *at;
++	    assignment_entry **const here = at;
++	    at = &entry->next;
+ 
+@@ -222,8 +208,2 @@ process_assignment(void *lin_ctx, ir_assignment *ir, exec_list *assignments)
+ 	    int remove = entry->unused & ir->write_mask;
+-	    if (debug) {
+-	       printf("%s 0x%01x - 0x%01x = 0x%01x\n",
+-		      var->name,
+-		      entry->ir->write_mask,
+-		      remove, entry->ir->write_mask & ~remove);
+-	    }
+ 	    if (remove) {
+@@ -231,8 +211,2 @@ process_assignment(void *lin_ctx, ir_assignment *ir, exec_list *assignments)
+ 
+-	       if (debug) {
+-		  printf("rewriting:\n  ");
+-		  entry->ir->print();
+-		  printf("\n");
+-	       }
+-
+ 	       entry->ir->write_mask &= ~remove;
+@@ -242,3 +216,4 @@ process_assignment(void *lin_ctx, ir_assignment *ir, exec_list *assignments)
+ 		  entry->ir->remove();
+-		  entry->remove();
++		  *here = entry->next;
++		  at = here;
+ 	       } else {
+@@ -263,7 +238,2 @@ process_assignment(void *lin_ctx, ir_assignment *ir, exec_list *assignments)
+ 							   channels);
+-		  if (debug) {
+-		     printf("to:\n  ");
+-		     entry->ir->print();
+-		     printf("\n");
+-		  }
+ 	       }
+@@ -275,13 +245,7 @@ process_assignment(void *lin_ctx, ir_assignment *ir, exec_list *assignments)
+ 	  */
+-	 if (debug)
+-	    printf("looking for %s to remove\n", var->name);
+-	 foreach_in_list_safe(assignment_entry, entry, assignments) {
+-	    if (entry->lhs == var) {
+-	       if (debug)
+-		  printf("removing %s\n", var->name);
+-	       entry->ir->remove();
+-	       entry->remove();
+-	       progress = true;
+-	    }
++	 for (assignment_entry *entry = of_var->first; entry; entry = entry->next) {
++	    entry->ir->remove();
++	    progress = true;
+ 	 }
++	 of_var->first = NULL;
+       }
+@@ -290,13 +254,9 @@ process_assignment(void *lin_ctx, ir_assignment *ir, exec_list *assignments)
+    /* Add this instruction to the assignment list available to be removed. */
+-   assignment_entry *entry = new(lin_ctx) assignment_entry(var, ir);
+-   assignments->push_tail(entry);
+-
+-   if (debug) {
+-      printf("add %s\n", var->name);
+-
+-      printf("current entries\n");
+-      foreach_in_list(assignment_entry, entry, assignments) {
+-	 printf("    %s (0x%01x)\n", entry->lhs->name, entry->unused);
+-      }
+-   }
++   assignment_entry **last = &of_var->first;
++   while (*last)
++      last = &(*last)->next;
++   assignment_entry *const entry = assignments->node<assignment_entry>();
++   entry->ir = ir;
++   entry->unused = ir->write_mask;
++   *last = entry;
+ 
+@@ -311,4 +271,3 @@ dead_code_local_basic_block(ir_instruction *first,
+    ir_instruction *ir, *ir_next;
+-   /* List of avaialble_copy */
+-   exec_list assignments;
++   o2n_notes<assigned> assignments;
+    bool *out_progress = (bool *)data;
+@@ -316,5 +275,2 @@ dead_code_local_basic_block(ir_instruction *first,
+ 
+-   void *ctx = ralloc_context(NULL);
+-   void *lin_ctx = linear_alloc_parent(ctx, 0);
+-
+    /* Safe looping, since process_assignment */
+@@ -324,11 +280,7 @@ dead_code_local_basic_block(ir_instruction *first,
+ 
+-      if (debug) {
+-	 ir->print();
+-	 printf("\n");
+-      }
+-
+       if (ir_assign) {
+-	 progress = process_assignment(lin_ctx, ir_assign, &assignments) ||
+-                    progress;
+-      } else {
++	 progress = process_assignment(ir_assign, &assignments) || progress;
++      } else if (ir != last) {
++	 /* What the last one uses is of no matter: the list ends with it. It is
++	  * mostly an if or a loop, with all of its contents. */
+ 	 kill_for_derefs_visitor kill(&assignments);
+@@ -341,3 +293,3 @@ dead_code_local_basic_block(ir_instruction *first,
+    *out_progress = progress;
+-   ralloc_free(ctx);
++   o2n_quiet_changes += progress;
+ }
+diff --git a/mesa-imported/glsl/propagate_invariance.cpp b/mesa-imported/glsl/propagate_invariance.cpp
+index b3f1d81..672f4c6 100644
+--- a/mesa-imported/glsl/propagate_invariance.cpp
++++ b/mesa-imported/glsl/propagate_invariance.cpp
+@@ -44,2 +44,3 @@
+ #include "ir_optimization.h"
++#include "o2n_history.h"
+ #include "compiler/glsl_types.h"
+@@ -123,2 +124,3 @@ propagate_invariance(exec_list *instructions)
+       visit_list_elements(&visitor, instructions);
++      o2n_quiet_changes += visitor.progress;
+    } while (visitor.progress);
 diff --git a/mesa-imported/state_tracker/meson.build b/mesa-imported/state_tracker/meson.build
 index 9b441ae..8bd360b 100644
 --- a/mesa-imported/state_tracker/meson.build
@@ -2464,7 +4128,7 @@ index 0000000..3734e75
 +
 +#endif
 diff --git a/mesa-imported/state_tracker/st_glsl_to_tgsi.cpp b/mesa-imported/state_tracker/st_glsl_to_tgsi.cpp
-index 8ee1094..6d558ba 100644
+index 8ee1094..37dfbee 100644
 --- a/mesa-imported/state_tracker/st_glsl_to_tgsi.cpp
 +++ b/mesa-imported/state_tracker/st_glsl_to_tgsi.cpp
 @@ -33,2 +33,4 @@
@@ -2472,11 +4136,15 @@ index 8ee1094..6d558ba 100644
 +#include "st_channel_lists.h"
 +#include "st_ubo_offset.h"
  
-@@ -59,2 +61,3 @@
+@@ -36,2 +38,3 @@
+ #include "glsl/ir_optimization.h" // fincs-edit
++#include "glsl/o2n_history.h"
+ #include "glsl/program.h" // fincs-edit
+@@ -59,2 +62,3 @@
  #include "st_format.h"
 +#include <numeric>
  //#include "st_nir.h" // fincs-edit
-@@ -1644,23 +1647,8 @@ glsl_to_tgsi_visitor::visit_expression(ir_expression* ir, st_src_reg *op)
+@@ -1644,23 +1648,8 @@ glsl_to_tgsi_visitor::visit_expression(ir_expression* ir, st_src_reg *op)
     {
 -      /* The X component contains 1 or -1 depending on whether the framebuffer
 -       * is a FBO or the window system buffer, respectively.
@@ -2504,7 +4172,7 @@ index 8ee1094..6d558ba 100644
 -           TGSI_OPCODE_DDY_FINE : TGSI_OPCODE_DDY, result_dst, temp);
 +           TGSI_OPCODE_DDY_FINE : TGSI_OPCODE_DDY, result_dst, op[0]);
        break;
-@@ -2200,2 +2188,22 @@ glsl_to_tgsi_visitor::visit_expression(ir_expression* ir, st_src_reg *op)
+@@ -2200,2 +2189,22 @@ glsl_to_tgsi_visitor::visit_expression(ir_expression* ir, st_src_reg *op)
  
 +         /* Below, the constant part of the offset picks the component. A shader
 +          * that goes through its constants word by word only knows it when it
@@ -2527,7 +4195,7 @@ index 8ee1094..6d558ba 100644
 +         }
 +
           cbuf.swizzle = swizzle_for_size(ir->type->vector_elements);
-@@ -2264,25 +2272,6 @@ glsl_to_tgsi_visitor::visit_expression(ir_expression* ir, st_src_reg *op)
+@@ -2264,25 +2273,6 @@ glsl_to_tgsi_visitor::visit_expression(ir_expression* ir, st_src_reg *op)
        break;
 -   case ir_binop_interpolate_at_offset: {
 -      /* The y coordinate needs to be flipped for the default fb */
@@ -2556,7 +4224,7 @@ index 8ee1094..6d558ba 100644
        break;
 -   }
     case ir_binop_interpolate_at_sample:
-@@ -5143,6 +5132,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
+@@ -5143,6 +5133,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
  {
 -   glsl_to_tgsi_instruction **acp = rzalloc_array(mem_ctx,
 -                                                  glsl_to_tgsi_instruction *,
@@ -2564,17 +4232,17 @@ index 8ee1094..6d558ba 100644
 -   int *acp_level = rzalloc_array(mem_ctx, int, this->next_temp * 4);
 +   copy_table acp(this->next_temp);
     int level = 0;
-@@ -5177,3 +5163,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
+@@ -5177,3 +5164,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
  
 -            assert(acp_level[acp_base + src_chan] <= level);
 +            assert(acp.level_of(acp_base + src_chan) <= level);
  
-@@ -5217,3 +5203,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
+@@ -5217,3 +5204,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
           /* End of a basic block, clear the ACP entirely. */
 -         memset(acp, 0, sizeof(*acp) * this->next_temp * 4);
 +         acp.forget_all();
           break;
-@@ -5230,11 +5216,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
+@@ -5230,11 +5217,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
            */
 -         for (int r = 0; r < this->next_temp; r++) {
 -            for (int c = 0; c < 4; c++) {
@@ -2587,12 +4255,12 @@ index 8ee1094..6d558ba 100644
 -         }
 +         acp.forget_since(level);
           if (inst->op == TGSI_OPCODE_ENDIF)
-@@ -5252,3 +5230,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
+@@ -5252,3 +5231,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
                  */
 -               memset(acp, 0, sizeof(*acp) * this->next_temp * 4);
 +               acp.forget_all();
              } else if (inst->dst[d].file == PROGRAM_OUTPUT &&
-@@ -5258,11 +5236,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
+@@ -5258,11 +5237,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
                  */
 -               for (int r = 0; r < this->next_temp; r++) {
 -                  for (int c = 0; c < 4; c++) {
@@ -2605,12 +4273,12 @@ index 8ee1094..6d558ba 100644
 -               }
 +               acp.forget_outputs();
              } else if (inst->dst[d].file == PROGRAM_TEMPORARY ||
-@@ -5273,3 +5243,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
+@@ -5273,3 +5244,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
                       if (inst->dst[d].writemask & (1 << c))
 -                        acp[4 * inst->dst[d].index + c] = NULL;
 +                        acp.forget(4 * inst->dst[d].index + c);
                    }
-@@ -5278,16 +5248,4 @@ glsl_to_tgsi_visitor::copy_propagate(void)
+@@ -5278,16 +5249,4 @@ glsl_to_tgsi_visitor::copy_propagate(void)
                 /* Clear where it's used as src. */
 -               for (int r = 0; r < this->next_temp; r++) {
 -                  for (int c = 0; c < 4; c++) {
@@ -2629,23 +4297,23 @@ index 8ee1094..6d558ba 100644
 +               acp.forget_readers(inst->dst[d].file, inst->dst[d].index,
 +                                  inst->dst[d].writemask);
              }
-@@ -5314,4 +5272,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
+@@ -5314,4 +5273,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
              if (inst->dst[0].writemask & (1 << i)) {
 -               acp[4 * inst->dst[0].index + i] = inst;
 -               acp_level[4 * inst->dst[0].index + i] = level;
 +               acp.add(4 * inst->dst[0].index + i, inst, level);
              }
-@@ -5321,4 +5278,2 @@ glsl_to_tgsi_visitor::copy_propagate(void)
+@@ -5321,4 +5279,2 @@ glsl_to_tgsi_visitor::copy_propagate(void)
  
 -   ralloc_free(acp_level);
 -   ralloc_free(acp);
  }
-@@ -5357,3 +5312,3 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
+@@ -5357,3 +5313,3 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
                                                       this->next_temp * 4);
 -   int *write_level = rzalloc_array(mem_ctx, int, this->next_temp * 4);
 +   channel_lists written_at(this->next_temp * 4); /* the lists: IF levels */
     int level = 0;
-@@ -5386,11 +5341,5 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
+@@ -5386,11 +5342,5 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
            */
 -         for (int r = 0; r < this->next_temp; r++) {
 -            for (int c = 0; c < 4; c++) {
@@ -2660,21 +4328,21 @@ index 8ee1094..6d558ba 100644
 +         for (int c; (c = written_at.first(level)) != channel_lists::NONE; )
 +            written_at.put(c, level - 1);
           if (inst->op == TGSI_OPCODE_ENDIF)
-@@ -5483,3 +5432,3 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
+@@ -5483,3 +5433,3 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
                    if (writes[4 * inst->dst[i].index + c]) {
 -                     if (write_level[4 * inst->dst[i].index + c] < level)
 +                     if (written_at.list_of(4 * inst->dst[i].index + c) < level)
                          continue;
-@@ -5489,3 +5438,3 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
+@@ -5489,3 +5439,3 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
                    writes[4 * inst->dst[i].index + c] = inst;
 -                  write_level[4 * inst->dst[i].index + c] = level;
 +                  written_at.put(4 * inst->dst[i].index + c, level);
                 }
-@@ -5529,3 +5478,2 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
+@@ -5529,3 +5479,2 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
  
 -   ralloc_free(write_level);
     ralloc_free(writes);
-@@ -7155,2 +7103,35 @@ out:
+@@ -7155,2 +7104,35 @@ out:
  
 +/* uam skips the merge of registers by live range: the code generator makes values
 + * of its own from the temporaries. But TGSI cannot number more than 65536 of them
@@ -2710,7 +4378,7 @@ index 8ee1094..6d558ba 100644
 +}
 +
  /**
-@@ -7248,11 +7229,4 @@ get_mesa_program_tgsi(struct gl_context *ctx,
+@@ -7248,11 +7230,4 @@ get_mesa_program_tgsi(struct gl_context *ctx,
  
 -   if (!skip_merge_registers) {
 -      v->split_arrays();
@@ -2724,7 +4392,7 @@ index 8ee1094..6d558ba 100644
 +   if (!skip_merge_registers)
 +      merge_temporaries(v);
  
-@@ -7260,2 +7234,13 @@ get_mesa_program_tgsi(struct gl_context *ctx,
+@@ -7260,2 +7235,13 @@ get_mesa_program_tgsi(struct gl_context *ctx,
  
 +   if (skip_merge_registers && count_temporaries(v) > max_temporaries) {
 +      merge_temporaries(v);
@@ -2738,6 +4406,30 @@ index 8ee1094..6d558ba 100644
 +   }
 +
     /* Write the END instruction. */
+@@ -7539,2 +7525,3 @@ st_link_shader(struct gl_context *ctx, struct gl_shader_program *prog)
+ 
++      o2n_history past;
+       if (ctx->Const.GLSLOptimizeConservatively) {
+@@ -7543,5 +7530,6 @@ st_link_shader(struct gl_context *ctx, struct gl_shader_program *prog)
+             do_common_optimization(ir, true, true, options,
+-                                   ctx->Const.NativeIntegers);
++                                   ctx->Const.NativeIntegers, past);
+             lower_if_to_cond_assign((gl_shader_stage)i, ir,
+                                     options->MaxIfDepth, if_threshold);
++            ++past.version;
+          } while (has_unsupported_control_flow(ir, options));
+@@ -7552,5 +7540,8 @@ st_link_shader(struct gl_context *ctx, struct gl_shader_program *prog)
+             progress = do_common_optimization(ir, true, true, options,
+-                                              ctx->Const.NativeIntegers);
+-            progress |= lower_if_to_cond_assign((gl_shader_stage)i, ir,
+-                                                options->MaxIfDepth, if_threshold);
++                                              ctx->Const.NativeIntegers, past);
++            if (lower_if_to_cond_assign((gl_shader_stage)i, ir,
++                                        options->MaxIfDepth, if_threshold)) {
++               ++past.version;
++               progress = true;
++            }
+          } while (progress);
 diff --git a/mesa-imported/state_tracker/st_glsl_to_tgsi_temprename.cpp b/mesa-imported/state_tracker/st_glsl_to_tgsi_temprename.cpp
 index 210c25e..47a7a5d 100644
 --- a/mesa-imported/state_tracker/st_glsl_to_tgsi_temprename.cpp
