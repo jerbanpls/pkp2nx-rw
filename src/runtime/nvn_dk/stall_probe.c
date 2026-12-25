@@ -478,7 +478,7 @@ static uint32_t call_pool(NvnCall *c)
         }
         return 0;
     default: /* 0: its block now; else the block goes away */
-        return pool_block(slot, c->a[1] != 0);
+        return c->a[1] ? pool_close(slot) : pool_ready(slot);
     }
 }
 
@@ -488,7 +488,7 @@ static uint32_t call_vmap(NvnCall *c)
     if (!slot || slot > NVN_MAX_POOLS) {
         return k_fail;
     }
-    (void)pool_block(slot, false); /* the range; none if page mapping failed its test */
+    (void)pool_ready(slot); /* the range; none if page mapping failed its test */
     return o2n_nvn_vmap(slot, c->p[0], (uint32_t)c->a[1]);
 }
 
