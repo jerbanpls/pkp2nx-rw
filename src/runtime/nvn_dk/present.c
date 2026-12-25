@@ -509,7 +509,7 @@ static void fp_totals(uint64_t t[TOT_COUNT])
     t[TOT_LOAD] = g_loads.ticks;
     t[TOT_LOAD_READ] = g_loads.read_ticks;
     t[TOT_LOAD_N] = g_loads.n;
-    const O2nNvnCbStats *s = &g_o2n_nvn_cb_stats;
+    const O2nNvnCbStats *s = &g_o2n_nvn_rec.stats;
     t[TOT_CB_CMD] = __atomic_load_n(&s->calls[O2N_NVN_OUT_OF_COMMAND_MEMORY], __ATOMIC_RELAXED);
     t[TOT_CB_CTL] = __atomic_load_n(&s->calls[O2N_NVN_OUT_OF_CONTROL_MEMORY], __ATOMIC_RELAXED);
     t[TOT_CB_TICKS] = __atomic_load_n(&s->ticks, __ATOMIC_RELAXED);
@@ -569,7 +569,7 @@ static void fp_note_present(FpFrame *f, uint64_t now, uint32_t group, uint32_t s
     f->tick = now;
     fp_totals(f->tot);
     f->wait_max = take_longest(&g_nvn_waited.longest);
-    f->cb_max = take_longest(&g_o2n_nvn_cb_stats.ticks_max);
+    f->cb_max = take_longest(&g_o2n_nvn_rec.stats.ticks_max);
     o2n_ipc_frame_longest(&f->ipc.ticks, &f->ipc.handle, &f->ipc.cmd);
     for (uint32_t i = 0; i < FP_BUSIEST; i++) {
         const O2nTopItem *const thread = busiest(i);

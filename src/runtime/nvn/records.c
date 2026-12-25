@@ -22,7 +22,7 @@ static void nvnCommandBufferSetMemoryCallback(O2nNvnCmd *cmd, O2nNvnMemCb more)
 
 static void nvnCommandBufferAddControlMemory(O2nNvnCmd *cmd, void *mem, size_t bytes)
 {
-    o2n_nvn_cmd_add_control(cmd, mem, bytes);
+    o2n_nvn_cmd_add(cmd, O2N_NVN_OUT_OF_CONTROL_MEMORY, mem, bytes);
 }
 
 /* The pool's memory now holds records the CPU reads (NvnPoolHost.cmdmem).
@@ -70,7 +70,7 @@ static void nvnCommandBufferAddCommandMemory(O2nNvnCmd *c, const NvnPool *p, int
         n = room;
     }
     cmdmem_note(p);
-    o2n_nvn_cmd_add_command(c, p->mem + off, n);
+    o2n_nvn_cmd_add(c, O2N_NVN_OUT_OF_COMMAND_MEMORY, p->mem + off, n);
 }
 
 static bool nvnCommandBufferInitialize(O2nNvnCmd *cmd, void *dev)

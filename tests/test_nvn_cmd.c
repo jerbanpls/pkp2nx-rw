@@ -17,8 +17,8 @@ static void memory_callback(void *p,int event,size_t min,void *data)
     (void)data;
     if(event!=0 && event!=1) { CHECK(0); return; }
     ++callbacks[event];
-    if(event==0) { CHECK(min>=512); o2n_nvn_cmd_add_command(p,cmd2,sizeof cmd2); }
-    else { CHECK(min>=256); o2n_nvn_cmd_add_control(p,ctl2,sizeof ctl2); }
+    if(event==0) { CHECK(min>=512); o2n_nvn_cmd_add(p,O2N_NVN_OUT_OF_COMMAND_MEMORY,cmd2,sizeof cmd2); }
+    else { CHECK(min>=256); o2n_nvn_cmd_add(p,O2N_NVN_OUT_OF_CONTROL_MEMORY,ctl2,sizeof ctl2); }
 }
 
 static void check_record(void *ctx,uint32_t op,const void *payload,uint32_t size)
@@ -29,8 +29,8 @@ static void check_record(void *ctx,uint32_t op,const void *payload,uint32_t size
 static void setup(O2nNvnCmd *c,void *a,void *b)
 {
     o2n_nvn_cmd_init(c,NULL);
-    o2n_nvn_cmd_add_command(c,a,4096);
-    o2n_nvn_cmd_add_control(c,b,4096);
+    o2n_nvn_cmd_add(c,O2N_NVN_OUT_OF_COMMAND_MEMORY,a,4096);
+    o2n_nvn_cmd_add(c,O2N_NVN_OUT_OF_CONTROL_MEMORY,b,4096);
     o2n_nvn_cmd_begin(c);
 }
 int main(int argc,char **argv)
@@ -64,7 +64,7 @@ int main(int argc,char **argv)
     CHECK(handle && o2n_nvn_cmd_pieces(handle,100)==2);
     O2nNvnWalk walk;
     records=0;
-    o2n_nvn_cmd_walk(handle,check_record,NULL,&walk);
+    walk=o2n_nvn_cmd_walk(handle,check_record,NULL);
     CHECK(walk.records==3 && walk.pieces==2 && !walk.bad && records==3);
     uint64_t flat[3];
     o2n_nvn_cmd_flatten(handle,flat,2);
@@ -73,14 +73,14 @@ int main(int argc,char **argv)
     CHECK(o2n_nvn_cmd_call(&d,handle));
     uint64_t called=o2n_nvn_cmd_end(&d);
     records=0;
-    o2n_nvn_cmd_walk(called,check_record,NULL,&walk);
+    walk=o2n_nvn_cmd_walk(called,check_record,NULL);
     CHECK(records==3 && !walk.bad);
     setup(&d,cmd2,ctl2);
     CHECK(o2n_nvn_cmd_copy(&d,handle,12));
     uint64_t copied=o2n_nvn_cmd_end(&d);
     memset(cmd,0,sizeof cmd);
     records=0;
-    o2n_nvn_cmd_walk(copied,check_record,NULL,&walk);
+    walk=o2n_nvn_cmd_walk(copied,check_record,NULL);
     CHECK(records==3 && !walk.bad);
     CHECK(!o2n_nvn_cmd_put(&d,0,8));
     o2n_nvn_cmd_fini(&d);
@@ -88,26 +88,26 @@ int main(int argc,char **argv)
     O2nNvnCmd e={0};
     o2n_nvn_cmd_init(&e,NULL);
     o2n_nvn_cmd_set_callback(&e,memory_callback);
-    o2n_nvn_cmd_add_command(&e,cmd,16);
-    o2n_nvn_cmd_add_control(&e,ctl,16);
+    o2n_nvn_cmd_add(&e,O2N_NVN_OUT_OF_COMMAND_MEMORY,cmd,16);
+    o2n_nvn_cmd_add(&e,O2N_NVN_OUT_OF_CONTROL_MEMORY,ctl,16);
     o2n_nvn_cmd_begin(&e);
     CHECK(o2n_nvn_cmd_put(&e,10,8));
     o2n_nvn_cmd_split(&e);
     CHECK(o2n_nvn_cmd_put(&e,11,8));
     handle=o2n_nvn_cmd_end(&e);
     CHECK(handle && callbacks[0]==1 && callbacks[1]==1);
-    o2n_nvn_cmd_walk(handle,NULL,NULL,&walk);
+    walk=o2n_nvn_cmd_walk(handle,NULL,NULL);
     CHECK(walk.links==1 && walk.records==2 && !walk.bad);
     o2n_nvn_cmd_fini(&e);
-    g_o2n_nvn_cmd_spill=true;
-    g_o2n_nvn_spill_alloc=alloc_spill;
-    g_o2n_nvn_spill_free=free_spill;
+    g_o2n_nvn_rec.spill=true;
+    g_o2n_nvn_rec.block_take=alloc_spill;
+    g_o2n_nvn_rec.block_give=free_spill;
     o2n_nvn_cmd_init(&e,NULL);
     o2n_nvn_cmd_begin(&e);
     for(unsigned i=0;i<80;++i) CHECK(o2n_nvn_cmd_put(&e,1,24));
     handle=o2n_nvn_cmd_end(&e);
     CHECK(handle && allocated==4 && !e.cmd_used && !e.ctl_used);
-    o2n_nvn_cmd_walk(handle,NULL,NULL,&walk);
+    walk=o2n_nvn_cmd_walk(handle,NULL,NULL);
     CHECK(walk.records==80 && walk.pieces==3 && !walk.bad);
     o2n_nvn_cmd_fini(&e);
     CHECK(freed==allocated);

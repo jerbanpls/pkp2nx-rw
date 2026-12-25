@@ -200,9 +200,9 @@ static void spill_give(void *block)
    so that one comes last. */
 void o2n_gpu_arena_spill_hooks(void)
 {
-    g_o2n_nvn_spill_owns = o2n_gpu_arena_owns;
-    g_o2n_nvn_spill_free = spill_give;
-    __atomic_store_n(&g_o2n_nvn_spill_alloc, spill_take, __ATOMIC_RELEASE);
+    g_o2n_nvn_rec.block_ours = o2n_gpu_arena_owns;
+    g_o2n_nvn_rec.block_give = spill_give;
+    __atomic_store_n(&g_o2n_nvn_rec.block_take, spill_take, __ATOMIC_RELEASE);
 }
 
 /* --- memory for deko3d ------------------------------------------------------------ */

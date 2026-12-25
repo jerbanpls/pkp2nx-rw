@@ -26,7 +26,7 @@ static struct {
     FrEntry ring[FR_N];
 } g_flight[DIAG_QUEUES];
 /* What the record in replay lies further on in the game's memory than the copy
-   its handler reads; 0: it is read in place (o2n_nvn_cmd_walk_win_inline). */
+   its handler reads; 0: it is read in place (o2n_nvn_cmd_walk_inline). */
 static intptr_t g_rec_delta;
 
 /* Where record rec of queue qi has its entry; NULL if that queue has none. */

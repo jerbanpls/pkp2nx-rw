@@ -213,7 +213,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
    blocks), so every load of a record goes to memory, and the next record
    cannot be found before this one's size is in. Copying a stretch first
    replaces those by loads that need not wait for each other, and the records
-   then come from the CPU's cache (o2n_nvn_cmd_walk_win_inline). Where the
+   then come from the CPU's cache (o2n_nvn_cmd_walk_inline). Where the
    command memory is cached that copy is only extra work. Which way wins
    depends on the scene, so the replay measures: a trial plays each pair of
    frames once each way, then the faster way holds. Service thread only. */
@@ -364,9 +364,9 @@ static __attribute__((noinline)) O2nNvnWalk list_walk(NvnQueueHost *q, uint64_t 
              queue_index(q) + 1);
     } else {
         g_replaying = true; /* an error in here ends the submit: service_guard_hit */
-        o2n_nvn_cmd_walk_win_inline(handle, replay_rec, q,
-                                    g_read.way == READ_COPIED ? g_read_window : NULL, READ_WINDOW,
-                                    &g_rec_delta, &walk);
+        const O2nNvnReadWindow win = {g_read.way == READ_COPIED ? g_read_window : NULL,
+                                      READ_WINDOW, &g_rec_delta};
+        o2n_nvn_cmd_walk_inline(handle, replay_rec, q, &win, &walk);
         g_replaying = false;
     }
     list_condition(q, false);

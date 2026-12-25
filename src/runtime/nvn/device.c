@@ -39,7 +39,7 @@ static bool nvnDeviceInitialize(NvnDev *dev, const NvnDevBuilder *b)
 {
     FIRST("nvnDeviceInitialize");
     /* The recorder (o2n/nvn_cmd.h) times the game's memory callbacks. */
-    g_o2n_nvn_cb_clock = armGetSystemTick;
+    g_o2n_nvn_rec.clock = armGetSystemTick;
     *dev = (NvnDev){.flags = b->flags, .magic = NVN_DEV_MAGIC};
     g_nvn.depth = dev->depth = NVN_DEPTH_NEAR_IS_MINUS_W;
     g_nvn.origin = dev->origin = NVN_ORIGIN_LOWER_LEFT;

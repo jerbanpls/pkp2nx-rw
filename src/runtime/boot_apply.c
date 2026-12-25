@@ -299,8 +299,8 @@ static void apply_commands(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
     const uint32_t ask = gi->nvn_command_ask;
-    g_o2n_nvn_cmd_remember = ask == O2N_NVN_ASK_REMEMBER;
-    if (g_o2n_nvn_cmd_remember) {
+    g_o2n_nvn_rec.remember = ask == O2N_NVN_ASK_REMEMBER;
+    if (g_o2n_nvn_rec.remember) {
         PROFILE("when the game sets up a command buffer again, its first ask for command "
                 "memory is for what the last round wrote, up to %u KiB (nvn_command_ask "
                 "remember)",
@@ -318,21 +318,21 @@ static void apply_commands(void)
     }
     if (gi->nvn_command_min && gi->nvn_command_min != O2N_NVN_CMD_MIN_DEFAULT) {
         o2n_nvn_set_command_min(gi->nvn_command_min);
-        g_o2n_nvn_cmd_min = gi->nvn_command_min;
+        g_o2n_nvn_rec.cmd_min = gi->nvn_command_min;
         PROFILE("the device's least command memory is %u bytes, and the runtime asks the "
                 "game's command memory callback for at least that (nvn_command_min; the "
                 "Switch 2 driver's is %u)",
                 gi->nvn_command_min, O2N_NVN_CMD_MIN_DEFAULT);
     }
-    g_o2n_nvn_cmd_spill_alt = ask == O2N_NVN_ASK_ALTERNATE;
-    g_o2n_nvn_cmd_spill = ask == O2N_NVN_ASK_SPILL || g_o2n_nvn_cmd_spill_alt;
-    if (g_o2n_nvn_cmd_spill) {
+    g_o2n_nvn_rec.spill_alt = ask == O2N_NVN_ASK_ALTERNATE;
+    g_o2n_nvn_rec.spill = ask == O2N_NVN_ASK_SPILL || g_o2n_nvn_rec.spill_alt;
+    if (g_o2n_nvn_rec.spill) {
         o2n_gpu_arena_spill_hooks();
         PROFILE("a command buffer the game finalized and set up again goes on in the "
                 "runtime's own memory when its command or control memory runs out, instead of "
                 "the game's memory callback%s (nvn_command_ask %s)",
-                g_o2n_nvn_cmd_spill_alt ? ", in turns" : "",
-                g_o2n_nvn_cmd_spill_alt ? "alternate" : "spill");
+                g_o2n_nvn_rec.spill_alt ? ", in turns" : "",
+                g_o2n_nvn_rec.spill_alt ? "alternate" : "spill");
     }
 }
 

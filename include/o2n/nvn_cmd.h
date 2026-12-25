@@ -16,9 +16,9 @@
 #define O2N_NVN_CMD_MAGIC 0x434E5632u /* a live command buffer */
 #define O2N_NVN_CMD_DONE  0x464E5632u /* a finalized one */
 
-/* events of the game's memory callback */
-#define O2N_NVN_OUT_OF_COMMAND_MEMORY 0
-#define O2N_NVN_OUT_OF_CONTROL_MEMORY 1
+/* A command buffer's two memories, numbered as the events that the game's
+   memory callback gets. */
+enum { O2N_NVN_OUT_OF_COMMAND_MEMORY, O2N_NVN_OUT_OF_CONTROL_MEMORY };
 
 /* a control entry: kind in bits 62-63, length in words from bit 44, address
    in words below */
@@ -38,7 +38,6 @@
 /* blocks of our own for when the game gives no memory */
 #define O2N_NVN_SPILL_BLOCK 1024u
 #define O2N_NVN_SPILL_MAX   256u /* blocks */
-#define O2N_NVN_SPILL_DATA  (O2N_NVN_SPILL_BLOCK - (uint32_t)sizeof(O2nNvnSpill))
 
 /* ---- types ---- */
 
@@ -73,7 +72,7 @@ typedef struct {
     uint8_t *ctl;              /* next control entry */
     uint8_t *ctl_end;
     uint64_t ctl_used;         /* control bytes */
-    void *spill;               /* our blocks, O2nNvnSpill */
+    void *spill;               /* our blocks, chained */
     O2nNvnList list;
     int64_t copy_row;          /* strides set for copies */
     int64_t copy_image;
@@ -89,12 +88,6 @@ _Static_assert(offsetof(O2nNvnCmd, game10) == 0x10, "O2nNvnCmd game10");
 _Static_assert(offsetof(O2nNvnCmd, spill) == 0x60, "O2nNvnCmd spill");
 _Static_assert(offsetof(O2nNvnCmd, round) == 0x98, "O2nNvnCmd round");
 _Static_assert(sizeof(O2nNvnCmd) <= 0xA0, "O2nNvnCmd size");
-
-/* head of a spill block */
-typedef struct O2nNvnSpill {
-    struct O2nNvnSpill *next;  /* of the same owner */
-    O2nNvnCmd *owner;
-} O2nNvnSpill;
 
 /* counts of the memory callback */
 typedef struct {
@@ -121,21 +114,38 @@ typedef struct {
     uint64_t bad_at;           /* the address */
 } O2nNvnWalk;
 
-/* ---- shared state ---- */
+/* The recorder: its settings, set at boot before the game records, what it is
+   lent, and what it counts. */
+typedef struct {
+    bool remember;             /* ask for the last size at once */
+    bool spill;                /* use our blocks */
+    bool spill_alt;            /* in turns, to compare */
+    uint32_t cmd_min;          /* nvn_command_min */
+    /* blocks and a clock, NULL: none */
+    void *(*block_take)(void);
+    void (*block_give)(void *p);
+    bool (*block_ours)(const void *p);
+    uint64_t (*clock)(void);
+    O2nNvnCbStats stats;
+} O2nNvnRecorder;
 
-extern O2nNvnCbStats g_o2n_nvn_cb_stats;
+extern O2nNvnRecorder g_o2n_nvn_rec;
 
-/* settings */
-extern bool g_o2n_nvn_cmd_remember;   /* ask for the last size at once */
-extern uint32_t g_o2n_nvn_cmd_min;    /* nvn_command_min */
-extern bool g_o2n_nvn_cmd_spill;      /* use our blocks */
-extern bool g_o2n_nvn_cmd_spill_alt;  /* in turns, to compare */
+/* A replay can read a copy of each piece: the game may map command memory
+   uncached. delta: what a payload's address needs to be where its record
+   lies. */
+typedef struct {
+    uint8_t *copy;             /* NULL: read in place */
+    size_t size;
+    intptr_t *delta;
+} O2nNvnReadWindow;
 
-/* supplied by the caller: blocks, and a clock */
-extern void *(*g_o2n_nvn_spill_alloc)(void);
-extern void (*g_o2n_nvn_spill_free)(void *p);
-extern bool (*g_o2n_nvn_spill_owns)(const void *p);
-extern uint64_t (*g_o2n_nvn_cb_clock)(void);
+/* a place in a list, which goes from piece to piece */
+typedef struct {
+    const uint64_t *at;        /* the next entry */
+    uint32_t left;             /* entries still to be read */
+    uint32_t links;            /* followed so far */
+} O2nNvnListIt;
 
 /* ---- recording ---- */
 
@@ -143,8 +153,7 @@ extern uint64_t (*g_o2n_nvn_cb_clock)(void);
 void o2n_nvn_cmd_init(O2nNvnCmd *c, void *dev);
 void o2n_nvn_cmd_fini(O2nNvnCmd *c);
 /* memory: given ahead, or on request */
-void o2n_nvn_cmd_add_command(O2nNvnCmd *c, void *mem, size_t size);
-void o2n_nvn_cmd_add_control(O2nNvnCmd *c, void *mem, size_t size);
+void o2n_nvn_cmd_add(O2nNvnCmd *c, int which, void *mem, size_t size); /* O2N_NVN_OUT_OF_* */
 void o2n_nvn_cmd_set_callback(O2nNvnCmd *c, O2nNvnMemCb cb);
 void o2n_nvn_cmd_set_callback_data(O2nNvnCmd *c, void *data);
 size_t o2n_nvn_cmd_command_free(const O2nNvnCmd *c);
@@ -161,156 +170,124 @@ bool o2n_nvn_cmd_copy(O2nNvnCmd *c, uint64_t handle, uint32_t head_op);
 
 /* ---- replay ---- */
 
-void o2n_nvn_cmd_walk(uint64_t handle, O2nNvnRecFn fn, void *ctx, O2nNvnWalk *out);
+O2nNvnWalk o2n_nvn_cmd_walk(uint64_t handle, O2nNvnRecFn fn, void *ctx);
 /* the number of pieces, and the list copied into out */
 int32_t o2n_nvn_cmd_pieces(uint64_t handle, uint32_t max);
 void o2n_nvn_cmd_flatten(uint64_t handle, uint64_t *out, int32_t n);
 
-/* The walk as inline code, for the loops that replay. */
-static inline __attribute__((always_inline)) void
-o2n_nvn_cmd_walk_inline(uint64_t handle, O2nNvnRecFn fn, void *ctx, O2nNvnWalk *out) {
-    O2nNvnWalk st = {0, 0, 0, 0, 0};
-    uint64_t cur = handle;
-    uint32_t steps = 0;
-
-    while (cur != 0u && (cur & 7u) == 0u) {
-        if (steps++ >= O2N_NVN_WALK_MAX_ENTRIES) {
-            st.bad = 3;
-            st.bad_at = cur;
+/* 1: the next piece's entry is in *word. 0: the list ends here. -1: it->at is
+   no entry. -2: it->at is no address of one, or none is left to be read. */
+static inline __attribute__((always_inline)) int
+o2n_nvn_cmd_next(O2nNvnListIt *it, uint64_t *word)
+{
+    while (it->at && !((uintptr_t)it->at & 7u) && it->left) {
+        it->left--;
+        const uint64_t e = *it->at;
+        if (!e) {
+            return 0;
+        }
+        switch (e >> 62) {
+        case O2N_NVN_CTL_LINK:
+            it->links++;
+            it->at = (const uint64_t *)(uintptr_t)((e & O2N_NVN_CTL_ADDR_MASK) << 3);
             break;
+        case O2N_NVN_CTL_PIECE:
+            it->at++;
+            *word = e;
+            return 1;
+        default:
+            return -1;
         }
-        uint64_t entry = *(const uint64_t *)(uintptr_t)cur;
-        if (entry == 0u)
-            break;
-        uint64_t kind = entry >> 62;
-        uint64_t addr = (entry & O2N_NVN_CTL_ADDR_MASK) << 3;
-        if (kind == O2N_NVN_CTL_LINK) {
-            st.links++;
-            cur = addr;
-            continue;
-        }
-        if (kind != O2N_NVN_CTL_PIECE) {
-            st.bad = 1;
-            st.bad_at = cur;
-            break;
-        }
-        st.pieces++;
-        uint64_t len = ((entry >> 44) & O2N_NVN_CTL_LEN_MASK) << 3;
-        const uint8_t *p = (const uint8_t *)(uintptr_t)addr;
-        uint64_t off = 0;
-        while (off < len) {
-            __builtin_prefetch(p + off + O2N_NVN_WALK_AHEAD); /* never faults */
-            if (len - off < 8u) {
-                st.bad = 2;
-                st.bad_at = addr + off;
-                goto done;
-            }
-            const uint32_t *hdr = (const uint32_t *)(const void *)(p + off);
-            uint32_t op = hdr[0];
-            uint32_t size = hdr[1];
-            if (size < 8u || (size & 7u) != 0u || size > O2N_NVN_REC_MAX || size > len - off) {
-                st.bad = 2;
-                st.bad_at = addr + off;
-                goto done;
-            }
-            st.records++;
-            if (fn)
-                fn(ctx, op, p + off + 8u, size - 8u);
-            off += size;
-        }
-        cur += 8u;
     }
-
-done:
-    if (out)
-        *out = st;
+    return -2;
 }
 
-static inline __attribute__((always_inline)) void
-o2n_nvn_cmd_walk_win_inline(uint64_t handle, O2nNvnRecFn fn, void *ctx,
-                            uint8_t *win, size_t winsize, intptr_t *delta,
-                            O2nNvnWalk *out) {
-    O2nNvnWalk st = {0, 0, 0, 0, 0};
-    uint64_t cur = handle;
-    uint32_t steps = 0;
-
-    while (cur != 0u && (cur & 7u) == 0u) {
-        if (steps++ >= O2N_NVN_WALK_MAX_ENTRIES) {
-            st.bad = 3;
-            st.bad_at = cur;
-            break;
+/* The records of one piece. False, with out saying where, at one that is none.
+   The handler is called from one place, as it is inlined here and a second
+   place doubles the replay's code. Pieces and windows are multiples of 8
+   bytes, so no head is cut. */
+static inline __attribute__((always_inline)) bool
+o2n_nvn_cmd_read_piece(const uint8_t *piece, uint64_t len, O2nNvnRecFn fn, void *ctx,
+                       const O2nNvnReadWindow *win, O2nNvnWalk *out)
+{
+    const bool copies = win && win->copy && win->size >= 8u;
+    uint64_t done = 0;
+    while (done < len) {
+        const uint8_t *const from = piece + done;
+        uint64_t have = len - done;
+        const uint8_t *at = from;
+        if (copies) {
+            have = have < win->size ? have : win->size;
+            __builtin_memcpy(win->copy, from, have);
+            at = win->copy;
         }
-        uint64_t entry = *(const uint64_t *)(uintptr_t)cur;
-        if (entry == 0u)
-            break;
-        uint64_t kind = entry >> 62;
-        uint64_t addr = (entry & O2N_NVN_CTL_ADDR_MASK) << 3;
-        if (kind == O2N_NVN_CTL_LINK) {
-            st.links++;
-            cur = addr;
-            continue;
+        if (win && win->delta) {
+            *win->delta = (intptr_t)(from - at);
         }
-        if (kind != O2N_NVN_CTL_PIECE) {
-            st.bad = 1;
-            st.bad_at = cur;
-            break;
-        }
-        st.pieces++;
-        uint64_t len = ((entry >> 44) & O2N_NVN_CTL_LEN_MASK) << 3;
-        const uint8_t *src = (const uint8_t *)(uintptr_t)addr;
-        uint64_t pos = 0;
-        while (pos < len) {
-            size_t chunk = (size_t)(len - pos);
-            const uint8_t *base;
-            if (win && winsize >= 8u) {
-                if (chunk > winsize)
-                    chunk = winsize;
-                __builtin_memcpy(win, src + pos, chunk);
-                base = win;
-                if (delta)
-                    *delta = (intptr_t)((src + pos) - base);
-            } else {
-                base = src + pos;
-                if (delta)
-                    *delta = 0;
-            }
-            /* The handler is inlined into this loop, so there is exactly one
-               call to it: a second one doubles the replay code. Pieces and
-               windows are multiples of 8 bytes, so a header is never split. */
-            size_t off = 0;
-            bool in_place = false;
-            while (off < chunk && !in_place) {
-                __builtin_prefetch(base + off + O2N_NVN_WALK_AHEAD); /* never faults */
-                const uint32_t *hdr = (const uint32_t *)(const void *)(base + off);
-                const uint8_t *payload = base + off + 8u;
-                uint32_t size = hdr[1];
-                bool odd = size < 8u || (size & 7u) != 0u || size > O2N_NVN_REC_MAX;
-                if (__builtin_expect(odd || size > chunk - off, 0)) {
-                    if (odd || size > len - (pos + off)) {
-                        st.bad = 2;
-                        st.bad_at = addr + pos + off;
-                        goto done;
-                    }
-                    if (off != 0u)
-                        break; /* the next window starts at this record */
-                    in_place = true; /* longer than a window: read where it lies */
-                    payload = src + pos + 8u;
-                    if (delta)
-                        *delta = 0;
+        uint64_t off = 0;
+        while (off < have) {
+            __builtin_prefetch(at + off + O2N_NVN_WALK_AHEAD); /* never faults */
+            const uint32_t *const head = (const uint32_t *)(const void *)(at + off);
+            const uint32_t size = head[1];
+            const bool shaped = size >= 8u && !(size & 7u) && size <= O2N_NVN_REC_MAX;
+            const uint8_t *payload = at + off + 8u;
+            bool alone = false;
+            if (__builtin_expect(!shaped || size > have - off, 0)) {
+                if (!shaped || size > len - done - off) {
+                    out->bad = 2;
+                    out->bad_at = (uintptr_t)(from + off);
+                    return false;
                 }
-                st.records++;
-                if (fn)
-                    fn(ctx, hdr[0], payload, size - 8u);
-                off += size;
+                if (off) {
+                    break; /* the next window begins with it */
+                }
+                alone = true; /* longer than a window: read where it lies */
+                payload = from + 8u;
+                if (win && win->delta) {
+                    *win->delta = 0;
+                }
             }
-            pos += off;
+            out->records++;
+            if (fn) {
+                fn(ctx, head[0], payload, size - 8u);
+            }
+            off += size;
+            if (alone) {
+                break;
+            }
         }
-        cur += 8u;
+        done += off;
     }
+    return true;
+}
 
-done:
-    if (delta)
-        *delta = 0;
-    if (out)
-        *out = st;
+/* The walk as inline code, for the loops that replay. win NULL: in place. */
+static inline __attribute__((always_inline)) void
+o2n_nvn_cmd_walk_inline(uint64_t handle, O2nNvnRecFn fn, void *ctx, const O2nNvnReadWindow *win,
+                        O2nNvnWalk *out)
+{
+    O2nNvnWalk seen = {0};
+    O2nNvnListIt it = {(const uint64_t *)(uintptr_t)handle, O2N_NVN_WALK_MAX_ENTRIES, 0};
+    uint64_t word;
+    int got;
+    while ((got = o2n_nvn_cmd_next(&it, &word)) > 0) {
+        seen.pieces++;
+        if (!o2n_nvn_cmd_read_piece(
+                (const uint8_t *)(uintptr_t)((word & O2N_NVN_CTL_ADDR_MASK) << 3),
+                (word >> 44 & O2N_NVN_CTL_LEN_MASK) << 3, fn, ctx, win, &seen)) {
+            break;
+        }
+    }
+    const bool gave_up = got == -2 && !it.left && it.at && !((uintptr_t)it.at & 7u);
+    if (got == -1 || gave_up) {
+        seen.bad = gave_up ? 3 : 1;
+        seen.bad_at = (uintptr_t)it.at;
+    }
+    seen.links = it.links;
+    if (win && win->delta) {
+        *win->delta = 0;
+    }
+    if (out) {
+        *out = seen;
+    }
 }
