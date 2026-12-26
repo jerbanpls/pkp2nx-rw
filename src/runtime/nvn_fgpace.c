@@ -392,14 +392,14 @@ void o2n_fgpace_hand_over(void)
 
 void o2n_fgpace_turns_log(uint32_t turns)
 {
-    static const char *const k_name[] = {"off", "hold", "patient"};
+    static const char *const k_name[] = {"patient", "hold", "off"};
     mutexLock(&h.lock);
     const uint32_t n = h.ways[BY_REFRESH] + h.ways[BY_THREAD_LATE] + h.ways[BY_PRESENT];
     O2N_INFO_LONG("NVN: frame gen turns: it was %s in these frames; game's pictures handed over "
                   "after the generated one's refresh %u, without knowing it %u, by the next present "
                   "%u; kept %lu us on average; %u failed (last 0x%x); %u presents waited for that, "
                   "%lu us in all",
-                  k_name[turns < 3 ? turns : 0], h.ways[BY_REFRESH], h.ways[BY_THREAD_LATE], h.ways[BY_PRESENT],
+                  k_name[turns < 3 ? turns : 2], h.ways[BY_REFRESH], h.ways[BY_THREAD_LATE], h.ways[BY_PRESENT],
                   (unsigned long)(h.kept_ns / (n ? n : 1) / 1000u), h.failed, h.last_rc, h.waits,
                   (unsigned long)(h.wait_ns / 1000u));
     memset(h.ways, 0, sizeof(h.ways));
