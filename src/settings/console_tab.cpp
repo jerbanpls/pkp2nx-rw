@@ -170,16 +170,15 @@ class SystemPage : public Page
     void addClocks()
     {
         add({section("Recommended clocks"),
-             card({text("Handheld, as in our published numbers"),
-                   spaced(4.0f, note("CPU: stock. GPU: governor on. Memory: overclocked, about "
-                                     "1866 MHz on a Switch V1 and 2000 MHz on a Switch Lite "
-                                     "(Horizon OC 2.6.2).",
+             card({text("Handheld: CPU 1224 MHz, GPU 768 MHz, memory 1600 MHz"),
+                   spaced(4.0f, note("At 960x540, a busy route ran at 29.4 fps instead of about 22 on "
+                                     "our Switch V1, and at 28.4 instead of about 24 on our Switch "
+                                     "Lite. If you raise only one, raise the GPU.",
                                      17.0f)),
-                   spaced(8.0f, note("Not compared with other clock settings, so this is a "
-                                     "starting point, not a proven best. Stock clocks work. "
+                   spaced(8.0f, note("Normal clocks work, too. "
                                      "PKP2NX does not set overclocks: use a clock tool. "
                                      "Overclocking is at your own risk. If the game crashes or "
-                                     "the picture glitches, go back to stock.",
+                                     "the picture glitches, go back to normal clocks.",
                                      17.0f))})});
     }
 

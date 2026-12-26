@@ -1,14 +1,131 @@
-# Performance reference: Pokopia on Switch 1
+# Performance Guide: Pokopia on Switch 1
 
-These are measurements from the maintainer's own play sessions on two consoles,
-as a reference point for your own setup. They come from the runtime's logs, not
-from a benchmark: normal play, in towns, menus, Link Play and Cloud Islands. Your
-numbers will differ with your settings, your overclock and where you play.
+These numbers come from our own consoles, as a reference point for your setup. Yours will differ
+with your settings, your clock speeds, and where you play. All of them are from handheld mode with
+Pokopia 3.0.0 and firmware 22.5.0. Docked mode and OLED models have not been measured.
+
+**On this page:** [Clock Speeds](#clock-speeds) · [4th CPU Core Sharing](#4th-cpu-core-sharing) ·
+[Graphics Settings](#graphics-settings) · [Lighter Shaders](#lighter-shaders) ·
+[Startup Time](#startup-time) · [Shader Builds](#shader-builds) · [Older Data](#older-data)
+
+## Clock Speeds
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/perf-14-clocks-dark.svg">
+  <img alt="Average frame rate by clock speed. Normal clocks: Switch V1 22.2 and Switch Lite 23.8 fps. Memory at 1600 MHz only: 22.5 and 24.6. CPU at 1785 MHz only: 22.2 and 24.5. Recommended clocks: 29.4 and 28.4" src="img/perf-14-clocks-light.svg">
+</picture>
+
+We recommend **CPU 1224 MHz, GPU 768 MHz, and memory 1600 MHz**. If you raise only one, raise the
+GPU: at 1280x720, that alone gave about 40% more frames.
+
+| CPU / GPU / Memory (MHz) | Picture | Switch V1 | Switch Lite |
+|---|---|---|---|
+| 1020 / 460.8 / 1331 (Normal) | 1280x720 | 15.2 fps | 16.2 fps |
+| 1020 / 768 / 1331 | 1280x720 | 21.8 fps | 22.3 fps |
+| 1020 / 460.8 / 1331 (Normal) | 960x540 | 22.2 fps | 23.8 fps |
+| 1020 / 460.8 / 1600 | 960x540 | 22.5 fps | 24.6 fps |
+| 1785 / 460.8 / 1331 | 960x540 | 22.2 fps | 24.5 fps* |
+| **1224 / 768 / 1600 (Recommended)** | 960x540 | **29.4 fps** | **28.4 fps** |
+| 1224 / 768 / 1600 | 704x396 | 28.8 fps | 29.5 fps |
+| 1785 / 768 / 1600 | 704x396 | 37.2 fps | 37.5 fps |
+
+**How we measured:** December 23, 2026, the same busy route each time, with a fixed picture size, no
+FPS limit, and frame generation off. One run per row; normal clocks at 960x540 are the average of
+three. Two equal runs differed by up to 1.6 fps, so smaller gaps mean nothing.
+*The Switch Lite's CPU ran at 1328 to 1582 MHz there, not at 1785.
+
+PKP2NX does not overclock. You need a separate clock tool, and it is at your own risk. See
+[Recommended Clocks](settings.md#recommended-clocks).
+
+## 4th CPU Core Sharing
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/perf-14-core-dark.svg">
+  <img alt="4th CPU core sharing. PKP2NX only: Switch V1 31.0 and Switch Lite 28.2 fps. Shared with the game: 32.4 and 29.8" src="img/perf-14-core-light.svg">
+</picture>
+
+| Console | Pairs of Runs | PKP2NX Only | Shared With the Game | Gain |
+|---|---|---|---|---|
+| Switch V1 | 3 | 31.0 fps | 32.4 fps | 4.5% |
+| Switch Lite | 5 | 28.2 fps | 29.8 fps | 5.7% |
+
+**How we measured:** December 25, 2026, the same busy town, CPU 1224 MHz, GPU 845 MHz, 960x540, no
+FPS limit. The setting is off by default and has not been tested with Link Play.
+
+## Graphics Settings
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/perf-14-settings-dark.svg">
+  <img alt="Graphics time per frame by setting on a Switch Lite, from 22 ms at 704x396 to 39 ms at 1280x720. With nothing changed it is 27 to 29 ms" src="img/perf-14-settings-light.svg">
+</picture>
+
+Graphics time is how long the graphics chip works on one frame. Less is better. Frame rates and the
+slowest 1% for each setting are in the [settings guide](settings.md#what-they-cost-measured).
+
+**How we measured:** Switch Lite, one start for each setting, the same busy town, CPU 1020 MHz, GPU
+460.8 MHz, memory 1600 MHz, 960x540, no FPS limit.
+
+## Lighter Shaders
+
+| Console | Shadows | Off | On |
+|---|---|---|---|
+| Switch Lite | Off | 26.6 ms | 24.3 ms |
+
+On a Switch V1 with Shadows on Low, we measured no gain. Graphics time per frame at CPU 1224 MHz, GPU 845 MHz, and 960x540. This setting is optional and off
+by default: [what it does](settings.md#lighter-shaders).
+
+## Startup Time
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/perf-14-start-dark.svg">
+  <img alt="Time to start the game. First start after updating: Switch V1 118, Switch Lite 112, and Switch V2 92 seconds. Second start: 74, 74, and 60" src="img/perf-14-start-light.svg">
+</picture>
+
+| Console | First Start After Updating | Second Start |
+|---|---|---|
+| Switch V1 | 118 s | 74 s |
+| Switch V2 | 92 s | 60 s |
+| Switch Lite | 112 s | 74 s |
+
+**How we measured:** December 22, 2026, seconds until the loading screen goes away, one start each.
+The first start records which files the game reads. Later starts read them ahead of time.
+
+## Shader Builds
+
+Preparing the shaders takes about 40% less time in PKP1.4 on a small Windows laptop with four
+processor threads. How long it takes on your computer depends mostly on its processor.
+
+## Older Data
+
+These numbers are from before PKP1.4.
+
+<details>
+<summary><strong>Fixed-Clock Runs (December 18 to 19, 2026)</strong></summary>
+
+Switch V1, handheld, CPU 1224 MHz, GPU held at 768 MHz, memory 1833 MHz. With frame generation off
+(runs C to F), the game held the 30 fps limit: about 29.9 fps on average. With frame generation on
+(runs A and B), it averaged 25.7 to 27.8 fps. Every run is listed on the
+[website](https://pkp2nx.com/performance).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/perf-runs-fps-dark.svg">
+  <img alt="Average frame rate per run: runs C to F with frame generation off and clocks held at 29.9 to 30.0 fps; runs A and B with frame generation on at 27.8 and 25.7 fps" src="img/perf-runs-fps-light.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/perf-runs-beat-dark.svg">
+  <img alt="Share of frames on the 30 fps beat per run: 95.9 to 96.8% for runs C to F, 15.5% and 3.9% for runs A and B with frame generation on" src="img/perf-runs-beat-light.svg">
+</picture>
+
+</details>
+
+<details>
+<summary><strong>Survey on Both Consoles (December 16 to 17, 2026)</strong></summary>
 
 **Data:** 55 game sessions, about 5.8 hours of play, December 16-17, 2026,
 handheld mode only. Docked play is not measured here.
 
-## Setup
+### Setup
 
 | | Switch V1 | Switch Lite |
 |---|---|---|
@@ -18,7 +135,7 @@ handheld mode only. Docked play is not measured here.
 | Game | Pokopia 3.0.0 | Pokopia 3.0.0 |
 | Mode | handheld | handheld |
 
-## Settings (PKP2NX settings app)
+### Settings
 
 All 55 sessions used these, except one session at 960x540 (marked in the table at the end).
 
@@ -33,7 +150,7 @@ All 55 sessions used these, except one session at 960x540 (marked in the table a
 | RAM compression | on |
 | Fourth core | service |
 
-## Summary
+### Summary
 
 | | Switch V1 | Switch Lite |
 |---|---|---|
@@ -52,7 +169,7 @@ How frame times were spread (share of all frames; 20-34 ms is on the 30 fps beat
 | Switch V1 | 0.12% | 89.46% | 9.78% | 0.42% | 0.16% | 0.03% | 0.03% |
 | Switch Lite | 0.13% | 97.29% | 2.39% | 0.10% | 0.05% | 0.01% | 0.03% |
 
-## Charts
+### Charts
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="img/perf-fps-dark.svg">
@@ -79,7 +196,8 @@ missed frames are mild (34-50 ms, a frame shown one refresh late).
 The GPU is busy 12-24 ms of each 33.3 ms frame, so at these settings the GPU has
 headroom. Missed frames come from elsewhere: CPU time, loading or waits.
 
-## What the logs do not show
+### What These Logs Do Not Show
+
 
 - **Resolution during play.** The log records only the smallest and largest
   scene size of each 600 frames, and "smallest" also catches small passes (the
@@ -90,21 +208,10 @@ headroom. Missed frames come from elsewhere: CPU time, loading or waits.
   overclock used. The overclock profile is in Setup above.
 - **Docked play, OLED models, other firmware.** Not measured.
 
-## Add your own numbers
-
-Copy your logs (`sdmc:/switch/pkp2nx/games/pokopia/logs/last.log` and
-`prev.log`) to `logs/<date>/<console>/` on your PC, then:
-
-```bash
-python3 scripts/perf-summary.py logs --out perf
-python3 scripts/perf-charts.py perf/sessions.json --out perf/charts
-```
-
-`perf/sessions.csv` has one line per session. Name a console folder `lite...`
-to have it drawn as a Switch Lite.
+</details>
 
 <details>
-<summary>Every session</summary>
+<summary><strong>Every Session of the Survey</strong></summary>
 
 | Session | Console | Runtime build | Minutes | Avg fps | Avg frame ms | Over 34 ms | Over 50 ms | GPU ms | Render | Scene size range seen | Clocks at boot (CPU/GPU/mem MHz) |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -165,3 +272,17 @@ to have it drawn as a Switch Lite.
 | 2026-12-17-r26 | Switch V1 | d4ffc7cf | 4.2 | 29.78 | 33.57 | 6.9% | 0.36% | 19.01 | 1280x720 | 185x104 to 1280x720 | 1224/461/1833 |
 
 </details>
+
+## Add Your Own Numbers
+
+
+Copy your logs (`sdmc:/switch/pkp2nx/games/pokopia/logs/last.log` and
+`prev.log`) to `logs/<date>/<console>/` on your PC, then:
+
+```bash
+python3 scripts/perf-summary.py logs --out perf
+python3 scripts/perf-charts.py perf/sessions.json --out perf/charts
+```
+
+`perf/sessions.csv` has one line per session. Name a console folder `lite...`
+to have it drawn as a Switch Lite.

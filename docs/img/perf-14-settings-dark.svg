@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 412" width="720" height="412" font-family="system-ui,-apple-system,Segoe UI,sans-serif" role="img" aria-label="Graphics Time per Frame by Setting. No Change (27 to 29 ms): Switch Lite 28 ms; 3D Resolution 704x396: Switch Lite 22 ms; Upscaling FSR 1: Switch Lite 27 ms; Upscaling Bilinear: Switch Lite 27 ms; Texture Detail Full: Switch Lite 27 ms; Ambient Occlusion On: Switch Lite 28 ms; Texture Detail 512: Switch Lite 29 ms; Shadows Low: Switch Lite 30 ms; Shadows High: Switch Lite 32 ms; 3D Resolution 1280x720: Switch Lite 39 ms">
+<rect width="720" height="412" fill="#191919"/>
+<text x="16.0" y="24.0" font-size="15" fill="#efefef" font-weight="600">Graphics Time per Frame by Setting</text>
+<text x="16.0" y="43.0" font-size="12" fill="#9c9c9c">Switch Lite, one start per setting, busy town. Lower is better.</text>
+<line x1="190.0" x2="190.0" y1="56" y2="364" stroke="#333333"/>
+<text x="190.0" y="379.0" font-size="11" fill="#9c9c9c" text-anchor="middle">0</text>
+<line x1="306.5" x2="306.5" y1="56" y2="364" stroke="#333333"/>
+<text x="306.5" y="379.0" font-size="11" fill="#9c9c9c" text-anchor="middle">10</text>
+<line x1="423.0" x2="423.0" y1="56" y2="364" stroke="#333333"/>
+<text x="423.0" y="379.0" font-size="11" fill="#9c9c9c" text-anchor="middle">20</text>
+<line x1="539.5" x2="539.5" y1="56" y2="364" stroke="#333333"/>
+<text x="539.5" y="379.0" font-size="11" fill="#9c9c9c" text-anchor="middle">30</text>
+<line x1="656.0" x2="656.0" y1="56" y2="364" stroke="#333333"/>
+<text x="656.0" y="379.0" font-size="11" fill="#9c9c9c" text-anchor="middle">40</text>
+<text x="180.0" y="76.0" font-size="12" fill="#efefef" text-anchor="end">No Change (27 to 29 ms)</text>
+<path d="M190 64.0h322.2a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-322.2z" fill="#e76624"/>
+<text x="522.2" y="76.0" font-size="12" fill="#efefef">28 ms</text>
+<text x="180.0" y="106.0" font-size="12" fill="#efefef" text-anchor="end">3D Resolution 704x396</text>
+<path d="M190 94.0h252.3a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-252.3z" fill="#e76624"/>
+<text x="452.3" y="106.0" font-size="12" fill="#efefef">22 ms</text>
+<text x="180.0" y="136.0" font-size="12" fill="#efefef" text-anchor="end">Upscaling FSR 1</text>
+<path d="M190 124.0h310.6a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-310.6z" fill="#e76624"/>
+<text x="510.6" y="136.0" font-size="12" fill="#efefef">27 ms</text>
+<text x="180.0" y="166.0" font-size="12" fill="#efefef" text-anchor="end">Upscaling Bilinear</text>
+<path d="M190 154.0h310.6a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-310.6z" fill="#e76624"/>
+<text x="510.6" y="166.0" font-size="12" fill="#efefef">27 ms</text>
+<text x="180.0" y="196.0" font-size="12" fill="#efefef" text-anchor="end">Texture Detail Full</text>
+<path d="M190 184.0h310.6a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-310.6z" fill="#e76624"/>
+<text x="510.6" y="196.0" font-size="12" fill="#efefef">27 ms</text>
+<text x="180.0" y="226.0" font-size="12" fill="#efefef" text-anchor="end">Ambient Occlusion On</text>
+<path d="M190 214.0h322.2a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-322.2z" fill="#e76624"/>
+<text x="522.2" y="226.0" font-size="12" fill="#efefef">28 ms</text>
+<text x="180.0" y="256.0" font-size="12" fill="#efefef" text-anchor="end">Texture Detail 512</text>
+<path d="M190 244.0h333.9a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-333.9z" fill="#e76624"/>
+<text x="533.9" y="256.0" font-size="12" fill="#efefef">29 ms</text>
+<text x="180.0" y="286.0" font-size="12" fill="#efefef" text-anchor="end">Shadows Low</text>
+<path d="M190 274.0h345.5a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-345.5z" fill="#e76624"/>
+<text x="545.5" y="286.0" font-size="12" fill="#efefef">30 ms</text>
+<text x="180.0" y="316.0" font-size="12" fill="#efefef" text-anchor="end">Shadows High</text>
+<path d="M190 304.0h368.8a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-368.8z" fill="#e76624"/>
+<text x="568.8" y="316.0" font-size="12" fill="#efefef">32 ms</text>
+<text x="180.0" y="346.0" font-size="12" fill="#efefef" text-anchor="end">3D Resolution 1280x720</text>
+<path d="M190 334.0h450.4a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-450.4z" fill="#e76624"/>
+<text x="650.4" y="346.0" font-size="12" fill="#efefef">39 ms</text>
+<text x="16.0" y="400.0" font-size="11" fill="#9c9c9c">CPU 1020, GPU 460.8, memory 1600 MHz, 960x540 unless named. Gaps of 1 to 2 ms mean nothing.</text>
+</svg>

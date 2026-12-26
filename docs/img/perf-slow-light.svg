@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320" width="720" height="320" font-family="system-ui,-apple-system,Segoe UI,sans-serif" role="img" aria-label="Frames that missed the 30 fps beat (over 34 ms), % per session">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320" width="720" height="320" font-family="system-ui,-apple-system,Segoe UI,sans-serif" role="img" aria-label="Frames That Missed 30 fps (Over 34 ms), Share per Session">
 <rect width="720" height="320" fill="#ffffff"/>
-<text x="56" y="22" font-size="14" font-weight="600" fill="#191919">Frames that missed the 30 fps beat (over 34 ms), % per session</text>
+<text x="56" y="22" font-size="14" font-weight="600" fill="#191919">Frames That Missed 30 fps (Over 34 ms), Share per Session</text>
 <line x1="56" x2="610" y1="276.0" y2="276.0" stroke="#e6e6e6" stroke-width="1"/>
 <text x="48" y="280.0" font-size="11" text-anchor="end" fill="#666666">0%</text>
 <line x1="56" x2="610" y1="222.0" y2="222.0" stroke="#e6e6e6" stroke-width="1"/>
@@ -11,7 +11,7 @@
 <text x="48" y="118.0" font-size="11" text-anchor="end" fill="#666666">30%</text>
 <line x1="56" x2="610" y1="60.0" y2="60.0" stroke="#e6e6e6" stroke-width="1"/>
 <text x="48" y="64.0" font-size="11" text-anchor="end" fill="#666666">40%</text>
-<text x="333.0" y="310" font-size="11" text-anchor="middle" fill="#666666">game sessions in the order played (Dec 16-17, 2026), 55 in all</text>
+<text x="333.0" y="310" font-size="11" text-anchor="middle" fill="#666666">Game sessions in the order played (December 16 to 17, 2026), 55 in all</text>
 <rect x="56.5" y="248.3" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-16-r2: 4.3%</title></rect>
 <rect x="66.6" y="237.5" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-16-r2: 6.3%</title></rect>
 <circle cx="81.2" cy="226.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-16-r2: 9.2%</title></circle>

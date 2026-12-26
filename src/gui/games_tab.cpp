@@ -1995,15 +1995,15 @@ class GameList
         auto box = panel();
         box->setMarginTop(gap::m);
         box->addView(new Text("Recommended clocks, handheld", size::body, color::text(), Face::SemiBold));
-        for (const char* line : { "Switch V1: CPU stock, GPU governor on, memory about 1866 MHz.",
-                                  "Switch Lite: CPU stock, GPU governor on, memory 2000 MHz." }) {
+        for (const char* line : { "CPU 1224 MHz, GPU 768 MHz, memory 1600 MHz.",
+                                  "If you raise only one, raise the GPU." }) {
             auto clocks = o2n::desk::body(line);
             clocks->setMarginTop(gap::xs);
             box->addView(clocks);
         }
-        auto note = caption("Measured with Horizon OC 2.6.2: a starting point, not a proven best. Stock "
-                            "clocks work. Overclocking is at your own risk: if the game crashes or the "
-                            "picture glitches, go back to stock. The guide is not by PKP2NX.");
+        auto note = caption("At 960x540, a busy route ran at 29.4 fps instead of about 22 on our Switch V1, and at "
+                            "28.4 instead of about 24 on our Switch Lite. Normal clocks work, too. Overclocking is at your own risk: if the game crashes or the "
+                            "picture glitches, go back to normal clocks. The guide is not by PKP2NX.");
         note->setIsWrapping(true);
         note->setMarginTop(gap::s);
         box->addView(note);

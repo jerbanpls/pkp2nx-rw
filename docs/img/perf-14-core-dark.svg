@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 228" width="720" height="228" font-family="system-ui,-apple-system,Segoe UI,sans-serif" role="img" aria-label="4th CPU Core Sharing. PKP2NX Only: Switch V1 31.0 fps, Switch Lite 28.2 fps; Shared With the Game: Switch V1 32.4 fps, Switch Lite 29.8 fps">
+<rect width="720" height="228" fill="#191919"/>
+<text x="16.0" y="24.0" font-size="15" fill="#efefef" font-weight="600">4th CPU Core Sharing</text>
+<text x="16.0" y="43.0" font-size="12" fill="#9c9c9c">Same busy town, CPU 1224 and GPU 845 MHz, 960x540, no FPS limit, December 25, 2026. Higher is better.</text>
+<rect x="190" y="55" width="11" height="11" rx="2" fill="#338ced"/>
+<text x="207.0" y="65.0" font-size="12" fill="#efefef">Switch V1</text>
+<rect x="300" y="55" width="11" height="11" rx="2" fill="#e76624"/>
+<text x="317.0" y="65.0" font-size="12" fill="#efefef">Switch Lite</text>
+<line x1="190.0" x2="190.0" y1="76" y2="180" stroke="#333333"/>
+<text x="190.0" y="195.0" font-size="11" fill="#9c9c9c" text-anchor="middle">0</text>
+<line x1="256.6" x2="256.6" y1="76" y2="180" stroke="#333333"/>
+<text x="256.6" y="195.0" font-size="11" fill="#9c9c9c" text-anchor="middle">5</text>
+<line x1="323.1" x2="323.1" y1="76" y2="180" stroke="#333333"/>
+<text x="323.1" y="195.0" font-size="11" fill="#9c9c9c" text-anchor="middle">10</text>
+<line x1="389.7" x2="389.7" y1="76" y2="180" stroke="#333333"/>
+<text x="389.7" y="195.0" font-size="11" fill="#9c9c9c" text-anchor="middle">15</text>
+<line x1="456.3" x2="456.3" y1="76" y2="180" stroke="#333333"/>
+<text x="456.3" y="195.0" font-size="11" fill="#9c9c9c" text-anchor="middle">20</text>
+<line x1="522.9" x2="522.9" y1="76" y2="180" stroke="#333333"/>
+<text x="522.9" y="195.0" font-size="11" fill="#9c9c9c" text-anchor="middle">25</text>
+<line x1="589.4" x2="589.4" y1="76" y2="180" stroke="#333333"/>
+<text x="589.4" y="195.0" font-size="11" fill="#9c9c9c" text-anchor="middle">30</text>
+<line x1="656.0" x2="656.0" y1="76" y2="180" stroke="#333333"/>
+<text x="656.0" y="195.0" font-size="11" fill="#9c9c9c" text-anchor="middle">35</text>
+<text x="180.0" y="105.0" font-size="12" fill="#efefef" text-anchor="end">PKP2NX Only</text>
+<path d="M190 84.0h408.7a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-408.7z" fill="#338ced"/>
+<text x="608.7" y="96.0" font-size="12" fill="#efefef">31.0 fps</text>
+<path d="M190 102.0h371.5a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-371.5z" fill="#e76624"/>
+<text x="571.5" y="114.0" font-size="12" fill="#efefef">28.2 fps</text>
+<text x="180.0" y="153.0" font-size="12" fill="#efefef" text-anchor="end">Shared With the Game</text>
+<path d="M190 132.0h427.4a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-427.4z" fill="#338ced"/>
+<text x="627.4" y="144.0" font-size="12" fill="#efefef">32.4 fps</text>
+<path d="M190 150.0h392.8a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-392.8z" fill="#e76624"/>
+<text x="592.8" y="162.0" font-size="12" fill="#efefef">29.8 fps</text>
+<text x="16.0" y="216.0" font-size="11" fill="#9c9c9c">Averages of 3 pairs of runs on the Switch V1 and 5 pairs on the Switch Lite.</text>
+</svg>

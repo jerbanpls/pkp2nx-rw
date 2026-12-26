@@ -247,20 +247,26 @@ PKP2NX raises a handheld Switch to the retail maximum (CPU 1020 MHz, GPU 460.8
 MHz, memory 1331.2 MHz) when the game starts. It does **not** overclock:
 anything above that comes from a clock tool you run yourself.
 
-Our [published performance data](performance.md) was measured on this setup,
-handheld, with Horizon OC 2.6.2:
+We recommend these for a Switch V1 or Switch Lite in handheld mode:
 
-| | Switch V1 | Switch Lite |
+| | Normal | Recommended |
 |---|---|---|
-| CPU | stock | stock |
-| GPU | governor on | governor on |
-| Memory | about 1866 MHz | 2000 MHz |
+| CPU | 1020 MHz | **1224 MHz** |
+| GPU | 460.8 MHz | **768 MHz** |
+| Memory | 1331.2 MHz | **1600 MHz** |
 
-How to set it up: the [guide Horizon OC's makers recommend](https://rentry.co/howtoget60fps)
-(not by PKP2NX).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/perf-14-clocks-dark.svg">
+  <img alt="Average frame rate by clock speed. Normal clocks: Switch V1 22.2 and Switch Lite 23.8 fps. Memory at 1600 MHz only: 22.5 and 24.6. CPU at 1785 MHz only: 22.2 and 24.5. Recommended clocks: 29.4 and 28.4" src="img/perf-14-clocks-light.svg">
+</picture>
 
-This is a **starting point, not a proven best**: we did not compare it with
-other clock settings. Stock clocks work. Overclocking is at your own risk, and
-how far memory goes varies by console. If the game crashes or the picture
-glitches, go back to stock. The same card is in the app, under
+If you raise only one, raise the GPU: raising only the memory or only the CPU
+made no clear difference. All the numbers are in the
+[performance guide](performance.md#clock-speeds).
+
+To set the clocks, use a tool such as Horizon OC. Its makers recommend
+[this guide](https://rentry.co/howtoget60fps) (not by PKP2NX). Normal clocks
+work, too. Overclocking is at your own risk. If the game crashes or the picture
+glitches, go back to normal clocks. We have not measured battery life, long
+warm sessions, or other models. The same advice is in the app, under
 **Something wrong?**.

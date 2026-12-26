@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 370" width="720" height="370" font-family="system-ui,-apple-system,Segoe UI,sans-serif" role="img" aria-label="Share of frames on the 30 fps beat per run">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 370" width="720" height="370" font-family="system-ui,-apple-system,Segoe UI,sans-serif" role="img" aria-label="Share of Frames on Time for 30 fps per Run">
 <rect width="720" height="370" fill="#ffffff"/>
 <defs><pattern id="hatch" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(45)"><rect width="7" height="7" fill="#ffffff"/><rect width="3" height="7" fill="#f47230"/></pattern><pattern id="dots" patternUnits="userSpaceOnUse" width="7" height="7"><rect width="7" height="7" fill="#ffffff"/><circle cx="3.5" cy="3.5" r="1.6" fill="#8a8a8a"/></pattern></defs>
-<text x="16" y="24" font-size="14" font-weight="600" fill="#191919">Share of frames on the 30 fps beat per run</text>
+<text x="16" y="24" font-size="14" font-weight="600" fill="#191919">Share of Frames on Time for 30 fps per Run</text>
 <rect x="16" y="38" width="24" height="12" rx="2" fill="#257de0" stroke="#257de0" stroke-width="1.5"/>
 <text x="46" y="48" font-size="12" fill="#191919">Frame generation off, clocks held</text>
 <rect x="299" y="38" width="24" height="12" rx="2" fill="url(#hatch)" stroke="#f47230" stroke-width="1.5"/>

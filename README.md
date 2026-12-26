@@ -229,17 +229,46 @@ words and checked against several player guides:
 
 ## Performance
 
-Measured on the maintainer's two consoles in normal play (towns, menus, Link
-Play, Cloud Islands), from PKP2NX's own logs: **55 sessions, about 5.8 hours,
-handheld, Pokopia 3.0.0, December 16 to 17, 2026.** A reference point, not a
-promise: your numbers depend on your settings, your overclock and where you play.
+Measured with PKP1.4 on our own consoles, handheld, with Pokopia 3.0.0. Use these numbers as a
+reference point, not a promise: yours depend on your settings, your clock speeds, and where you play.
 
-**Newer runs at fixed clocks (December 18 to 19, 2026, Switch V1, handheld):**
-with the CPU at 1224 MHz, the GPU held at 768 MHz and RAM at 1833 MHz, and
-frame generation off, the V1 holds the 30 fps limit (about 29.9 fps on
-average, 96 to 97% of frames on the 30 fps beat). With frame generation on it
-averaged 25.7 to 27.8 fps. Every run is listed on the website's
-[performance page](https://pkp2nx.com/performance).
+### Clock Speeds
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/perf-14-clocks-dark.svg">
+  <img alt="Average frame rate by clock speed. Normal clocks: Switch V1 22.2 and Switch Lite 23.8 fps. Memory at 1600 MHz only: 22.5 and 24.6. CPU at 1785 MHz only: 22.2 and 24.5. Recommended clocks: 29.4 and 28.4" src="docs/img/perf-14-clocks-light.svg">
+</picture>
+
+We recommend CPU 1224 MHz, GPU 768 MHz, and memory 1600 MHz. PKP2NX does not change clocks
+above the console's normal maximum. You need a separate clock tool, and overclocking is at your
+own risk.
+
+### 4th CPU Core Sharing
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/perf-14-core-dark.svg">
+  <img alt="4th CPU core sharing. PKP2NX only: Switch V1 31.0 and Switch Lite 28.2 fps. Shared with the game: 32.4 and 29.8" src="docs/img/perf-14-core-light.svg">
+</picture>
+
+This optional setting raised the frame rate by about 5% on both overclocked consoles.
+
+### Startup Time
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/perf-14-start-dark.svg">
+  <img alt="Time to start the game. First start after updating: Switch V1 118, Switch Lite 112, and Switch V2 92 seconds. Second start: 74, 74, and 60" src="docs/img/perf-14-start-light.svg">
+</picture>
+
+The tables, the cost of each graphics setting, and all older data are in the
+**[performance guide](docs/performance.md)** and on the
+[website](https://pkp2nx.com/performance).
+
+<details>
+<summary><strong>Older Data: Fixed-Clock Runs (December 18 to 19, 2026)</strong></summary>
+
+Switch V1, handheld, CPU 1224 MHz, GPU held at 768 MHz, memory 1833 MHz. With frame generation
+off, the game held the 30 fps limit: about 29.9 fps on average, with 96 to 97% of frames on time.
+With frame generation on, it averaged 25.7 to 27.8 fps.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/perf-runs-fps-dark.svg">
@@ -251,15 +280,19 @@ averaged 25.7 to 27.8 fps. Every run is listed on the website's
   <img alt="Share of frames on the 30 fps beat per run: 95.9 to 96.8% for runs C to F, 15.5% and 3.9% for runs A and B with frame generation on" src="docs/img/perf-runs-beat-light.svg">
 </picture>
 
+</details>
+
 <details>
-<summary><strong>The Earlier Survey on Both Consoles (December 16 to 17)</strong></summary>
+<summary><strong>Older Data: Survey on Both Consoles (December 16 to 17, 2026)</strong></summary>
+
+55 sessions of normal play, about 5.8 hours, before PKP1.4.
 
 | | Switch V1 (Erista) | Switch Lite (Mariko) |
 |---|---|---|
-| Average frame rate | **28.9 fps** | **28.7 fps** |
-| Frames on time for 30 fps (34 ms or less) | 89.6% | 97.4% |
-| Visible hitches (frames over 50 ms) | 0.65% | 0.19% |
-| GPU busy per frame (of 33.3 ms at 30 fps) | 18.1 ms | 19.7 ms |
+| Average Frame Rate | **28.9 fps** | **28.7 fps** |
+| Frames on Time for 30 fps (34 ms or Less) | 89.6% | 97.4% |
+| Visible Hitches (Frames Over 50 ms) | 0.65% | 0.19% |
+| GPU Time per Frame (of 33.3 ms at 30 fps) | 18.1 ms | 19.7 ms |
 | Overclock (Horizon OC 2.6.2) | CPU stock, GPU governor on, RAM 1833/1866 MHz | CPU stock, GPU governor on, RAM 2000 MHz |
 
 **Settings used:** render 1280x720, Upscaling Sharp, FPS limit 30, dynamic

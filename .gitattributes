@@ -36,7 +36,7 @@ scripts/hacbrewpack-*.patch -text
 /scripts/bundle_check.py export-ignore
 /scripts/discord_release_post.py export-ignore
 /scripts/pacing.py export-ignore
-/scripts/perf-*.py export-ignore
+/scripts/perf-* export-ignore
 /scripts/publish-testing-feed.sh export-ignore
 /scripts/release-*.sh export-ignore
 /scripts/sign-sums.py export-ignore

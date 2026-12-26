@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 370" width="720" height="370" font-family="system-ui,-apple-system,Segoe UI,sans-serif" role="img" aria-label="Average frame rate per run (fps limit 30)">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 370" width="720" height="370" font-family="system-ui,-apple-system,Segoe UI,sans-serif" role="img" aria-label="Average Frame Rate per Run (30 fps Limit)">
 <rect width="720" height="370" fill="#191919"/>
 <defs><pattern id="hatch" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(45)"><rect width="7" height="7" fill="#191919"/><rect width="3" height="7" fill="#e76624"/></pattern><pattern id="dots" patternUnits="userSpaceOnUse" width="7" height="7"><rect width="7" height="7" fill="#191919"/><circle cx="3.5" cy="3.5" r="1.6" fill="#8a8a8a"/></pattern></defs>
-<text x="16" y="24" font-size="14" font-weight="600" fill="#efefef">Average frame rate per run (fps limit 30)</text>
+<text x="16" y="24" font-size="14" font-weight="600" fill="#efefef">Average Frame Rate per Run (30 fps Limit)</text>
 <rect x="16" y="38" width="24" height="12" rx="2" fill="#338ced" stroke="#338ced" stroke-width="1.5"/>
 <text x="46" y="48" font-size="12" fill="#efefef">Frame generation off, clocks held</text>
 <rect x="299" y="38" width="24" height="12" rx="2" fill="url(#hatch)" stroke="#e76624" stroke-width="1.5"/>

@@ -44,7 +44,7 @@ def dot_chart(rows, key, theme, title, ymin, ymax, ticks, unit, ref=None, ref_la
         o.append(f'<line x1="{L}" x2="{L + pw}" y1="{y:.1f}" y2="{y:.1f}" stroke="{t["ref"]}" stroke-width="1.5" stroke-dasharray="5 4"/>')
         o.append(f'<text x="{L + pw + 6}" y="{y + 4:.1f}" font-size="11" fill="{t["text2"]}">{ref_label}</text>')
     o.append(f'<text x="{L + pw / 2}" y="{H - 10}" font-size="11" text-anchor="middle" fill="{t["text2"]}">'
-             f'game sessions in the order played (Dec 16-17, 2026), {len(rows)} in all</text>')
+             f'Game sessions in the order played (December 16 to 17, 2026), {len(rows)} in all</text>')
     last = {}
     for i, s in enumerate(rows):
         c = console_of(s)
@@ -90,13 +90,13 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     for th in THEMES:
         (out / f"perf-fps-{th}.svg").write_text(dot_chart(
-            rows, "avg_fps", th, "Average frame rate per session (fps limit 30)", 15, 31,
+            rows, "avg_fps", th, "Average Frame Rate per Session (30 fps Limit)", 15, 31,
             [15, 20, 25, 30], "", ref=30, ref_label="30 fps target"))
         (out / f"perf-slow-{th}.svg").write_text(dot_chart(
-            rows, "slow_pct", th, "Frames that missed the 30 fps beat (over 34 ms), % per session",
+            rows, "slow_pct", th, "Frames That Missed 30 fps (Over 34 ms), Share per Session",
             0, 40, [0, 10, 20, 30, 40], "%"))
         (out / f"perf-gpu-{th}.svg").write_text(dot_chart(
-            rows, "gpu_busy_ms", th, "GPU busy per frame, ms (budget 33.3 ms at 30 fps)", 0, 35,
+            rows, "gpu_busy_ms", th, "GPU Time per Frame (Limit: 33.3 ms at 30 fps)", 0, 35,
             [0, 10, 20, 30], " ms", ref=33.3, ref_label="33.3 ms budget"))
     # Tables.
     md = []

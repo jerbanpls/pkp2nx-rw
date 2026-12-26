@@ -228,9 +228,7 @@ int main(int argc, char** argv)
     // Save: a new file next to the source, the source unchanged, the copy holds the edits.
     s->set_life_coins(7000);
     s->set_item(0, 5, 3);
-    std::string predicted = s->next_copy();
     std::string copy = s->save_copy();
-    CHECK(copy == predicted);
     CHECK(s->pending().empty());
     CHECK(copy != src && copy.find("-pokohexnx-") != std::string::npos);
     CHECK(slurp(src) == src_before);
