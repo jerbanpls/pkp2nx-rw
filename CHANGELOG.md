@@ -77,7 +77,7 @@ license notice is still included with every download.
 - **Lighter Shaders (Optional):** Shaders are the small programs that draw the game. This
   setting uses edited copies of three of them (fog, menus, and shadows) that skip work you
   cannot see. With shadows turned off, our Switch Lite needed about 8% less graphics time per
-  frame. With shadows on, we measured no gain. It is off by default. To use it, turn on
+  frame. With shadows on, we measured no higher frame rate. It is off by default. To use it, turn on
   **Picture → Lighter Shaders**. It needs a shader pack built with PKP1.4, so you can skip it
   if you already have a pack. [More about it](docs/settings.md#lighter-shaders).
 - **Faster Startup:** After the first launch, a Switch Lite reached the title screen in about

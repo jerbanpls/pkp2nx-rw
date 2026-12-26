@@ -10,12 +10,15 @@ version="${version#v}"
 # The lines between "## <version>" and the next "## ", without empty ones at
 # either end. Nothing there: no release. A wrapped line goes back to the one
 # before: GitHub shows a new line in a release as a new line.
+# A link to a file of ours gets its full address: a release page is not in the
+# folder that CHANGELOG.md is in.
 awk -v heading="## $version" '
     /^## / { inside = ($0 == heading && !seen); seen = seen || inside; next }
     !inside { next }
     /^ *```/ { code = !code; fence = 1 }
     /[^ \t\r]/ {
         text = $0
+        if (!code && !fence) gsub(/\]\(docs\//, "](https://github.com/jerbanpls/pkp2nx-rw/blob/main/docs/", text)
         if (any && gap == "\n" && !code && !fence && !held && text !~ /^ *([-*+] |[0-9]+[.)] |[>|#])/) {
             sub(/^ +/, "", text); gap = " "
         }
