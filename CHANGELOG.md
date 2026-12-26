@@ -4,84 +4,101 @@ What is new in each version. The text of a release on GitHub is made from the
 list here (`scripts/release-notes.sh`), so a version without one cannot be
 released.
 
-## PKP1.4-pre4
+## PKP1.4
 
-The fourth test build of PKP1.4. You must own the game and supply your own dump. No
-game data is included. Everyone else can stay on PKP1.3.2.
+You must own the game and supply your own dump. No game data is included.
 
-**Both apps have a new look**, and saves, copying and installing are now done inside them.
-
-**Building the shader pack no longer takes over your computer.** It leaves memory and
-processor time to your other programs, on every system, and there is nothing to
-turn on. After this update the shaders are translated once more; the finished ones
-are kept.
+**Both apps are redesigned, your saves are managed inside them, and the Switch app
+now installs the game itself.** PKP2NX has also been rewritten for Pokopia.
+This list covers everything since PKP1.3.2, including the test builds.
 
 ### How to update
 
-1. **Back up your save first**, with JKSV (homebrew menu → JKSV → Pokopia → back up).
-2. **Desktop app:** download it below, or press **Check for updates** in its Settings
-   with **Test builds** on. Press **Prepare**, then **Copy**.
-3. On the Switch, open the PKP2NX app and press **Install**, if it offers that.
+1. **Back up your save** with JKSV (homebrew menu → JKSV → Pokopia → back up).
+2. **On the Switch:** open the PKP2NX app, then **System → Updates**.
+3. **On your computer:** open the desktop app and accept its update, or download it below.
+4. **If you use Link Play:** in the desktop app, press **Prepare Pokopia**, then **Copy and
+   install**. Then open the PKP2NX app on the Switch and press **Install**. Do this for every console you play
+   with: one that still has the old title cannot see one that has the new title.
 
-### Added
+Your save, your settings and your finished shader pack stay. You do not need to build
+the shader pack again.
 
-- **Saves page, in both apps.** On the Switch: back up, restore and delete, without another
-  program. Your present save is always backed up before a restore. On the PC: copy backups from
-  the Switch, delete them, and ask for a new one, which the Switch app then makes.
-- **Copy and install.** The desktop app copies the title it made, and the Switch app installs it.
-  It takes only a title that your own desktop app made, and checks every byte first.
-- **Light and dark look**, or the same as your system.
+**Coming from PKP1.2.3 or older?** Do the
+[PKP1.3 steps](https://pkp2nx.com/install#update-13) once first.
+
+### New
+
+- **New look for both apps**, light or dark. The desktop app's first page shows your next step.
+- **Saves page.** Back up, restore and delete saves on the Switch without another program.
+  Your current save is backed up before every restore. The desktop app can copy backups to
+  your computer.
+- **Install from the PKP2NX app.** You no longer need a separate installer for the title your
+  desktop app makes.
+- **Loading screen** in place of the black screen at the start: Ditto, Light, Dark or Off.
+- **Skip the title** (Mods tab, off by default) goes straight to your save.
+- **New save editor layout** (experimental). Separate pages for player, bag, villagers, moves,
+  wheels and catalog, with names for items and villagers.
+
+### Faster
+
+- **Shorter start.** From the second start on, a Switch Lite reached the title in about
+  74 seconds instead of 112.
+- **Shader pack builds take less time:** about 40% less on a small Windows laptop with four
+  processor threads.
+- **Your computer stays usable during a build.** It leaves memory and processor time for
+  your other programs, and waits when memory runs low.
+- **Shader work files take far less space on exFAT drives:** about 8 GB instead of up to 60 GB.
 
 ### Changed
 
-- **New pages in both apps.** The first page of the desktop app shows the next step.
-- **Clearer settings.** Names and notes say what each one does, and what it costs in speed where
-  we measured it. Your choices stay as they are.
-- **Copies to the Switch are safer.** After a lost connection each file goes on by itself, and a
-  full SD card or a wrong password is said in plain words.
-- **The shaders are built faster:** about 40% less time on a small Windows laptop with four
-  processor threads. Every shader comes out as before.
-- **Room for other programs.** A quarter of the memory, and 2 GB at least, stays free
-  during a shader or movie build. With four processor threads the build uses three
-  of them, with more it leaves two alone. Its programs run at low priority. **CPU
-  threads** and **Most memory** in Settings are now the most a build may use.
-- **Short of memory, the build waits.** It stops one of its own programs if it has to,
-  says so in the app, does the stopped work again later and speeds up again by itself after
-  two quiet minutes. If there is no room for 30 minutes, it ends and keeps what
-  is finished. The same goes for a drive that is nearly full.
+- **Clearer settings.** Each one says what it does, and what it costs in speed where we measured it.
+- **Complete the catalog** is now four separate choices: recipes, Pokedex, habitats and cooking.
+- **Learn all moves** also teaches Strength, and Waterfall once you know Surf.
+- **Building time skip** moved to the Cheats tab.
+- **The desktop app checks for updates only when you ask.** You can turn on **Check at start**
+  in Settings.
 
 ### Fixed
 
-- **Many smaller faults** in the game's runtime, the mods and both apps, found in a
-  full review of the code. Among them: **Add item** fills only the bag slots you have unlocked, a chosen
-  rain stops when you pick **Game's own** again, and a second movie of another size is shown right.
-- **Craft from anywhere counts the Portal Pod** (issue #19), however far away it stands.
-- **Refill PP fills up to your real maximum**, and moves know it at once.
-- **Add item** marks recipes, which have the same name as what they make.
-- **Texture detail Full no longer hangs while loading.** The game takes smaller textures as
-  memory runs low.
-- **Sleep during a loading screen** no longer ends the game after you wake the console.
-- **An incomplete copy of the add-on content (DLC)** is said at the start, with what to do.
-- **Updates on the Switch:** leaving the page during a download is safe, the console stays awake,
-  and an update that was cut off starts again cleanly.
-- **The save editor has the new look:** a start page, and one page each for player, bag, villagers, moves,
-  wheels and catalog. Villagers and items have their names, you add an item by searching for it,
-  and only bag slots you have unlocked are filled. **+** and B ask before they drop your changes.
-- **The last run's text** says so when the game ran out of memory, when the firmware is too old, or
-  when a setting on the SD card stops the game.
-- **Consoles fitted with 8 GB of memory: the game keeps to what a normal Switch has.** With large
-  textures it could crash. **Extra memory** in the settings lets it use the rest. Not
-  tested on such a console, as we have none: if you do, please send your log.
-- **With little memory free, a build used all processor threads at once** and could bring
-  the whole computer to a halt.
-- **Desktop app: the Activity page no longer shows the name of your home folder.** It says `~` there,
-  so a copied log does not reveal your account name.
-- **Desktop app: on a small laptop screen the window fits above the taskbar.** Its lowest buttons were
-  hidden behind it.
-- **Desktop app: a missing tool of the app, such as ffmpeg, is put back** when the app
-  starts, or with **Use it at this app's version** under Setup.
-- **Desktop app: Copy the title only** shows its progress, a Stop button and, if it
-  fails, the reason.
+**In the game**
+- Craft from anywhere now counts items in the Portal Pod, at any distance (#19).
+- Refill PP fills up to your real maximum.
+- Add item uses only the bag slots you have unlocked, and marks recipes so you can tell them
+  from the item with the same name.
+- "Save" no longer appears where "Search" belongs in the Pokedex and the crafting search (#18).
+- Inventory auto-sort stays on after you turn it on.
+- Texture detail **Full** no longer gets stuck on the loading screen.
+- The Sound tab has its right name and icon again, and the game's own handy bag setting is back.
+
+**In the desktop app**
+- A 3.0.0 update kept separately from the base game is accepted.
+- A copy that loses its connection continues where it stopped. A full SD card or a wrong
+  password is explained in plain words.
+- The window fits on small laptop screens.
+- Copied activity logs no longer show the name of your home folder.
+
+### Known issues
+
+- **Short pauses when a new area loads**, usually about half a second to a second and a half.
+- **The save editor is experimental.** It changes a copy of your backup, never the original. Keep
+  a JKSV backup as well.
+- **Firmware 19.0.1:** the game may stop at the start. It started on the same console after an
+  update to 22.5.0. Check that your Atmosphère supports a firmware before you update to it.
+- **Firmware 20.5.0** cannot connect to a console on 22.5.0 for Link Play or Cloud Islands.
+- **Link Play** is tested with two consoles on the same home Wi-Fi, using `ldn_mitm`. More
+  players are untested.
+- **Docked play and the OLED model** are untested.
+- **Consoles fitted with 8 GB of memory** are untested. **Extra memory** is off by default. If
+  you have such a console, please send us your log.
+- **Game version 2.0.1a** has no mods, no extra settings tabs and no updates on the console.
+  Those need 3.0.0.
+- **Mac:** we have no reports from a real Mac yet.
+
+**Something wrong?** Open an issue here and attach
+`/switch/pkp2nx/games/pokopia/logs/last.log`, or `prev.log` after a crash. **System →
+Updates → Undo last update** brings back your previous version, until you press
+**Keep this update**.
 
 ## PKP1.4-pre3
 
