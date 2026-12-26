@@ -1422,7 +1422,8 @@ static bool take_key(char **rest, uint64_t *key)
     return w && strlen(w) == 16 && hex16(w, key);
 }
 
-/* shader_swap names two keys, shader_depth_off one and no shader twice. */
+/* shader_swap names two keys, after up to two options that must all be on;
+   shader_depth_off one key and no shader twice. */
 static void shader_line(Reader *r, char *val, bool swap)
 {
     O2nGameInfo *gi = r->gi;
@@ -1430,9 +1431,10 @@ static void shader_line(Reader *r, char *val, bool swap)
     uint32_t *const count = swap ? &gi->shader_swap_count : &gi->shader_depth_off_count;
     const uint32_t room = swap ? O2N_SHADER_SWAP_MAX : O2N_SHADER_DEPTH_OFF_MAX;
     const int opt = take_option(gi, &val);
-    O2nShaderRule rule = {.option = (uint8_t)opt};
+    const int also = swap && opt > 0 ? take_option(gi, &val) : 0;
+    O2nShaderRule rule = {.option = (uint8_t)opt, .also = (uint8_t)also};
     char *rest = val;
-    bool ok = opt >= 0 && *count < room && take_key(&rest, &rule.key);
+    bool ok = opt >= 0 && also >= 0 && *count < room && take_key(&rest, &rule.key);
     if (swap) {
         ok = ok && take_key(&rest, &rule.instead) && rule.instead != rule.key;
     } else {

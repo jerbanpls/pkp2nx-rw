@@ -43,7 +43,7 @@ PERCENT = r"([0-9]{1,4})(?:\.([0-9]))?"
 GPU_TIME = re.compile(
     "%s %s x(?:[0-9]|1[0-5])(?: over %s/([0-9]{1,3}) under %s/([0-9]{1,3}) hold %s)?"
     r"(?!(?: (?:over|under|hold)\b))(?: .*)?" % (SITE, HEX32, PERCENT, PERCENT, PERCENT))
-SWAP = re.compile("(?:@(?P<option>\\S+) )?(?P<old>%s) (?P<new>%s)(?: .*)?" % (KEY16, KEY16))
+SWAP = re.compile("(?:@(?P<option>\\S+) (?:@(?P<also>\\S+) )?)?(?P<old>%s) (?P<new>%s)(?: .*)?" % (KEY16, KEY16))
 DEPTH_OFF = re.compile(r"(?:@(?P<option>\S+) )?(?P<key>%s)(?: .*)?" % KEY16)
 
 SCENE_RANKS = 32
@@ -216,15 +216,16 @@ def cave_code(lines):
 # --- shaders ------------------------------------------------------------------
 
 def shader_swaps(lines, options):
-    """`[@<option>] <key> <key> [note]`: the second shader for the first."""
+    """`[@<option> [@<option>]] <key> <key> [note]`: the second shader for the
+    first, while each named option is on."""
     out = []
     for at, key, value in lines.of("shader_swap"):
         m = SWAP.fullmatch(value)
         if not m or m["old"].lower() == m["new"].lower():
-            die("%s: shader_swap must be '[@<option>] <key> <new key> [note]', with two different "
+            die("%s: shader_swap must be '[@<option> [@<option>]] <key> <new key> [note]', with two different "
                 "keys of 16 hex digits" % at)
-        if m["option"]:
-            declared(at, key, m["option"], options)
+        for name in filter(None, (m["option"], m["also"])):
+            declared(at, key, name, options)
         out.append(value)
     return lines.at_most(128, out, "shader_swap lines")
 

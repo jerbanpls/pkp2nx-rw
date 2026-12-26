@@ -120,7 +120,7 @@ static const Message k_faults[] = {
     {O2N_BAD_CACHED_POOLS, "gpu_cached_pools" POOL_KIND, {0}},
     {O2N_BAD_UNCACHED_POOLS, "gpu_uncached_pools" POOL_KIND, {0}},
     {O2N_BAD_SHADER_SWAP,
-     "shader_swap must be '[@<option>] <key> <key> [note]' (an option "
+     "shader_swap must be '[@<option> [@<option>]] <key> <key> [note]' (options "
      "declared above, two different keys of 16 hex digits; at most %u lines)",
      {O2N_SHADER_SWAP_MAX}},
     {O2N_BAD_SHADER_DEPTH_OFF,

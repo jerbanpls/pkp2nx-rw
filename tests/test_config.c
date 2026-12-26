@@ -404,6 +404,14 @@ static void choices(void)
     CHECK(o2n_profile_load(&game,"bad.ini"));
     CHECK(game.patch_bad==1 && game.bad_line[O2N_BAD_PATCH]==2 && game.bad_line[O2N_BAD_CODE]==3);
     CHECK(game.bad_line[O2N_BAD_MEMORY]==4 && game.bad_line[O2N_BAD_SIZE_KEY]==6 && game.bad_line[O2N_BAD_GONE_KEY]==7);
+    put("two.ini","title_id=1\noption=a off A\noption=b on B\n"
+                  "shader_swap=@a @b 0000000000000005 0000000000000006 note\n"
+                  "shader_swap=@a 0000000000000007 0000000000000008\n"
+                  "shader_swap=@a @none 0000000000000009 000000000000000a\n");
+    static O2nGameInfo two;
+    CHECK(o2n_profile_load(&two,"two.ini") && two.shader_swap_count==2 && two.bad_line[O2N_BAD_SHADER_SWAP]==6);
+    CHECK(two.shader_swap[0].option==1 && two.shader_swap[0].also==2 && two.shader_swap[0].instead==6);
+    CHECK(two.shader_swap[1].option==1 && !two.shader_swap[1].also);
     put("swap.ini","title_id=1\nshader_swap=0000000000000005 0000000000000005\n"
                    "present_gate_keep=0000000000000004\nframe_steps=main+0x94 0x0 x3\n");
     static O2nGameInfo swap;

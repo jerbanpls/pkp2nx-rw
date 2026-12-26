@@ -7,16 +7,18 @@ import glob
 import io
 import os
 import sys
+import struct
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from types import SimpleNamespace
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "tools", "shaders"))
+sys.path[:0] = [os.path.join(ROOT, "tools", "shaders"), os.path.join(ROOT, "scripts")]
 import o2n_shb_swap  # noqa: E402
 from o2n_shb_edit import EDIT, EditError, apply_edit, read_edit  # noqa: E402
 from o2n_shb_files import pack_glsl  # noqa: E402
+import sdftp_game  # noqa: E402
 
 SHADER = "void main()\n{\n    a = 1;\n    b = 2;\n    b = 2;\n}\n"
 
@@ -73,6 +75,36 @@ class Swap(unittest.TestCase):
     def test_edit_of_two_shaders(self):
         with self.assertRaises(SystemExit):
             self.source("@after {\na;\n", olds=("0" * 16, "2" * 16))
+
+
+class OldPack(unittest.TestCase):
+    """A copy to the console with a pack that lacks a replacement."""
+
+    def check(self, ending):
+        old, new = "1" * 16, "2" * 16
+        with tempfile.TemporaryDirectory() as folder:
+            def put(name, data):
+                os.makedirs(os.path.dirname(os.path.join(folder, name)), exist_ok=True)
+                with open(os.path.join(folder, name), "wb") as stream:
+                    stream.write(data)
+            pack = os.path.join(folder, "pack", "shaders.pack")
+            put("pack/shaders.pack", struct.pack("<8sIIQQ", b"O2NSHPK1", 1, 0, int(old, 16), 0))
+            put("custom_shaders/" + new + ending, b"")
+            put("local.ini", ("shader_pack = %s\n" % pack).encode())
+            put("profile.ini", ("name = A\nfolder = a\ntitle_id = 0x0100000000000000\n"
+                                "option = light off Light\n"
+                                "shader_swap = @light %s %s\n" % (old, new)).encode())
+            said = io.StringIO()
+            with redirect_stdout(said):
+                sdftp_game.check_swap_targets(folder)
+            return said.getvalue()
+
+    def test_an_edit_may_be_missing(self):
+        self.assertIn("1 edited shader", self.check(EDIT))
+
+    def test_a_shader_of_our_own_may_not(self):
+        with self.assertRaises(SystemExit):
+            self.check(".glsl")
 
 
 if __name__ == "__main__":

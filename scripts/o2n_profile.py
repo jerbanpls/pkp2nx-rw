@@ -280,6 +280,16 @@ def version_dir(path, version=None):
     return os.path.join(place, str(number)) if place and number is not None else None
 
 
+def shader_source(path, key):
+    """The file our shader `key` is made from: custom_shaders/<key>.glsl, or
+    .edit for an edit of the game's own shader, the version's before the
+    game's. If there is none, where the game's .glsl would be."""
+    folders = [f for f in (version_dir(path), profile_folder(path) or os.path.dirname(path)) if f]
+    places = [os.path.join(f, "custom_shaders", key + end)
+              for f in folders for end in (".glsl", ".edit")]
+    return next((p for p in places if os.path.isfile(p)), places[-2])
+
+
 def version_keys(path, version):
     """{key: value} of one version's version.ini ({} without the file)."""
     folder = version_dir(path, version)

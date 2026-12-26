@@ -159,7 +159,9 @@ def pack_keys(path):
 def check_swap_targets(profile):
     """Stops when a shader_swap names a shader that no pack for the console
     has: the option would do nothing, without a word. Not checked when the
-    pack is not on this computer."""
+    pack is not on this computer. An edit of the game's own shader may be
+    missing: a pack from before the edit stays good, the console then draws
+    with the game's shader."""
     prof = read_profile(profile)
     lines = checks.Lines(profile)
     options, _ = checks.options_and_patches(lines)
@@ -172,11 +174,18 @@ def check_swap_targets(profile):
     if os.path.isfile(os.path.join(folder, PACK_FIX_NAME)):
         files.append(os.path.join(folder, PACK_FIX_NAME))
     known = set().union(*map(pack_keys, files))
-    missing = set()
+    missing, edits = set(), 0
     for m in map(checks.SWAP.fullmatch, swaps):
-        if int(m["new"], 16) not in known:
+        if int(m["new"], 16) in known:
+            continue
+        if o2n_profile.shader_source(profile, m["new"].lower()).endswith(".edit"):
+            edits += 1
+        else:
             missing.add("%s (%s)" % (m["new"].lower(), "@" + m["option"] if m["option"] else
                                      "always"))
+    if edits:
+        print("%d edited shader(s) are not in this shader pack: the settings for them do nothing until "
+              "the pack is built again. The game runs as before." % edits)
     if missing:
         die("shader_swap names shaders that are in no pack: %s. Without them the option does nothing. "
             "Build them into %s in %s, or take their lines out of %s" %

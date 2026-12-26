@@ -73,6 +73,33 @@ limit in this town, which is why a smaller picture gains so little here. At the
 console's normal clocks the size counts for more: 16.2 frames a second at
 1280x720, 23.8 at 960x540 and 24.8 at 704x396, on the same Switch Lite.
 
+### Lighter shaders
+
+Under **Picture**, at the end of **Graphics**. Off by default. A shader is a
+small program that tells the graphics chip how to draw something. With this on, three of the game's own shaders are replaced by
+edited copies that leave out work you cannot see:
+
+| Edited shader | What it leaves out |
+|---|---|
+| Fog | The waves at the edge of a fog layer, where that layer cannot reach. |
+| Menus and signs | Color corrections that are set to change nothing. |
+| Shadows, only with Shadows Off | Sixteen looks for a shadow at each point, when no shadow is drawn. |
+
+**Why:** the graphics chip has less to do, and the picture is meant to stay the same.
+On our Switch Lite with Shadows Off (CPU 1224 MHz, GPU 845 MHz, 960x540), a
+frame took about 24.3 ms of graphics time instead of 26.6. On a Switch V1 with
+Shadows Low, we measured no gain.
+
+**What you need:** a shader pack built with PKP1.4 or newer, and the game
+copied to your Switch once with the PKP1.4 desktop app. A new player has both.
+With an older pack the setting changes nothing, and the game runs as before.
+To add the edited shaders to an older pack, open the shader pack step in the
+desktop app and press **Build again**, which can take hours if its work files
+are gone. For most players that is not worth it.
+
+The edited copies are made on your computer from your own game. PKP2NX ships
+only the short list of changes.
+
 ## Extras: Memory and CPU
 
 | Setting | Does | Does not |

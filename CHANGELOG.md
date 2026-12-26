@@ -69,12 +69,16 @@ license notice is still included with every download.
 
 - **4th CPU Core Sharing (Optional):** The game can now use the fourth processor core for its
   background work. The frame rate rose by about 5% on our Switch Lite and Switch V1, both
-  overclocked to CPU 1224 MHz and GPU 845 MHz. It is off by default. In the PKP2NX app, go to **Picture →
+  overclocked to CPU 1224 MHz and GPU 845 MHz. It is off by default. In the PKP2NX app, go to **Extras →
   Memory and CPU** and set **4th CPU core** to **Shared with the game**. We have not tested it
   with Link Play yet.
-- **Lighter Fog, Menus, and Shadows Off (Optional):** With shadows turned off, our Switch Lite
-  needed about 8% less graphics time per frame. With shadows on, we measured no gain. You only
-  get this by rebuilding the shader pack, which can take hours, so most players can skip it.
+- **Lighter Shaders (Optional):** Shaders are the small programs that draw the game. This
+  setting uses edited copies of three of them (fog, menus, and shadows) that skip work you
+  cannot see. With shadows turned off, our Switch Lite needed about 8% less graphics time per
+  frame. With shadows on, we measured no gain. It is off by default. To use it, turn on
+  **Picture → Lighter shaders**. It needs a shader pack built with PKP1.4, so you can skip it
+  if you already have a pack. [More about
+  it](https://github.com/jerbanpls/pkp2nx-rw/blob/main/docs/settings.md#lighter-shaders).
 - **Faster Startup:** After the first launch, a Switch Lite reached the title screen in about
   74 seconds, down from 112.
 - **Faster Shader Builds:** Builds took about 40% less time on a small Windows laptop with four
@@ -83,8 +87,10 @@ license notice is still included with every download.
   programs, and they wait when memory runs low.
 - **Less Disk Space on exFAT Drives:** Shader work files use about 8 GB, down from as much as
   60 GB.
-- **Measured Settings:** The [settings guide](docs/settings.md) now shows how each major graphics
-  setting affected the frame rate on a Switch Lite, so you can choose what suits you.
+- **Measured Settings:** The [settings
+  guide](https://github.com/jerbanpls/pkp2nx-rw/blob/main/docs/settings.md) now shows how each
+  major graphics setting affected the frame rate on a Switch Lite, so you can choose what
+  suits you.
 
 ### Changes
 
@@ -144,7 +150,7 @@ license notice is still included with every download.
 
 Open an issue on GitHub and attach `/switch/pkp2nx/games/pokopia/logs/last.log`. If the game
 crashed, attach `prev.log` from the same folder instead. To return to your previous version,
-go to **System → Updates → Undo Last Update** before you select **Keep This Update**.
+go to **This App → Updates → Undo Last Update** before you select **Keep This Update**.
 
 Thank you to everyone who tested builds, reported bugs, and sent logs this year. Have a safe
 and happy holiday season!

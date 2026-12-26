@@ -7,7 +7,6 @@ import os
 import re
 import sys
 
-from o2n_shb_edit import EDIT
 from o2n_shb_files import die
 from o2n_shb_store import KEY
 from o2n_shb_tools import ROOT, uam_path
@@ -17,7 +16,7 @@ from o2n_guard import Guard, NoRoom, default_jobs, step_back  # noqa: E402,F401
 
 # The translator step the second version goes without.
 HOIST_OFF = "QueryHostConditionalHoist"
-SWAP_LINE = re.compile(r"(?:@(\S+) )?([0-9a-fA-F]{16}) ([0-9a-fA-F]{16})(?: .*)?")
+SWAP_LINE = re.compile(r"(?:@\S+ ){0,2}([0-9a-fA-F]{16}) ([0-9a-fA-F]{16})(?: .*)?")
 
 FLAGS = {
     "--no-profile": ("no_profile", True),
@@ -68,11 +67,6 @@ def profile_swaps(profile):
         entries = o2n_profile.lines(profile)
     except o2n_profile.ProfileError as error:
         die(str(error))
-    folders = [profile if os.path.isdir(profile) else os.path.dirname(profile)]
-    if o2n_profile.versions(profile):
-        own = o2n_profile.version_dir(profile)
-        if own:
-            folders.insert(0, own)
     swaps, absent = {}, set()
     for where, entry in entries:
         name, value = entry.split("=", 1)
@@ -80,15 +74,13 @@ def profile_swaps(profile):
             continue
         match = SWAP_LINE.fullmatch(" ".join(value.split(" #", 1)[0].split()))
         if match is None:
-            die("%s: shader_swap must be '[@<option>] <key> <key> [note]'" % where)
-        old, new = match.group(2).lower(), match.group(3).lower()
+            die("%s: shader_swap must be '[@<option> [@<option>]] <key> <key> [note]'" % where)
+        old, new = match.group(1).lower(), match.group(2).lower()
         if new in swaps:
             if old not in swaps[new][0]:
                 swaps[new][0].append(old)
             continue
-        places = [os.path.join(f, "custom_shaders", new + end)
-                  for f in folders for end in (".glsl", EDIT)]
-        source = next((p for p in places if os.path.isfile(p)), places[-2])
+        source = o2n_profile.shader_source(profile, new)
         if not os.path.isfile(source):
             absent.add(source)
         swaps[new] = ([old], source)

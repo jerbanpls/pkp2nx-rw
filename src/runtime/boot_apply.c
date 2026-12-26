@@ -441,10 +441,11 @@ static void apply_shaders(void)
     O2nNvnProfile *const to = &g_nvn_profile;
     for (uint32_t k = 0; k < gi->shader_swap_count; k++) {
         const O2nShaderRule *s = &gi->shader_swap[k];
-        const bool on = option_active(s->option);
-        PROFILE("shader %016lx %s %016lx%s%s%s", LU(s->key),
+        const bool on = option_active(s->option) && option_active(s->also);
+        PROFILE("shader %016lx %s %016lx%s%s%s%s%s", LU(s->key),
                 on ? "is loaded as" : "stays; not swapped for", LU(s->instead),
                 s->option ? " (option " : "", s->option ? gi->option[s->option - 1].name : "",
+                s->also ? " and " : "", s->also ? gi->option[s->also - 1].name : "",
                 s->option ? ")" : "");
         if (on) {
             to->swap[to->swaps].from = s->key;

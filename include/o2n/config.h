@@ -254,6 +254,7 @@ typedef struct {
     uint64_t key;
     uint64_t instead;    /* shader_swap: the key of the one to load */
     uint8_t option;      /* 0: always, else option index + 1 */
+    uint8_t also;        /* shader_swap: a second option that must be on too, the same way */
 } O2nShaderRule;
 
 /* What can be wrong in game.ini: a key, or a few keys with one message. */
