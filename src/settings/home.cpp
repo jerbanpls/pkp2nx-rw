@@ -161,7 +161,7 @@ brls::View* o2n::ui::makeHome(const Game& game, const Opener& open, Place from)
                                    to(Place::Extras));
     auto* const help   = smallTile(Mark::Question, "Something Wrong?", "Logs, last run, reset",
                                    color.warm, to(Place::Help));
-    auto* const app    = smallTile(Mark::Half, "This App", "Colors, updates, about", color.quiet,
+    auto* const app    = smallTile(Mark::Half, "App Settings", "Colors, updates, about", color.quiet,
                                    to(Place::App));
     // Up and down stay in their column; borealis would go to the start of the other row.
     for (const auto& [upper, lower] : {std::pair{save, help}, {extras, app}})

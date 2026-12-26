@@ -209,7 +209,7 @@ class SystemPage : public Page
     }
 };
 
-// ---- This app ----
+// ---- App Settings ----
 
 // Its own settings, apart from those of the games: only the look so far.
 std::string lookFile() { return onCard("app.ini"); }
@@ -274,7 +274,7 @@ Page* noGamesPage(const std::function<void(Place)>& open)
                }),
                spaced(20.0f, row({button("Something Wrong?", ButtonKind::Plain,
                                          [open] { open(Place::Help); }, 260.0f),
-                                  button("This App", ButtonKind::Plain,
+                                  button("App Settings", ButtonKind::Plain,
                                          [open] { open(Place::App); }, 260.0f)}))});
     return page;
 }
@@ -291,7 +291,7 @@ const char* titleOf(Place place)
         case Place::Saves:      return "Saves";
         case Place::Help:       return "Something Wrong?";
         case Place::Repair:     return "Reset, Bug Reports, Remove";
-        case Place::App:        return "This App";
+        case Place::App:        return "App Settings";
         case Place::Home:       break;
     }
     return "PKP2NX";
