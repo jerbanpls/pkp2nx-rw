@@ -1,4 +1,4 @@
-<!-- i18n source: 9889860494c8b554444942f35d4708bf5e3390c13befa4429a9ec1fb87c53ab4 -->
+<!-- i18n source: cf403ba1e277274e4a864fce7af6e5fc348e9cbc136c3d709b4433f0df584ffb -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -79,7 +79,6 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
 - **自定义画面设置：** 选择 **Custom** 后，应用可能仍显示正在使用 **Steady Speed**。您的设置已保存并且有效，只是标签显示错误。
 - **存档编辑器：** 不容易找到。请打开 **Saves**，选择一个备份，然后选择 **Edit a Copy of It**。要使用修改后的存档游玩，请还原编辑过的副本。
 - **加载画面：** Ditto、Light、Dark 和 Off 选项位于 **Extras** 页面靠下的 **Loading Screen** 中。
-- **Mac：** PKP1.4 的 Mac 版下载尚未准备好。
 
 ### PKP1.4.1 正在进行的工作
 

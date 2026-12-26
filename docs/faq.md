@@ -186,7 +186,6 @@ If it gives you trouble, the Linux app in WSL2 is the fallback
   than it should be. It is experimental and off by default.
 - **Custom Picture Settings:** After you choose **Custom**, the app may still show **Steady
   Speed** as in use. Your settings are saved and work. Only the label is wrong.
-- **Mac:** The Mac download for PKP1.4 is not ready yet.
 
 We are working on these for PKP1.4.1, along with an easier save editor, clearer names, better
 upscaling, and mouse support in the game. Plans can change before release. The full list is in the

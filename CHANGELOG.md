@@ -160,8 +160,8 @@ license notice is still included with every download.
   default. If you have one of these consoles, please send us your log.
 - **Game Version 2.0.1a:** Mods, extra settings tabs, and updates on the console require version
   3.0.0.
-- **Mac:** The Mac download for PKP1.4 is not ready yet. The Mac app gets little testing. The file
-  window fix above has not been tried on a Mac yet.
+- **Mac:** The Mac app gets little testing. The file window fix above has not been tried on a Mac
+  yet.
 
 ### In Progress for PKP1.4.1
 

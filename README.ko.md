@@ -1,4 +1,4 @@
-<!-- i18n source: 9889860494c8b554444942f35d4708bf5e3390c13befa4429a9ec1fb87c53ab4 -->
+<!-- i18n source: cf403ba1e277274e4a864fce7af6e5fc348e9cbc136c3d709b4433f0df584ffb -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -88,7 +88,6 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 - **세이브 편집기:** 찾기 어렵습니다. **Saves**로 가서 백업을 선택한 다음 **Edit a Copy of It**을 선택하세요. 변경한 내용으로 플레이하려면
   편집한 사본을 복원하세요.
 - **로딩 화면:** Ditto, Light, Dark, Off 선택 항목은 **Extras** 페이지의 한참 아래쪽 **Loading Screen**에 있습니다.
-- **Mac:** PKP1.4의 Mac용 다운로드는 아직 준비되지 않았습니다.
 
 ### PKP1.4.1을 위해 작업 중
 

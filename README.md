@@ -92,7 +92,6 @@ Every change, fix, and known issue is in the [changelog](CHANGELOG.md#pkp14).
   Copy of It**. To play with your changes, restore the edited copy.
 - **Loading Screen:** The Ditto, Light, Dark, and Off choices are far down the **Extras** page,
   under **Loading Screen**.
-- **Mac:** The Mac download for PKP1.4 is not ready yet.
 
 ### In Progress for PKP1.4.1
 
