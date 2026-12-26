@@ -75,16 +75,16 @@ To move the work folder to another drive and keep what is built:
 1. Wait until no build is running, then close the desktop app.
 2. Find the work folder that has the `pokopia` folder in it. Copy everything in
    it to a new, empty folder on the other drive.
-3. Open the app, then **See every step**, **Shader pack**, **Change the work
+3. Open the app, then **See Every Step**, **Shader Pack**, **Change the work
    folder…**, and choose the new folder (the one that now has `pokopia` in it).
-4. Click **Build again** (or **Continue**). The pack is written anew.
+4. Click **Build Again** (or **Continue**). The pack is written anew.
 5. Delete the old folder only when that is done. Without an output folder under
    **Settings**, **Open Setup**, your finished pack was in there too.
 
 ### How do I get ffmpeg, or make the movie pack?
 
 On Windows with PKP1.2.2 or newer, the app brings its own ffmpeg: just click
-**Re-encode movies**. Otherwise, follow the [movie guide](movies.md). It
+**Re-encode Movies**. Otherwise, follow the [movie guide](movies.md). It
 shows each click for Windows, Linux and Mac.
 
 ### I hear the game, but the screen stays black.
@@ -96,12 +96,12 @@ drawn. Build it in the desktop app and copy it.
 
 The game files on the SD card may be incomplete, for example after a copy
 that stopped part way. From PKP1.2.1, the Switch says how many game files are
-missing: run **Copy to the console** in the desktop app again. Game files
+missing: run **Copy to the Console** in the desktop app again. Game files
 copied by hand are not checked.
 
 ### How do I update PKP2NX, or go back after an update?
 
-Open the PKP2NX app in the homebrew menu, then **This app → Updates** (**System →
+Open the PKP2NX app in the homebrew menu, then **This App → Updates** (**System →
 Updates** through PKP1.4-pre3). **Undo
 last update** puts the previous files back until you press **Keep this
 update**. If the settings app does not start, open the separate **PKP2NX
@@ -126,8 +126,8 @@ could not grow past 64 MiB. Back up the save with JKSV first.
 ### PKP2NX on the Switch does not offer to install the title.
 
 It offers a title only while it differs from the installed one. If you expect
-one, look under **Something wrong?**: it says what is missing. Mostly the title
-was copied by an older desktop app; press **Copy what changed** in the newest one.
+one, look under **Something Wrong?**: it says what is missing. Mostly the title
+was copied by an older desktop app; press **Copy What Changed** in the newest one.
 
 ### PKP2NX says that the console refuses the title.
 
@@ -142,10 +142,10 @@ game's own icon from your dump by itself: unpacking a `.nup` saves it next to
 the dump as `icon.jpg`, and an `icon.jpg` you keep beside your dump counts too.
 You can also pick any picture yourself (JPG, PNG, WebP, HEIC and more).
 
-1. In the desktop app, click **See every step**, then open the **Title
+1. In the desktop app, click **See Every Step**, then open the **Title
    (NSP)** step. The **Icon:** line shows which icon the title gets.
-2. No icon? Click **Choose an icon…** and pick a picture.
-3. Click **Build again**, then **Copy the title only** (or **Copy what
+2. No icon? Click **Choose an Icon…** and pick a picture.
+3. Click **Build Again**, then **Copy the Title Only** (or **Copy what
    changed**).
 4. On the Switch, open **PKP2NX** in the homebrew menu and press **Install**, or
    install the new NSP from `/switch/pkp2nx/install/` over the old one with your
@@ -160,8 +160,8 @@ Switch keeps the shader pack and movie pack you copied to it before.
 The console keeps old icons and names, even if you delete the title and install
 it again. To make it forget them:
 
-1. Start **PKP2NX** from the homebrew menu and open **Something wrong?**.
-2. Under **HOME menu icons** press **Check icons**, and empty the cache.
+1. Start **PKP2NX** from the homebrew menu and open **Something Wrong?**.
+2. Under **HOME Menu Icons** press **Check Icons**, and empty the cache.
 3. Restart the console.
 
 ### What about a TV, with the console in its dock?
@@ -182,10 +182,10 @@ If it gives you trouble, the Linux app in WSL2 is the fallback
 
 ### The game crashed or looks wrong. How do I report it?
 
-1. In the PKP2NX app, open **Something wrong?**, then **Troubleshooting**, and turn
-   on **Log detail**.
+1. In the PKP2NX app, open **Something Wrong?**, then **Troubleshooting**, and turn
+   on **Log Detail**.
 2. Play until it happens again.
-3. Fetch the logs: in the desktop app under **Something wrong?**, or with
+3. Fetch the logs: in the desktop app under **Something Wrong?**, or with
    `sdftp.py pull-logs`.
 4. Send `last.log` with your report. Never send game files.
 

@@ -69,7 +69,7 @@ bool stage(const fs::path& script, const std::string& file, fs::path& s, fs::pat
 
 void failed(const std::string& why)
 {
-    alert("The update did not install",
+    alert("The Update Did Not Install",
           why + ". Nothing changed. You can download the new version by hand from the "
                 "release page (Settings, Updates).");
 }
@@ -81,7 +81,7 @@ bool busyNow(const char* what)
     if (running() == 0) {
         return false;
     }
-    alert("Update waits",
+    alert("Update Waits",
           std::string("A copy, build or other task is running. ") + what +
               " Try again when it has finished (Settings, Updates).");
     return true;
@@ -94,7 +94,7 @@ void install(const std::string& file, int waits = 0)
         brls::delay(250, [file, waits] { install(file, waits - 1); });
         return;
     }
-    if (busyNow("The update is downloaded and installs when you press Update now again.")) {
+    if (busyNow("The update is downloaded and installs when you press Update Now again.")) {
         return;
     }
     std::string why;
@@ -131,7 +131,7 @@ void install(const std::string& file, int waits = 0)
 #else
     const char* image = std::getenv("APPIMAGE");
     if (!image || !*image) {
-        alert("Update downloaded",
+        alert("Update Downloaded",
               "This copy of the app is not running as an AppImage, so it cannot replace "
               "itself. The new AppImage is here: " + file);
         return;
@@ -147,7 +147,7 @@ void install(const std::string& file, int waits = 0)
 #if defined(_WIN32) || defined(__APPLE__)
         return failed(why);
 #else
-        alert("The update is installed",
+        alert("The Update Is Installed",
               "The new version is in place, but it could not be started (" + why +
                   "). Close PKP2NX and open it again by hand. The version you had is next to it, "
                   "with .previous at the end of its name.");
@@ -190,11 +190,11 @@ void checkAppUpdateAtStart()
 
 void offerAppUpdate(const std::string& version, bool test)
 {
-    confirm((test ? "Test build " : "PKP2NX ") + version + " is ready",
+    confirm((test ? "Test Build " : "PKP2NX ") + version + " Is Ready",
             "Update now? The app downloads it, checks that it is signed by PKP2NX, then "
             "closes and starts the new version. Your settings and games stay. The "
             "version you have now is kept, so you can go back by hand.",
-            "Update now", [test] { downloadAppUpdate(test); });
+            "Update Now", [test] { downloadAppUpdate(test); });
 }
 
 void downloadAppUpdate(bool test)
@@ -209,12 +209,12 @@ void downloadAppUpdate(bool test)
     }
     startTask("app-update", args, [](const Task& t) {
         if (!t.ok) {
-            alert("The update did not download", t.trouble.text + (t.trouble.fix.empty() ? "" : " " + t.trouble.fix));
+            alert("The Update Did Not Download", t.trouble.text + (t.trouble.fix.empty() ? "" : " " + t.trouble.fix));
             return;
         }
         std::string state = t.result["state"].str();
         if (state != "release" && state != "test") {
-            alert("Up to date", "This is the newest version.");
+            alert("Up to Date", "This is the newest version.");
             return;
         }
         std::string file = t.result["file"].str();

@@ -77,7 +77,7 @@ class LogTab : public brls::Box
                                 written ? desk::color::text3() : desk::color::bad());
         };
         head.actions->addView(desk::button("Save\u2026", desk::Kind::Secondary, [save]() {
-            pick(Pick::SaveAs, "Save the activity", "ounce2nx-activity.txt", save);
+            pick(Pick::SaveAs, "Save the Activity", "ounce2nx-activity.txt", save);
         }));
 
         auto* clearBtn = desk::button("Clear", desk::Kind::Secondary, []() { clearLog(); });

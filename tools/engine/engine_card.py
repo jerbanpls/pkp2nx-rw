@@ -28,7 +28,7 @@ LOADING_SCREENS = ("light", "dark", "ditto", "off")
 _MODULES_FIX = ("Install the title on the console, start the game and let it run for a minute "
                 "(without a shader pack it draws nothing), then fetch again. If it ran and none "
                 "appear: turn on the log in the settings app (Troubleshooting), start the game "
-                "again, then fetch the logs under \"Something wrong?\".")
+                "again, then fetch the logs under \"Something Wrong?\".")
 
 
 # --- reaching it ------------------------------------------------------------------------

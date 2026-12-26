@@ -20,15 +20,15 @@ Questions about privacy: open an issue on this repository.
 | What | Goes to | When | Turn it off |
 |---|---|---|---|
 | Console update check and download | `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `github-releases.githubusercontent.com` | Only when you press Check for update or Download, with Updates on | Updates is off until you turn it on (System → Updates) |
-| Desktop app update check | `api.github.com` | Only when you press **Check for updates** in Settings, or at each start if you switched **Check at start** on | **Check at start** is off until you turn it on (Settings → Updates) |
+| Desktop app update check | `api.github.com` | Only when you press **Check for Updates** in Settings, or at each start if you switched **Check at Start** on | **Check at Start** is off until you turn it on (Settings → Updates) |
 | Desktop app update download | `github.com` release files | Only after you say Update now | Do not accept the offer |
 | Island time | Your own Cloud Islands server (`cloud_host`) | When the game goes online, if `cloud_host` is set and Testing is on | Leave `cloud_host` empty (the default) |
-| Send logs | Your own log receiver (`logs.ini`) | Only when you press Send logs and confirm | Do not install `logs.ini` (absent by default) |
+| Send Logs | Your own log receiver (`logs.ini`) | Only when you press Send logs and confirm | Do not install `logs.ini` (absent by default) |
 | Discord link | `discord.pkp2nx.com` in your browser | Only when you press Join the Discord | Do not press it |
 
 ## Console update check and download
 - What it is for: finding and installing a newer PKP2NX on the console.
-- When: only when you press **Check for update** or **Download** in the settings app, and only while Updates is on.
+- When: only when you press **Check for Update** or **Download** in the settings app, and only while Updates is on.
 - What is sent: ordinary HTTPS requests for this project's release files, with the header `User-Agent: PKP2NX`.
   No account, console ID or settings.
 - Who runs it: GitHub (the release files of this repository). Hosts other than the four in the table are refused.
@@ -38,13 +38,13 @@ Questions about privacy: open an issue on this repository.
 
 ## Desktop app update check and download
 - What it is for: telling you that a newer desktop app exists, and installing it if you agree.
-- When: when you press **Check for updates** in Settings. With **Check at start** on, also once at each start.
+- When: when you press **Check for Updates** in Settings. With **Check at Start** on, also once at each start.
   The download runs only after you choose Update now.
 - What is sent: requests to the GitHub API for this repository's release list, then the release files, with the
   generic header `User-Agent: Ounce2NX-desktop` (no user or machine details).
 - Who runs it: GitHub.
 - What is kept, and for how long: whatever GitHub keeps of its own request logs.
-- Turn it off: **Check at start** is off by default; leave it off (`auto_update = on` in `desktop.ini` is on).
+- Turn it off: **Check at Start** is off by default; leave it off (`auto_update = on` in `desktop.ini` is on).
 - Source: `src/gui/selfupdate.cpp`, `src/gui/settings_tab.cpp`, `src/gui/engine.cpp`, `tools/engine/o2n_fetch.py`
 
 ## Island time
@@ -59,7 +59,7 @@ Questions about privacy: open an issue on this repository.
 
 ## Send logs
 - What it is for: getting logs from a console to a receiver for a bug report.
-- When: only when you press **Send logs** on the console and confirm.
+- When: only when you press **Send Logs** on the console and confirm.
 - What is sent: the recent PKP2NX logs of every game, the settings app version and the console's firmware
   version, with the upload token. Logs can contain addresses and serial numbers; the confirmation says so.
 - Who runs it: you, with `tools/logdrop/logdrop.py serve` on your own network.

@@ -106,7 +106,7 @@ class SetupTab : public brls::Box
         auto* compHeadRow = desk::hbox();
         compHeadRow->setHeight(desk::LINE_HEIGHT + 2.0f);
         compHeadRow->setMarginBottom(desk::gap::m);
-        compHeadRow->addView(desk::heading("This computer"));
+        compHeadRow->addView(desk::heading("This Computer"));
         compSummary = desk::caption("");
         compSummary->setMarginLeft(desk::gap::m);
         compHeadRow->addView(compSummary);
@@ -193,7 +193,7 @@ class SetupTab : public brls::Box
     // The same choice as in the console's settings app. It needs the card.
     void buildLoadingScreen(brls::Box* col)
     {
-        auto* h = desk::heading("Loading screen");
+        auto* h = desk::heading("Loading Screen");
         h->setMarginTop(desk::gap::m);
         h->setMarginBottom(desk::gap::m);
         col->addView(h);
@@ -262,7 +262,7 @@ class SetupTab : public brls::Box
         repoPf     = new desk::PathField(
             "The folder of a PKP2NX checkout",
             [](desk::PathField::Take take) {
-                pick(Pick::Folder, "The PKP2NX folder", settings().repo, take);
+                pick(Pick::Folder, "The PKP2NX Folder", settings().repo, take);
             },
             [this, here = life.watch()](const std::string& path) {
                 // The page may be gone by the time a folder is picked.
@@ -293,7 +293,7 @@ class SetupTab : public brls::Box
         bundSt = new desk::StatusLine();
         bundSt->setGrow(1.0f);
         br->addView(bundSt);
-        bundUseBtn = desk::button("Use it", desk::Kind::Secondary, []() { useBundled(); });
+        bundUseBtn = desk::button("Use It", desk::Kind::Secondary, []() { useBundled(); });
         bundUseBtn->setMarginLeft(desk::gap::m);
         br->addView(bundUseBtn);
         bundledBox->addView(br);
@@ -522,7 +522,7 @@ class SetupTab : public brls::Box
             }
 
             auto* p = desk::panel();
-            p->addView(new desk::Text("The check could not run", desk::size::lead, desk::color::bad(),
+            p->addView(new desk::Text("The Check Could Not Run", desk::size::lead, desk::color::bad(),
                                   desk::Face::SemiBold));
             auto* pr = new Problem();
             pr->setMarginTop(desk::gap::s);
@@ -580,13 +580,13 @@ class SetupTab : public brls::Box
         std::vector<GroupDef> defs = {
             {"Titles", "For the title that goes on the home screen.",
              {"keys", "runtime", "hacbrewpack", "switch_tools"}},
-            {"Copies to the console", "For Wi-Fi and USB.", {"settings_app", "console", "usb"}},
-            {"Shader packs", "For building a game's shaders ahead of time.",
+            {"Copies to the Console", "For Wi-Fi and USB.", {"settings_app", "console", "usb"}},
+            {"Shader Packs", "For building a game's shaders ahead of time.",
              {"shader_tools", "dotnet", "shader_python", "memory"}},
-            {"Movie packs", "For movies the Switch cannot play as they are.", {"ffmpeg"}},
-            {"Where files go", "Both need a drive with room.",
+            {"Movie Packs", "For movies the Switch cannot play as they are.", {"ffmpeg"}},
+            {"Where Files Go", "Both need a drive with room.",
              {"output", "work"}},
-            {"Build PKP2NX itself",
+            {"Build PKP2NX Itself",
              "Only for changing its source: a release has it built.",
              {"devkitpro", "make", "cmake", "ninja"}},
         };
@@ -684,7 +684,7 @@ class SetupTab : public brls::Box
             }
             p->addView(rows);
 
-            if (std::string(g.title) == "Build PKP2NX itself" && protocolMinor() >= 3)
+            if (std::string(g.title) == "Build PKP2NX Itself" && protocolMinor() >= 3)
             {
                 auto* box = desk::vbox();
                 box->setMarginTop(desk::gap::s);
@@ -804,8 +804,8 @@ class SetupTab : public brls::Box
                 refreshAll();
             };
             const char* ptitle =
-                isOut ? "Where titles and shader packs go" : "Where shader packs are built";
-            auto* pickBtn = desk::button("Choose folder\u2026", desk::Kind::Secondary,
+                isOut ? "Where Titles and Shader Packs Go" : "Where Shader Packs Are Built";
+            auto* pickBtn = desk::button("Choose Folder\u2026", desk::Kind::Secondary,
                                          [field, ptitle, use]() {
                                              pick(Pick::Folder, ptitle, *field, [use](const std::string& p) {
                                                  if (!p.empty())
@@ -816,7 +816,7 @@ class SetupTab : public brls::Box
             ar->addView(pickBtn);
             if (!field->empty())
             {
-                auto* defBtn = desk::button("Use the default", desk::Kind::Secondary, [use]() { use(""); });
+                auto* defBtn = desk::button("Use the Default", desk::Kind::Secondary, [use]() { use(""); });
                 defBtn->setEnabled(!waits);
                 defBtn->setMarginLeft(desk::gap::s);
                 ar->addView(defBtn);
@@ -832,13 +832,13 @@ class SetupTab : public brls::Box
         }
         else if ((id == "runtime" || id == "settings_app") && stat != "ok" && devView() && canBuildApp())
         {
-            auto* b = desk::button("Build it", desk::Kind::Secondary, []() { triggerBuildApp(); });
+            auto* b = desk::button("Build It", desk::Kind::Secondary, []() { triggerBuildApp(); });
             buildItBtns.push_back(b);
             action = b;
         }
         else if (id == "keys")
         {
-            action = desk::button("Choose keyset\u2026", desk::Kind::Secondary, []() {
+            action = desk::button("Choose Keyset\u2026", desk::Kind::Secondary, []() {
                 const auto use = [](const std::string& file) {
                     if (file.empty())
                         return;
@@ -846,13 +846,13 @@ class SetupTab : public brls::Box
                     saveSettings();
                     refreshDoctor();
                 };
-                pick(Pick::File, "Your console's keyset (prod.keys)", settings().keys, use,
+                pick(Pick::File, "Your Console's Keyset (prod.keys)", settings().keys, use,
                      {"Keyset", "*.keys"});
             });
         }
         else if (id == "shader_python" && stat != "ok")
         {
-            auto* b = desk::button("Set it up", desk::Kind::Secondary, []() {
+            auto* b = desk::button("Set It Up", desk::Kind::Secondary, []() {
                 startTask("setup-python", {"setup-python"}, [](const Task&) { refreshAll(); });
             });
             b->setEnabled(!pyBusy);
@@ -861,7 +861,7 @@ class SetupTab : public brls::Box
         else if (id == "console" && stat != "ok")
         {
             action =
-                desk::button("Set up the connection", desk::Kind::Secondary, []() { goTo(Screen::Console); });
+                desk::button("Set Up the Connection", desk::Kind::Secondary, []() { goTo(Screen::Console); });
         }
 
         if (action)

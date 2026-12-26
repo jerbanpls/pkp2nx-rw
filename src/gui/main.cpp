@@ -80,7 +80,7 @@ std::optional<desk::Dialog> questionBeforeClosing()
     const auto work = runningWork();
     if (work.empty())
         return std::nullopt;
-    desk::Dialog question{"Close PKP2NX?", joinAnd(work) + " would stop.", "Stop and close"};
+    desk::Dialog question{"Close PKP2NX?", joinAnd(work) + " would stop.", "Stop and Close"};
     question.look = desk::Kind::Danger;
     return question;
 }

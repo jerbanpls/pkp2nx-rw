@@ -598,15 +598,15 @@ static void test_render_inactive(void) {
     dynamic_note(&GC, &C, b, sizeof b);
     STR_IS(b, "In busy places the 3D world is drawn smaller, down to 640x360, to stay near 30 fps");
     floor_note(&GC, &C, b, sizeof b);
-    STR_IS(b, "How far Dynamic resolution may go down. Lower holds the speed better and looks blurrier "
+    STR_IS(b, "How far Dynamic Resolution may go down. Lower holds the speed better and looks blurrier "
               "in busy places");
     C.dynamic = false;
     floor_note(&GC, &C, b, sizeof b);
-    STR_IS(b, "No effect: Dynamic resolution is off");
+    STR_IS(b, "No effect: Dynamic Resolution is off");
     C.dynamic = true;
     C.fps_limit = 0;
     dynamic_note(&GC, &C, b, sizeof b);
-    STR_IS(b, "No effect: it needs an FPS limit");
+    STR_IS(b, "No effect: it needs an FPS Limit");
 }
 
 // Every note and flag over a grid of settings, for each kind of game. The
@@ -800,10 +800,10 @@ static void test_fps_choices(void) {
     // the note under the FPS row
     fresh_cfg();
     C.fps_limit = 30;
-    STR_IS(fps_note(&GC, &C), "The most frames a second the game shows, and what Dynamic resolution aims for. It never "
+    STR_IS(fps_note(&GC, &C), "The most frames a second the game shows, and what Dynamic Resolution aims for. It never "
            "makes the game faster");
     C.fps_limit = 0;
-    STR_IS(fps_note(&GC, &C), "The speed goes up and down, the battery drains faster, and Dynamic resolution has no effect");
+    STR_IS(fps_note(&GC, &C), "The speed goes up and down, the battery drains faster, and Dynamic Resolution has no effect");
     STR_IS(fps_note(NULL, &C), "The speed goes up and down, and the battery drains faster");
     STR_IS(fps_note(&two, &C), "The speed goes up and down, and the battery drains faster");
     STR_IS(fps_note(&GA, &C), "The speed goes up and down, and the battery drains faster");

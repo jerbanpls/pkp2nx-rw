@@ -1,4 +1,4 @@
-<!-- i18n source: 26af3f4ba57d755c6b2ef03077d07b186fadd332e258dc1ea7262c5587b66df4 -->
+<!-- i18n source: 0424dd4da1838a92c5fb9e03e18d781d9ac90d576525d3b38bb020370d6f0631 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -148,7 +148,7 @@ Baru mengenal custom firmware? Baca dulu **[panduan penyiapan untuk pemula](docs
    `C:\PKP2NX`, tanpa spasi atau karakter non-ASCII di path).
 2. Jalankan `bin\pkp2nx-gui.exe`. Jika Windows Defender SmartScreen
    memperingatkan aplikasi tanpa tanda tangan, klik **More info** -> **Run anyway**.
-3. Di **Connection**, gunakan **Wi-Fi (FTP)**, **USB cable** (kabel USB), atau **SD card folder**
+3. Di **Connection**, gunakan **Wi-Fi (FTP)**, **USB Cable** (kabel USB), atau **SD Card Folder**
    (folder kartu SD).
 
 </details>
@@ -204,7 +204,7 @@ chmod +x PKP2NX-x86_64.AppImage
 
    *(Jika kamu memindahkan `PKP2NX.app` ke `/Applications`, jalankan
    `xattr -cr /Applications/PKP2NX.app` sebagai gantinya.)*
-3. Buka `PKP2NX.app`. Di **Connection**, gunakan **Wi-Fi (FTP)** atau **SD card folder** (folder
+3. Buka `PKP2NX.app`. Di **Connection**, gunakan **Wi-Fi (FTP)** atau **SD Card Folder** (folder
    kartu SD). macOS tidak punya driver MTP bawaan untuk penyalinan lewat USB.
 
 </details>
@@ -218,7 +218,7 @@ dari PKP1.2.3 atau lebih lama, kamu perlu aplikasi desktop sekali: lihat
 [Memperbarui ke PKP1.4](#updating-to-pkp14).
 
 **Apakah saya harus mem-build ulang paket shader untuk PKP1.4?**
-Tidak. Paket shader yang sudah jadi tetap berfungsi. Hanya pengaturan opsional **Lighter shaders**
+Tidak. Paket shader yang sudah jadi tetap berfungsi. Hanya pengaturan opsional **Lighter Shaders**
 yang memerlukan paket hasil build PKP1.4.
 
 **Penyimpanan gagal dengan pesan "not enough free storage space".**

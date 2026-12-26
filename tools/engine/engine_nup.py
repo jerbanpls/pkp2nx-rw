@@ -49,7 +49,7 @@ def nup_tool(argv, progress=None, need_zstd=True):
     python = nup_python(need_zstd)
     if python is None:
         raise core.Failure("no_zstd", "Reading a NUP needs Python's zstd module.",
-                           "Under Setup, press Set it up for the shader extractor's Python: it "
+                           "Under Setup, press Set It Up for the shader extractor's Python: it "
                            "brings the module. Python 3.14 or newer has it already.")
     tool = os.environ.get("O2N_NUP") or \
         os.path.join(core.OWN_REPO, "tools", "host", "o2n_nup.py")

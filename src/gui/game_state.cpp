@@ -136,7 +136,7 @@ bool waitsForDump(const std::string& folder)
     if (!dumpChanging(folder)) {
         return false;
     }
-    desk::alert("Your NUP is being unpacked",
+    desk::alert("Your NUP Is Being Unpacked",
                 "The version in it becomes the game's dump when that is done. Start this again then, "
                 "so that everything is of one version. You can also stop the unpacking.");
     return true;
@@ -270,7 +270,7 @@ std::string gui::buildGoesOn(const std::string& folder)
 void gui::setWorkFolder(const std::string& path)
 {
     if (buildingShaders()) { // it can start while the folder is being chosen
-        desk::alert("The work folder was not changed",
+        desk::alert("The Work Folder Was Not Changed",
                     "The shader pack is being built in the one from before. Change it when the build is done.");
         return;
     }
@@ -468,7 +468,7 @@ std::string gui::versionLabel(const json::Value& game, long long number)
     const std::string digits = std::to_string(number);
     const std::string name   = game["version_names"][digits].str();
     if (name.empty()) {
-        return number ? "Update " + digits : "Base game";
+        return number ? "Update " + digits : "Base Game";
     }
     return "Version " + name + " (" + (number ? "update " + digits : "base game") + ")";
 }
@@ -599,18 +599,18 @@ void CopyState::add(const std::string& id, const std::string& status, const std:
     }
 }
 
-const char* const gui::MOVIE_STEP = "Movie pack";
-const char* const gui::CLOCK_STEP = "Handheld clocks";
+const char* const gui::MOVIE_STEP = "Movie Pack";
+const char* const gui::CLOCK_STEP = "Handheld Clocks";
 
 // The app's name for a step of the engine's.
 std::string gui::stepName(const std::string& id, const std::string& engineTitle)
 {
     static const std::map<std::string, std::string> names = {
-        { "dump", "Game dump" },
+        { "dump", "Game Dump" },
         { "nsp", "Title (NSP)" },
-        { "modules", "Game modules" },
-        { "shaders", "Shader pack" },
-        { "copy", "Copy to the console" },
+        { "modules", "Game Modules" },
+        { "shaders", "Shader Pack" },
+        { "copy", "Copy to the Console" },
     };
     const auto it = names.find(id);
     return it == names.end() ? engineTitle : it->second;

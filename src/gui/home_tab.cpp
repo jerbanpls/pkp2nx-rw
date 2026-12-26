@@ -112,7 +112,7 @@ std::string briefly(const std::string& trouble)
     size_t cut = std::min(trouble.find('\n'), LETTERS);
     while (cut < trouble.size() && cut > 0 && (static_cast<unsigned char>(trouble[cut]) & 0xC0) == 0x80)
         --cut; // never within a letter
-    return trouble.substr(0, cut) + "\nThe Activity page, under \"Something wrong?\", has all of it.";
+    return trouble.substr(0, cut) + "\nThe Activity page, under \"Something Wrong?\", has all of it.";
 }
 
 Now wrong(const std::string& head, const std::string& say, Deed main, Deed other = {})
@@ -137,7 +137,7 @@ Deed openSetup() { return {"Open Setup", [] { goTo(Screen::Setup); }}; }
 
 Deed details(const std::string& folder)
 {
-    return {"See every step", [folder] { openGame(folder); }};
+    return {"See Every Step", [folder] { openGame(folder); }};
 }
 
 // Chooses another way to the console and shows its page, which says what that needs.
@@ -153,7 +153,7 @@ Deed otherWay()
 {
     const bool usb = connectionWays().size() > 2;
     if (connectionWay() == "ftp")
-        return usb ? Deed{"Use a USB cable", [] { takeWay("usb"); }} : Deed{};
+        return usb ? Deed{"Use a USB Cable", [] { takeWay("usb"); }} : Deed{};
     return {"Use Wi-Fi", [] { takeWay("ftp"); }};
 }
 
@@ -188,11 +188,11 @@ Now notAnswering(const std::string& folder)
         else
             startTask("card", {"card"});
     };
-    Now now = wrong(connectionWay() == "folder" ? "Your SD card isn't there" : "Your Switch isn't answering",
+    Now now = wrong(connectionWay() == "folder" ? "Your SD Card Isn't There" : "Your Switch Isn't Answering",
                     again ? "The copy is not complete. Check these three things, then try again: it goes on with "
                             "what is missing."
                           : "Check these three things, then try again.",
-                    {"Try again", retry}, otherWay());
+                    {"Try Again", retry}, otherWay());
     now.checks = thingsToCheck();
     return now;
 }
@@ -206,24 +206,24 @@ Now copyNow(const GameState& g)
     const Task& saves     = task("saves");
 
     if (!consoleReason().empty())
-        return next("Connect your Switch",
+        return next("Connect Your Switch",
                     name + " is ready to copy. Tell PKP2NX how to reach your Switch: over Wi-Fi, with a "
                            "USB cable, or with the SD card in this PC.",
-                    {"Set up the connection", [] { goTo(Screen::Console); }}, details(folder));
+                    {"Set Up the Connection", [] { goTo(Screen::Console); }}, details(folder));
     if (running("card"))
-        return waiting("Looking for your Switch", "Connecting\u2026");
+        return waiting("Looking for Your Switch", "Connecting\u2026");
     if (cardBusy())
-        return waiting("Your Switch is busy", "Something else is being copied\u2026");
+        return waiting("Your Switch Is Busy", "Something else is being copied\u2026");
     if (consoleReach() == Reach::Bad)
         return notAnswering(folder);
     if (copyHeld(folder))
-        return wrong("Your saves come first",
+        return wrong("Your Saves Come First",
                      errorText(saves) + "\nSo the copy did not start. You can switch this off on the Saves page.",
-                     {"Try again", [folder] { startCopy(folder, "copy", false); }},
+                     {"Try Again", [folder] { startCopy(folder, "copy", false); }},
                      {"Open Saves", [] { goTo(Screen::Saves); }});
     if (failed(last))
-        return wrong("The copy stopped", errorText(last),
-                     {"Try again", [folder] { startCopy(folder, "copy", false); }}, details(folder));
+        return wrong("The Copy Stopped", errorText(last),
+                     {"Try Again", [folder] { startCopy(folder, "copy", false); }}, details(folder));
 
     if (g.copy.all)
     {
@@ -231,8 +231,8 @@ Now copyNow(const GameState& g)
         const bool install =
             last.ok && (last.result["reinstall"].truthy() || (key == keys.data && game.result["reinstall"].truthy()));
         if (install)
-            return next("Finish on your Switch", copiedText(g, key), {}, details(folder));
-        return next(name + " is on your Switch",
+            return next("Finish on Your Switch", copiedText(g, key), {}, details(folder));
+        return next(name + " Is on Your Switch",
                     "Everything is copied. If you have not installed it since, open PKP2NX in the homebrew menu "
                     "and press Install. Then start it from the HOME Menu.", {},
                     details(folder));
@@ -243,8 +243,8 @@ Now copyNow(const GameState& g)
                             : std::to_string(parts) + (parts == 1 ? " part" : " parts") +
                                   (g.copy.stale.empty() ? " still to copy. It goes on where it stopped."
                                                         : " changed since the last copy.");
-    return next("Put " + name + " on your Switch", say,
-                {g.copy.title ? "Copy and install" : "Copy",
+    return next("Put " + name + " on Your Switch", say,
+                {g.copy.title ? "Copy and Install" : "Copy",
                  [folder, all = !g.copy.known] { startCopy(folder, "copy", all); }},
                 otherWay());
 }
@@ -253,24 +253,24 @@ Now copyNow(const GameState& g)
 Now packedNow(const std::string& folder, const std::vector<json::Value>& nups, const Deed& choose)
 {
     if (nups.size() > 1)
-        return next("Which file is your dump?",
+        return next("Which File Is Your Dump?",
                     "The folder has " + std::to_string(nups.size()) + " .nup files. Choose the one to unpack.",
-                    {"Choose the file", [folder, start = nups[0]["path"].str()]
+                    {"Choose the File", [folder, start = nups[0]["path"].str()]
                      {
-                         pick(Pick::File, "Your dump's .nup file", start,
+                         pick(Pick::File, "Your Dump's .nup File", start,
                               [folder](const std::string& nup)
                               {
                                   if (!nup.empty())
                                       extractNup(folder, nup, "");
                               },
-                              {"NUP file", "*.nup"});
+                              {"NUP File", "*.nup"});
                      }},
-                    {"Another folder", choose.act});
+                    {"Another Folder", choose.act});
     const std::string nup = nups[0]["path"].str();
-    return next("Unpack your dump",
+    return next("Unpack Your Dump",
                 lastName(nup) + " has your dump in it. PKP2NX unpacks it next to that file. That takes about " +
                     decimalBytes(nups[0]["bytes"].num()) + " more, and a few minutes.",
-                {"Unpack", [folder, nup] { extractNup(folder, nup, ""); }}, {"Another folder", choose.act});
+                {"Unpack", [folder, nup] { extractNup(folder, nup, ""); }}, {"Another Folder", choose.act});
 }
 
 Now dumpNow(const GameState& g)
@@ -279,24 +279,24 @@ Now dumpNow(const GameState& g)
     const Task& check        = task(setKey(folder, "exefs"));
     const Task& nup          = task("nup:" + folder);
     if (check.running)
-        return waiting("Checking your dump", progressText(check.progress));
+        return waiting("Checking Your Dump", progressText(check.progress));
     if (nup.running)
-        return follow("Unpacking your dump", "", nup, {"Stop", [folder] { stopTask("nup:" + folder); }});
+        return follow("Unpacking Your Dump", "", nup, {"Stop", [folder] { stopTask("nup:" + folder); }});
 
-    const Deed choose{"Choose the folder", [folder, now = g.game["dump_root"].str()]
+    const Deed choose{"Choose the Folder", [folder, now = g.game["dump_root"].str()]
                       {
-                          pick(Pick::Folder, "Your dump's folder", now, [folder](const std::string& path)
+                          pick(Pick::Folder, "Your Dump's Folder", now, [folder](const std::string& path)
                                { picked(folder, dumpFolders() ? "dump-root" : "exefs", path); });
                       }};
     if (failed(nup) && nup.finished > check.finished)
-        return wrong("Unpacking stopped", errorText(nup),
-                     {"Try again", [folder, last = lastNup(folder)] { extractNup(folder, last.nup, last.parent); }},
+        return wrong("Unpacking Stopped", errorText(nup),
+                     {"Try Again", [folder, last = lastNup(folder)] { extractNup(folder, last.nup, last.parent); }},
                      details(folder));
     if (const auto& packed = check.result["packed"].list(); check.ok && !packed.empty())
         return packedNow(folder, packed, choose);
     if (failed(check))
-        return wrong("This dump can't be used", errorText(check), choose, details(folder));
-    return next("Add your " + g.name() + " dump",
+        return wrong("This Dump Can't Be Used", errorText(check), choose, details(folder));
+    return next("Add Your " + g.name() + " Dump",
                 "PKP2NX works from your own copy of the game. Choose the folder with your NUP file, or with a dump "
                 "that is unpacked already.", choose,
                 details(folder));
@@ -312,16 +312,16 @@ Now prepareNow(const GameState& g, const std::string& step)
     const std::string& stopped = g.all["job"]["error"].str();
     const bool jobFailed       = step == "shaders" && g.all["job"]["state"].str() == "failed";
     if (failed(last) || jobFailed)
-        return wrong("Preparing stopped", failed(last) ? errorText(last) : tidy(sentence(stopped)),
-                     {"Try again", go.act}, details(folder));
+        return wrong("Preparing Stopped", failed(last) ? errorText(last) : tidy(sentence(stopped)),
+                     {"Try Again", go.act}, details(folder));
     if (step == "shaders" && g.all["job"]["state"].str() == "stopped")
-        return next("Preparing is paused", "The shader pack goes on where it stopped.", {"Continue", go.act},
+        return next("Preparing Is Paused", "The shader pack goes on where it stopped.", {"Continue", go.act},
                     details(folder));
     // After an update only the title is made anew, from what is here.
     if (step == "nsp" && g.done("shaders"))
         return next("Make " + g.name() + "'s title again",
                     "PKP2NX or the icon changed since it was made. This takes about a minute.",
-                    {"Make the title", go.act}, details(folder));
+                    {"Make the Title", go.act}, details(folder));
     return next("Prepare " + g.name(),
                 "PKP2NX makes the files your Switch needs from your dump. The first time can take hours; you can "
                 "stop and go on later.",
@@ -343,17 +343,17 @@ Now gameNow(const std::string& folder)
     if (!state.ran)
         return waiting("Welcome to PKP2NX", "Looking at your files\u2026");
     if (!state.ok)
-        return wrong("Your files can't be read", errorText(state), {"Try again", [folder] { refreshGame(folder); }},
+        return wrong("Your Files Can't Be Read", errorText(state), {"Try Again", [folder] { refreshGame(folder); }},
                      openSetup());
 
     const GameState g(folder);
     const CopyKeys keys(folder);
     if (copyWaits(folder))
-        return follow("Copying new save backups first", "The copy to your Switch starts right after.", task("saves"),
+        return follow("Copying New Save Backups First", "The copy to your Switch starts right after.", task("saves"),
                       {"Stop", [] { stopTask("saves"); }});
     for (const std::string& key : {keys.changed, keys.game, keys.data, keys.title})
         if (running(key))
-            return follow("Copying " + g.name() + " to your Switch", connectionWay() == "folder" ? "Leave the SD card in." : "Leave the Switch on and connected.",
+            return follow("Copying " + g.name() + " to Your Switch", connectionWay() == "folder" ? "Leave the SD card in." : "Leave the Switch on and connected.",
                           task(key),
                           {"Stop", [key] { stopTask(key); }});
     const std::string step = stepAtWork(folder);
@@ -385,16 +385,16 @@ Now gameNow(const std::string& folder)
                 lacks.push_back(need.str());
     if (!lacks.empty())
     {
-        return next(lacks.size() == 1 ? "This PC needs one more thing" : "This PC needs a few more things",
+        return next(lacks.size() == 1 ? "This PC Needs One More Thing" : "This PC Needs a Few More Things",
                     "Still missing: " + joinAnd(lacks) + ". Setup shows how to get " +
                         (lacks.size() == 1 ? "it." : "them."),
                     openSetup(), details(folder));
     }
     if (todo == "modules")
-        return next("One file set comes from your Switch", "The steps page shows how to get the game's modules.",
-                    {"See the steps", [folder] { openGame(folder); }});
+        return next("One File Set Comes from Your Switch", "The steps page shows how to get the game's modules.",
+                    {"See the Steps", [folder] { openGame(folder); }});
     if (todo == "movies" && !moviesWait(g).empty())
-        return next("This PC needs one more thing", moviesWait(g), openSetup(), details(folder));
+        return next("This PC Needs One More Thing", moviesWait(g), openSetup(), details(folder));
     return prepareNow(g, todo);
 }
 
@@ -402,23 +402,23 @@ Now whatNow()
 {
     const Task &bundled = task("bundled"), &games = task("games"), &doctor = task("doctor");
     if (bundled.running)
-        return waiting("Setting up PKP2NX", progressText(bundled.progress));
+        return waiting("Setting Up PKP2NX", progressText(bundled.progress));
     if (bundled.ran && !bundled.ok)
-        return wrong("Setting up didn't finish", errorText(bundled), {"Try again", useBundled}, openSetup());
+        return wrong("Setting Up Didn't Finish", errorText(bundled), {"Try Again", useBundled}, openSetup());
     if (enginePath(settings().repo).empty())
-        return next("Set up PKP2NX", "Choose the PKP2NX folder this app works with.", openSetup());
+        return next("Set Up PKP2NX", "Choose the PKP2NX folder this app works with.", openSetup());
     if (doctor.ran && !doctor.ok)
-        return wrong("PKP2NX can't start its tools", errorText(doctor), openSetup());
+        return wrong("PKP2NX Can't Start Its Tools", errorText(doctor), openSetup());
     if (games.ran && !games.ok)
-        return wrong("Your files can't be read", errorText(games), {"Try again", refreshGames}, openSetup());
+        return wrong("Your Files Can't Be Read", errorText(games), {"Try Again", refreshGames}, openSetup());
 
     const std::string folder = gameHere();
     if (!folder.empty())
         return gameNow(folder);
     if (!games.ran || games.running)
         return waiting("Welcome to PKP2NX", "Looking at your files\u2026");
-    return wrong("No game profile found", "The PKP2NX folder in use has none that can be read.", openSetup(),
-                 {"See the list", [] { goTo(Screen::Games); }});
+    return wrong("No Game Profile Found", "The PKP2NX folder in use has none that can be read.", openSetup(),
+                 {"See the List", [] { goTo(Screen::Games); }});
 }
 
 // ---- The page ----
@@ -551,7 +551,7 @@ class HomeTab : public brls::Box
         row({desk::smallTile(ui::Mark::Save, "Saves", "Copy backups to this PC and back", ui::color.sea,
                              [] { goTo(Screen::Saves); })});
         row({desk::smallTile(ui::Mark::Waves, "Connection", ways, ui::color.quiet, [] { goTo(Screen::Console); }),
-             desk::smallTile(ui::Mark::Question, "Something wrong?", "Get logs, open Rescue", ui::color.warm,
+             desk::smallTile(ui::Mark::Question, "Something Wrong?", "Get logs, open Rescue", ui::color.warm,
                              [] { goTo(Screen::Help); })});
     }
 
@@ -591,9 +591,9 @@ class HomeTab : public brls::Box
             const GameState g(folder);
             const StepsSoFar all(g);
             const bool found = g.done("dump"), ready = all.complete();
-            parts = {{"Your game files", found, "Found", "Next"},
-                     {"Game prepared", ready, "Finished", "Next"},
-                     {"Copy and install", g.copy.all, "Copied", noAnswer ? "Waiting for the Switch" : "Next"},
+            parts = {{"Your Game Files", found, "Found", "Next"},
+                     {"Game Prepared", ready, "Finished", "Next"},
+                     {"Copy and Install", g.copy.all, "Copied", noAnswer ? "Waiting for the Switch" : "Next"},
                      {"Play", false, "", "From the HOME Menu"}};
         }
         std::string looks = folder;

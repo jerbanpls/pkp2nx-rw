@@ -8,7 +8,7 @@
 // The second part is 60-map-summary.s; the option is for both.
 
 //! base = 0x210
-//! option = fast_layout on Shorter pause when saving
+//! option = fast_layout on Shorter Pause When Saving
 //! note = fast_layout The game stands still for less time while it saves. The save itself is the same
 //! patch = @fast_layout main+0x5a726c 0x91047fe0 b:{save_hash} the hash of a field
 

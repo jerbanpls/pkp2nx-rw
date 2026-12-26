@@ -139,7 +139,7 @@ static void report_no_game(uint64_t title_id)
     char message[400];
     snprintf(message, sizeof message,
              "The game's files are not on the SD card.\n"
-             "Copy the game with Copy to the console in the PKP2NX app on your PC.\n"
+             "Copy the game with Copy to the Console in the PKP2NX app on your PC.\n"
              "(No folder in %s has a %s with title_id %016lx.)",
              O2N_GAMES_DIR, O2N_GAME_INFO_NAME, (unsigned long)title_id);
     tell_player("PKP2NX " O2N_VERSION, message);

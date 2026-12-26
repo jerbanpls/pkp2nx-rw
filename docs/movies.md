@@ -1,4 +1,4 @@
-# Movie guide: get ffmpeg and make the movie pack
+# Movie Guide: Get ffmpeg and Make the Movie Pack
 
 Pokopia has two movies that are too big for the Switch 1. The desktop app
 shrinks them for you. To do that, it needs a free helper program called
@@ -102,10 +102,10 @@ Then close the PKP2NX app and open it again.
 
 ---
 
-## Part 2: Check that the app sees it
+## Part 2: Check That the App Sees It
 
 1. In the PKP2NX app, click **Settings**, then **Open Setup**.
-2. Find the part called **Re-encode movies**.
+2. Find the part called **Re-encode Movies**.
 3. The line **ffmpeg with VP9** should say **Ready**.
 
 It says **Not installed**? Click **Refresh**. Still not ready? Close the app
@@ -114,18 +114,18 @@ then look again.
 
 ---
 
-## Part 3: Make the movie pack and copy it
+## Part 3: Make the Movie Pack and Copy It
 
-1. On the first page, click **See every step**. (**Prepare** on the first page makes
+1. On the first page, click **See Every Step**. (**Prepare** on the first page makes
    the movie pack too, together with everything else. Then you are done here.)
-2. Find the step **Movie pack** (it comes right after the shader pack).
-3. Click **Re-encode movies**.
+2. Find the step **Movie Pack** (it comes right after the shader pack).
+3. Click **Re-encode Movies**.
 4. Wait. This can take a while on slower computers. You can keep using
    your computer.
    - Need to stop? That is fine. Next time the button says **Continue**,
      and it picks up where it stopped.
 5. When it is done, the step shows a check mark.
-6. Connect your Switch like you always do and click **Copy what changed**.
+6. Connect your Switch like you always do and click **Copy What Changed**.
    The movie pack goes to your Switch with everything else.
 
 That's it. You never have to do this again for this game, unless you dump a
@@ -133,7 +133,7 @@ new game update.
 
 ---
 
-## If something goes wrong
+## If Something Goes Wrong
 
 | What you see | What to do |
 |---|---|
@@ -141,7 +141,7 @@ new game update.
 | **"... has no libvpx-vp9 encoder"** | Your ffmpeg is a cut-down one. Install the one from [Part 1](#part-1-get-ffmpeg) above. |
 | **"ffprobe not found"** | Only part of ffmpeg is there. On Windows, make sure `C:\ffmpeg\bin` has `ffprobe.exe` too, or use the `winget` way. |
 | The re-encode stopped, or the computer turned off | Open the app and click **Continue**. Nothing is lost. |
-| Something else | Open an issue on GitHub in the **Issues** tab, and paste what the app says under **Something wrong?**, **Open Activity**. |
+| Something else | Open an issue on GitHub in the **Issues** tab, and paste what the app says under **Something Wrong?**, **Open Activity**. |
 
 ffmpeg is free, open source software made by the FFmpeg project. PKP2NX
 does not change it. You only use it on your own computer, with your own

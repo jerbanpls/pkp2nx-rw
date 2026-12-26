@@ -1,4 +1,4 @@
-<!-- i18n source: 26af3f4ba57d755c6b2ef03077d07b186fadd332e258dc1ea7262c5587b66df4 -->
+<!-- i18n source: 0424dd4da1838a92c5fb9e03e18d781d9ac90d576525d3b38bb020370d6f0631 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -153,7 +153,7 @@ Vedi **[Moving Your Save](docs/save-transfer.md)** (in inglese). Per copiare i f
    `C:\PKP2NX`, senza spazi né lettere accentate nel percorso).
 2. Avvia `bin\pkp2nx-gui.exe`. Se Windows Defender SmartScreen avvisa di
    un'app non firmata, fai clic su **Ulteriori informazioni** -> **Esegui comunque**.
-3. In **Connection**, usa **Wi-Fi (FTP)**, un **USB cable** (cavo USB) o una **SD card folder**
+3. In **Connection**, usa **Wi-Fi (FTP)**, un **USB Cable** (cavo USB) o una **SD Card Folder**
    (cartella della scheda SD).
 
 </details>
@@ -210,7 +210,7 @@ chmod +x PKP2NX-x86_64.AppImage
 
    *(Se hai spostato `PKP2NX.app` in `/Applications`, esegui invece
    `xattr -cr /Applications/PKP2NX.app`.)*
-3. Apri `PKP2NX.app`. In **Connection**, usa **Wi-Fi (FTP)** o una **SD card folder** (cartella
+3. Apri `PKP2NX.app`. In **Connection**, usa **Wi-Fi (FTP)** o una **SD Card Folder** (cartella
    della scheda SD). macOS non ha un driver MTP integrato per la copia via USB.
 
 </details>
@@ -224,7 +224,7 @@ serve una volta l'app desktop: vedi [Aggiornare a PKP1.4](#updating-to-pkp14).
 
 **Devo ricreare il pacchetto shader per PKP1.4?**
 No. Il tuo pacchetto shader già pronto continua a funzionare. Solo l'impostazione facoltativa
-**Lighter shaders** richiede un pacchetto creato con PKP1.4.
+**Lighter Shaders** richiede un pacchetto creato con PKP1.4.
 
 **Il salvataggio è fallito con "not enough free storage space".**
 È il limite di 64 MiB che c'era prima di PKP1.3 ([#5](../../issues/5)). Fai un backup con JKSV, poi

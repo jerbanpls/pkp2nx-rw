@@ -197,7 +197,7 @@ static void status_out_of_memory(void)
                 "(%lu waits so far): what the game has loaded does not fit",
                 LU(waits));
         o2n_summary_note("The game ran out of memory. Choose a lower Texture detail, or "
-                         "turn on RAM compression.");
+                         "turn on RAM Compression.");
         boot_summary_entered();
     }
 }

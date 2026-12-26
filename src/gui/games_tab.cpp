@@ -101,7 +101,7 @@ struct Removal
             refreshGame(folder);
             if (t.ok)
                 return;
-            alert("Not everything was removed", errorText(t));
+            alert("Not Everything Was Removed", errorText(t));
         };
         startTask("remove-local:" + folder, { "remove-local", folder, joined(pcIds, ",") }, over);
     }
@@ -129,7 +129,7 @@ void askBeforeRemoving(const std::shared_ptr<Removal>& removal, const std::strin
     if (!removal->pcIds.empty())
         lines.push_back("On this computer: " + joined(removal->pcTitles, ", "));
     if (lines.empty()) {
-        alert("Nothing removed", "First select what to remove.");
+        alert("Nothing Removed", "First select what to remove.");
         return;
     }
     const bool whole           = removal->uninstall;
@@ -170,7 +170,7 @@ Check* removalPart(Removal& removal, brls::Box* side, const json::Value& part, b
 // The box for all of the game, which includes the console's parts.
 void addEverything(const std::shared_ptr<Removal>& removal, brls::Box* side, bool free)
 {
-    auto box = new Check("Uninstall game", false, [removal](bool ticked) {
+    auto box = new Check("Uninstall Game", false, [removal](bool ticked) {
         for (auto& part : removal->parts) {
             if (part.onCard)
                 part.check->setEnabled(!ticked);
@@ -196,14 +196,14 @@ void openRemove(const std::string& folder)
                           g.all["job"]["state"].str() != "running";
     auto removal = std::make_shared<Removal>();
 
-    auto console = removalColumn("On the console", kWidth);
+    auto console = removalColumn("On the Console", kWidth);
     for (size_t i = 0; i < card.size(); i++)
         removalPart(*removal, console, card[i], true, cardFree);
     addEverything(removal, console, cardFree);
     if (!cardFree)
         removalRemark(console, g.needsConsole() ? "Needs the console connection." : "SD card busy.");
 
-    auto computer = removalColumn("On this computer", kWidth);
+    auto computer = removalColumn("On This Computer", kWidth);
     computer->setMarginLeft(gap::xl);
     for (size_t i = 0; i < here.size(); i++) {
         const json::Value& files = here[i]["paths"];
@@ -630,7 +630,7 @@ class GameStep
         stop->setVisibility(Visibility::GONE);
         buttonRow->addView(stop);
         const Screen screen = setupScreen();
-        setup = button(screen == Screen::Console ? "Set up the connection" : "Open Setup", Kind::Secondary,
+        setup = button(screen == Screen::Console ? "Set Up the Connection" : "Open Setup", Kind::Secondary,
                        [screen] { goTo(screen); });
         buttonRow->addView(setup);
         addActions();
@@ -684,7 +684,7 @@ class GameStep
     virtual void addActions() {}
     virtual int cells() const { return 2; } // places kept in the button row
     virtual Screen setupScreen() const { return Screen::Setup; }
-    virtual const char* showLabel() const { return "Show in folder"; }
+    virtual const char* showLabel() const { return "Show in Folder"; }
     // The task whose progress and result the step shows: the one its buttons
     // start, or another that has to do with it.
     virtual std::string shownTask(const GameState&) const { return ownTask; }
@@ -917,7 +917,7 @@ class DumpStep : public EngineStep
             [folder = folder](PathField::Take take) {
                 const json::Value& game = stateTask(folder).result["game"];
                 const std::string root  = game["dump_root"].str();
-                pick(Pick::Folder, dumpFolders() ? "Your dump's folder" : "Your dump's exefs folder",
+                pick(Pick::Folder, dumpFolders() ? "Your Dump's Folder" : "Your Dump's Exefs Folder",
                      root.empty() ? game["local"]["exefs"].str() : root, take);
             },
             [folder = folder](const std::string& path) {
@@ -945,11 +945,11 @@ class DumpStep : public EngineStep
                     extractNup(folder, nup, "");
                 }
             };
-            pick(Pick::File, "Your dump's NUP file", dirName(last.empty() ? exefs : last), extract,
-                 { "NUP file", "*.nup" });
+            pick(Pick::File, "Your Dump's NUP File", dirName(last.empty() ? exefs : last), extract,
+                 { "NUP File", "*.nup" });
         });
         // Goes on after a stop. After a failure to write, another folder.
-        addAction("Extract to…", Kind::Secondary, [folder = folder] {
+        addAction("Extract To…", Kind::Secondary, [folder = folder] {
             const NupRun last = lastNup(folder);
             const Task& t     = task("nup:" + folder);
             if (last.nup.empty()) {
@@ -959,7 +959,7 @@ class DumpStep : public EngineStep
                 extractNup(folder, last.nup, last.parent);
                 return;
             }
-            pick(Pick::Folder, "Where to extract the NUP", dirName(last.nup),
+            pick(Pick::Folder, "Where to Extract the NUP", dirName(last.nup),
                  [folder, nup = last.nup](const std::string& parent) {
                      if (!parent.empty()) {
                          extractNup(folder, nup, parent);
@@ -1020,7 +1020,7 @@ class DumpStep : public EngineStep
                              code == "io");
         actions[0]->setEnabled(free);
         actions[1]->setEnabled(free);
-        actions[1]->setLabel(goOn ? "Continue" : "Extract to…");
+        actions[1]->setLabel(goOn ? "Continue" : "Extract To…");
         l.want[1] = goOn || toMove;
         if (nup && run.ended) {
             l.note = "Extracted.";
@@ -1117,10 +1117,10 @@ class ModulesStep : public EngineStep
     void addContent() override
     {
         lines.assign({ ListLine(" "), ListLine(" "), ListLine(" ") });
-        copyLine().addButton(button("Copy to the console", Kind::Secondary,
+        copyLine().addButton(button("Copy to the Console", Kind::Secondary,
                                     [folder = folder] { firstCopy(folder); }),
                              stopButton());
-        fetchLine().addButton(button("Fetch the modules", Kind::Secondary,
+        fetchLine().addButton(button("Fetch the Modules", Kind::Secondary,
                                      [folder = folder] { fetchModules(folder); }),
                               stopButton());
         for (auto& line : lines) {
@@ -1132,7 +1132,7 @@ class ModulesStep : public EngineStep
 
     void addActions() override
     {
-        addAction("Fetch again", Kind::Secondary, [folder = folder] { fetchModules(folder); });
+        addAction("Fetch Again", Kind::Secondary, [folder = folder] { fetchModules(folder); });
     }
 
     void lookAt(const json::Value& step, const GameState& g, const Run& run, Look& l) override
@@ -1214,7 +1214,7 @@ class ModulesStep : public EngineStep
         const bool copied     = copy.starts;
         const bool canCopy    = g.done("nsp") && g.done("dump");
         copyLine().label->setText("Copy the game to the console.");
-        startLine().label->setText("On the console: open PKP2NX in the homebrew menu, press Install, "
+        startLine().label->setText("On the console: open PKP2NX in the homebrew menu, select Install, "
                                    "start the game, wait a minute.");
         fetchLine().label->setText("Fetch the modules the game saved.");
         copyLine().setMark(copied ? Mark::Done : isNow ? Mark::Now : Mark::Later);
@@ -1234,7 +1234,7 @@ class ModulesStep : public EngineStep
         copyLine().setState(say, copied ? color::ok() : color::text3());
 
         Button* send = copyLine().button;
-        send->setLabel(noConsole ? "Set up the connection" : copied ? "Copy again" : "Copy to the console");
+        send->setLabel(noConsole ? "Set Up the Connection" : copied ? "Copy Again" : "Copy to the Console");
         send->setKind(isNow && !copied && canCopy ? Kind::Primary : Kind::Secondary);
         send->setEnabled(canCopy && (noConsole || (!card && !run.busy)));
         // Its Stop takes its place while the copy runs. With nothing to copy
@@ -1278,7 +1278,7 @@ class ShaderStep : public EngineStep
 
   protected:
     int cells() const override { return 4; }
-    const char* showLabel() const override { return "Show the work folder"; }
+    const char* showLabel() const override { return "Show the Work Folder"; }
     bool stopping() const override { return running("stop:" + folder); }
 
     std::string shownTask(const GameState&) const override
@@ -1289,18 +1289,18 @@ class ShaderStep : public EngineStep
 
     void addActions() override
     {
-        addAction("Build the pack", Kind::Primary, [folder = folder] { buildPack(folder); });
-        addAction("Choose a pack…", Kind::Secondary, [folder = folder] {
+        addAction("Build the Pack", Kind::Primary, [folder = folder] { buildPack(folder); });
+        addAction("Choose a Pack…", Kind::Secondary, [folder = folder] {
             const GameState g(folder);
             const std::string pack = g.local["shader_pack"].str();
-            pick(Pick::File, "The game's shader pack", pack.empty() ? g.all["work"].str() : pack,
+            pick(Pick::File, "The Game's Shader Pack", pack.empty() ? g.all["work"].str() : pack,
                  [folder](const std::string& path) { picked(folder, "shader_pack", path); },
-                 { "Shader pack", "*.pack" });
+                 { "Shader Pack", "*.pack" });
         });
         // A build needs a drive with much room.
-        workFolder = button("Change the work folder…", Kind::Secondary, [folder = folder] {
+        workFolder = button("Change the Work Folder…", Kind::Secondary, [folder = folder] {
             // The folder of all games: "work" is this game's own, deeper in it.
-            pick(Pick::Folder, "Where shader packs are built",
+            pick(Pick::Folder, "Where Shader Packs Are Built",
                  stateTask(folder).result["work_root"].str(),
                  [](const std::string& path) {
                      if (!path.empty()) {
@@ -1319,8 +1319,8 @@ class ShaderStep : public EngineStep
         const std::string state = job["state"].str(), work = tidy(g.all["work"].str());
         const bool noModules    = step["waits"].size() > 0;
         actions[0]->setLabel(state == "stopped" || state == "failed" ? "Continue"
-                             : l.done                                ? "Build again"
-                                                                     : "Build the pack");
+                             : l.done                                ? "Build Again"
+                                                                     : "Build the Pack");
         actions[0]->setEnabled(!run.busy && !l.blocked && !l.rebuildWaits && !noModules);
         actions[1]->setEnabled(!run.busy); // a finished pack needs no tools
         workFolder->setEnabled(!run.busy && !buildingShaders());
@@ -1420,21 +1420,21 @@ class TitleStep : public EngineStep
 
     void addActions() override
     {
-        addAction("Build the title", Kind::Primary, [folder = folder] {
+        addAction("Build the Title", Kind::Primary, [folder = folder] {
             buildTitle(folder);
         });
-        addAction("Choose an icon…", Kind::Secondary, [folder = folder] {
-            pick(Pick::File, "The home-screen icon", iconPlace(folder),
+        addAction("Choose an Icon…", Kind::Secondary, [folder = folder] {
+            pick(Pick::File, "The Home-Screen Icon", iconPlace(folder),
                  [folder](const std::string& path) { pickedIcon(folder, path); },
                  { "Picture", "*.jpg *.jpeg *.png *.bmp *.gif *.psd *.webp *.heic *.heif *.avif "
                               "*.JPG *.JPEG *.PNG *.BMP *.GIF *.PSD *.WEBP *.HEIC *.HEIF "
                               "*.AVIF" });
         });
-        removeIcon = button("Remove the icon", Kind::Secondary,
+        removeIcon = button("Remove the Icon", Kind::Secondary,
                             [folder = folder] { setLocal(folder, "icon", "none"); });
         buttonRow->addView(removeIcon);
         // For a new icon: nothing else is sent, or taken off the console.
-        copyTitle = button("Copy the title only", Kind::Secondary, [folder = folder] {
+        copyTitle = button("Copy the Title Only", Kind::Secondary, [folder = folder] {
             startTask(CopyKeys(folder).title, { "push", folder, "nsp" }, readAgain(folder));
         });
         buttonRow->addView(copyTitle);
@@ -1453,9 +1453,9 @@ class TitleStep : public EngineStep
         if (building) {
             l.waits = "Waits while PKP2NX itself is being built under Setup.";
         }
-        actions[0]->setLabel(l.done ? "Build again" : "Build the title");
+        actions[0]->setLabel(l.done ? "Build Again" : "Build the Title");
         actions[0]->setEnabled(!run.busy && !l.blocked && !l.rebuildWaits && !building);
-        actions[1]->setLabel(icon.empty() ? "Choose an icon…" : "Change the icon…");
+        actions[1]->setLabel(icon.empty() ? "Choose an Icon…" : "Change the Icon…");
         actions[1]->setEnabled(!run.busy);
         showIf(removeIcon, !icon.empty());
         removeIcon->setEnabled(!run.busy);
@@ -1552,7 +1552,7 @@ class MovieStep : public GameStep
   protected:
     void addActions() override
     {
-        addAction("Re-encode movies", Kind::Secondary, [folder = folder] {
+        addAction("Re-encode Movies", Kind::Secondary, [folder = folder] {
             encodeMovies(folder);
         });
     }
@@ -1587,8 +1587,8 @@ class MovieStep : public GameStep
         if (resumes)
             return "Continue";
         if (noPack)
-            return "Re-encode movies";
-        return status == "incomplete" ? "Re-encode" : "Re-encode again";
+            return "Re-encode Movies";
+        return status == "incomplete" ? "Re-encode" : "Re-encode Again";
     }
 
 
@@ -1667,8 +1667,8 @@ class CopyStep : public GameStep
 
     void addActions() override
     {
-        addAction("Copy what changed", Kind::Primary, [folder = folder] { startCopy(folder, "copy", false); });
-        addAction("Copy everything again", Kind::Secondary, [folder = folder] { startCopy(folder, "copy", true); });
+        addAction("Copy What Changed", Kind::Primary, [folder = folder] { startCopy(folder, "copy", false); });
+        addAction("Copy Everything Again", Kind::Secondary, [folder = folder] { startCopy(folder, "copy", true); });
     }
 
     void look(const GameState& g, const Run& run, Look& l) override
@@ -1687,13 +1687,13 @@ class CopyStep : public GameStep
         // copied the button stays on, for another SD card: the engine finds
         // out which one is in.
         const bool free = !card && !l.blocked;
-        actions[0]->setLabel(copy.any ? "Copy what changed" : "Copy to the console");
+        actions[0]->setLabel(copy.any ? "Copy What Changed" : "Copy to the Console");
         actions[0]->setEnabled(free && copy.known && (title || copy.any || copy.sendable > 0));
         actions[1]->setEnabled(free && title && dump);
         l.want[0] = copy.known;
         l.want[1] = copy.any || !copy.known;
         if (!copy.known) {
-            actions[1]->setLabel("Copy to the console");
+            actions[1]->setLabel("Copy to the Console");
             l.main = 1;
         }
         if (run.ended) {
@@ -1942,25 +1942,25 @@ class GameList
     static std::optional<Notice> insteadOfGames(const Task& t, bool anyListed)
     {
         if (t.ran && !t.ok && t.trouble.code == "no_repo") { // a first start
-            return Notice{ "No checkout yet", "Choose the folder of a PKP2NX checkout under Setup.",
+            return Notice{ "No Checkout Yet", "Choose the folder of a PKP2NX checkout under Setup.",
                            color::text(), "Open Setup", Screen::Setup, Kind::Primary };
         }
         if (t.ran && !t.ok) {
-            return Notice{ "The games could not be read", errorText(t), color::bad(),
+            return Notice{ "The Games Could Not Be Read", errorText(t), color::bad(),
                            "Open Setup", Screen::Setup };
         }
         if (anyListed) {
             return std::nullopt;
         }
         if (t.result["games"].size() > 0) {
-            return Notice{ "No games",
+            return Notice{ "No Games",
                            "This checkout's games are experimental: Settings can show them.",
                            color::text(), "Open Settings", Screen::Settings };
         }
         if (t.running || !t.ran) {
             return Notice{ "Reading the games…", "", color::text2() };
         }
-        return Notice{ "No games", "This checkout has no game profiles in games/ (docs/profile.md).",
+        return Notice{ "No Games", "This checkout has no game profiles in games/ (docs/profile.md).",
                        color::text() };
     }
 
@@ -1981,11 +1981,11 @@ class GameList
         if (const auto notice = insteadOfGames(t, !plain.empty() || !fast.empty())) {
             addNotice(body, *notice);
         } else {
-            addGroup(groups ? "Overclocking not required, but recommended" : "", plain);
+            addGroup(groups ? "Overclocking Not Required, but Recommended" : "", plain);
             if (groups && !plain.empty()) {
                 addClocks();
             }
-            addGroup("Overclocking required", fast);
+            addGroup("Overclocking Required", fast);
         }
     }
 
@@ -1994,7 +1994,7 @@ class GameList
     {
         auto box = panel();
         box->setMarginTop(gap::m);
-        box->addView(new Text("Recommended clocks, handheld", size::body, color::text(), Face::SemiBold));
+        box->addView(new Text("Recommended Clocks, Handheld", size::body, color::text(), Face::SemiBold));
         for (const char* line : { "CPU 1224 MHz, GPU 768 MHz, memory 1600 MHz.",
                                   "If you raise only one, raise the GPU." }) {
             auto clocks = o2n::desk::body(line);
@@ -2007,7 +2007,7 @@ class GameList
         note->setIsWrapping(true);
         note->setMarginTop(gap::s);
         box->addView(note);
-        auto guide = button("Open the Horizon OC guide", Kind::Secondary,
+        auto guide = button("Open the Horizon OC Guide", Kind::Secondary,
                             [] { openFolder("https://rentry.co/howtoget60fps"); });
         guide->setAlignSelf(brls::AlignSelf::FLEX_START);
         guide->setMarginTop(gap::m);
@@ -2306,7 +2306,7 @@ class GamePage
         warned.clear();
         clear(body);
         if (t.ran && !t.ok) {
-            addNotice(body, { "This game's state could not be read", errorText(t), color::bad() });
+            addNotice(body, { "This Game's State Could Not Be Read", errorText(t), color::bad() });
             return;
         }
         if (ids.empty()) {
@@ -2461,7 +2461,7 @@ class GamesTab : public brls::Box
         }
 
         const bool isGame = !folder.empty();
-        PageHead head(header, isGame ? listedName() : "Your dumps");
+        PageHead head(header, isGame ? listedName() : "Your Dumps");
         head.addBack(goBack, "Back");
         if (isGame) {
             head.addMeta();

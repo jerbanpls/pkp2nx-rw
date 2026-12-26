@@ -1,4 +1,4 @@
-<!-- i18n source: 26af3f4ba57d755c6b2ef03077d07b186fadd332e258dc1ea7262c5587b66df4 -->
+<!-- i18n source: 0424dd4da1838a92c5fb9e03e18d781d9ac90d576525d3b38bb020370d6f0631 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -70,7 +70,7 @@ Entre no Discord NX2NX1 em [discord.pkp2nx.com](https://discord.pkp2nx.com): um 
 - **Compartilhamento do 4º núcleo da CPU (4th CPU core sharing, opcional):** cerca de
   5% mais quadros por segundo no nosso Switch Lite e no nosso Switch V1, os dois com
   overclock de CPU a 1224 MHz e GPU a 845 MHz. Desligado por padrão.
-- **Shaders mais leves (Lighter shaders, opcional):** menos trabalho para o chip
+- **Shaders mais leves (Lighter Shaders, opcional):** menos trabalho para o chip
   gráfico, com as sombras desligadas. Desligado por padrão.
   [O que faz e por quê](docs/settings.md#lighter-shaders) (em inglês).
 - **Início mais rápido e geração de shaders mais rápida:** um Switch Lite chegou à
@@ -153,7 +153,7 @@ você mesmo, veja [docs/usage.md](docs/usage.md#copying-by-hand) (em inglês).
    sem espaços nem acentos no caminho).
 2. Execute `bin\pkp2nx-gui.exe`. Se o Windows Defender SmartScreen avisar
    sobre um app não assinado, clique em **Mais informações** -> **Executar assim mesmo**.
-3. Em **Connection**, use **Wi-Fi (FTP)**, **USB cable** (cabo USB) ou **SD card folder**
+3. Em **Connection**, use **Wi-Fi (FTP)**, **USB Cable** (cabo USB) ou **SD Card Folder**
    (pasta do cartão SD).
 
 </details>
@@ -210,7 +210,7 @@ chmod +x PKP2NX-x86_64.AppImage
    *(Se você moveu o `PKP2NX.app` para `/Applications`, rode
    `xattr -cr /Applications/PKP2NX.app`.)*
 3. Abra o `PKP2NX.app`. Em **Connection**, use **Wi-Fi (FTP)** ou
-   **SD card folder** (pasta do cartão SD; o macOS não tem driver MTP próprio para cópia por USB).
+   **SD Card Folder** (pasta do cartão SD; o macOS não tem driver MTP próprio para cópia por USB).
 
 </details>
 
@@ -224,7 +224,7 @@ veja [Atualizar para o PKP1.4](#updating-to-pkp14).
 
 **Preciso gerar o pacote de shaders de novo para o PKP1.4?**
 Não. Seu pacote de shaders já pronto continua funcionando. A configuração opcional
-**Lighter shaders** é a única coisa que precisa de um pacote gerado com o PKP1.4.
+**Lighter Shaders** é a única coisa que precisa de um pacote gerado com o PKP1.4.
 
 **Meu save falhou com "not enough free storage space".**
 É o limite de 64 MiB de antes do PKP1.3 ([#5](../../issues/5)). Faça backup com o

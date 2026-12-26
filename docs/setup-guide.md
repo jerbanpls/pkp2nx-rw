@@ -83,18 +83,18 @@ and can cause boot crashes if they are outdated.
    Terminal first], or `build/gui/pkp2nx-gui` built from source).
 2. **Open `Settings` (top right), then `Open Setup`:**
    - Pick your `prod.keys` file (or place it at `~/.switch/prod.keys`).
-   - Wait until **This computer** says **Everything needed is here**. What is
+   - Wait until **This Computer** says **Everything needed is here**. What is
      missing is listed there with what to do. (The Switch's address counts too:
      that is the next step.)
    - The page shows only what you need. **Show All** at the top right shows every
      part the app checks.
 3. **Go back to the first page and open `Connection`:**
    - Pick how to reach your Switch: **Wi-Fi (FTP)** (start your FTP app on the Switch and
-     enter its IP + port, usually `5000`), **USB cable** (Linux and Windows; macOS
-     uses Wi-Fi or an SD card folder), or **SD card folder**.
-   - Click **Test the connection** to confirm your PC sees the Switch.
+     enter its IP + port, usually `5000`), **USB Cable** (Linux and Windows; macOS
+     uses Wi-Fi or an SD card folder), or **SD Card Folder**.
+   - Click **Test the Connection** to confirm your PC sees the Switch.
 4. **Go back to the first page.** The large tile always shows the next thing to do:
-   - **Choose the folder** with your dump. In it are `exefs/` and `romfs/`, or
+   - **Choose the Folder** with your dump. In it are `exefs/` and `romfs/`, or
      `base/` and `updates/`. You have a `.nup` file instead? Click **See every
      step**, then **Extract a NUP…**.
    - **Prepare** makes everything the Switch needs, one after the other: the title,
@@ -139,7 +139,7 @@ and can cause boot crashes if they are outdated.
 ## Quick Troubleshooting
 
 - **Black screen on game launch:** The shader pack was not built or copied yet.
-  Select **Prepare**, then **Copy and install** in the desktop app.
+  Select **Prepare**, then **Copy and Install** in the desktop app.
 - **Black screen or a stop at the start, with the shader pack copied:** Try these
   one at a time, and start the game again after each:
   1. **Start without background programs.** Turn off the ones you added
@@ -159,7 +159,7 @@ and can cause boot crashes if they are outdated.
      tested on 22.5.0. Before you update, make sure your Atmosphère and signature
      patches support the new version.
 - **Wrong icon or title name on HOME menu:** Open **PKP2NX** in Homebrew Menu ->
-  **Something wrong?** -> **Check icons** -> clear the cache and reboot your Switch.
+  **Something Wrong?** -> **Check Icons** -> clear the cache and reboot your Switch.
 - **Atmosphère fatal crash in `boot2` right after updating:** Remove old
   `.kip` modules or mismatched `fusee.bin` / `hoc.kip` files so every CFW
   component comes from the same Atmosphère release.
@@ -167,5 +167,5 @@ and can cause boot crashes if they are outdated.
   `sdmc:/switch/pkp2nx/cloud_ca.der` and your NPLN host lines in
   `/atmosphere/hosts/emummc.txt` sit **above** `127.0.0.1 *nintendo*`.
 - **Something crashes or won't connect:** Open **PKP2NX** in Homebrew Menu ->
-  **Something wrong?** -> **Troubleshooting** -> set **Log detail** to **Normal** -> trigger the issue -> use **Something wrong? -> Fetch logs**
+  **Something Wrong?** -> **Troubleshooting** -> set **Log Detail** to **Normal** -> trigger the issue -> use **Something wrong? -> Fetch logs**
   in the desktop app and inspect `last.log`.

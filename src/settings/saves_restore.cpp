@@ -334,7 +334,7 @@ bool isRestored(const Place& place, const O2nUiPlayer& player, const save::ZipAr
 
 Answer broken(const std::string& safety)
 {
-    return {false, "Your save needs attention",
+    return {false, "Your Save Needs Attention",
             "The restore went wrong, and your earlier save couldn't be put back yet. It is safe on "
             "the SD card. Don't start the game. Restart the Switch and open this page again: it "
             "will offer to put this backup back.\n\n" + fileName(safety)};
@@ -368,14 +368,14 @@ Answer putBack(const Place& place, const O2nUiPlayer& player, const std::string&
         return broken(safety);
     }
     removeNote(place);
-    return {false, "Backup not restored",
+    return {false, "Backup Not Restored",
             "The restore went wrong, so your earlier save was put back and checked. You can play "
             "as before. Restart the Switch before you try again."};
 }
 
 Answer notRestored(const std::string& why)
 {
-    return {false, "Backup not restored", why + " Your save is the same as before."};
+    return {false, "Backup Not Restored", why + " Your save is the same as before."};
 }
 
 Answer restoreIt(const Place& place, const std::string& backup, const O2nUiPlayer& player,
@@ -405,7 +405,7 @@ Answer restoreIt(const Place& place, const std::string& backup, const O2nUiPlaye
     }
 
     if (!hasSave(place, player))
-        return {false, "No save to restore to",
+        return {false, "No Save to Restore To",
                 "This player has no save yet. Start the game once with this player, close it, and "
                 "then restore the backup."};
 
@@ -419,7 +419,7 @@ Answer restoreIt(const Place& place, const std::string& backup, const O2nUiPlaye
     {
         logFailure(place, "restore, backup before", e);
         if (repair && dynamic_cast<const NoRoom*>(&e)) // it may have been played on since
-            return {false, "Your save needs attention",
+            return {false, "Your Save Needs Attention",
                     "The save that is there now is backed up first, and the SD card is too full for "
                     "that. Nothing was changed. Free up some space, then open this page again."};
         // A save that a restore left wrong may not even be readable.
@@ -455,7 +455,7 @@ Answer restoreIt(const Place& place, const std::string& backup, const O2nUiPlaye
         catch (const std::exception& unknown)
         {
             logFailure(place, "restore", unknown);
-            return {false, "The restore stopped",
+            return {false, "The Restore Stopped",
                     "Restart the Switch and open this page again before you play. It will tell you "
                     "what to do. Your earlier save is also in this backup:\n\n" + fileName(safety)};
         }
@@ -476,7 +476,7 @@ Answer restoreIt(const Place& place, const std::string& backup, const O2nUiPlaye
         return putBack(place, player, safety);
     removeNote(place);
     place.log("restored");
-    return {true, "Backup restored",
+    return {true, "Backup Restored",
             "Your save was replaced and checked." +
                 (safety.empty() || safety == backup
                      ? std::string()
@@ -509,15 +509,15 @@ Answer saves::erase(const Place& place, const std::string& backup)
 {
     CutOff cut;
     if (findNote(place, cut) && cut.backup == backup)
-        return {false, "This backup is still needed",
+        return {false, "This Backup Is Still Needed",
                 "A restore from it was cut off. Open the Saves page again and finish that first."};
     std::remove(backup.c_str());
     o2n_ui_card_flush();
     place.log(isThere(backup) ? "a backup could not be deleted" : "a backup was deleted");
     if (isThere(backup))
-        return {false, "Backup not deleted",
+        return {false, "Backup Not Deleted",
                 "The SD card didn't let go of the file. Restart the Switch and try again."};
-    return {true, "Backup deleted", fileName(backup)};
+    return {true, "Backup Deleted", fileName(backup)};
 }
 
 CutOff saves::lookForCutOff(const Place& place)
@@ -594,7 +594,7 @@ Answer saves::drop(const Place& place, const CutOff& cut)
         return closeGameFirst();
     tidyUp(place, cut.player);
     if (isThere(notePath(place)))
-        return {false, "Not finished yet",
+        return {false, "Not Finished Yet",
                 "The unfinished files couldn't be removed. Restart the Switch and open this page again."};
-    return {true, "Your save was kept", "Nothing was restored."};
+    return {true, "Your Save Was Kept", "Nothing was restored."};
 }

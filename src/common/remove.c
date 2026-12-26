@@ -30,11 +30,11 @@ static const char *const kTitleFiles[] = {".nsp", O2N_RECEIPT_SUFFIX};
 // ---------------------------------------------------------------- names
 
 static const char *const kPartTitles[] = {
-    [O2N_RM_ROMFS] = "Game data",    [O2N_RM_CODE] = "Game code",
-    [O2N_RM_PACK] = "Shader pack",   [O2N_RM_FIX] = "Shader fix pack",
-    [O2N_RM_MOVIES] = "Movie pack",  [O2N_RM_LOGS] = "Logs",
+    [O2N_RM_ROMFS] = "Game Data",    [O2N_RM_CODE] = "Game Code",
+    [O2N_RM_PACK] = "Shader Pack",   [O2N_RM_FIX] = "Shader Fix Pack",
+    [O2N_RM_MOVIES] = "Movie Pack",  [O2N_RM_LOGS] = "Logs",
     [O2N_RM_SETTINGS] = "Settings",  [O2N_RM_TITLE] = "Title (NSP)",
-    [O2N_RM_GAME] = "Uninstall game",
+    [O2N_RM_GAME] = "Uninstall Game",
 };
 
 const char *o2n_remove_title(unsigned part) {

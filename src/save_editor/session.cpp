@@ -80,7 +80,7 @@ std::vector<LayoutCheck> check_layout(const CommonSave& save, const GameFacts& f
         } catch (const SaveError&) {
             ok = false;
         }
-        add("Player name", ok, std::string("player name readable: ") + (ok ? "yes" : "no"));
+        add("Player Name", ok, std::string("player name readable: ") + (ok ? "yes" : "no"));
     }
     std::vector<uint16_t> bag;
     if (l.inventory) {
@@ -246,7 +246,7 @@ std::vector<EditSession::Group> EditSession::groups() const
 {
     const Layout& l = common_->layout();
     std::vector<Group> g = {
-        { "Player name", l.name != 0 },
+        { "Player Name", l.name != 0 },
         { "Life Coins", common_->has_coins() },
         { "Bag", l.inventory != 0 },
         { "Villagers", common_->has_villagers() },
@@ -491,10 +491,10 @@ void EditSession::set_life_coins(int32_t coins)
 
 void EditSession::set_player_name(const std::string& name)
 {
-    need_group("Player name");
+    need_group("Player Name");
     std::string before = common_->player_name();
     common_->set_player_name(name);
-    note("name", "Player name", before, common_->player_name());
+    note("name", "Player Name", before, common_->player_name());
 }
 
 void EditSession::need_item(int slot, long id)
@@ -556,8 +556,8 @@ std::string EditSession::wheel_text(bool reactions) const
 
 void EditSession::note_wheels(const std::string& skills_before, const std::string& reactions_before)
 {
-    note("skill wheel", "Move wheel", skills_before, wheel_text(false));
-    note("reaction wheel", "Reaction wheel", reactions_before, wheel_text(true));
+    note("skill wheel", "Move Wheel", skills_before, wheel_text(false));
+    note("reaction wheel", "Reaction Wheel", reactions_before, wheel_text(true));
 }
 
 uint8_t EditSession::skill_wheel(int slot) const
@@ -630,7 +630,7 @@ void EditSession::unlock_liquid_absorption()
     need_group("Abilities");
     bool before = common_->liquid_absorption_unlocked();
     common_->unlock_liquid_absorption();
-    note("liquid absorption", "Liquid absorption", on_off(before), on_off(common_->liquid_absorption_unlocked()));
+    note("liquid absorption", "Liquid Absorption", on_off(before), on_off(common_->liquid_absorption_unlocked()));
 }
 
 void EditSession::unlock_food_boost(int skill)
@@ -638,7 +638,7 @@ void EditSession::unlock_food_boost(int skill)
     need_group("Abilities");
     bool before = common_->has_food_boost(skill) && common_->food_boost_unlocked(skill);
     common_->unlock_food_boost(skill);
-    note("food boost " + std::to_string(skill), "Food boost (" + names_.skill(skill) + ")", on_off(before),
+    note("food boost " + std::to_string(skill), "Food Boost (" + names_.skill(skill) + ")", on_off(before),
          on_off(common_->food_boost_unlocked(skill)));
 }
 
@@ -707,7 +707,7 @@ void EditSession::finish_name_talks()
     for (int i : villagers()) {
         common_->set_name_conversation_done(i, true);
     }
-    note("name talks", "Name talks", before, std::to_string(total) + " of " + std::to_string(total) + " done");
+    note("name talks", "Name Talks", before, std::to_string(total) + " of " + std::to_string(total) + " done");
 }
 
 void EditSession::discard()

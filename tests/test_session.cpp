@@ -323,7 +323,7 @@ int main(int argc, char** argv)
         CHECK(c->pending().size() == 2);
         if (c->pending().size() == 2) {
             CHECK(c->pending()[0].what == "Villager 3, friendship: 20 -> 170");
-            CHECK(c->pending()[1].what == "Name talks: 0 of 2 done -> 2 of 2 done");
+            CHECK(c->pending()[1].what == "Name Talks: 0 of 2 done -> 2 of 2 done");
         }
         r[full->villager_home + 8 * kVillagerHomeSize] = 0;    // villager 8 loses its home
         write_zip(p, { { "G00/CMNDAT.BIN", make_file(full->version, r) } });
@@ -388,8 +388,8 @@ int main(int argc, char** argv)
         bool dive_line = false, liquid_line = false, boost_lines = false;
         for (const auto& pc : w->pending()) {
             dive_line |= pc.what == "Dive: locked -> unlocked";
-            liquid_line |= pc.what == "Liquid absorption: locked -> unlocked";
-            boost_lines |= pc.what.find("Food boost (") == 0;
+            liquid_line |= pc.what == "Liquid Absorption: locked -> unlocked";
+            boost_lines |= pc.what.find("Food Boost (") == 0;
         }
         CHECK(dive_line && liquid_line && boost_lines);
         // Learned wheel on a save written and read back

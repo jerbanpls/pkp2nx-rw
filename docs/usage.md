@@ -1,4 +1,4 @@
-# Command line
+# Command Line
 
 Everything the [desktop app](gui.md) does, you can also do in a shell. That is
 handy for scripts, and if you build PKP2NX yourself ([building.md](building.md)).
@@ -12,7 +12,7 @@ In this guide, `<dump>` is the folder of your dump, `<version>` the number of th
 update and `<folder>` the folder of the game's profile. For Pokopia 3.0.0 that is
 `720896` and `pokopia`.
 
-## Set up a game
+## Set Up a Game
 
 The scripts expect a dump like this one:
 
@@ -52,7 +52,7 @@ The scripts expect a dump like this one:
 The game starts now, with a black screen. For a picture it needs a
 [shader pack](#shader-pack).
 
-## If your dump is a NUP file
+## If Your Dump Is a NUP File
 
 ```bash
 python3 -I tools/host/o2n_nup.py info <file.nup>
@@ -71,7 +71,7 @@ makes, `external/shader-venv/bin/python3`, has it.
 (The desktop app finds the profile's update by itself, even when it was merged
 into the game.)
 
-## Shader pack
+## Shader Pack
 
 The Switch 1 has an older GPU that cannot run the game's shaders. They are
 translated on the PC and put into one file, the shader pack. That can take hours,
@@ -131,7 +131,7 @@ the checkout for it.
 
 The pack is made from your game, so do not give it to anybody.
 
-### When there is a new uam
+### When There Is a New uam
 
 uam is the compiler, and a new version of PKP2NX can have a new one. Then build
 the pack again with the same folders: only shaders that come out differently are
@@ -165,7 +165,7 @@ while it runs, get the modules first, as for the shader pack.
 Then add `movie_pack = <work dir>/movies.pack` to `local.ini`, and copy it with
 `sdftp.py push-movies games/<folder>`.
 
-## How files get to the SD card
+## How Files Get to the SD Card
 
 `scripts/sdftp.py` gets to the SD card in one of three ways:
 
@@ -197,12 +197,12 @@ There are a few more; `python3 -I scripts/sdftp.py --help` lists them all.
 A new title has to be installed again. That does not touch your save, as long as
 its title ID is the same.
 
-### The folder's old name
+### The Folder's Old Name
 
 Setups made before PKP1.2-pre3 have the folder `sdmc:/switch/ounce2nx/`.
 PKP2NX renames it to `sdmc:/switch/pkp2nx/` by itself, keeping every file:
 
-1. Once no update can be undone (after **Keep this update**, or on a console
+1. Once no update can be undone (after **Keep This Update**, or on a console
    that never updated in the app), the settings app allows the rename. The
    **Updates** page says so. It also sets the old recovery kit aside in
    `updates/` and installs its own copy of PKP2NX Rescue (the old one is kept
@@ -216,10 +216,10 @@ setup: a new folder without `games/` is ignored and stops the rename. After
 the rename, test builds from before PKP1.2-pre3 are refused, because they
 only know the old folder.
 
-## Copying by hand
+## Copying by Hand
 
 If you have a card reader, the tools can copy to it and check what they copy:
-in the desktop app choose **SD card folder** on the **Connection** page, in a shell
+in the desktop app choose **SD Card Folder** on the **Connection** page, in a shell
 use `--via <card folder>`. That is easier than what follows, which is for doing
 all of it yourself.
 
@@ -245,7 +245,7 @@ Now copy these. On the card, `<folder>` is what the `folder` line in
 
 If the desktop app built them, titles are in `titles/` and packs in
 `packs/<folder>/` of the output folder you chose. If you chose none, look in
-`build/games/` for titles; where the pack is, the **Shader pack** step says. For
+`build/games/` for titles; where the pack is, the **Shader Pack** step says. For
 the AppImage, `build/` and `scripts/` are in a folder below
 `~/.local/share/ounce2nx/checkouts/`.
 
@@ -283,18 +283,18 @@ Two things you may want from the card:
 - `/switch/pkp2nx/games/<folder>/modules/*.nro`: the modules for the shader pack.
   They go into `<dump>/updates/<version>/modules/`.
 
-## Settings app
+## Settings App
 
 **PKP2NX** in the homebrew menu is for settings and updates. You start games from
 the home screen. What you change here takes effect the next time the game
 starts.
 
-**Picture** has **Steady speed**, **Always sharp** and **Custom**. Under **Custom**
+**Picture** has **Steady Speed**, **Always Sharp** and **Custom**. Under **Custom**
 are all picture settings, also those that only this game has: **Shadows**, for
-example, and **Texture detail**, where less looks softer and leaves more memory
+example, and **Texture Detail**, where less looks softer and leaves more memory
 free. The [settings guide](settings.md) says what each one does and costs.
 
-### Installing the title
+### Installing the Title
 
 After the desktop app (or `sdftp.py`) has copied a title that is not installed yet,
 the first page begins with **Finish installing Pokopia**. Press it, and wait until
@@ -309,39 +309,39 @@ for this, as with any installer.
   there. Your save is not touched.
 - The title you had stays until the new one is complete and checked. You can
   cancel until then. If the power goes, open the app and press **Install** again.
-- **Something wrong?** has **Check or repair**, which compares the installed title
+- **Something Wrong?** has **Check or Repair**, which compares the installed title
   with the file from your PC and replaces damaged parts. It also says why a
   title cannot be installed, for example when an older desktop app copied it.
 
 Your NSP installer works as before, if you prefer it.
 
-### What else is there
+### What Else Is There
 
-Under **Something wrong?** you see how the last start of a game went, and
+Under **Something Wrong?** you see how the last start of a game went, and
 
-- **HOME menu icons**, for when the home screen shows an old icon or name. Press
-  **Check icons**, empty the cache, and restart the console.
-- **Delete logs**, which deletes those of all games.
+- **HOME Menu Icons**, for when the home screen shows an old icon or name. Press
+  **Check Icons**, empty the cache, and restart the console.
+- **Delete Logs**, which deletes those of all games.
 
 **Saves** backs up the game's save to `sdmc:/switch/pkp2nx/saves/` and restores it. The
 backups are ordinary zips, laid out as JKSV does it, and JKSV's own backups are in the
 list, too. What happens in a restore: [settings.md](settings.md#saves).
 
-Did you change too much? **Reset to defaults** on a game's page deletes the file
+Did you change too much? **Reset to Defaults** on a game's page deletes the file
 with your choices, `settings.ini`, and every row shows its default again. The
 game itself and its saves stay as they are.
 
 **Remove**, at the end of a game's page, makes room on the SD card. With **Remove
 files** you choose what goes: the game's data (with its add-ons) or code, the shader pack or its fix
 pack, the movie pack, logs, settings, or the title file in `install/` with its
-receipt. **Uninstall game** takes all of it. The title on the home screen stays until you delete it in
+receipt. **Uninstall Game** takes all of it. The title on the home screen stays until you delete it in
 the console's own System Settings, under Data Management.
 
 Each game has its settings in a file, `sdmc:/switch/pkp2nx/games/<folder>/settings.ini`,
 which you can also edit. `config/settings.ini.example` explains every key. The app writes
 down what you chose; what is not in the file is at its default, which a new version can
 improve. Lines the app does not know stay as they are. A file from an older version names every
-key: **Reset to defaults** opens them again. The main ones:
+key: **Reset to Defaults** opens them again. The main ones:
 
 | Key | Values | Effect |
 |---|---|---|
@@ -366,14 +366,14 @@ key: **Reset to defaults** opens them again. The main ones:
 | `diagnostics` | `off`, `on` | writes down what is drawn. Slow; not for playing |
 | `gpu_timing` | `auto`, `on`, `off` | GPU timestamps for the log's frame pacing summary; `auto` (the default) takes them only when `log_level` is `info` or more, so with no log they cost nothing |
 
-## Mystery Gift from your own gift files
+## Mystery Gift from Your Own Gift Files
 
 The game receives Mystery Gifts through the console's delivery cache, which
 Nintendo's servers fill on a Switch 2. PKP2NX has no access to those servers
 and **contains no gifts**. If you have gift files that you obtained yourself,
 PKP2NX can hand them to the game:
 
-1. Turn on **Online events** for the game in the settings app.
+1. Turn on **Online Events** for the game in the settings app.
 2. Copy the files to `sdmc:/switch/pkp2nx/games/<folder>/gifts/<directory>/`
    (`/switch/ounce2nx/...` on setups from before the rename). For Pokopia the
    directory the game reads is `normal`, for example
@@ -389,7 +389,7 @@ delete the `gifts` folder or turn Online events off.
 
 ## Logs
 
-A game writes a log only if you want one: turn on **Log detail** in its
+A game writes a log only if you want one: turn on **Log Detail** in its
 **Troubleshooting** settings, play, and fetch it. (Pokopia: while the
 Testing tab's **Testing features** switch is on, the game logs at Normal
 anyway.)

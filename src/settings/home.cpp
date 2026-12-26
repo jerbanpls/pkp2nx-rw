@@ -108,7 +108,7 @@ class RunSettings
 
 const char* nameOf(Way way)
 {
-    return way == Way::Steady ? "Steady speed" : way == Way::Sharp ? "Always sharp" : "Custom";
+    return way == Way::Steady ? "Steady Speed" : way == Way::Sharp ? "Always Sharp" : "Custom";
 }
 
 const char* aboutWay(Way way)
@@ -159,9 +159,9 @@ brls::View* o2n::ui::makeHome(const Game& game, const Opener& open, Place from)
                                  color.sea, to(saves ? Place::Saves : Place::Home));
     auto* const extras = smallTile(Mark::Star, "Extras", "Loading picture, events", color.quiet,
                                    to(Place::Extras));
-    auto* const help   = smallTile(Mark::Question, "Something wrong?", "Logs, last run, reset",
+    auto* const help   = smallTile(Mark::Question, "Something Wrong?", "Logs, last run, reset",
                                    color.warm, to(Place::Help));
-    auto* const app    = smallTile(Mark::Half, "This app", "Colors, updates, about", color.quiet,
+    auto* const app    = smallTile(Mark::Half, "This App", "Colors, updates, about", color.quiet,
                                    to(Place::App));
     // Up and down stay in their column; borealis would go to the start of the other row.
     for (const auto& [upper, lower] : {std::pair{save, help}, {extras, app}})
@@ -208,7 +208,7 @@ brls::View* o2n::ui::makePictureChoice(const Game& game, const Opener& open)
                 return open(Place::AllPicture);
             RunSettings run(game);
             if (!run.choose(way))
-                return alert("Couldn't save", "Could not write " + run.file + ".");
+                return alert("Couldn't Save", "Could not write " + run.file + ".");
             open(Place::Picture);
         });
         if (way != Way::Steady)
@@ -227,7 +227,7 @@ brls::View* o2n::ui::makePictureChoice(const Game& game, const Opener& open)
             round->setAlignItems(brls::AlignItems::CENTER);
             round->setJustifyContent(brls::JustifyContent::CENTER);
             round->addView(new MarkPicture(24.0f, Mark::Tick, color.onAction));
-            brls::Label* const said = headline("In use", 20.0f, on.ink);
+            brls::Label* const said = headline("In Use", 20.0f, on.ink);
             said->setMarginLeft(12.0f);
             tile->addView(row({round, said}));
         }

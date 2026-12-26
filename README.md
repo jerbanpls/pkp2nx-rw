@@ -121,7 +121,7 @@ You do not need a separate NSP installer.
    `PKP2NX-x86_64.AppImage` (Linux), or `PKP2NX-macos-arm64.zip` (Mac with Apple silicon). Notes
    for each system are below.
 2. **Choose your keys file:** Go to **Settings → Open Setup**.
-3. **Connect your Switch:** Open **Connection**, choose Wi-Fi (FTP), a USB cable, or an SD card
+3. **Connect Your Switch:** Open **Connection**, choose Wi-Fi (FTP), a USB cable, or an SD card
    folder, then select **Test the Connection**.
 4. **Add your dump:** On the first page, select **Choose the Folder**.
 5. **Prepare the game:** Select **Prepare Pokopia**. This makes the title, the shader pack, and the
@@ -148,7 +148,7 @@ save from an emulator, a PC build, or another console? See
    spaces or non-ASCII characters in the path).
 2. Run `bin\pkp2nx-gui.exe`. If Windows Defender SmartScreen warns about
    an unsigned app, click **More info** -> **Run anyway**.
-3. Under **Connection**, use **Wi-Fi (FTP)**, a **USB cable**, or an **SD card folder**.
+3. Under **Connection**, use **Wi-Fi (FTP)**, a **USB Cable**, or an **SD Card Folder**.
 
 </details>
 
@@ -203,7 +203,7 @@ chmod +x PKP2NX-x86_64.AppImage
    *(If you moved `PKP2NX.app` to `/Applications`, run
    `xattr -cr /Applications/PKP2NX.app` instead.)*
 3. Open `PKP2NX.app`. Under **Connection**, use **Wi-Fi (FTP)** or an
-   **SD card folder** (macOS has no built-in MTP driver for USB copying).
+   **SD Card Folder** (macOS has no built-in MTP driver for USB copying).
 
 </details>
 
@@ -337,7 +337,7 @@ These pictures come from the apps running on a computer with a test SD card, not
 
 | Lighter Shaders and Shadows | 4th CPU Core |
 |---|---|
-| ![Lighter shaders, texture detail, and shadow settings](docs/img/switch-more.png) | ![RAM compression and 4th CPU core](docs/img/switch-cpu.png) |
+| ![Lighter Shaders, texture detail, and shadow settings](docs/img/switch-more.png) | ![RAM compression and 4th CPU core](docs/img/switch-cpu.png) |
 
 | Experimental (Off by Default) | Something Wrong? |
 |---|---|
@@ -390,7 +390,7 @@ before PKP1.4). It installs signed updates without a computer. Coming from PKP1.
 need the desktop app once: see [Updating to PKP1.4](#updating-to-pkp14).
 
 **Do I have to rebuild the shader pack for PKP1.4?**
-No. Your finished shader pack keeps working. The optional **Lighter shaders** setting is the only
+No. Your finished shader pack keeps working. The optional **Lighter Shaders** setting is the only
 thing that needs a pack built with PKP1.4.
 
 **My save failed with "not enough free storage space".**

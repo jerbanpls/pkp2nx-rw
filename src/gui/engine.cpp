@@ -623,7 +623,7 @@ void gui::saveSettings()
     if (std::exchange(told, true))
         return;
     brls::sync([why]() {
-        desk::alert("Settings not saved",
+        desk::alert("Settings Not Saved",
                     "What you change in the app works until you close it, then it is lost: " + why +
                         ". Make room on that drive, or let the app write to that folder.");
     });

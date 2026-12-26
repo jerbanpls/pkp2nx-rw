@@ -1,4 +1,4 @@
-<!-- i18n source: 26af3f4ba57d755c6b2ef03077d07b186fadd332e258dc1ea7262c5587b66df4 -->
+<!-- i18n source: 0424dd4da1838a92c5fb9e03e18d781d9ac90d576525d3b38bb020370d6f0631 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -137,8 +137,8 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
    非 ASCII 字元）。
 2. 執行 `bin\pkp2nx-gui.exe`。如果 Windows Defender SmartScreen 警告這是
    未簽章的應用程式，按 **其他資訊** -> **仍要執行**。
-3. 在 **Connection** 中使用 **Wi-Fi (FTP)**、**USB cable**（USB 傳輸線）或
-   **SD card folder**（SD 卡資料夾）。
+3. 在 **Connection** 中使用 **Wi-Fi (FTP)**、**USB Cable**（USB 傳輸線）或
+   **SD Card Folder**（SD 卡資料夾）。
 
 </details>
 
@@ -190,7 +190,7 @@ chmod +x PKP2NX-x86_64.AppImage
    *（如果你把 `PKP2NX.app` 移到了 `/Applications`，請改為執行
    `xattr -cr /Applications/PKP2NX.app`。）*
 3. 開啟 `PKP2NX.app`。在 **Connection** 中使用 **Wi-Fi (FTP)** 或
-   **SD card folder**（SD 卡資料夾）
+   **SD Card Folder**（SD 卡資料夾）
    （macOS 沒有內建用於 USB 複製的 MTP 驅動程式）。
 
 </details>
@@ -203,7 +203,7 @@ chmod +x PKP2NX-x86_64.AppImage
 需要用一次桌面應用程式：見[更新到 PKP1.4](#updating-to-pkp14)。
 
 **PKP1.4 需要重新建置著色器包嗎？**
-不需要。你已完成的著色器包可以繼續使用。只有選用的 **Lighter shaders** 設定需要用
+不需要。你已完成的著色器包可以繼續使用。只有選用的 **Lighter Shaders** 設定需要用
 PKP1.4 建置的著色器包。
 
 **儲存失敗，顯示 "not enough free storage space"。**

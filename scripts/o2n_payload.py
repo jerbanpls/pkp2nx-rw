@@ -15,7 +15,7 @@ def inventory(folder):
         if path.is_symlink() or not path.is_file():
             raise ValueError("Missing Switch file " + name)
         data = path.read_bytes()
-        markers = {NAMES[0]: (b"NSO0",), NAMES[1]: (b"Check for update", b"Send logs to developer"),
+        markers = {NAMES[0]: (b"NSO0",), NAMES[1]: (b"Check for Update", b"Send Logs to Developer"),
                    NAMES[2]: (b"Go back to the previous version?",)}
         if (data[:4] != b"NSO0" if name == NAMES[0] else data[16:20] != b"NRO0") or any(
                 marker not in data for marker in markers[name]):

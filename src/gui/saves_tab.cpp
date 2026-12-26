@@ -52,7 +52,7 @@ class SavesTab : public brls::Box
         const desk::Page page(this);
         desk::PageHead head(page.header, "Saves");
         head.addBack(goBack, "Back");
-        head.actions->addView(desk::button("Show in folder", desk::Kind::Secondary, [] { openFolder(savesDir()); }));
+        head.actions->addView(desk::button("Show in Folder", desk::Kind::Secondary, [] { openFolder(savesDir()); }));
 
         auto* columns = desk::add(page.column, new desk::Columns(900.0f, 0.0f));
         buildTile(columns->main);
@@ -93,12 +93,12 @@ class SavesTab : public brls::Box
         tile->setMinHeight(290.0f);
         tile->addView(new ui::MarkPicture(56.0f, ui::Mark::Save, on.ink));
         tile->addView(desk::spacer());
-        tile->addView(new desk::Text("Copy your backups to this PC", 24.0f, on.ink, desk::Face::SemiBold));
+        tile->addView(new desk::Text("Copy Your Backups to This PC", 24.0f, on.ink, desk::Face::SemiBold));
         say = desk::add(tile, new desk::Text("", 15.0f, on.soft), desk::gap::s);
         bar = desk::add(tile, new desk::TileProgress(on), desk::gap::l);
 
         auto* row = desk::hbox();
-        fetch     = desk::button("Copy new backups", desk::Kind::Primary, [] { fetchSaves(); });
+        fetch     = desk::button("Copy New Backups", desk::Kind::Primary, [] { fetchSaves(); });
         row->addView(fetch);
         look = desk::add(row, new desk::QuietButton("Look on the Switch", on, listSaves), desk::gap::s);
         halt = desk::add(row, new desk::QuietButton("Stop", on, [] { stopTask("saves"); }), desk::gap::s);
@@ -107,15 +107,15 @@ class SavesTab : public brls::Box
 
         problem = desk::add(column, new Problem(), desk::gap::m);
         connect = desk::add(column,
-                            desk::button("Set up the connection", desk::Kind::Secondary, [] { goTo(Screen::Console); }),
+                            desk::button("Set Up the Connection", desk::Kind::Secondary, [] { goTo(Screen::Console); }),
                             desk::gap::m);
 
         auto* fresh = desk::add(column, desk::panel(), desk::gap::l);
-        fresh->addView(desk::heading("Back up your save now"));
+        fresh->addView(desk::heading("Back Up Your Save Now"));
         sayAsk = desk::add(fresh, desk::body(""), desk::gap::s);
-        ask    = desk::add(fresh, desk::button("Make a backup", desk::Kind::Secondary, [] { askForSave(true); }),
+        ask    = desk::add(fresh, desk::button("Make a Backup", desk::Kind::Secondary, [] { askForSave(true); }),
                            desk::gap::m);
-        unask  = desk::add(fresh, desk::button("Never mind", desk::Kind::Secondary, [] { askForSave(false); }),
+        unask  = desk::add(fresh, desk::button("Never Mind", desk::Kind::Secondary, [] { askForSave(false); }),
                            desk::gap::m);
         for (auto* one : {ask, unask})
             one->setAlignSelf(brls::AlignSelf::FLEX_START);
@@ -217,7 +217,7 @@ class SavesTab : public brls::Box
         if (all.empty())
         {
             auto* none = desk::plate(ui::color.quiet);
-            none->addView(new desk::Text("No backups here yet", desk::size::lead, ui::color.quiet.ink, desk::Face::SemiBold));
+            none->addView(new desk::Text("No Backups Here Yet", desk::size::lead, ui::color.quiet.ink, desk::Face::SemiBold));
             desk::add(none, new desk::Text("They show up here once you copy them from your Switch.", desk::size::body,
                                            ui::color.quiet.soft),
                       desk::gap::xs);
@@ -247,7 +247,7 @@ class SavesTab : public brls::Box
 
         desk::QuietButton* go = nullptr;
         if (!b.here())
-            go = new desk::QuietButton("Copy here", on, [path = b.cardPath] { fetchSaves({}, {path}); });
+            go = new desk::QuietButton("Copy Here", on, [path = b.cardPath] { fetchSaves({}, {path}); });
         else if (b.cardPath.empty() && cardRead())
             go = new desk::QuietButton("Send to Switch", on, [name = b.name] { sendSave(name); });
         if (go)

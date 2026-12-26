@@ -1,4 +1,4 @@
-<!-- i18n source: 26af3f4ba57d755c6b2ef03077d07b186fadd332e258dc1ea7262c5587b66df4 -->
+<!-- i18n source: 0424dd4da1838a92c5fb9e03e18d781d9ac90d576525d3b38bb020370d6f0631 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -73,7 +73,7 @@ Rejoignez le Discord NX2NX1 sur [discord.pkp2nx.com](https://discord.pkp2nx.com)
 - **Partage du 4e cœur du processeur (4th CPU core sharing, facultatif) :** environ 5 %
   d'images par seconde en plus sur notre Switch Lite et notre Switch V1, toutes deux
   overclockées à 1224 MHz pour le CPU et 845 MHz pour le GPU. Désactivé par défaut.
-- **Shaders allégés (Lighter shaders, facultatif) :** moins de travail pour la puce
+- **Shaders allégés (Lighter Shaders, facultatif) :** moins de travail pour la puce
   graphique, avec les ombres désactivées. Désactivé par défaut.
   [Ce que ça fait et pourquoi](docs/settings.md#lighter-shaders) (en anglais).
 - **Démarrage et construction des shaders plus rapides :** une Switch Lite a atteint
@@ -156,8 +156,8 @@ vous-même, voir [docs/usage.md](docs/usage.md#copying-by-hand) (en anglais).
    exemple `C:\PKP2NX`, sans espaces ni accents dans le chemin).
 2. Lancez `bin\pkp2nx-gui.exe`. Si Windows Defender SmartScreen avertit d'une
    application non signée, cliquez sur **Informations complémentaires** -> **Exécuter quand même**.
-3. Dans **Connection**, utilisez **Wi-Fi (FTP)**, **USB cable** (câble USB) ou
-   **SD card folder** (dossier de carte SD).
+3. Dans **Connection**, utilisez **Wi-Fi (FTP)**, **USB Cable** (câble USB) ou
+   **SD Card Folder** (dossier de carte SD).
 
 </details>
 
@@ -214,7 +214,7 @@ chmod +x PKP2NX-x86_64.AppImage
    *(Si vous avez déplacé `PKP2NX.app` dans `/Applications`, lancez plutôt
    `xattr -cr /Applications/PKP2NX.app`.)*
 3. Ouvrez `PKP2NX.app`. Dans **Connection**, utilisez **Wi-Fi (FTP)** ou
-   **SD card folder** (dossier de carte SD ; macOS n'a pas de pilote MTP intégré pour la copie USB).
+   **SD Card Folder** (dossier de carte SD ; macOS n'a pas de pilote MTP intégré pour la copie USB).
 
 </details>
 
@@ -228,7 +228,7 @@ une fois : voir [Passer à PKP1.4](#updating-to-pkp14).
 
 **Dois-je reconstruire le pack de shaders pour PKP1.4 ?**
 Non. Votre pack de shaders terminé continue de fonctionner. Le réglage facultatif
-**Lighter shaders** est la seule chose qui demande un pack construit avec PKP1.4.
+**Lighter Shaders** est la seule chose qui demande un pack construit avec PKP1.4.
 
 **Ma sauvegarde a échoué avec "not enough free storage space".**
 C'est la limite de 64 Mio d'avant PKP1.3 ([#5](../../issues/5)). Faites une copie avec

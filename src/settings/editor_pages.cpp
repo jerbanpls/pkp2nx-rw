@@ -169,7 +169,7 @@ Tile* topicTile(Editor& editor, Topic topic, Mark mark, const char* group, const
                          editor.place[Topic::Start] = static_cast<int>(topic);
                          if (there)
                              return editor.open(topic);
-                         alert("Not for this save",
+                         alert("Not for This Save",
                                "Where the game keeps this isn't known for certain in this save, so the "
                                "editor leaves it alone.");
                      });
@@ -183,7 +183,7 @@ brls::View* startPage(Editor& editor)
     auto* const big         = new Tile(on, [&editor] { editor.open(Topic::Changes); });
     big->addView(new MarkPicture(90.0f, Mark::Save, on.ink));
     big->addView(gapFiller());
-    big->addView(headline(changes ? "Save changes" : "No changes yet", 34.0f, on.ink));
+    big->addView(headline(changes ? "Save Changes" : "No Changes Yet", 34.0f, on.ink));
     big->addView(spaced(8.0f, wrapped(changes ? "Look them over, then save them as a new backup"
                                               : "Choose what to edit",
                                       20.0f, on.soft)));
@@ -207,7 +207,7 @@ brls::View* startPage(Editor& editor)
         return save.available(group) ? words() : std::string();
     };
     brls::Box* const topics = column({
-        both(Topic::Player, Mark::Person, "Player name", "Name, Life Coins", Topic::Bag, Mark::Bag, "Bag",
+        both(Topic::Player, Mark::Person, "Player Name", "Name, Life Coins", Topic::Bag, Mark::Bag, "Bag",
              says("Bag", [&editor] {
                  const int open = editor.save().common().bag_open();
                  return outOf(open - static_cast<int>(freeSlots(editor).size()), open) + " slots used";
@@ -250,7 +250,7 @@ void playerRows(Editor& editor, Rows& page)
     page.part("");
     page.row("Name", editor.save().common().player_name(), [&editor](brls::DetailCell* cell) {
         const std::string now = editor.save().common().player_name();
-        editor.askText("Player name", "Up to 24 bytes: 24 plain letters, fewer with accents", 24, now,
+        editor.askText("Player Name", "Up to 24 bytes: 24 plain letters, fewer with accents", 24, now,
                        [&editor, cell](const std::string& name) {
                            editor.edit([&name](EditSession& of) { of.set_player_name(name); });
                            cell->setDetailText(editor.save().common().player_name());
@@ -275,7 +275,7 @@ void playerRows(Editor& editor, Rows& page)
 
 void askHowMany(Editor& editor, int id)
 {
-    editor.askNumber("How many? " + editor.names().item(id), "1 to 255", 3, [&editor, id](long count) {
+    editor.askNumber("How Many? " + editor.names().item(id), "1 to 255", 3, [&editor, id](long count) {
         const bool done = editor.edit([&editor, id, count](EditSession& of) {
             if (count < 1 || count > 255)
                 throw save::SaveError("Enter a number from 1 to 255.");
@@ -288,7 +288,7 @@ void askHowMany(Editor& editor, int id)
 
 void askItemNumber(Editor& editor)
 {
-    editor.askNumber("Item number", "", 4, [&editor](long id) {
+    editor.askNumber("Item Number", "", 4, [&editor](long id) {
         if (!editor.edit([&editor, id](EditSession& of) { of.need_item(editor.slot, id); }))
             return;
         // The keyboard is still closing.
@@ -311,7 +311,7 @@ void chooseItem(Editor& editor, int slot)
 void askAboutSlot(Editor& editor, int slot)
 {
     const int id = itemAt(editor, slot).id();
-    editor.choose(editor.names().item(id), {"Change how many", "Swap it for another item", "Take it out"}, -1,
+    editor.choose(editor.names().item(id), {"Change How Many", "Swap It for Another Item", "Take It Out"}, -1,
                   [&editor, slot, id](int answer) {
                       editor.slot = slot;
                       if (answer == 0)
@@ -327,7 +327,7 @@ void bagRows(Editor& editor, Rows& page)
 {
     const size_t free = freeSlots(editor).size();
     page.part("");
-    page.row("Add an item", free == 1 ? "1 slot free" : std::to_string(free) + " slots free",
+    page.row("Add an Item", free == 1 ? "1 slot free" : std::to_string(free) + " slots free",
              [&editor](brls::DetailCell*) {
                  const std::vector<int> slots = freeSlots(editor);
                  if (slots.empty())
@@ -335,8 +335,8 @@ void bagRows(Editor& editor, Rows& page)
                  chooseItem(editor, slots.front());
              });
     // The game keeps ten slots more after those of the bag.
-    for (const auto& [title, from, to] : {std::tuple{"In the bag", 0, save::kMainInventoryCount},
-                                          {"Outside the bag", save::kMainInventoryCount, save::kInventoryCount}})
+    for (const auto& [title, from, to] : {std::tuple{"In the Bag", 0, save::kMainInventoryCount},
+                                          {"Outside the Bag", save::kMainInventoryCount, save::kInventoryCount}})
     {
         page.part(title);
         bool any = false;
@@ -365,11 +365,11 @@ void itemRows(Editor& editor, Rows& page)
                            editor.again();
                        });
     });
-    page.row("Enter an item number", "", [&editor](brls::DetailCell*) { askItemNumber(editor); });
+    page.row("Enter an Item Number", "", [&editor](brls::DetailCell*) { askItemNumber(editor); });
 
     const std::vector<int> found = itemsFound(editor);
     const int sheets             = sheetsOf(editor, Topic::Items);
-    page.part(sheets > 1 ? "Items, page " + outOf(editor.sheet + 1, sheets) : "Items");
+    page.part(sheets > 1 ? "Items, Page " + outOf(editor.sheet + 1, sheets) : "Items");
     for (const int id : onSheet(editor, found))
         page.row(editor.names().item(id), "No. " + std::to_string(id),
                  [&editor, id](brls::DetailCell*) { askHowMany(editor, id); });
@@ -393,7 +393,7 @@ void askFriendship(Editor& editor, int villager, brls::DetailCell* cell)
         cell->setDetailText(friendshipOf(editor, villager));
     };
     const std::string most = std::to_string(EditSession::kFriendshipMax);
-    editor.choose(editor.names().villager(villager), {"Best friends (" + most + ")", "Enter a number"}, -1,
+    editor.choose(editor.names().villager(villager), {"Best Friends (" + most + ")", "Enter a Number"}, -1,
                   [&editor, set, most](int answer) {
                       if (answer == 0)
                           set(EditSession::kFriendshipMax);
@@ -415,7 +415,7 @@ void villagerRows(Editor& editor, Rows& page)
         return outOf(static_cast<int>(done), static_cast<int>(all.size())) + " done";
     };
     page.part("");
-    page.row("Finish all talks about their names", talked(), [&editor, talked](brls::DetailCell* cell) {
+    page.row("Finish All Talks About Their Names", talked(), [&editor, talked](brls::DetailCell* cell) {
         editor.edit([](EditSession& of) { of.finish_name_talks(); });
         cell->setDetailText(talked());
     });
@@ -455,22 +455,22 @@ void moveRows(Editor& editor, Rows& page)
                  });
 
     page.part("Reactions");
-    page.row("Learn every reaction", save.reactions_text(), [&editor](brls::DetailCell* cell) {
+    page.row("Learn Every Reaction", save.reactions_text(), [&editor](brls::DetailCell* cell) {
         editor.edit([](EditSession& of) { of.learn_all_reactions(); });
         cell->setDetailText(editor.save().reactions_text());
     });
 
-    page.part("What moves can do", "Each needs its move first.");
+    page.part("What Moves Can Do", "Each needs its move first.");
     constexpr int WATER = 3, DIVE = 10;
     const auto needs = [&editor](bool has, int move) {
         return has ? std::string() : "Needs " + editor.names().skill(move);
     };
     unlockRow(editor, page, "Diving", save.dive_unlocked(), needs(common.skill_learned(DIVE), DIVE),
               [](EditSession& of) { of.unlock_dive(); });
-    unlockRow(editor, page, "Soaking up liquids", save.liquid_absorption_unlocked(),
+    unlockRow(editor, page, "Soaking Up Liquids", save.liquid_absorption_unlocked(),
               needs(common.skill_bit(WATER), WATER), [](EditSession& of) { of.unlock_liquid_absorption(); });
     for (const int i : movesThat(save::CommonSave::has_food_boost))
-        unlockRow(editor, page, "Stronger with food: " + editor.names().skill(i), save.food_boost_unlocked(i),
+        unlockRow(editor, page, "Stronger with Food: " + editor.names().skill(i), save.food_boost_unlocked(i),
                   save.can_unlock_food_boost(i) ? ""
                   : common.skill_learned(i)     ? "Needs diving"
                                                 : needs(false, i),
@@ -518,10 +518,10 @@ void wheelRow(Editor& editor, Rows& page, bool reactions, int slot)
 
 void wheelRows(Editor& editor, Rows& page)
 {
-    page.part("Move wheel", "What is on the wheel already changes places with what you choose.");
+    page.part("Move Wheel", "What is on the wheel already changes places with what you choose.");
     for (int i = 0; i < EditSession::kSkillWheelSlots; ++i)
         wheelRow(editor, page, false, i);
-    page.part("Reaction wheel", "Only learned reactions can be chosen. Learn them on the Moves page.");
+    page.part("Reaction Wheel", "Only learned reactions can be chosen. Learn them on the Moves page.");
     for (int i = 0; i < EditSession::kReactionWheelSlots; ++i)
         wheelRow(editor, page, true, i);
 }
@@ -555,7 +555,7 @@ void entryRows(Editor& editor, Rows& page)
     const CatalogueType list = editor.list;
     const std::string name   = EditSession::catalogue_name(list);
     page.part(name);
-    page.row("Unlock every entry", progress(editor, list), [&editor, list](brls::DetailCell*) {
+    page.row("Unlock Every Entry", progress(editor, list), [&editor, list](brls::DetailCell*) {
         if (editor.edit([list](EditSession& of) { of.unlock_all(list); }))
             editor.again();
     });
@@ -564,12 +564,12 @@ void entryRows(Editor& editor, Rows& page)
         const auto says = [&editor, list] {
             return !editor.halfway ? "Unlocks it" : list == CatalogueType::Pokedex ? "Marks it as seen" : "Marks it as found";
         };
-        page.row("Choosing an entry", says(), [&editor, says](brls::DetailCell* cell) {
+        page.row("Choosing an Entry", says(), [&editor, says](brls::DetailCell* cell) {
             editor.halfway = !editor.halfway;
             cell->setDetailText(says());
         });
     }
-    page.row("Take back the last unlock", editor.save().can_undo_unlock() ? "" : "Nothing to take back",
+    page.row("Take Back the Last Unlock", editor.save().can_undo_unlock() ? "" : "Nothing to take back",
              [&editor](brls::DetailCell*) {
                  if (!editor.save().can_undo_unlock())
                      return toast("Nothing to take back");
@@ -578,7 +578,7 @@ void entryRows(Editor& editor, Rows& page)
              });
 
     const int sheets = sheetsOf(editor, Topic::Entries);
-    page.part(sheets > 1 ? "Entries, page " + outOf(editor.sheet + 1, sheets) : "Entries");
+    page.part(sheets > 1 ? "Entries, Page " + outOf(editor.sheet + 1, sheets) : "Entries");
     for (const int id : onSheet(editor, editor.save().catalogue_entries(list)))
         page.row(editor.save().entry_name(list, id), editor.save().entry_state(list, id),
                  [&editor, list, id](brls::DetailCell*) {
@@ -600,13 +600,13 @@ brls::View* changesPage(Editor& editor)
     for (const save::PendingChange& change : editor.save().pending())
         list->addView(spaced(list->getChildren().empty() ? 0.0f : 10.0f, wrapped(change.what, 20.0f, color.text)));
     if (editor.save().pending().empty())
-        list->addView(text("No changes yet", 24.0f));
+        list->addView(text("No Changes Yet", 24.0f));
     page->add({list});
     if (editor.save().pending().empty())
         return page;
-    brls::Button* const drop = button("Discard all changes", ButtonKind::Plain, [&editor] { editor.discard(); }, 300.0f);
+    brls::Button* const drop = button("Discard All Changes", ButtonKind::Plain, [&editor] { editor.discard(); }, 300.0f);
     drop->setMarginLeft(BETWEEN);
-    page->add({spaced(20.0f, row({button("Save as a new backup", ButtonKind::Primary,
+    page->add({spaced(20.0f, row({button("Save as a New Backup", ButtonKind::Primary,
                                          [&editor] { editor.saveCopy(); }, 340.0f), drop})),
                spaced(18.0f, note("Your save and the backup you started from stay as they are. The log only "
                                   "says which fields changed, never names or values.", 17.0f))});
@@ -621,7 +621,7 @@ const char* o2n::ui::titleOf(Topic topic)
     {
         case Topic::Player:    return "Player";
         case Topic::Bag:       return "Bag";
-        case Topic::Items:     return "Choose an item";
+        case Topic::Items:     return "Choose an Item";
         case Topic::Villagers: return "Villagers";
         case Topic::Moves:     return "Moves";
         case Topic::Wheels:    return "Wheels";
@@ -630,7 +630,7 @@ const char* o2n::ui::titleOf(Topic topic)
         case Topic::Changes:   return "Changes";
         case Topic::Start:     break;
     }
-    return "Save editor";
+    return "Save Editor";
 }
 
 int o2n::ui::sheetsOf(const Editor& editor, Topic topic)

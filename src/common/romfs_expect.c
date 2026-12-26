@@ -154,13 +154,13 @@ bool o2n_romfs_expect_check(const char *dir, char *msg, size_t msgsz)
     if (!listed && have_files == 0) {
         snprintf(msg, msgsz,
                  "The game files are missing from the SD card (no romfs folder; %u files, "
-                 "%s GB expected).\nCopy the game again with Copy to the console in the "
+                 "%s GB expected).\nCopy the game again with Copy to the Console in the "
                  "PKP2NX app on your PC.",
                  (unsigned)want_files, wg);
     } else {
         snprintf(msg, msgsz,
                  "The game files on the SD card are incomplete: %u of %u files, %s of %s GB.\n"
-                 "Copy the game again with Copy to the console in the PKP2NX app on your PC.",
+                 "Copy the game again with Copy to the Console in the PKP2NX app on your PC.",
                  (unsigned)have_files, (unsigned)want_files, hg, wg);
     }
     return false;

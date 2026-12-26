@@ -286,7 +286,7 @@ void warnVersions() {
   const bool updates = !otherGame();
   const string words = versionNote(v, O2N_VERSION, updates);
   if (v.installed && updates)
-    confirm(words, "Check for update", [] { begin(false); });
+    confirm(words, "Check for Update", [] { begin(false); });
   else if (v.installed)
     alert("", words);
   else
@@ -329,7 +329,7 @@ brls::Box *controls() {
     box->addView(b);
     return b;
   };
-  addBtn("Turn updates on / off", ButtonKind::Plain, [state] {
+  addBtn("Turn Updates On / Off", ButtonKind::Plain, [state] {
     if (busy())
       return;
     auto c = config();
@@ -346,7 +346,7 @@ brls::Box *controls() {
                       16);
   channel->setMarginTop(10);
   box->addView(channel);
-  addBtn("Test builds on / off", ButtonKind::Plain, [channel] {
+  addBtn("Test Builds On / Off", ButtonKind::Plain, [channel] {
     if (busy())
       return;
     bool on = !testingChannel(paths);
@@ -356,7 +356,7 @@ brls::Box *controls() {
           "like full releases. Turn test builds on?"
         : "Turn test builds off? The next check offers the full release. "
           "Installing it replaces the test build you have.";
-    confirm(text, on ? "Turn on" : "Turn off", [channel, on] {
+    confirm(text, on ? "Turn On" : "Turn Off", [channel, on] {
       try {
         setTestingChannel(paths, on);
       } catch (const std::exception &e) {
@@ -367,8 +367,8 @@ brls::Box *controls() {
                           : "Test builds: off. Checks offer the full release.");
     });
   });
-  addBtn("Check for update", ButtonKind::Primary, [] { begin(false); });
-  cancelBtn = addBtn("Cancel download", ButtonKind::Plain, [] {
+  addBtn("Check for Update", ButtonKind::Primary, [] { begin(false); });
+  cancelBtn = addBtn("Cancel Download", ButtonKind::Plain, [] {
     if (!downloading()) {
       toast("Nothing is downloading.");
       return;
@@ -407,7 +407,7 @@ brls::Box *controls() {
     fn->setMarginTop(10);
     box->addView(fn);
   }
-  keepBtn = addBtn("Keep this update", ButtonKind::Plain, [] {
+  keepBtn = addBtn("Keep This Update", ButtonKind::Plain, [] {
     if (busy())
       return;
     bool pending = false;
@@ -434,7 +434,7 @@ brls::Box *controls() {
               }
             });
   });
-  undoBtn = addBtn("Undo last update", ButtonKind::Danger, [] {
+  undoBtn = addBtn("Undo Last Update", ButtonKind::Danger, [] {
     if (busy())
       return;
     if (!undoable()) {
@@ -541,7 +541,7 @@ void tick() {
     statusText->setText(statusLine());
   if (sending) {
     sending = false;
-    alert("Send logs", cancelled ? "Canceled." : error.empty() ? "Report ID: " + reportId : error);
+    alert("Send Logs", cancelled ? "Canceled." : error.empty() ? "Report ID: " + reportId : error);
     return;
   }
   if (cancelled) {
@@ -556,14 +556,14 @@ void tick() {
     confirm("Files verified. Close settings to install. Reopen Updates to "
             "check or undo. "
             "If settings will not open afterward, open PKP2NX Rescue.",
-            "Install and exit", [] {
+            "Install and Exit", [] {
               if (!busy()) {
                 exitInstall = true;
                 brls::Application::quit();
               }
             });
   } else if (offer.pc)
-    alert("PC needed", offer.reason);
+    alert("PC Needed", offer.reason);
   else
     confirm(string(offerTesting ? "Test build " : "Full release ") + offer.version +
                 (!offerTesting && string(O2N_VERSION).find("-pre") != string::npos ? " (replaces your test build)" : "") +

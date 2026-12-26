@@ -91,7 +91,7 @@ int main(int argc, char **argv)
     assert(!o2n_romfs_expect_check(at("romfs"), msg, sizeof(msg)));
     printf("message: %s\n", msg);
     assert(strstr(msg, "4 of 45 files") && strstr(msg, "0.0 of 8.2 GB") &&
-           strstr(msg, "Copy to the console"));
+           strstr(msg, "Copy to the Console"));
     /* All files there, one cut short. */
     put_text("romfs.o2n-expect", "files 4\nbytes 458\n");
     assert(!o2n_romfs_expect_check(at("romfs"), msg, sizeof(msg)));

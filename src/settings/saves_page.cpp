@@ -88,7 +88,7 @@ class SavesPage : public brls::Box
         auto* tile = new Tile(color.sea, [this] { askToBackUp(); });
         tile->addView(new MarkPicture(100.0f, Mark::Save, color.sea.ink));
         tile->addView(gapFiller());
-        tile->addView(title = headline("Back up now", 42.0f, color.sea.ink));
+        tile->addView(title = headline("Back Up Now", 42.0f, color.sea.ink));
         tile->addView(spaced(8.0f, below = wrapped(words(), 21.0f, color.sea.soft)));
         return tile;
     }
@@ -126,7 +126,7 @@ class SavesPage : public brls::Box
         }
         if (backups.empty())
         {
-            brls::Box* const none = card({text("No backups yet", 24.0f),
+            brls::Box* const none = card({text("No Backups Yet", 24.0f),
                                           spaced(6.0f, note("The backups you make here are listed "
                                                             "here, and so are JKSV's.", 19.0f))});
             rows->addView(none);
@@ -186,7 +186,7 @@ class SavesPage : public brls::Box
     {
         const std::vector<O2nUiPlayer> players = saves::players(place);
         if (players.empty())
-            return alert("No save yet",
+            return alert("No Save Yet",
                          "There is no save of this game on this Switch. Start the game once, close "
                          "it, and then come back.");
         if (players.size() == 1)
@@ -215,7 +215,7 @@ class SavesPage : public brls::Box
     {
         withGameClosed([this] {
             withPlayer("Whose save?", "", [this](const O2nUiPlayer& player, const std::string&) {
-                work("Backing up", [place = place, player](const saves::Tell& tell) {
+                work("Backing Up", [place = place, player](const saves::Tell& tell) {
                     return saves::backUp(place, player, tell);
                 });
             });
@@ -232,7 +232,7 @@ class SavesPage : public brls::Box
         // As above: the answer comes once the list is closed.
         auto chosen = std::make_shared<int>(-1);
         auto* list  = new brls::Dropdown(
-            describe(b), {"Restore it", "Edit a copy of it", "Delete it"},
+            describe(b), {"Restore It", "Edit a Copy of It", "Delete It"},
             [chosen](int number) { *chosen = number; }, -1, [this, chosen, b](int) {
                 if (*chosen == 0)
                     askToRestore(b);
@@ -299,7 +299,7 @@ class SavesPage : public brls::Box
         if (!saves::asked(place))
             return;
         decide("The PKP2NX app on your PC asked for a backup of your save. Make it now?", "No",
-               [place = place] { saves::forgetAsked(place); }, "Back up", [this] {
+               [place = place] { saves::forgetAsked(place); }, "Back Up", [this] {
                    saves::forgetAsked(place);
                    askToBackUp();
                });
@@ -318,10 +318,10 @@ class SavesPage : public brls::Box
         };
         const std::string question = cut.text + "\n\n" + cut.backup.substr(cut.backup.rfind('/') + 1);
         if (cut.repair)
-            return decide(question, "Not now", [] {}, "Put it back", finish);
-        decide(question, "Keep my save",
+            return decide(question, "Not Now", [] {}, "Put It Back", finish);
+        decide(question, "Keep My Save",
                [this, cut] {
-                   work("One moment", [place = place, cut](const saves::Tell&) {
+                   work("One Moment", [place = place, cut](const saves::Tell&) {
                        return saves::drop(place, cut);
                    });
                },

@@ -25,7 +25,7 @@ class HelpTab : public brls::Box
     HelpTab() : brls::Box(brls::Axis::COLUMN)
     {
         const desk::Page page(this);
-        desk::PageHead head(page.header, "Something wrong?");
+        desk::PageHead head(page.header, "Something Wrong?");
         head.addBack(goBack, "Back");
 
         auto* columns = desk::add(page.column, new desk::Columns(900.0f, 0.0f));
@@ -52,17 +52,17 @@ class HelpTab : public brls::Box
 
     void buildLogs(brls::Box* col)
     {
-        auto* p = section(col, "Logs from your Switch");
+        auto* p = section(col, "Logs from Your Switch");
         p->addView(desk::body("The game's logs and crash reports, copied to this PC. They can have "
                               "addresses and serial numbers in them, so look before you share."));
 
         auto* r = desk::hbox();
         r->setMarginTop(desk::gap::m);
-        fetchLogsBtn = desk::button("Fetch logs", desk::Kind::Secondary,
+        fetchLogsBtn = desk::button("Fetch Logs", desk::Kind::Secondary,
                                     []() { startTask("pull-logs", {"pull-logs"}); });
         r->addView(fetchLogsBtn);
 
-        showLogsBtn = desk::button("Show in folder", desk::Kind::Secondary, []() {
+        showLogsBtn = desk::button("Show in Folder", desk::Kind::Secondary, []() {
             std::string dir = task("pull-logs").result["dir"].str();
             if (!dir.empty())
                 openFolder(dir);
@@ -71,7 +71,7 @@ class HelpTab : public brls::Box
         r->addView(showLogsBtn);
         p->addView(r);
 
-        sendLogsBtn = desk::button("Send logs", desk::Kind::Secondary, []() {
+        sendLogsBtn = desk::button("Send Logs", desk::Kind::Secondary, []() {
             std::string dir = task("pull-logs").result["dir"].str();
             desk::confirm(
                 "Send logs?",
@@ -130,7 +130,7 @@ class HelpTab : public brls::Box
     }
     static void buildActivity(brls::Box* col)
     {
-        auto* p = section(col, "What this app did");
+        auto* p = section(col, "What This App Did");
         p->addView(desk::body("Every command this app ran, and what it answered. Useful when you ask for help."));
         desk::add(p, desk::button("Open Activity", desk::Kind::Secondary, [] { goTo(Screen::Activity); }),
                   desk::gap::m);
@@ -138,7 +138,7 @@ class HelpTab : public brls::Box
 
     static void buildCommunity(brls::Box* col)
     {
-        auto* p = section(col, "Ask for help");
+        auto* p = section(col, "Ask for Help");
         p->addView(desk::body("The NX2NX1 Discord is a study and research community for porting NX2 games to NX1. "
                               "Bring your own copy of the game: no game files, keys, or piracy."));
         desk::add(p, desk::button("Join the Discord", desk::Kind::Secondary,

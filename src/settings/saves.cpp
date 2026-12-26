@@ -345,7 +345,7 @@ std::string saves::makeBackup(const Place& place, const O2nUiPlayer& player, boo
 
 Answer saves::closeGameFirst()
 {
-    return {false, "The game is still open",
+    return {false, "The Game Is Still Open",
             "Close the game first, then try again. Nothing was changed."};
 }
 
@@ -363,26 +363,26 @@ Answer saves::backUp(const Place& place, const O2nUiPlayer& player, const Tell& 
                 begun = begun && isThere(save.path(name));
         }
         if (!begun)
-            return {false, "Nothing to back up yet",
+            return {false, "Nothing to Back Up Yet",
                     "This player hasn't saved in the game. Play until the game has saved once, "
                     "then come back."};
         const std::string path = makeBackup(place, player, false);
         place.log("backup made");
-        return {true, "Backup finished",
+        return {true, "Backup Finished",
                 "Your save was copied to the SD card, and the copy was checked.\n\n" +
                     path.substr(path.rfind('/') + 1)};
     }
     catch (const NoRoom& e)
     {
         logFailure(place, "backup", e);
-        return {false, "Not enough space",
+        return {false, "Not Enough Space",
                 "The SD card is too full for a backup. Free up some space, then try again. Your "
                 "save and your other backups weren't changed."};
     }
     catch (const std::exception& e)
     {
         logFailure(place, "backup", e);
-        return {false, "Backup not made",
+        return {false, "Backup Not Made",
                 "Your save couldn't be copied to the SD card. Your save and your other backups "
                 "weren't changed. Restart the Switch and try again. If it stops again, check the "
                 "SD card."};

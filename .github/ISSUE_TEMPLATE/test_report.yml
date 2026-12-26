@@ -7,7 +7,7 @@ body:
         Thank you for testing. **Never attach game files, keys, saves, NSPs, title keys or dumps**: such issues are closed.
         Steps for every test: [testing guide](https://pkp2nx.com/testing). For a bug outside a test, use **Bug report** instead.
 
-        **Logs are off by default.** Before the test, set **Log detail** to **Normal** in the game's **Troubleshooting** settings.
+        **Logs are off by default.** Before the test, set **Log Detail** to **Normal** in the game's **Troubleshooting** settings.
         Fetch the logs before you start the game again, or they are replaced.
   - type: input
     id: test
@@ -57,7 +57,7 @@ body:
       label: Logs
       description: |
         Drag `last.log` and `last-summary.txt` into this box to attach them (add `prev.log` after a crash).
-        They are in `/switch/pkp2nx/games/pokopia/logs/` on the SD card, or use the desktop app, Console, Fetch logs.
+        They are in `/switch/pkp2nx/games/pokopia/logs/` on the SD card, or use the desktop app, Console, Fetch Logs.
         Check that `last.log` is not empty before you send it.
     validations:
       required: true
@@ -66,7 +66,7 @@ body:
     attributes:
       label: Checklist
       options:
-        - label: Log detail was set to Normal (or higher) before this test.
+        - label: Log Detail was set to Normal (or higher) before this test.
           required: true
         - label: I attached the logs, and nothing here is game data.
           required: true

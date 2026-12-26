@@ -1,4 +1,4 @@
-<!-- i18n source: 26af3f4ba57d755c6b2ef03077d07b186fadd332e258dc1ea7262c5587b66df4 -->
+<!-- i18n source: 0424dd4da1838a92c5fb9e03e18d781d9ac90d576525d3b38bb020370d6f0631 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -71,7 +71,7 @@ Pokopia a encontrar PKP2NX.
 - **Uso compartido del 4.º núcleo de la CPU (4th CPU core sharing, opcional):**
   alrededor de 5% más cuadros por segundo en nuestra Switch Lite y nuestra Switch V1,
   ambas con overclock de CPU a 1224 MHz y GPU a 845 MHz. Desactivado por defecto.
-- **Shaders más ligeros (Lighter shaders, opcional):** menos trabajo para el chip
+- **Shaders más ligeros (Lighter Shaders, opcional):** menos trabajo para el chip
   gráfico, con las sombras desactivadas. Desactivado por defecto.
   [Qué hace y por qué](docs/settings.md#lighter-shaders) (en inglés).
 - **Arranque más rápido y generación de shaders más rápida:** una Switch Lite llegó a la
@@ -154,7 +154,7 @@ mismo, consulta [docs/usage.md](docs/usage.md#copying-by-hand) (en inglés).
    `C:\PKP2NX`, sin espacios ni acentos en la ruta).
 2. Ejecuta `bin\pkp2nx-gui.exe`. Si Windows Defender SmartScreen avisa de una
    app sin firmar, haz clic en **Más información** -> **Ejecutar de todas formas**.
-3. En **Connection**, usa **Wi-Fi (FTP)**, **USB cable** (cable USB) o **SD card folder**
+3. En **Connection**, usa **Wi-Fi (FTP)**, **USB Cable** (cable USB) o **SD Card Folder**
    (carpeta de tarjeta SD).
 
 </details>
@@ -212,7 +212,7 @@ chmod +x PKP2NX-x86_64.AppImage
    *(Si moviste `PKP2NX.app` a `/Applications`, ejecuta
    `xattr -cr /Applications/PKP2NX.app`.)*
 3. Abre `PKP2NX.app`. En **Connection**, usa **Wi-Fi (FTP)** o
-   **SD card folder** (carpeta de tarjeta SD; macOS no trae controlador MTP para copiar por USB).
+   **SD Card Folder** (carpeta de tarjeta SD; macOS no trae controlador MTP para copiar por USB).
 
 </details>
 

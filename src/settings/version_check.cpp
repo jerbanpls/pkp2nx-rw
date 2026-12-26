@@ -83,7 +83,7 @@ string versionNote(const VersionCheck &v, const string &app, bool updates) {
   return "This app is " + app + ", but the game " + (v.installed ? "is " : "last ran as ") + game +
          ". The two belong together. " +
          (v.installed ? "" : "Installed the game again since then? Start it once and this message goes away. Otherwise: ") +
-         (updates ? "Check for update brings both to the same version. So does copying the game with the desktop app and installing it here."
+         (updates ? "Check for Update brings both to the same version. So does copying the game with the desktop app and installing it here."
                   : "Copy the game with the desktop app and install it here: that brings both to the same version.");
 }
 

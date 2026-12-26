@@ -160,7 +160,7 @@ void gui::pick(Pick what, const std::string& title, const std::string& start,
     }
     if (g_open.exchange(true))
         return;
-    for (const char* any : {"All files", "*"})
+    for (const char* any : {"All Files", "*"})
         kinds.push_back(any);
 #ifdef _WIN32
     const HWND over = GetActiveWindow(); // it lies on the app's window, which waits for it

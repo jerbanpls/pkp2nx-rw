@@ -16,10 +16,10 @@ _NEEDS = "'make app' (needs devkitPro, cmake and ninja)"
 _DKP_PACMAN = ("devkitPro pacman: devkitpro.org/wiki/Getting_Started, then "
                "'sudo dkp-pacman -S switch-dev deko3d uam'")
 # The app does not build from source on Windows (cmd_build_app).
-_OWN_TOOLS = "Part of the app's own tools: under Setup, press Use it at this app's version"
+_OWN_TOOLS = "Part of the app's own tools: under Setup, press Use It at this app's version"
 _FROM_SOURCE = {
     "windows": _OWN_TOOLS,
-    "any": _RELEASE + "build it from source: Build PKP2NX itself, or " + _NEEDS,
+    "any": _RELEASE + "build it from source: Build PKP2NX Itself, or " + _NEEDS,
 }
 _DOTNET = "The .NET 10 runtime from dot.net"
 
@@ -32,7 +32,7 @@ HELP = {
     # The same for a page other than Setup, where that group is not in sight.
     "settings_app_elsewhere": {
         "windows": _OWN_TOOLS,
-        "any": _RELEASE + "build it from source: Build PKP2NX itself under Setup, or " + _NEEDS,
+        "any": _RELEASE + "build it from source: Build PKP2NX Itself under Setup, or " + _NEEDS,
     },
     "hacbrewpack": {
         "linux": _RELEASE + "run scripts/build-hacbrewpack.sh (needs git, make and a C compiler)",
@@ -60,7 +60,7 @@ HELP = {
     "ffmpeg": {
         "linux": "Install ffmpeg with your system's package manager; it needs libvpx (VP9)",
         "macos": "Install ffmpeg with Homebrew (brew install ffmpeg) or MacPorts",
-        "windows": "The Windows app brings its own ffmpeg: under Setup, press Use it at this app's "
+        "windows": "The Windows app brings its own ffmpeg: under Setup, press Use It at this app's "
                    "version. If that button is not there, put ffmpeg with libvpx (VP9) on the PATH",
     },
     "usb": {

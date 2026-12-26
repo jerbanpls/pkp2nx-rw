@@ -10,9 +10,9 @@ from sdftp_common import (DRAWDUMP_NAME, EXPECT_SUFFIX, GSFOLD_NAME, MODULE_DIR,
                           PACK_FIX_NAME, PACK_NAME, PACK_PART_FMT, PACK_PARTS, RECEIPT_SUFFIX,
                           ROMFS_PACK_SUFFIX, SBUF_NAME, WARM_NAME, die)
 
-TITLES = {"romfs": "Game data", "code": "Game code", "pack": "Shader pack",
-          "fix": "Shader fix pack", "movies": "Movie pack", "logs": "Logs",
-          "settings": "Settings", "title": "Title (NSP)", "all": "Uninstall game"}
+TITLES = {"romfs": "Game Data", "code": "Game Code", "pack": "Shader Pack",
+          "fix": "Shader Fix Pack", "movies": "Movie Pack", "logs": "Logs",
+          "settings": "Settings", "title": "Title (NSP)", "all": "Uninstall Game"}
 PARTS = tuple(p for p in TITLES if p != "all")  # in the order they go
 TITLE_NOTE = "The title is still on the console: delete it in System Settings > Data Management."
 

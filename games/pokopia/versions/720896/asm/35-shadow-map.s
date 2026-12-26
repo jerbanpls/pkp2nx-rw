@@ -11,7 +11,7 @@
 // two parts.) Switching off only one part made shadows appear suddenly.
 
 //! base = 0xd0
-//! option = shadow:full off Shadows: High (the game's)
+//! option = shadow:full off Shadows: High (the Game's)
 //! option = shadow:half off Shadows: Medium
 //! option = shadow:small off Shadows: Low
 //! option = shadow:off on Shadows: Off

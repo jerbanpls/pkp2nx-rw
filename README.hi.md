@@ -1,4 +1,4 @@
-<!-- i18n source: 26af3f4ba57d755c6b2ef03077d07b186fadd332e258dc1ea7262c5587b66df4 -->
+<!-- i18n source: 0424dd4da1838a92c5fb9e03e18d781d9ac90d576525d3b38bb020370d6f0631 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -144,7 +144,7 @@ PKP1.4 के बाद अपडेट **This App → Updates** में म�
    में स्पेस या हिंदी जैसे ग़ैर-ASCII अक्षर न हों)।
 2. `bin\pkp2nx-gui.exe` चलाएँ। अगर Windows Defender SmartScreen बिना सिग्नेचर
    वाले ऐप की चेतावनी दे, तो **More info** -> **Run anyway** पर क्लिक करें।
-3. **Connection** में **Wi-Fi (FTP)**, **USB cable** (USB केबल) या **SD card folder** (SD कार्ड
+3. **Connection** में **Wi-Fi (FTP)**, **USB Cable** (USB केबल) या **SD Card Folder** (SD कार्ड
    फ़ोल्डर) इस्तेमाल करें।
 
 </details>
@@ -199,7 +199,7 @@ chmod +x PKP2NX-x86_64.AppImage
 
    *(अगर आपने `PKP2NX.app` को `/Applications` में रखा है, तो इसकी जगह
    `xattr -cr /Applications/PKP2NX.app` चलाएँ।)*
-3. `PKP2NX.app` खोलें। **Connection** में **Wi-Fi (FTP)** या **SD card folder** (SD कार्ड फ़ोल्डर)
+3. `PKP2NX.app` खोलें। **Connection** में **Wi-Fi (FTP)** या **SD Card Folder** (SD कार्ड फ़ोल्डर)
    इस्तेमाल करें। macOS में USB कॉपी के लिए MTP ड्राइवर पहले से नहीं होता।
 
 </details>
@@ -213,7 +213,7 @@ chmod +x PKP2NX-x86_64.AppImage
 [PKP1.4 पर अपडेट करना](#updating-to-pkp14)।
 
 **क्या PKP1.4 के लिए शेडर पैक फिर से बिल्ड करना होगा?**
-नहीं। आपका तैयार शेडर पैक चलता रहेगा। सिर्फ़ वैकल्पिक **Lighter shaders** सेटिंग को PKP1.4 से बिल्ड
+नहीं। आपका तैयार शेडर पैक चलता रहेगा। सिर्फ़ वैकल्पिक **Lighter Shaders** सेटिंग को PKP1.4 से बिल्ड
 किया हुआ पैक चाहिए।
 
 **मेरा सेव "not enough free storage space" के साथ फ़ेल हो गया।**

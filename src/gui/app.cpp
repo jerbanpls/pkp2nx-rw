@@ -228,11 +228,11 @@ void bringPathsAlong()
         }
         else
         {
-            desk::confirm("Your games' settings are not here yet",
+            desk::confirm("Your Games' Settings Are Not Here Yet",
                           "The dumps, icons and choices of your games could not be copied from the "
                           "version you used before. " + t.trouble.text + " Nothing is lost: they are "
                           "still there, and the app tries again at its next start.",
-                          "Try again", bringPathsAlong);
+                          "Try Again", bringPathsAlong);
         }
         refreshGames();
     });
@@ -276,7 +276,7 @@ void whenNothingRuns(const Step& then)
     if (work.empty())
         then();
     else
-        desk::confirm("Switch the checkout?", joinAnd(work) + " would stop.", "Stop and switch",
+        desk::confirm("Switch the checkout?", joinAnd(work) + " would stop.", "Stop and Switch",
                       then, desk::Care::Destroys);
 }
 
@@ -370,7 +370,7 @@ void gui::askTrust(const std::string& path, std::function<void()> then)
                   "It was downloaded from " + checkoutSource(path) +
                       "\n\nIts scripts run on this computer, with your keyset's path and your "
                       "console's login. Use it only if you trust where it came from.",
-                  "Use it", trusted, desk::Care::Think);
+                  "Use It", trusted, desk::Care::Think);
 }
 
 void gui::useBundled()

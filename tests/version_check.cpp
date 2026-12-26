@@ -48,10 +48,10 @@ int main(int argc, char **argv) {
   // An older runtime ran after the one that wrote the file: the file is not its own.
   put(file, app + " " + b + "\n");
   assert(checkVersions(p, app).differs && has("an older version"));
-  // Check for update is only named where it can do it.
-  assert(has("Check for update brings"));
+  // Check for Update is only named where it can do it.
+  assert(has("Check for Update brings"));
   const string byPc = versionNote(checkVersions(p, app), app, false);
-  assert(byPc.find("Check for update") == string::npos && byPc.find("with the desktop app") != string::npos);
+  assert(byPc.find("Check for Update") == string::npos && byPc.find("with the desktop app") != string::npos);
   fs::remove(file);
   assert(has("an older version"));
   // Its log names it; the log of another run does not.

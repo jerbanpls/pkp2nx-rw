@@ -122,19 +122,19 @@ void addChoice(brls::Box* panel, const TwoWays& ways, bool first, const std::fun
     desk::add(panel, desk::body(ways.about), desk::gap::xs);
 }
 
-constexpr TwoWays BEST_OF_TWO{"Best of two",
+constexpr TwoWays BEST_OF_TWO{"Best of Two",
                               "Makes each shader in two ways and keeps the better one. Takes far longer, for very little "
                               "gain in the game.",
                               &Settings::bestOfTwo, {"On", "Off"}, {"on", ""}, 1};
-constexpr TwoWays REBUILDS{"After a change",
-                           "Whole pack: the shader file is written and copied again. Small pack: only the changed shaders "
+constexpr TwoWays REBUILDS{"After a Change",
+                           "Whole Pack: the shader file is written and copied again. Small Pack: only the changed shaders "
                            "go into a small extra file, so there is less to copy.",
-                           &Settings::fixPack, {"Whole pack", "Small pack"}, {"", "on"}, 0};
-constexpr TwoWays EXPERIMENTAL{"Unfinished games", "Shows games whose support is not finished yet.",
+                           &Settings::fixPack, {"Whole Pack", "Small Pack"}, {"", "on"}, 0};
+constexpr TwoWays EXPERIMENTAL{"Unfinished Games", "Shows games whose support is not finished yet.",
                                &Settings::experimental, {"Hidden", "Shown"}, {"off", "on"}, 1};
-constexpr TwoWays CHECK_AT_START{"Check at start", "Asks GitHub for a new full release each time this app opens.",
+constexpr TwoWays CHECK_AT_START{"Check at Start", "Asks GitHub for a new full release each time this app opens.",
                                  &Settings::autoUpdate, {"Off", "On"}, {"off", "on"}, 0};
-constexpr TwoWays TEST_BUILDS{"Test builds", "\"Check for updates\" also names early versions for testers.",
+constexpr TwoWays TEST_BUILDS{"Test Builds", "\"Check for Updates\" also names early versions for testers.",
                               &Settings::testBuilds, {"Off", "On"}, {"", "on"}, 0};
 
 // A part of the page under its heading; gives the panel for what is in it.
@@ -153,14 +153,14 @@ class SettingsTab : public brls::Box
         const desk::Page page(this);
         desk::PageHead head(page.header, "Settings");
         head.addBack(goBack, "Back");
-        section(page, "This app")->addView(lookRow());
-        addPages(section(page, "Setup and steps"));
-        addShaderPacks(section(page, "Shader packs"));
+        section(page, "This App")->addView(lookRow());
+        addPages(section(page, "Setup and Steps"));
+        addShaderPacks(section(page, "Shader Packs"));
         addChoice(section(page, "Games"), EXPERIMENTAL, true, gamesChanged);
         // Only what brings a version of its own can update itself.
         if (!payload().repo.empty())
             addUpdates(section(page, "Updates"));
-        addLsfg(section(page, "Frame generation files (experimental)"));
+        addLsfg(section(page, "Frame Generation Files (Experimental)"));
         listener = tasksChanged().listen([this](const std::string& key) {
             if (updateStatus && (key.empty() || key == "updates"))
                 refreshUpdates();
@@ -175,7 +175,7 @@ class SettingsTab : public brls::Box
     {
         static const std::vector<std::string> WORDS{"", "light", "dark"};
         const auto now = std::find(WORDS.begin(), WORDS.end(), settings().look);
-        auto* row      = formRow("App colors", true);
+        auto* row      = formRow("App Colors", true);
         row->addView(new desk::Segmented({"System", "Light", "Dark"},
                                          now == WORDS.end() ? 0 : int(now - WORDS.begin()), [](int i) {
                                              settings().look = WORDS[i];
@@ -191,7 +191,7 @@ class SettingsTab : public brls::Box
         panel->addView(desk::body("The tools this PC needs, and every step of a dump on its own."));
         auto* row = desk::hbox();
         row->addView(desk::button("Open Setup", desk::Kind::Secondary, [] { goTo(Screen::Setup); }));
-        desk::add(row, desk::button("See every step", desk::Kind::Secondary, [] { goTo(Screen::Games); }), desk::gap::s);
+        desk::add(row, desk::button("See Every Step", desk::Kind::Secondary, [] { goTo(Screen::Games); }), desk::gap::s);
         desk::add(panel, row, desk::gap::m);
     }
 
@@ -199,10 +199,10 @@ class SettingsTab : public brls::Box
     {
         const int cores = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
         panel->addView(desk::body("How this PC builds the shader file."));
-        panel->addView(numberRow("CPU threads", false, std::to_string(std::max(1, cores - (cores <= 4 ? 1 : 2))), "", 1, cores,
+        panel->addView(numberRow("CPU Threads", false, std::to_string(std::max(1, cores - (cores <= 4 ? 1 : 2))), "", 1, cores,
                                  "1 to " + std::to_string(cores), &settings().threads));
         panel->addView(
-            numberRow("Most memory", false, "Auto", "GiB", 1, 4096, "Whole GiB", &settings().memory));
+            numberRow("Most Memory", false, "Auto", "GiB", 1, 4096, "Whole GiB", &settings().memory));
         desk::add(panel,
                   desk::body("More threads and more memory finish sooner and leave less for your other programs. "
                              "Auto keeps a quarter of this PC's memory free."),
@@ -225,7 +225,7 @@ class SettingsTab : public brls::Box
 
         auto* btnRow = desk::hbox();
         btnRow->setMarginTop(desk::gap::m);
-        auto* checkBtn = desk::button("Check for updates", desk::Kind::Secondary, []() {
+        auto* checkBtn = desk::button("Check for Updates", desk::Kind::Secondary, []() {
             std::vector<std::string> args = {"updates", payload().repo, O2N_UI_VERSION};
             if (settings().testBuilds == "on")
                 args.emplace_back("--testing");
@@ -233,7 +233,7 @@ class SettingsTab : public brls::Box
         });
         btnRow->addView(checkBtn);
 
-        openPageBtn = desk::button("Open download page", desk::Kind::Secondary, []() {
+        openPageBtn = desk::button("Open Download Page", desk::Kind::Secondary, []() {
             std::string url = task("updates").result["url"].str();
             if (url.rfind("https://github.com/", 0) == 0)
                 openFolder(url);
@@ -241,7 +241,7 @@ class SettingsTab : public brls::Box
         openPageBtn->setMarginLeft(desk::gap::s);
         btnRow->addView(openPageBtn);
 
-        updateNowBtn = desk::button("Update now", desk::Kind::Primary, []() {
+        updateNowBtn = desk::button("Update Now", desk::Kind::Primary, []() {
             const auto& r = task("updates").result;
             offerAppUpdate(r["version"].str(), r["state"].str() == "test");
         });
@@ -273,15 +273,15 @@ class SettingsTab : public brls::Box
                 if (!path.empty())
                     startTask("lsfg-preview", {"lsfg-preview", "dll", path});
             };
-            pick(Pick::File, "Select your licensed Lossless.dll", "", check,
+            pick(Pick::File, "Select Your Licensed Lossless.dll", "", check,
                  {"Lossless Scaling", "*.dll"});
         });
         dllBtn->setMarginTop(desk::gap::s);
         p->addView(dllBtn);
 #endif
 
-        auto* impBtn = desk::button("Choose finished files", desk::Kind::Secondary, []() {
-            pick(Pick::Folder, "Choose the folder with manifest.bin", "",
+        auto* impBtn = desk::button("Choose Finished Files", desk::Kind::Secondary, []() {
+            pick(Pick::Folder, "Choose the Folder with manifest.bin", "",
                  [](const std::string& path) {
                      if (!path.empty())
                          startTask("lsfg-preview", {"lsfg-preview", "cache", path});
@@ -293,7 +293,7 @@ class SettingsTab : public brls::Box
         if (!pickersAvailable())
             p->addView(desk::body("Install zenity or kdialog to select files and folders."));
 
-        lsfgShowBtn = desk::button("Show the files", desk::Kind::Secondary, []() {
+        lsfgShowBtn = desk::button("Show the Files", desk::Kind::Secondary, []() {
             std::string dir = task("lsfg-preview").result["dir"].str();
             if (!dir.empty())
                 openFolder(dir);
@@ -301,7 +301,7 @@ class SettingsTab : public brls::Box
         lsfgShowBtn->setMarginTop(desk::gap::s);
         p->addView(lsfgShowBtn);
 
-        lsfgInstallBtn = desk::button("Copy the files to the Switch", desk::Kind::Secondary, []() {
+        lsfgInstallBtn = desk::button("Copy the Files to the Switch", desk::Kind::Secondary, []() {
             const Task& prev = task("lsfg-preview");
             if (!prev.ok || prev.running || cardBusy())
                 return;

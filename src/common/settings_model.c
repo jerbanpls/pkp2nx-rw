@@ -279,7 +279,7 @@ static void upscale_note(const O2nGameInfo *gi, const O2nConfig *cfg, O2nText *o
         else s = own_note[0] ? own_note : "Enlarges the 3D world to 1280x720. Text stays sharp";
     } else if (own) {
         if (!full) s = "Everything is stretched to 1280x720, text too: the blurriest picture";
-        else if (ch.dynamic) s = "When Dynamic resolution lowers the picture, it is only stretched, which looks blurry";
+        else if (ch.dynamic) s = "When Dynamic Resolution lowers the picture, it is only stretched, which looks blurry";
         else s = gi->upscale_always ? "The picture is only stretched" : "No effect at 1280x720";
     } else {
         uint32_t mode = o2n_smoothing(gi, cfg).picture;
@@ -299,7 +299,7 @@ static bool upscale_idle(const O2nGameInfo *gi, const O2nConfig *cfg) {
     return !(own_upscalers(gi) && (ch.dynamic || gi->upscale_always));
 }
 
-// Dynamic resolution and the lowest resolution.
+// Dynamic Resolution and the lowest resolution.
 
 static bool dynamic_rows(const O2nGameInfo *gi) {
     return graphics_rows(gi) && o2n_sizes_offered(gi).count > 1 && o2n_scene(gi, NULL).can_change;
@@ -313,9 +313,9 @@ static bool at_lowest(const O2nGameInfo *gi, const O2nConfig *cfg) {
 static void dynamic_note(const O2nGameInfo *gi, const O2nConfig *cfg, O2nText *out) {
     const O2nScene ch = o2n_scene(gi, cfg);
     const char *s = "Draws the 3D world smaller in busy places and at full size again after, to stay near the "
-                    "FPS limit. Speed: helps where the game slows down";
-    if (cfg->dynamic && cfg->fps_limit == 0) s = "No effect: it needs an FPS limit";
-    else if (cfg->dynamic && at_lowest(gi, cfg)) s = "No effect: 3D resolution is already the lowest";
+                    "FPS Limit. Speed: helps where the game slows down";
+    if (cfg->dynamic && cfg->fps_limit == 0) s = "No effect: it needs an FPS Limit";
+    else if (cfg->dynamic && at_lowest(gi, cfg)) s = "No effect: 3D Resolution is already the lowest";
     else if (cfg->dynamic) s = NULL;
 
     if (s) {
@@ -326,7 +326,7 @@ static void dynamic_note(const O2nGameInfo *gi, const O2nConfig *cfg, O2nText *o
     } else {
         O2nText size;
         size_text(gi, render_chosen(gi, cfg), &size);
-        o2n_snprintf(out->s, sizeof out->s, "No effect: Lowest resolution must be below %s", size.s);
+        o2n_snprintf(out->s, sizeof out->s, "No effect: Lowest Resolution must be below %s", size.s);
     }
 }
 
@@ -352,12 +352,12 @@ static void floor_choose(const O2nGameInfo *gi, O2nConfig *cfg, uint32_t choice)
 
 static void floor_note(const O2nGameInfo *gi, const O2nConfig *cfg, O2nText *out) {
     const O2nScene ch = o2n_scene(gi, cfg);
-    const char *s = "How far Dynamic resolution may go down. Lower holds the speed better and looks blurrier "
+    const char *s = "How far Dynamic Resolution may go down. Lower holds the speed better and looks blurrier "
                     "in busy places";
-    if (!cfg->dynamic) s = "No effect: Dynamic resolution is off";
-    else if (cfg->fps_limit == 0) s = "No effect: Dynamic resolution needs an FPS limit";
-    else if (at_lowest(gi, cfg)) s = "No effect: 3D resolution is already the lowest";
-    else if (!ch.dynamic) s = "No effect: it must be below 3D resolution";
+    if (!cfg->dynamic) s = "No effect: Dynamic Resolution is off";
+    else if (cfg->fps_limit == 0) s = "No effect: Dynamic Resolution needs an FPS Limit";
+    else if (at_lowest(gi, cfg)) s = "No effect: 3D Resolution is already the lowest";
+    else if (!ch.dynamic) s = "No effect: it must be below 3D Resolution";
     put(out, s);
 }
 
@@ -381,10 +381,10 @@ static void texture_value(uint32_t choice, O2nText *out) {
 static const char *fps_note(const O2nGameInfo *gi, const O2nConfig *cfg) {
     const bool dynamic = gi && dynamic_rows(gi);
     if (cfg->fps_limit)
-        return dynamic ? "The most frames a second the game shows, and what Dynamic resolution aims for. It never "
+        return dynamic ? "The most frames a second the game shows, and what Dynamic Resolution aims for. It never "
                          "makes the game faster"
                        : "The most frames a second the game shows. It never makes the game faster";
-    return dynamic ? "The speed goes up and down, the battery drains faster, and Dynamic resolution has no effect"
+    return dynamic ? "The speed goes up and down, the battery drains faster, and Dynamic Resolution has no effect"
                    : "The speed goes up and down, and the battery drains faster";
 }
 

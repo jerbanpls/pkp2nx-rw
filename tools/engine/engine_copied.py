@@ -17,8 +17,8 @@ import engine_work as work
 
 COPIED_NAME = "copied.json"
 # Each part and its name for the player, in the order shown.
-COPY_TITLES = {"title": "Title (NSP)", "code": "Game code", "ini": "Game profile",
-               "romfs": "Game data", "pack": "Shader pack", "movies": "Movie pack"}
+COPY_TITLES = {"title": "Title (NSP)", "code": "Game Code", "ini": "Game Profile",
+               "romfs": "Game Data", "pack": "Shader Pack", "movies": "Movie Pack"}
 COPY_PARTS = tuple(COPY_TITLES)
 CARD_ID_NAME = "card-id"  # in the app's folder on the card: which card the record is for
 _KEEP = object()

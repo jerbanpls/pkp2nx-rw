@@ -1,4 +1,4 @@
-<!-- i18n source: 26af3f4ba57d755c6b2ef03077d07b186fadd332e258dc1ea7262c5587b66df4 -->
+<!-- i18n source: 0424dd4da1838a92c5fb9e03e18d781d9ac90d576525d3b38bb020370d6f0631 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -152,8 +152,8 @@ Dateien selbst kopieren willst, siehe [docs/usage.md](docs/usage.md#copying-by-h
    `C:\PKP2NX`, ohne Leerzeichen oder Umlaute im Pfad).
 2. Starte `bin\pkp2nx-gui.exe`. Wenn Windows Defender SmartScreen vor einer
    nicht signierten App warnt, klicke auf **Weitere Informationen** -> **Trotzdem ausführen**.
-3. Nutze unter **Connection** **Wi-Fi (FTP)** (WLAN), ein **USB cable** (USB-Kabel) oder einen
-   **SD card folder** (SD-Karten-Ordner).
+3. Nutze unter **Connection** **Wi-Fi (FTP)** (WLAN), ein **USB Cable** (USB-Kabel) oder einen
+   **SD Card Folder** (SD-Karten-Ordner).
 
 </details>
 
@@ -209,7 +209,7 @@ chmod +x PKP2NX-x86_64.AppImage
    *(Wenn du `PKP2NX.app` nach `/Applications` verschoben hast, nimm
    stattdessen `xattr -cr /Applications/PKP2NX.app`.)*
 3. Öffne `PKP2NX.app`. Nutze unter **Connection** **Wi-Fi (FTP)** (WLAN) oder einen
-   **SD card folder** (SD-Karten-Ordner). macOS hat keinen eingebauten MTP-Treiber zum Kopieren
+   **SD Card Folder** (SD-Karten-Ordner). macOS hat keinen eingebauten MTP-Treiber zum Kopieren
    über USB.
 
 </details>

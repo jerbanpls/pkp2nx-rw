@@ -139,11 +139,11 @@ class ConsoleTab : public brls::Box
         desc->setMarginTop(desk::gap::s);
         page->addView(desc);
 
-        auto* r    = formRow("Card folder");
+        auto* r    = formRow("Card Folder");
         folderPf   = new desk::PathField(
             "The card's drive, or a folder",
             [this](desk::PathField::Take take) {
-                pick(Pick::Folder, "The SD card", rememberedFolder, take);
+                pick(Pick::Folder, "The SD Card", rememberedFolder, take);
             },
             [this, here = life.watch()](const std::string& f) {
                 // The page may be gone by the time a folder is picked.
@@ -170,10 +170,10 @@ class ConsoleTab : public brls::Box
 
         std::vector<std::string> labels = {"Wi-Fi (FTP)"};
         if (connectionWays().size() > 2)
-            labels.emplace_back("USB cable");
-        labels.emplace_back("SD card folder");
+            labels.emplace_back("USB Cable");
+        labels.emplace_back("SD Card Folder");
 
-        auto* mr = formRow("Copy over", true);
+        auto* mr = formRow("Copy Over", true);
         modeSeg  = new desk::Segmented(labels, wayIndex(mode), [this](int idx) {
             const auto& ids = connectionWays();
             if (idx < 0 || static_cast<size_t>(idx) >= ids.size())
@@ -202,7 +202,7 @@ class ConsoleTab : public brls::Box
         auto* actRow = desk::hbox();
         actRow->setMarginTop(desk::gap::m);
         actRow->setMarginLeft(112.0f);
-        testBtn = desk::button("Test the connection", desk::Kind::Primary, []() {
+        testBtn = desk::button("Test the Connection", desk::Kind::Primary, []() {
             startTask("card", {"card"}, [](const Task& t) {
                 const auto& dropped = t.result["dropped"];
                 for (const auto& part : dropped.members())

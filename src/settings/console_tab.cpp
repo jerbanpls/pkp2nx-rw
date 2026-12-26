@@ -50,9 +50,9 @@ std::string iconVerdict(uint64_t title)
 void emptyIconCache()
 {
     if (uint32_t rc = o2n_ui_icon_cache_clear())
-        alert("Couldn't empty the cache", "ns answered " + hexCode(rc) + ".");
+        alert("Couldn't Empty the Cache", "ns answered " + hexCode(rc) + ".");
     else
-        alert("Icon cache emptied", "Restart the Switch now. The HOME menu then loads the icons again.");
+        alert("Icon Cache Emptied", "Restart the Switch now. The HOME menu then loads the icons again.");
 }
 
 void checkIcons()
@@ -63,7 +63,7 @@ void checkIcons()
             list += "Game: " + iconVerdict(game.info->title_id) + "\n";
     if (list.empty())
         list = "No installed games to check.\n";
-    confirm(list + "\nEmpty the icon cache? Icons reload after a restart", "Empty cache",
+    confirm(list + "\nEmpty the icon cache? Icons reload after a restart", "Empty Cache",
             emptyIconCache);
 }
 
@@ -74,12 +74,12 @@ class SystemPage : public Page
     SystemPage(const Game* game, const std::function<void(Place)>& open)
     {
         end->setMarginRight(16.0f);
-        add({section("Last run"), card({outcome, log})});
-        add({section("Running now"), card({runs, aboutIt, spaced(16.0f, row({end, refresh}))})});
+        add({section("Last Run"), card({outcome, log})});
+        add({section("Running Now"), card({runs, aboutIt, spaced(16.0f, row({end, refresh}))})});
         if (brls::View* const title = game ? titleCard(*game, open) : nullptr)
             add({section("On the HOME Menu"), title});
         if (game)
-            add({section("Reset, bug reports, remove"),
+            add({section("Reset, Bug Reports, Remove"),
                  card({note("Set everything back, turn on more logging, see the game's details, or "
                             "remove the game", 17.0f),
                        spaced(14.0f, row({button("Open", ButtonKind::Plain,
@@ -89,12 +89,12 @@ class SystemPage : public Page
             add({section("Mods"), card({note(mods, 17.0f)})});
 #endif
         addClocks();
-        add({section("HOME menu icons"),
+        add({section("HOME Menu Icons"),
              card({note("Old icons or a stale wireless cache? Clearing affects every title. "
                         "Restart afterward. For an installed wireless ID mismatch, check the PC "
                         "build instead.",
                         17.0f),
-                   spaced(14.0f, row({button("Check icons", ButtonKind::Plain, checkIcons,
+                   spaced(14.0f, row({button("Check Icons", ButtonKind::Plain, checkIcons,
                                              BUTTON)}))})});
         add({section("Logs"), card({note("Each game keeps its logs in its folder", 17.0f),
                                     spaced(14.0f, logButtons())})});
@@ -113,7 +113,7 @@ class SystemPage : public Page
     brls::Label* const runs    = text("");
     brls::Label* const aboutIt = spaced(4.0f, note(""));
     brls::Button* const end =
-        button("End game", ButtonKind::Danger,
+        button("End Game", ButtonKind::Danger,
                [this] { askToEndGame("", [this] { showRunning(); }); }, BUTTON);
     brls::Button* const refresh = button("Refresh", ButtonKind::Plain,
                                          [this] {
@@ -154,11 +154,11 @@ class SystemPage : public Page
         if (app.pid == 0)
             say("Nothing", "No game or app is open.");
         else if (app.self)
-            say("This app", "It runs in place of a game (title ID " + hex16(app.tid) + ").");
+            say("This App", "It runs in place of a game (title ID " + hex16(app.tid) + ").");
         else if (game)
-            say("The game", "Changes to its settings apply after a restart.");
+            say("The Game", "Changes to its settings apply after a restart.");
         else
-            say("Another game or app",
+            say("Another Game or App",
                 "Title ID " + hex16(app.tid) + ". Not a PKP2NX game.");
 
         // The focus must not stay on a button that goes.
@@ -169,7 +169,7 @@ class SystemPage : public Page
 
     void addClocks()
     {
-        add({section("Recommended clocks"),
+        add({section("Recommended Clocks"),
              card({text("Handheld: CPU 1224 MHz, GPU 768 MHz, memory 1600 MHz"),
                    spaced(4.0f, note("At 960x540, a busy route ran at 29.4 fps instead of about 22 on "
                                      "our Switch V1, and at 28.4 instead of about 24 on our Switch "
@@ -187,10 +187,10 @@ class SystemPage : public Page
         brls::Box* const buttons = row();
 #ifdef PKP_SWITCH_UPDATE
         if (swupd::logsConfigured())
-            buttons->addView(button("Send logs to developer", ButtonKind::Primary,
+            buttons->addView(button("Send Logs to Developer", ButtonKind::Primary,
                                     [] { swupd::sendLogs(); }));
 #endif
-        buttons->addView(button("Delete logs", ButtonKind::Danger, [this] {
+        buttons->addView(button("Delete Logs", ButtonKind::Danger, [this] {
             confirm("Delete the logs of every game?", "Delete", [this] { removeLogs(); });
         }, BUTTON));
         return buttons;
@@ -201,7 +201,7 @@ class SystemPage : public Page
         const int left = deleteLogs();
         showLastRun();
         if (left > 0)
-            alert("Some logs are still there",
+            alert("Some Logs Are Still There",
                   "Files that could not be deleted: " + std::to_string(left) +
                       ".\n\nClose the game if it is running, then try again.");
         else
@@ -218,7 +218,7 @@ Page* aboutPage(const std::function<void()>& looksNew)
 {
     auto* page = new Page();
     auto* look = new brls::SelectorCell();
-    look->init("App colors", {"Same as system", "Light", "Dark"}, static_cast<int>(savedLook()),
+    look->init("App Colors", {"Same as System", "Light", "Dark"}, static_cast<int>(savedLook()),
                [looksNew](int chosen) {
                    if (chosen < 0 || chosen > 2 || chosen == static_cast<int>(savedLook()))
                        return;
@@ -227,7 +227,7 @@ Page* aboutPage(const std::function<void()>& looksNew)
                    out << "look = " << words[chosen] << "\n";
                    out.close();
                    if (!out)
-                       return alert("Couldn't save", "Could not write " + lookFile() + ".");
+                       return alert("Couldn't Save", "Could not write " + lookFile() + ".");
                    looksNew();
                });
     page->add({new Setting(look)});
@@ -249,7 +249,7 @@ Page* aboutPage(const std::function<void()>& looksNew)
                card({note("Join the NX2NX1 Discord for help, test results, and porting talk: "
                           "discord.pkp2nx.com",
                           17.0f)})});
-    page->add({section("Open source"),
+    page->add({section("Open Source"),
                card({note("PKP2NX: GPL-3.0-or-later. It began on Ounce2NX (MIT) by traumzip and "
                           "everyone who sent code there. Thank you\n"
                           "borealis: Apache 2.0, with nanovg (zlib), yoga (MIT), fmt (MIT), "
@@ -266,15 +266,15 @@ Page* noGamesPage(const std::function<void(Place)>& open)
 {
     auto* page = new Page();
     page->add({card({
-                   text("No games yet", 26.0f),
+                   text("No Games Yet", 26.0f),
                    spaced(4.0f, note("Upload a game with sdftp.py push-game, install its NSP, then "
                                      "reopen this app. Games folder: " +
                                          onCard("games"),
                                      18.0f)),
                }),
-               spaced(20.0f, row({button("Something wrong?", ButtonKind::Plain,
+               spaced(20.0f, row({button("Something Wrong?", ButtonKind::Plain,
                                          [open] { open(Place::Help); }, 260.0f),
-                                  button("This app", ButtonKind::Plain,
+                                  button("This App", ButtonKind::Plain,
                                          [open] { open(Place::App); }, 260.0f)}))});
     return page;
 }
@@ -285,13 +285,13 @@ const char* titleOf(Place place)
 {
     switch (place)
     {
-        case Place::Picture:    return "How should the game run?";
+        case Place::Picture:    return "How Should the Game Run?";
         case Place::AllPicture: return "Picture";
         case Place::Extras:     return "Extras";
         case Place::Saves:      return "Saves";
-        case Place::Help:       return "Something wrong?";
-        case Place::Repair:     return "Reset, bug reports, remove";
-        case Place::App:        return "This app";
+        case Place::Help:       return "Something Wrong?";
+        case Place::Repair:     return "Reset, Bug Reports, Remove";
+        case Place::App:        return "This App";
         case Place::Home:       break;
     }
     return "PKP2NX";
@@ -397,7 +397,7 @@ class Shell : public Screen
         else if (!home)
             hints.insert(hints.begin() + 1, {"B", "Back"});
         else if (games().size() > 1)
-            hints.insert(hints.begin(), {"L / R", "Other game"});
+            hints.insert(hints.begin(), {"L / R", "Other Game"});
         put(home && current() ? "Dump" : titleOf(now),
             home                  ? "PKP2NX " O2N_UI_VERSION
             : now == Place::Saves ? "Your current save is backed up before a restore"
@@ -426,11 +426,11 @@ void o2n::ui::askToEndGame(const std::string& why, std::function<void()> then)
     if (!game)
         return;
     confirm((why.empty() ? "" : why + "\n\n") + "End the game?\n\nUnsaved progress is lost.",
-            "End game", [then = std::move(then)] {
+            "End Game", [then = std::move(then)] {
                 const uint32_t refused = o2n_ui_end_app(&runningApp());
                 refreshApp(); // whatever the answer was
                 if (refused)
-                    alert("Couldn't end the game", "pm:shell answered " + hexCode(refused) + ".");
+                    alert("Couldn't End the Game", "pm:shell answered " + hexCode(refused) + ".");
                 else
                     toast("Game ended");
                 then();

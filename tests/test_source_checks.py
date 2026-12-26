@@ -40,9 +40,9 @@ class SourceChecks(unittest.TestCase):
 
     def test_windows_hints_name_a_button_that_exists(self):
         for key in (*HINTS, "ffmpeg"):
-            self.assertIn("press Use it at this app's version", self.hint("windows", key))
+            self.assertIn("press Use It at this app's version", self.hint("windows", key))
         with open(os.path.join(ROOT, "src", "gui", "setup_tab.cpp"), encoding="utf-8") as page:
-            self.assertIn('desk::button("Use it"', page.read())
+            self.assertIn('desk::button("Use It"', page.read())
 
     def test_a_computer_sold_with_16_gb_is_enough(self):
         for size, status in ((12 << 30, "warn"), (int(15.4 * (1 << 30)), "ok"), (16 << 30, "ok")):
@@ -51,10 +51,10 @@ class SourceChecks(unittest.TestCase):
 
     def test_hints_name_the_section_only_where_it_is_shown(self):
         for key in HINTS:
-            self.assertNotIn("Build PKP2NX itself", self.hint("windows", key))
-            self.assertIn("Use it", self.hint("windows", key))
+            self.assertNotIn("Build PKP2NX Itself", self.hint("windows", key))
+            self.assertIn("Use It", self.hint("windows", key))
             for system in ("linux", "macos"):
-                self.assertIn("Build PKP2NX itself", self.hint(system, key))
+                self.assertIn("Build PKP2NX Itself", self.hint(system, key))
 
 
 if __name__ == "__main__":

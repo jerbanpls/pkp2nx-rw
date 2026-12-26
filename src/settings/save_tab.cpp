@@ -61,7 +61,7 @@ void editorLog(const std::string& line) { logLine("pokohexnx", line); }
 brls::View* waitingPage()
 {
     auto* page = new Page();
-    page->add({card({text("Getting the names from your game files", 24.0f),
+    page->add({card({text("Getting the Names from Your Game Files", 24.0f),
                      spaced(8.0f, note("The first time this can take a minute.", 19.0f))})});
     return page;
 }
@@ -99,7 +99,7 @@ Editor::~Editor()
 void Editor::start(const std::string& gameDir)
 {
     clear();
-    put("Save editor", "", waitingPage(), {{"B", "Back"}});
+    put("Save Editor", "", waitingPage(), {{"B", "Back"}});
     brls::async([this, known = known, gameDir, from = backup] {
         try
         {
@@ -131,7 +131,7 @@ void Editor::begin(const std::string& problem)
     if (!session)
     {
         editorLog("open failed: " + problem);
-        return alert("Couldn't open this backup", problem + "\n\nNothing was changed.",
+        return alert("Couldn't Open This Backup", problem + "\n\nNothing was changed.",
                      [] { brls::Application::popActivity(); });
     }
     editorLog(std::string("open: save version ") + session->common().layout().label + ", names " +
@@ -140,7 +140,7 @@ void Editor::begin(const std::string& problem)
         editorLog(std::string("check ") + check.group + (check.ok ? " ok: " : " MISMATCH: ") + check.detail);
     show(Topic::Start);
     if (!names().loaded())
-        alert("Names aren't available",
+        alert("Names Aren't Available",
               "The game files on the SD card couldn't be read for them. Items and villagers show as "
               "numbers. Editing still works.");
     guardTop();
@@ -154,7 +154,7 @@ void Editor::show(Topic topic)
     clear();
     std::vector<Hint> hints{{"A", "Choose"}, {"B", "Back"}};
     if (sheetsOf(*this, topic) > 1)
-        hints.insert(hints.begin(), {"L / R", "Other page"});
+        hints.insert(hints.begin(), {"L / R", "Other Page"});
     if (topic != Topic::Changes && topic != Topic::Start)
         hints.push_back({"X", "Changes"});
     put(titleOf(topic), "", makeEditorPage(*this, topic), hints);
@@ -234,7 +234,7 @@ bool Editor::edit(const std::function<void(save::EditSession&)>& change)
     }
     catch (const std::exception& e)
     {
-        alert("Not changed", e.what());
+        alert("Not Changed", e.what());
         guardTop();
         return false;
     }
@@ -312,10 +312,10 @@ void Editor::saveCopy()
             sayChanges();
             if (!problem.empty())
             {
-                alert("Not saved", problem);
+                alert("Not Saved", problem);
                 return guardTop();
             }
-            alert("Edited copy saved",
+            alert("Edited Copy Saved",
                   "It is on the Saves page, marked as edited. Restore it there to play with it. The backup "
                   "you started from is still there too.",
                   [] { brls::Application::popActivity(); });

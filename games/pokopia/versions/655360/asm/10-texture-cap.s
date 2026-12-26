@@ -18,12 +18,12 @@
 // Full. About 420 MiB are free, so the large ones can run out of memory.
 
 //! base = 0x6a0
-//! option = texcap:full off Texture detail: Full
-//! option = texcap:512 off Texture detail: 512
-//! option = texcap:512c off Texture detail: 512 for colors
-//! option = texcap:256 off Texture detail: 256
-//! option = texcap:256c off Texture detail: 256 for colors
-//! option = texcap:128 on Texture detail: 128
+//! option = texcap:full off Texture Detail: Full
+//! option = texcap:512 off Texture Detail: 512
+//! option = texcap:512c off Texture Detail: 512 for Colors
+//! option = texcap:256 off Texture Detail: 256
+//! option = texcap:256c off Texture Detail: 256 for Colors
+//! option = texcap:128 on Texture Detail: 128
 //! note = texcap:full The sharpest that memory allows. As memory runs low, new areas get blurrier
 //! note = texcap:512 Sharper than 256, takes more memory. Speed: little difference measured
 //! note = texcap:512c Colors as with 512, all other surface detail as with 256

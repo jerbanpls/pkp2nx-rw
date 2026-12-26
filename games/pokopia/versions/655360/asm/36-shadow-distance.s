@@ -10,9 +10,9 @@
 // lies in it, not on the size of its map.
 
 //! base = 0x140
-//! option = shadist:game off Shadow distance: Game's choice
-//! option = shadist:3q off Shadow distance: 3/4
-//! option = shadist:half on Shadow distance: 1/2
+//! option = shadist:game off Shadow Distance: Game's Choice
+//! option = shadist:3q off Shadow Distance: 3/4
+//! option = shadist:half on Shadow Distance: 1/2
 //! note = shadist:game Shadows as far as in the game. No effect while Shadows is Off
 //! note = shadist:3q Things far away have no shadow. Speed: little change. Needs Shadows
 //! note = shadist:half Only things nearby have a shadow, a sharper one. Speed: little change. Needs Shadows

@@ -1,4 +1,4 @@
-<!-- i18n source: 26af3f4ba57d755c6b2ef03077d07b186fadd332e258dc1ea7262c5587b66df4 -->
+<!-- i18n source: 0424dd4da1838a92c5fb9e03e18d781d9ac90d576525d3b38bb020370d6f0631 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -145,8 +145,8 @@ PKP1.4로 업데이트한 뒤에는 업데이트가 **This App → Updates**에 
    공백이나 한글 같은 문자를 넣지 마세요).
 2. `bin\pkp2nx-gui.exe`를 실행합니다. Windows Defender SmartScreen이 서명되지
    않은 앱이라고 경고하면 **추가 정보** -> **실행**을 클릭합니다.
-3. **Connection**에서 **Wi-Fi (FTP)**, **USB cable**(USB 케이블), 또는
-   **SD card folder**(SD 카드 폴더)를 사용합니다.
+3. **Connection**에서 **Wi-Fi (FTP)**, **USB Cable**(USB 케이블), 또는
+   **SD Card Folder**(SD 카드 폴더)를 사용합니다.
 
 </details>
 
@@ -199,7 +199,7 @@ chmod +x PKP2NX-x86_64.AppImage
 
    *(`PKP2NX.app`을 `/Applications`로 옮겼다면 대신
    `xattr -cr /Applications/PKP2NX.app`을 실행하세요.)*
-3. `PKP2NX.app`을 엽니다. **Connection**에서 **Wi-Fi (FTP)** 또는 **SD card folder**(SD 카드 폴더)를
+3. `PKP2NX.app`을 엽니다. **Connection**에서 **Wi-Fi (FTP)** 또는 **SD Card Folder**(SD 카드 폴더)를
    사용합니다(macOS에는 USB 복사용 MTP 드라이버가 기본으로 없습니다).
 
 </details>
@@ -214,7 +214,7 @@ chmod +x PKP2NX-x86_64.AppImage
 
 **PKP1.4를 쓰려면 셰이더 팩을 다시 빌드해야 하나요?**
 아니요. 완성된 셰이더 팩은 계속 작동합니다. PKP1.4로 빌드한 팩이 필요한 것은 선택 사항인
-**Lighter shaders** 설정뿐입니다.
+**Lighter Shaders** 설정뿐입니다.
 
 **"not enough free storage space"라며 저장에 실패했어요.**
 PKP1.3 이전에 있던 64 MiB 제한 때문입니다([#5](../../issues/5)). JKSV로 백업한 뒤

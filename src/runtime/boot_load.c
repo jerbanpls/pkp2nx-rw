@@ -85,7 +85,7 @@ static bool check_romfs(void)
         O2N_ERR("program of version %u, data of version %u", dump->exefs_version,
                 dump->romfs_version);
         return boot_fail("The files on the SD card are of two versions of the game.\nCopy the "
-                         "game again with Copy to the console in the PKP2NX app on your PC.");
+                         "game again with Copy to the Console in the PKP2NX app on your PC.");
     }
     snprintf(beside, sizeof(beside), "%.*s/romfs",
              (int)(strrchr(dump->exefs, '/') - dump->exefs), dump->exefs);
@@ -115,7 +115,7 @@ static bool check_add_ons(void)
         O2N_ERR("add-on content %s: %s", path, why);
     }
     return whole || boot_fail("The add-on content (DLC) on the SD card is incomplete.\nCopy the "
-                              "game again with Copy to the console in the PKP2NX app on your PC.");
+                              "game again with Copy to the Console in the PKP2NX app on your PC.");
 }
 
 static void log_npdm(const O2nNpdm *np)

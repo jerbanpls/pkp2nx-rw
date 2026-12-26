@@ -5,7 +5,7 @@ import sys
 def check(root):
     settings = root / 'PKP2NX.nro'
     data = settings.read_bytes()
-    missing = [s.decode() for s in (b'Check for update', b'Send logs to developer') if s not in data]
+    missing = [s.decode() for s in (b'Check for Update', b'Send Logs to Developer') if s not in data]
     rescue = root / 'PKP2NX-Rescue.nro'
     if not rescue.is_file() or b'Go back to the previous version?' not in rescue.read_bytes():
         missing.append(rescue.name)

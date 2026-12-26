@@ -134,7 +134,7 @@ class RemovePage : public Page
   public:
     RemovePage(const Game& of, int itsTab) : game(of), tab(itsTab)
     {
-        add({section("On the SD card")});
+        add({section("On the SD Card")});
 
         const auto look = std::make_shared<Job>(game);
         for (unsigned part = 0; part < O2N_RM_PARTS; ++part)
@@ -196,7 +196,7 @@ class RemovePage : public Page
     {
         const auto job = std::make_shared<Job>(game);
         if (!job->find(parts))
-            return alert("Couldn't remove", job->problem);
+            return alert("Couldn't Remove", job->problem);
         carryOut(job, [job, tab = tab](bool all) {
             // This page is gone from here on.
             brls::Application::popActivity(brls::TransitionAnimation::FADE, [job, tab, all] {
@@ -204,7 +204,7 @@ class RemovePage : public Page
                 if (all)
                     toast("Files removed");
                 else
-                    alert("Couldn't remove everything",
+                    alert("Couldn't Remove Everything",
                           std::string(job->problem) + "\n\nRemove again to go on.");
             });
         });
@@ -215,7 +215,7 @@ void uninstall(const Game& game, int tab)
 {
     const auto job = std::make_shared<Job>(game);
     if (!job->find(O2N_RM_BIT(O2N_RM_GAME)))
-        return alert("Couldn't uninstall", job->problem);
+        return alert("Couldn't Uninstall", job->problem);
 
     std::string what = job->list(" and ", O2N_RM_TARGET_MAX);
     if (what.empty())
@@ -225,7 +225,7 @@ void uninstall(const Game& game, int tab)
         if (all)
             alert("Uninstalled", "Delete the title in System Settings > Data Management.");
         else
-            alert("Couldn't uninstall everything",
+            alert("Couldn't Uninstall Everything",
                   std::string(job->problem) + "\n\nUninstall again to go on.");
     };
     confirm("Uninstall the game?\n\nDeletes " + what + " on the SD card.",
@@ -238,14 +238,14 @@ brls::View* o2n::ui::removeCard(const Game& game, int tab)
 {
     const auto openPage = [game, tab] {
         auto* frame = new brls::AppletFrame(new RemovePage(game, tab));
-        frame->setTitle("Remove files");
+        frame->setTitle("Remove Files");
         brls::Application::pushActivity(new brls::Activity(frame));
     };
-    brls::Button* const all = button("Uninstall game", ButtonKind::Danger,
+    brls::Button* const all = button("Uninstall Game", ButtonKind::Danger,
                                      [game, tab] { uninstall(game, tab); }, 240.0f);
     all->setMarginLeft(16.0f);
     return card({
         note("Delete this game's files on the SD card", 17.0f),
-        spaced(14.0f, row({button("Remove files", ButtonKind::Plain, openPage, 240.0f), all})),
+        spaced(14.0f, row({button("Remove Files", ButtonKind::Plain, openPage, 240.0f), all})),
     });
 }

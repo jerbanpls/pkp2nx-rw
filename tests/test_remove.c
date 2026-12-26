@@ -248,15 +248,15 @@ static int run_plan(const char *folder, const char *title, const O2nRemovePlan *
 // ---- tests
 
 static void test_titles(void) {
-    CHECK(!strcmp(o2n_remove_title(O2N_RM_ROMFS), "Game data"));
-    CHECK(!strcmp(o2n_remove_title(O2N_RM_CODE), "Game code"));
-    CHECK(!strcmp(o2n_remove_title(O2N_RM_PACK), "Shader pack"));
-    CHECK(!strcmp(o2n_remove_title(O2N_RM_FIX), "Shader fix pack"));
-    CHECK(!strcmp(o2n_remove_title(O2N_RM_MOVIES), "Movie pack"));
+    CHECK(!strcmp(o2n_remove_title(O2N_RM_ROMFS), "Game Data"));
+    CHECK(!strcmp(o2n_remove_title(O2N_RM_CODE), "Game Code"));
+    CHECK(!strcmp(o2n_remove_title(O2N_RM_PACK), "Shader Pack"));
+    CHECK(!strcmp(o2n_remove_title(O2N_RM_FIX), "Shader Fix Pack"));
+    CHECK(!strcmp(o2n_remove_title(O2N_RM_MOVIES), "Movie Pack"));
     CHECK(!strcmp(o2n_remove_title(O2N_RM_LOGS), "Logs"));
     CHECK(!strcmp(o2n_remove_title(O2N_RM_SETTINGS), "Settings"));
     CHECK(!strcmp(o2n_remove_title(O2N_RM_TITLE), "Title (NSP)"));
-    CHECK(!strcmp(o2n_remove_title(O2N_RM_GAME), "Uninstall game"));
+    CHECK(!strcmp(o2n_remove_title(O2N_RM_GAME), "Uninstall Game"));
     CHECK(o2n_remove_title(O2N_RM_GAME + 5) != NULL);  // unknown part: some string, never NULL
     CHECK(O2N_RM_GAME == O2N_RM_PARTS && O2N_RM_PARTS == 8);
 }

@@ -210,7 +210,7 @@ static bool start_romfs(void)
     if (!o2n_romfs_start(&what)) {
         return !what.dir[0] ||
                boot_fail("The game files on the SD card are incomplete or cannot be read.\n"
-                         "Copy the game again with Copy to the console in the PKP2NX app on "
+                         "Copy the game again with Copy to the Console in the PKP2NX app on "
                          "your PC.");
     }
     if (g_boot.cfg->romfs_read_ahead) {

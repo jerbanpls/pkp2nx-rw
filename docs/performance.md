@@ -143,11 +143,11 @@ All 55 sessions used these, except one session at 960x540 (marked in the table a
 |---|---|
 | Render | 1280x720 |
 | Upscaling | Sharp |
-| FPS limit | 30 |
-| Dynamic resolution | on, down to 704x396 |
+| FPS Limit | 30 |
+| Dynamic Resolution | on, down to 704x396 |
 | Texture size | 512 |
-| Texture detail | 256 color |
-| RAM compression | on |
+| Texture Detail | 256 color |
+| RAM Compression | on |
 | Fourth core | service |
 
 ### Summary
