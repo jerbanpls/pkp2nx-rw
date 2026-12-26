@@ -86,6 +86,11 @@ class EditSession
     // one behind the save's list of items. What is in the slot already may stay.
     void need_item(int slot, long id);
     void set_item(int slot, uint16_t id, int count);
+    // The paint of the item in a slot, for one that can be painted. A pattern takes the place of the
+    // first color. The colors have PokoHex's names; the patterns have none.
+    void set_paint(int slot, const ItemPaint& paint);
+    static std::string color_name(int color); // 0: "Default"
+    static std::string pattern_name(int pattern); // 0: "None"
     // The catalogue: counts per list, and "unlock all" as one pending line per list.
     CatalogueCount catalogue(CatalogueType t) const;
     void unlock_all(CatalogueType t);
@@ -158,7 +163,7 @@ class EditSession
     void run(Step& step);
     void do_again();
     void refresh_lines();
-    std::string item_text(uint16_t id, int count) const;
+    std::string slot_text(int slot) const; // "Chair x1 (Red / Blue)"
     void watch_slot(int slot);
     std::string catalogue_text(CatalogueType t) const;
     std::string wheel_text(bool reactions) const;

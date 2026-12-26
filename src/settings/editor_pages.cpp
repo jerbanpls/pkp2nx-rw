@@ -173,6 +173,7 @@ std::string o2n::ui::titleOf(const Editor& editor, Topic topic)
     {
         case Topic::Player:    return "Player";
         case Topic::Bag:       return "Bag";
+        case Topic::Slot:      return slotTitle(editor);
         case Topic::Items:     return "Choose an Item";
         case Topic::Villagers: return "Villagers";
         case Topic::Villager:  return editor.names().villager(editor.villager);
@@ -199,11 +200,12 @@ int o2n::ui::sheetsOf(const Editor& editor, Topic topic)
     }
 }
 
-Topic o2n::ui::above(const Editor&, Topic topic)
+Topic o2n::ui::above(const Editor& editor, Topic topic)
 {
     switch (topic)
     {
-        case Topic::Items:     return Topic::Bag;
+        case Topic::Slot:      return Topic::Bag;
+        case Topic::Items:     return slotIsEmpty(editor) ? Topic::Bag : Topic::Slot;
         case Topic::Villager:  return Topic::Villagers;
         case Topic::Reactions: return Topic::Moves;
         case Topic::Entries:   return Topic::Catalog;
@@ -222,6 +224,7 @@ brls::View* o2n::ui::makeEditorPage(Editor& editor, Topic topic)
     {
         case Topic::Player:    playerRows(editor, *page); break;
         case Topic::Bag:       bagRows(editor, *page); break;
+        case Topic::Slot:      slotRows(editor, *page); break;
         case Topic::Items:     itemRows(editor, *page); break;
         case Topic::Villagers: villagerRows(editor, *page); break;
         case Topic::Villager:  oneVillagerRows(editor, *page); break;

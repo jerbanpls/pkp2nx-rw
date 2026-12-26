@@ -563,12 +563,45 @@ void EditSession::discard()
 
 // ---- The fields
 
-std::string EditSession::item_text(uint16_t id, int count) const
+std::string EditSession::color_name(int color)
 {
-    if (id == 0 || count == 0) {
+    static const char* const names[] = { "Default", "White", "Red",  "Blue", "Yellow", "Green", "Aquamarine",
+                                         "Orange",  "Purple", "Brown", "Cyan", "Rose",  "Lime",  "Beige",
+                                         "Plum",    "Navy",  "Black", "Gray", "Pink" };
+    static_assert(sizeof names / sizeof *names == size_t(kPaintColors) + 1);
+    return color >= 0 && color <= kPaintColors ? names[color] : "Color " + std::to_string(color);
+}
+
+std::string EditSession::pattern_name(int pattern)
+{
+    return pattern ? "Pattern " + std::to_string(pattern) : "None";
+}
+
+std::string EditSession::slot_text(int slot) const
+{
+    const ItemSlot s = common_->item(slot);
+    if (s.empty() || s.count() == 0) {
         return "empty";
     }
-    return names_.item(id) + " x" + std::to_string(count);
+    std::string out = names_.item(s.id()) + " x" + std::to_string(s.count());
+    const ItemPaint p = s.paint();
+    const int parts = s.paint_count();
+    if (parts == 0 || p == ItemPaint()) {
+        return out;
+    }
+    out += " (" + (p.pattern ? pattern_name(p.pattern) : color_name(p.color1));
+    out += parts > 1 ? " / " + color_name(p.color2) : "";
+    out += parts > 2 ? " / " + color_name(p.color3) : "";
+    return out + ")";
+}
+
+void EditSession::set_paint(int slot, const ItemPaint& paint)
+{
+    need_group("Bag");
+    change([this, slot, paint] {
+        watch_slot(slot);
+        common_->item(slot).set_paint(paint);
+    });
 }
 
 void EditSession::set_life_coins(int32_t coins)
@@ -615,10 +648,8 @@ void EditSession::set_item(int slot, uint16_t id, int count)
 
 void EditSession::watch_slot(int slot)
 {
-    watch("bag " + std::to_string(slot), "Bag Slot " + std::to_string(slot + 1), [this, slot] {
-        const ItemSlot s = common_->item(slot);
-        return item_text(s.id(), s.count());
-    });
+    watch("bag " + std::to_string(slot), "Bag Slot " + std::to_string(slot + 1),
+          [this, slot] { return slot_text(slot); });
 }
 
 void EditSession::learn_skill(int skill)

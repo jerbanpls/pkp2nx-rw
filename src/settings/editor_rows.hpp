@@ -95,6 +95,9 @@ void searchRow(Editor& editor, Rows& page, Topic topic, const std::string& all);
 // ---- The pages by topic ----
 
 void bagRows(Editor& editor, Rows& page);
+void slotRows(Editor& editor, Rows& page);
+std::string slotTitle(const Editor& editor);
+bool slotIsEmpty(const Editor& editor); // the one that the items are for
 void itemRows(Editor& editor, Rows& page);
 std::vector<int> itemsFound(const Editor& editor);
 std::string slotsUsed(const Editor& editor);

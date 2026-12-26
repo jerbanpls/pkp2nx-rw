@@ -36,13 +36,14 @@ void askHowMany(Editor& editor, int id)
 {
     editor.askNumber("How Many? " + editor.names().item(id), "1 to " + std::to_string(save::kStackMax), 2,
                      [&editor, id](long count) {
-        const bool done = editor.edit([&editor, id, count](EditSession& of) {
+        const bool added = slotIsEmpty(editor);
+        const bool done  = editor.edit([&editor, id, count](EditSession& of) {
             if (count < 1 || count > save::kStackMax)
                 throw save::SaveError("Enter a number from 1 to " + std::to_string(save::kStackMax) + ".");
             of.set_item(editor.slot, static_cast<uint16_t>(id), static_cast<int>(count));
         });
         if (done)
-            editor.open(Topic::Bag);
+            editor.open(added ? Topic::Bag : Topic::Slot);
     });
 }
 
@@ -66,19 +67,51 @@ void chooseItem(Editor& editor, int slot)
     editor.open(Topic::Items);
 }
 
-void askAboutSlot(Editor& editor, int slot)
+void openSlot(Editor& editor, int slot)
 {
-    const int id = itemAt(editor, slot).id();
-    editor.choose(editor.names().item(id), {"Change How Many", "Swap It for Another Item", "Take It Out"}, -1,
-                  [&editor, slot, id](int answer) {
-                      editor.slot = slot;
-                      if (answer == 0)
-                          askHowMany(editor, id);
-                      else if (answer == 1)
-                          chooseItem(editor, slot);
-                      else if (editor.edit([slot](EditSession& of) { of.set_item(slot, 0, 0); }))
-                          editor.again();
-                  });
+    editor.slot = slot;
+    editor.place.erase(Topic::Slot);
+    editor.open(Topic::Slot);
+}
+
+// One part of the item's paint: a color, or the pattern in the place of the first one.
+void paintRow(Editor& editor, Rows& page, const std::string& name, uint16_t save::ItemPaint::*part,
+              const std::string& now, int last, std::string (*nameOf)(int))
+{
+    page.row(name, now, [&editor, name, part, last, nameOf](brls::DetailCell*) {
+        std::vector<std::string> names;
+        for (int i = 0; i <= last; ++i)
+            names.push_back(nameOf(i));
+        const save::ItemPaint paint = itemAt(editor, editor.slot).paint();
+        const bool covered          = part == &save::ItemPaint::color1 && paint.pattern;
+        editor.choose(name, names, covered ? -1 : paint.*part, [&editor, part, paint](int answer) {
+            save::ItemPaint next = paint;
+            next.*part           = static_cast<uint16_t>(answer);
+            if (part == &save::ItemPaint::color1)
+                next.pattern = 0;
+            if (editor.edit([&editor, next](EditSession& of) { of.set_paint(editor.slot, next); }))
+                editor.again();
+        });
+    });
+}
+
+void paintRows(Editor& editor, Rows& page)
+{
+    const save::ItemSlot item   = itemAt(editor, editor.slot);
+    const save::ItemPaint paint = item.paint();
+    const int parts             = item.paint_count();
+    if (parts == 0)
+        return;
+    page.part("Paint", item.allows_pattern() ? "A pattern takes the place of the first color." : "");
+    if (item.allows_pattern())
+        paintRow(editor, page, "Pattern", &save::ItemPaint::pattern, EditSession::pattern_name(paint.pattern),
+                 editor.save().common().layout().paint_patterns, EditSession::pattern_name);
+    constexpr uint16_t save::ItemPaint::*COLORS[] = {&save::ItemPaint::color1, &save::ItemPaint::color2,
+                                                    &save::ItemPaint::color3};
+    for (int i = 0; i < parts; ++i)
+        paintRow(editor, page, parts > 1 ? "Color " + std::to_string(i + 1) : "Color", COLORS[i],
+                 i == 0 && paint.pattern ? "Pattern" : EditSession::color_name(paint.*COLORS[i]),
+                 save::kPaintColors, EditSession::color_name);
 }
 
 } // namespace
@@ -107,11 +140,40 @@ void o2n::ui::bagRows(Editor& editor, Rows& page)
                 continue;
             any = true;
             page.row(editor.names().item(item.id()), "x" + std::to_string(item.count()),
-                     [&editor, i](brls::DetailCell*) { askAboutSlot(editor, i); });
+                     [&editor, i](brls::DetailCell*) { openSlot(editor, i); });
         }
         if (!any)
             page.line("Nothing");
     }
+}
+
+bool o2n::ui::slotIsEmpty(const Editor& editor) { return itemAt(editor, editor.slot).empty(); }
+
+std::string o2n::ui::slotTitle(const Editor& editor)
+{
+    return editor.names().item(itemAt(editor, editor.slot).id());
+}
+
+void o2n::ui::slotRows(Editor& editor, Rows& page)
+{
+    // Undo can take the item away while its page is open.
+    page.part("");
+    if (slotIsEmpty(editor))
+    {
+        page.row("Choose an Item", "This slot is empty", [&editor](brls::DetailCell*) { chooseItem(editor, editor.slot); });
+        return;
+    }
+    const save::ItemSlot item = itemAt(editor, editor.slot);
+    page.row("How Many", "x" + std::to_string(item.count()),
+             [&editor, id = int(item.id())](brls::DetailCell*) { askHowMany(editor, id); });
+    page.row("Swap It for Another Item", "", [&editor](brls::DetailCell*) { chooseItem(editor, editor.slot); });
+    page.row("Remove It", "", [&editor](brls::DetailCell*) {
+        editor.askFirst("Remove " + slotTitle(editor) + " from the bag?", "Remove", [&editor] {
+            if (editor.edit([&editor](EditSession& of) { of.set_item(editor.slot, 0, 0); }))
+                editor.open(Topic::Bag);
+        });
+    });
+    paintRows(editor, page);
 }
 
 void o2n::ui::itemRows(Editor& editor, Rows& page)

@@ -259,6 +259,27 @@ int main(int argc, char** argv)
         CHECK(o && z.read(*o, 64) == other);
     }
 
+    // Paint: only what the item has room for, in the line of its slot; another count keeps it.
+    {
+        GameTables pt = t;
+        pt.item_paint.assign(pt.items.size(), 0);
+        pt.item_paint[5] = 2 | 4; // two colors, patterns
+        pt.item_paint[99] = 1;
+        NameTables pn = NameTables::from_bytes(encode_pack(pt));
+        auto p = EditSession::open(src, pn);
+        p->set_item(0, 5, 1);
+        p->set_item(1, 99, 1);
+        p->set_paint(0, { 2, 3, 0, 0 });
+        CHECK(p->pending()[0].what == "Bag Slot 1: empty -> Test Pebble x1 (Red / Blue)");
+        p->set_paint(0, { 0, 3, 0, 12 });
+        p->set_item(0, 5, 7);
+        CHECK(p->pending()[0].what == "Bag Slot 1: empty -> Test Pebble x7 (Pattern 12 / Blue)");
+        CHECK(throws([&] { p->set_paint(0, { 19, 0, 0, 0 }); }) && throws([&] { p->set_paint(1, { 0, 0, 0, 1 }); }));
+        CHECK(throws([&] { p->set_paint(2, { 1, 0, 0, 0 }); })); // an empty slot
+        p->set_item(0, 99, 7);
+        CHECK(p->pending()[0].what == "Bag Slot 1: empty -> Test Twig x7");
+    }
+
     // Without names: numeric item text, editing still works.
     {
         NameTables none;

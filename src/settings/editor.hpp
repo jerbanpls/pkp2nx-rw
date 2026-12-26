@@ -24,6 +24,7 @@ enum class Topic
     Start,
     Player,
     Bag,
+    Slot,  // one of the bag, with its item
     Items, // to choose one for the bag
     Villagers,
     Villager, // one of them
