@@ -236,7 +236,7 @@ Page* aboutPage(const std::function<void()>& looksNew)
 #endif
     page->add({section("About"), card({
         text("PKP2NX " O2N_UI_VERSION, 28.0f),
-        spaced(4.0f, note("Runs Switch 2 games on a Switch 1. Start games from the HOME menu; "
+        spaced(4.0f, note("Runs your own copy of Pokopia on a Switch 1. Start it from the HOME menu; "
                           "this app only changes settings",
                           18.0f)),
     })});
