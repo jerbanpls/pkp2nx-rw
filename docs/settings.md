@@ -53,7 +53,7 @@ time* is the work of the graphics chip for one picture: less is better.
 
 | What was changed | Frames a second | Slowest 1% | Graphics time |
 |---|---|---|---|
-| Nothing (three starts) | 26.7 to 28.5 | 22.7 to 24.0 | 27 to 29 ms |
+| Nothing (four starts) | 26.5 to 28.5 | 21.5 to 24.0 | 27 to 29 ms |
 | 3D resolution 1280x720 | 25.1 | 21.7 | 39 ms |
 | 3D resolution 704x396 | 27.3 | 22.2 | 22 ms |
 | Upscaling FSR 1 | 29.1 | 23.8 | 27 ms |
@@ -63,6 +63,7 @@ time* is the work of the graphics chip for one picture: less is better.
 | Shadows High, the game's distance | 26.2 | 22.0 | 31 ms |
 | Ambient occlusion on | 28.6 | 24.0 | 28 ms |
 | Texture detail 512 | 25.8 | 19.6 | 29 ms |
+| Texture detail Full | 28.2 | 22.4 | 27 ms |
 | RAM compression off | 26.7 | 21.9 | 29 ms |
 | 4th CPU core off | 28.1 | 23.1 | 27 ms |
 
