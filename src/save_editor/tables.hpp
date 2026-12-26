@@ -46,6 +46,7 @@ class NameTables
     std::string frame(int id) const;
     std::string filter(int id) const;
     std::string villager(int id) const;
+    std::string area(int stage) const;
 
     bool has_paint() const { return !t_.item_paint.empty(); }
     bool has_map() const { return !t_.map_parts.empty(); }

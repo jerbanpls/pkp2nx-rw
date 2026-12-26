@@ -102,6 +102,7 @@ struct ArchiveLayout {
     int dex, recipes, cooking;
     int dex_names, habitat_names, skill_names, reaction_names, photo_names, frame_names, filter_names;
     int villager_names; // its rows start at villager number 4
+    int area_names;
 };
 const ArchiveLayout* archive_layout(int entry_count);
 
@@ -114,6 +115,7 @@ struct GameTables {
     std::string language;
     std::vector<std::string> items;     // the version's item count (4600 or 6000)
     std::vector<uint8_t> item_paint;    // one byte per item (empty: paint not known)
+    std::vector<uint8_t> item_kinds;    // one byte per item, the game's own number (empty: not known)
     std::vector<uint8_t> map_parts;     // 4096 * 8 (base u16, item u16, w, h, d, editable);
                                         // w, h, d and editable 0 when map moves are not known
     std::vector<uint8_t> map_buildings; // 128 * 6 (item, floor, roof)
@@ -122,15 +124,19 @@ struct GameTables {
     std::vector<uint16_t> cooking;      // 101
     std::vector<std::string> dex, habitats, skills, reactions, photo_ops, frames, filters;
     std::vector<std::string> villagers; // by the number a save has for each
+    std::vector<std::string> areas;     // by the stage number of a villager's home
 };
 
 // Reads every table PokoHex reads, in one language. Throws SaveError.
 GameTables build_tables(ArchiveSource& src, const std::string& language);
 GameTables build_tables(GameArchive& a, const std::string& language);
 
+// Kinds of items (item_kinds), the same in 2.0.1 and 3.0.0.
+constexpr uint8_t kKindRecipe = 15; // the item teaches a recipe, and often has the name of what it makes
+
 // The pack file the editor loads (docs/pokohexnx.md): "PKHXTBL1", u32
 // format version, then sections. Returns its bytes.
-constexpr uint32_t kPackVersion = 2;
+constexpr uint32_t kPackVersion = 3;
 // `key` (GameArchive::key) is stored in the pack, so a changed game rebuilds it.
 std::vector<uint8_t> encode_pack(const GameTables& t, const std::string& key = "");
 // The key stored in a pack's bytes; empty when they are not a pack of this format.

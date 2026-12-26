@@ -130,6 +130,9 @@ bool decode_pack(const std::vector<uint8_t>& p, GameTables& out, std::string* ke
         } else if (tag == "PANT") {
             t.item_paint.assign(b, b + n);
             ok = n <= kMaxPackStrings;
+        } else if (tag == "KIND") {
+            t.item_kinds.assign(b, b + n);
+            ok = n <= kMaxPackStrings;
         } else if (tag == "MAPP") {
             t.map_parts.assign(b, b + n);
             ok = n == 4096 * 8;
@@ -158,6 +161,8 @@ bool decode_pack(const std::vector<uint8_t>& p, GameTables& out, std::string* ke
             ok = read_strings(b, n, t.filters);
         } else if (tag == "VILL") {
             ok = read_strings(b, n, t.villagers);
+        } else if (tag == "AREA") {
+            ok = read_strings(b, n, t.areas);
         } else {
             return fail(why, "name pack has an unknown part " + tag);
         }
@@ -173,6 +178,9 @@ bool decode_pack(const std::vector<uint8_t>& p, GameTables& out, std::string* ke
     }
     if (!t.item_paint.empty() && t.item_paint.size() != t.items.size()) {
         return fail(why, "name pack paint rows do not match its items");
+    }
+    if (!t.item_kinds.empty() && t.item_kinds.size() != t.items.size()) {
+        return fail(why, "name pack item kinds do not match its items");
     }
     out = std::move(t);
     if (key) {
@@ -235,4 +243,5 @@ std::string NameTables::photo_op(int id) const { return pick(t_.photo_ops, id, "
 std::string NameTables::frame(int id) const { return pick(t_.frames, id, "Frame"); }
 std::string NameTables::filter(int id) const { return pick(t_.filters, id, "Filter"); }
 std::string NameTables::villager(int id) const { return pick(t_.villagers, id, "Villager"); }
+std::string NameTables::area(int stage) const { return pick(t_.areas, stage, "Area"); }
 }

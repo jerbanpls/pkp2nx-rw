@@ -790,12 +790,38 @@ std::vector<int> EditSession::villagers() const
     return out;
 }
 
-void EditSession::set_friendship(int villager, int value)
+void EditSession::need_villager(int villager) const
 {
     need_group("Villagers");
     if (villager < 0 || villager >= common_->layout().villager_count || common_->villager_empty(villager)) {
         throw SaveError("Choose a villager.");
     }
+}
+
+std::string EditSession::friendships_text() const
+{
+    const std::vector<int> all = villagers();
+    const auto most = std::count_if(all.begin(), all.end(),
+                                    [this](int i) { return common_->friendship(i) >= kFriendshipMax; });
+    return std::to_string(most) + " of " + std::to_string(all.size()) + " at " + std::to_string(kFriendshipMax);
+}
+
+void EditSession::max_friendships()
+{
+    need_group("Villagers");
+    change([this] {
+        watch("friendships", "Everyone's Friendship", [this] { return friendships_text(); });
+        for (int i : villagers()) {
+            if (common_->friendship(i) < kFriendshipMax) {
+                common_->set_friendship(i, kFriendshipMax);
+            }
+        }
+    });
+}
+
+void EditSession::set_friendship(int villager, int value)
+{
+    need_villager(villager);
     int before = common_->friendship(villager);
     int top = std::max(kFriendshipMax, before);
     if (value < 0 || value > top) {
@@ -813,6 +839,16 @@ std::string EditSession::name_talks_text() const
     const std::vector<int> all = villagers();
     const auto done = std::count_if(all.begin(), all.end(), [this](int i) { return common_->name_conversation_done(i); });
     return std::to_string(done) + " of " + std::to_string(all.size()) + " done";
+}
+
+void EditSession::finish_name_talk(int villager)
+{
+    need_villager(villager);
+    change([this, villager] {
+        watch("name talk " + std::to_string(villager), names_.villager(villager) + ", name talk",
+              [this, villager] { return common_->name_conversation_done(villager) ? "done" : "not done"; });
+        common_->set_name_conversation_done(villager, true);
+    });
 }
 
 void EditSession::finish_name_talks()

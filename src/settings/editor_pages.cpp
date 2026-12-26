@@ -21,7 +21,7 @@ namespace
 Tile* topicTile(Editor& editor, Topic topic, Mark mark, const char* group, const std::string& below)
 {
     const bool there = editor.save().available(group);
-    return smallTile(mark, titleOf(topic), there ? below : "Not for this save", color.quiet,
+    return smallTile(mark, titleOf(editor, topic), there ? below : "Not for this save", color.quiet,
                      [&editor, topic, there] {
                          editor.place[Topic::Start] = static_cast<int>(topic);
                          if (there)
@@ -68,7 +68,7 @@ brls::View* startPage(Editor& editor)
              says("Bag", [&editor] { return slotsUsed(editor); })),
         spaced(BETWEEN, both(Topic::Villagers, Mark::House, "Villagers",
                              says("Villagers", [&save] {
-                                 return std::to_string(save.villagers().size()) + " moved in";
+                                 return std::to_string(save.villagers().size()) + " villagers";
                              }),
                              Topic::Moves, Mark::Bolt, "Abilities",
                              says("Abilities", [&editor] { return movesLearned(editor); }))),
@@ -167,7 +167,7 @@ brls::View* changesPage(Editor& editor)
 
 } // namespace
 
-const char* o2n::ui::titleOf(Topic topic)
+std::string o2n::ui::titleOf(const Editor& editor, Topic topic)
 {
     switch (topic)
     {
@@ -175,6 +175,7 @@ const char* o2n::ui::titleOf(Topic topic)
         case Topic::Bag:       return "Bag";
         case Topic::Items:     return "Choose an Item";
         case Topic::Villagers: return "Villagers";
+        case Topic::Villager:  return editor.names().villager(editor.villager);
         case Topic::Moves:     return "Moves";
         case Topic::Wheels:    return "Wheels";
         case Topic::Catalog:
@@ -188,13 +189,20 @@ const char* o2n::ui::titleOf(Topic topic)
 int o2n::ui::sheetsOf(const Editor& editor, Topic topic)
 {
     return sheetsFor(topic == Topic::Items     ? itemsFound(editor).size()
+                     : topic == Topic::Villagers ? villagersFound(editor).size()
                      : topic == Topic::Entries ? editor.save().catalogue_entries(editor.list).size()
                                                : 0);
 }
 
 Topic o2n::ui::above(const Editor&, Topic topic)
 {
-    return topic == Topic::Items ? Topic::Bag : topic == Topic::Entries ? Topic::Catalog : Topic::Start;
+    switch (topic)
+    {
+        case Topic::Items:    return Topic::Bag;
+        case Topic::Villager: return Topic::Villagers;
+        case Topic::Entries:  return Topic::Catalog;
+        default:              return Topic::Start;
+    }
 }
 
 brls::View* o2n::ui::makeEditorPage(Editor& editor, Topic topic)
@@ -210,6 +218,7 @@ brls::View* o2n::ui::makeEditorPage(Editor& editor, Topic topic)
         case Topic::Bag:       bagRows(editor, *page); break;
         case Topic::Items:     itemRows(editor, *page); break;
         case Topic::Villagers: villagerRows(editor, *page); break;
+        case Topic::Villager:  oneVillagerRows(editor, *page); break;
         case Topic::Moves:     moveRows(editor, *page); break;
         case Topic::Wheels:    wheelRows(editor, *page); break;
         case Topic::Catalog:   catalogRows(editor, *page); break;

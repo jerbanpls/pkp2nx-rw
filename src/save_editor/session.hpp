@@ -121,6 +121,9 @@ class EditSession
     std::vector<int> villagers() const;
     static constexpr int kFriendshipMax = 170;
     void set_friendship(int villager, int value);
+    std::string friendships_text() const; // "12 of 82 at 170"
+    void max_friendships();               // every villager's, one pending line
+    void finish_name_talk(int villager);
     std::string name_talks_text() const; // "12 of 82 done"
     void finish_name_talks(); // every villager's, one pending line
 
@@ -158,6 +161,7 @@ class EditSession
     std::string wheel_text(bool reactions) const;
     void watch_wheels();
     void need_group(const char* group) const;
+    void need_villager(int villager) const;
 
     std::string source_;
     std::string entry_; // the CMNDAT.BIN entry's name in the archive

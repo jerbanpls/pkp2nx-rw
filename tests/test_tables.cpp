@@ -32,6 +32,8 @@ static GameTables sample(bool full)
     if (full) {
         t.item_paint.assign(4600, 0);
         t.item_paint[1234] = 5;
+        t.item_kinds.assign(4600, 0);
+        t.item_kinds[1234] = 2;
         t.map_parts.assign(4096 * 8, 0);
         t.map_buildings.assign(128 * 6, 0);
         t.dex_rows.assign(1024, 0xFFFF);
@@ -47,6 +49,7 @@ static GameTables sample(bool full)
         t.frames = { "Plain" };
         t.filters = { "Sepia Test" };
         t.villagers = { "", "", "", "", "", "Neighbor" };
+        t.areas = { "", "Test Hills" };
     }
     return t;
 }
@@ -82,6 +85,7 @@ static void check_numeric(const NameTables& n)
     CHECK(n.frame(0) == "Frame 0");
     CHECK(n.filter(0) == "Filter 0");
     CHECK(n.villager(5) == "Villager 5");
+    CHECK(n.area(1) == "Area 1");
     CHECK(!n.has_paint() && !n.has_map());
 }
 
@@ -195,6 +199,10 @@ int main(int argc, char** argv)
 
         t = sample(true);
         t.item_paint.resize(10);
+        check_numeric(NameTables::from_bytes(encode_pack(t)));
+
+        t = sample(true);
+        t.item_kinds.resize(10);
         check_numeric(NameTables::from_bytes(encode_pack(t)));
 
         t = sample(false);

@@ -26,6 +26,7 @@ enum class Topic
     Bag,
     Items, // to choose one for the bag
     Villagers,
+    Villager, // one of them
     Moves,
     Wheels,
     Catalog,
@@ -71,6 +72,8 @@ class Editor : public Screen
 
     std::map<Topic, int> place; // the row last chosen on each page
     int slot = 0;               // of the bag, for the item to come
+    int villager = 0;           // the one on its page
+    int area = 0;               // only those who live here; 0: all
     // Of a list too long for one page: the sheet that is open, and the words searched for in it.
     std::map<Topic, int> sheet;
     std::map<Topic, std::string> wanted;
@@ -116,7 +119,7 @@ class Editor : public Screen
 // ---- Its pages (editor_pages.cpp) ----
 
 brls::View* makeEditorPage(Editor& editor, Topic topic);
-const char* titleOf(Topic topic);
+std::string titleOf(const Editor& editor, Topic topic);
 // The page that B goes back to.
 Topic above(const Editor& editor, Topic topic);
 // How many sheets the list on this page has; 1 where there is none.

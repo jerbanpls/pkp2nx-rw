@@ -343,6 +343,16 @@ int main(int argc, char** argv)
             CHECK(c->pending()[0].what == "Villager 3, friendship: 20 -> 170");
             CHECK(c->pending()[1].what == "Name Talks: 0 of 2 done -> 2 of 2 done");
         }
+        // Everyone at once: one line, and the line of the one changed before follows it.
+        c->discard();
+        c->set_friendship(3, 50);
+        c->max_friendships();
+        CHECK(c->pending().size() == 2 && c->pending()[0].what == "Villager 3, friendship: 20 -> 170");
+        CHECK(c->pending().size() == 2 && c->pending()[1].what == "Everyone's Friendship: 0 of 2 at 170 -> 2 of 2 at 170");
+        c->drop("friendships");
+        CHECK(c->common().friendship(3) == 50 && c->common().friendship(8) == 20);
+        c->finish_name_talk(8);
+        CHECK(c->name_talks_text() == "1 of 2 done" && throws([&] { c->finish_name_talk(4); }));
         r[full->villager_home + 8 * kVillagerHomeSize] = 0;    // villager 8 loses its home
         write_zip(p, { { "G00/CMNDAT.BIN", make_file(full->version, r) } });
         auto o = EditSession::open(p, names);

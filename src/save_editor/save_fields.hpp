@@ -186,6 +186,7 @@ class CommonSave
         uint8_t type, stage;
         uint16_t unique_id;
         int16_t x, y, z;
+        bool given() const { return type != 0; }
     };
     Home villager_home(int i) const;
 

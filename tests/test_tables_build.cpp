@@ -198,7 +198,8 @@ static std::map<int, Bytes> full_archive()
     e[4870 + 1] = text(64, 8, { { 0, "Frame" } });
     e[4141 + 1] = text(16, 8, { { 15, "Filter" } });
     e[2260 + 1] = text(1024, 8, { { 1, "<n:Name>mon" } });
-    for (int base : { 4933, 4537, 4942, 2332, 5059, 4870, 4141, 2260 }) {
+    e[5086 + 1] = text(32, 8, { { 2, "Test <b:Beach>" } });
+    for (int base : { 4933, 4537, 4942, 2332, 5059, 4870, 4141, 2260, 5086 }) {
         e[base] = e[base + 1];
     }
     return e;
@@ -237,6 +238,8 @@ int main(int argc, char** argv)
         CHECK(t.reactions[2] == "Wave" && t.photo_ops.size() == 128 && t.photo_ops[12] == "Op twelve");
         CHECK(t.frames[0] == "Frame" && t.filters[15] == "Filter");
         CHECK(t.villagers[5] == "nmon" && t.villagers[1].empty()); // the table's row 1
+        CHECK(t.areas.size() == 32 && t.areas[2] == "Test b" && t.areas[1].empty());
+        CHECK(t.item_kinds.size() == 4600 && t.item_kinds[10] == 2 && t.item_kinds[11] == 1 && t.item_kinds[12] == 0);
         auto pack = encode_pack(t);
         CHECK(pack.size() > 16 && std::memcmp(pack.data(), "PKHXTBL1", 8) == 0);
         // Another language reads its own name table.
@@ -380,6 +383,8 @@ int main(int argc, char** argv)
         e[5337 + 1] = text(101, 8, {});
         e[5148 + 1] = text(64, 8, {});
         e[4356 + 1] = text(16, 8, {});
+        e[2439 + 1] = text(1024, 8, {});
+        e[5364 + 1] = text(32, 8, { { 12, "Town" } });
         write_archive(dir + "/v300", 12897, e, { 1097 });
         FolderSource src(dir + "/v300");
         GameTables t = build_tables(src, "en");

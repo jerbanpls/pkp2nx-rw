@@ -41,6 +41,16 @@ class Rows : public Page
 
     void line(const std::string& words) { box->addView(spaced(8.0f, note(words, 17.0f))); }
 
+    // Something to read, not to choose.
+    void fact(const std::string& name, const std::string& value)
+    {
+        brls::Label* const says = text(value, 20.0f, color.secondary);
+        says->setMarginLeft(BETWEEN);
+        brls::Box* const line = o2n::ui::row({wrapped(name, 20.0f, color.text), gapFiller(), says});
+        line->setPadding(12.0f, INSET, 12.0f, INSET);
+        box->addView(line);
+    }
+
     brls::DetailCell* row(const std::string& name, const std::string& value, Press press)
     {
         auto* const cell = new brls::DetailCell();
@@ -90,6 +100,8 @@ std::vector<int> itemsFound(const Editor& editor);
 std::string slotsUsed(const Editor& editor);
 
 void villagerRows(Editor& editor, Rows& page);
+void oneVillagerRows(Editor& editor, Rows& page);
+std::vector<int> villagersFound(const Editor& editor);
 
 void moveRows(Editor& editor, Rows& page);
 void wheelRows(Editor& editor, Rows& page);
