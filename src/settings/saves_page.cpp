@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 //
-// The Saves page: back up now, and the backups there are, to restore, edit or delete. What it does is in saves.hpp.
+// The Saves page: back up now, edit the save, and the backups there are, to restore, edit or delete.
+// What it does is in saves.hpp.
 
-#include "games.hpp"
-#include "saves.hpp"
+#include "save_steps.hpp"
 #include "screens.hpp"
 #include "tiles.hpp"
-#include "update.hpp"
-#include "../save_editor/save_fields.hpp"
 
 #include <ctime>
 #include <memory>
@@ -31,29 +29,15 @@ const char* madeBy(saves::Kind kind)
     return "Made by you";
 }
 
-std::string nameOf(const O2nUiPlayer& player, size_t number)
-{
-    return player.name[0] ? player.name : "Player " + std::to_string(number + 1);
-}
-
-saves::Place placeOf(const Game& game)
-{
-    saves::Place place;
-    place.root  = o2n_ui_root();
-    place.title = game.info ? game.info->title_id : 0;
-    place.log   = [](const std::string& line) { logLine("saves", line); };
-    return place;
-}
-
 class SavesPage : public brls::Box
 {
   public:
     SavesPage(const Game& of, const Opener& open)
         : brls::Box(brls::Axis::COLUMN), game(of), again([open] { open(Place::Saves); }),
-          place(placeOf(of)), backups(saves::list(place))
+          place(savesOf(of)), backups(saves::list(place))
     {
         setPadding(26.0f, EDGE, 22.0f, EDGE);
-        brls::Box* const all = row({makeBigTile(), makeList()});
+        brls::Box* const all = row({makeLeft(), makeList()});
         all->setAlignItems(brls::AlignItems::STRETCH);
         all->setGrow(1.0f);
         all->setHeight(0.0f);
@@ -69,6 +53,23 @@ class SavesPage : public brls::Box
     const std::shared_ptr<bool> alive = std::make_shared<bool>(true);
     brls::Label* title                = nullptr; // of the big tile
     brls::Label* below                = nullptr;
+
+    brls::Box* makeLeft()
+    {
+        Tile* const backUp = makeBigTile();
+        backUp->setWidth(brls::View::AUTO);
+        backUp->setHeight(0.0f);
+        backUp->setGrow(2.0f);
+        Tile* const edit = smallTile(Mark::Person, "Edit My Save", "Your save is backed up first", color.main,
+                                     [this] { editMySave(game, again); });
+        edit->setWidth(brls::View::AUTO);
+        edit->setHeight(0.0f);
+        edit->setGrow(1.3f);
+        brls::Box* const left = column({backUp, spaced(BETWEEN, edit)});
+        left->setWidth(0.0f);
+        left->setGrow(1.0f);
+        return left;
+    }
 
     Tile* makeBigTile()
     {
@@ -167,54 +168,10 @@ class SavesPage : public brls::Box
         });
     }
 
-    // Goes on when the game does not run; else offers to end it.
-    void withGameClosed(const std::function<void()>& next)
-    {
-        refreshApp();
-        if (!saves::gameRuns(place))
-            return next();
-        askToEndGame("The game is still open. Its save can only be used while it is closed.",
-                     [this, next] {
-                         if (!saves::gameRuns(place))
-                             next();
-                     });
-    }
-
-    // The account it is about: the only one with a save, or the chosen one.
-    void withPlayer(const std::string& question, const std::string& likely,
-                    const std::function<void(const O2nUiPlayer&, const std::string& name)>& next)
-    {
-        const std::vector<O2nUiPlayer> players = saves::players(place);
-        if (players.empty())
-            return alert("No Save Yet",
-                         "There is no save of this game on this Switch. Start the game once, close "
-                         "it, and then come back.");
-        if (players.size() == 1)
-            return next(players[0], nameOf(players[0], 0));
-        std::vector<std::string> names;
-        int first = -1, matches = 0; // none is ticked when it is not known whose it is
-        for (const O2nUiPlayer& player : players)
-        {
-            names.push_back(nameOf(player, names.size()));
-            if (likely.empty() || saves::nameInFiles(player) != likely)
-                continue;
-            first = matches++ ? -1 : static_cast<int>(names.size()) - 1;
-        }
-        // Its answer comes once the list is closed, so that another question can follow.
-        auto chosen = std::make_shared<int>(-1);
-        auto* list  = new brls::Dropdown(
-            question, names, [chosen](int number) { *chosen = number; }, first,
-            [chosen, players, names, next](int) {
-                if (*chosen >= 0 && *chosen < static_cast<int>(players.size()))
-                    next(players[*chosen], names[*chosen]);
-            });
-        brls::Application::pushActivity(new brls::Activity(list));
-    }
-
     void askToBackUp()
     {
-        withGameClosed([this] {
-            withPlayer("Whose save?", "", [this](const O2nUiPlayer& player, const std::string&) {
+        withGameClosed(place, [this] {
+            withPlayer(place, "Whose save?", "", [this](const O2nUiPlayer& player, const std::string&) {
                 work("Backing Up", [place = place, player](const saves::Tell& tell) {
                     return saves::backUp(place, player, tell);
                 });
@@ -237,7 +194,7 @@ class SavesPage : public brls::Box
                 if (*chosen == 0)
                     askToRestore(b);
                 else if (*chosen == 1)
-                    openSaveEditor(game.dir, b.path, again);
+                    openSaveEditor(game, b, {}, again);
                 else if (*chosen == 2)
                     askToDelete(b);
             });
@@ -255,25 +212,16 @@ class SavesPage : public brls::Box
                 });
     }
 
-    // Empty, or what to know before this backup goes to the game version on this console.
-    std::string warningFor(const saves::Backup& b) const
-    {
-        const save::Layout* const here =
-            save::layout_of_game(swupd::installedGame({o2n_ui_root(), "", 0}).module);
-        if (!here || saves::versionOf(b.path) <= here->version)
-            return "";
-        return "\n\nThis backup is from a newer version of the game than " + std::string(here->label) +
-               " on this Switch. The game may not load it.";
-    }
-
     void askToRestore(const saves::Backup& b)
     {
-        withGameClosed([this, b] {
-            withPlayer("Restore for which player?", b.player,
-                       [this, b](const O2nUiPlayer& player, const std::string& name) {
+        const std::string warning = tooNewFor(b.path);
+        withGameClosed(place, [this, b, warning] {
+            withPlayer(place, "Restore for which player?", b.player,
+                       [this, b, warning](const O2nUiPlayer& player, const std::string& name) {
                            confirm("Restore this backup?\n\n" +
                                        describe(b) + "\n" + b.name + "\n\nIt replaces the save of " +
-                                       name + ". The current save is backed up first." + warningFor(b),
+                                       name + ". The current save is backed up first." +
+                                       (warning.empty() ? "" : "\n\n" + warning),
                                    "Restore", [this, b, player] {
                                        work("Restoring", [place = place, b, player](const saves::Tell& tell) {
                                            return saves::restore(place, b.path, player, tell);
@@ -331,7 +279,7 @@ class SavesPage : public brls::Box
 
 } // namespace
 
-bool o2n::ui::backupAsked(const Game& game) { return hasSaves(game) && saves::asked(placeOf(game)); }
+bool o2n::ui::backupAsked(const Game& game) { return hasSaves(game) && saves::asked(savesOf(game)); }
 
 brls::View* o2n::ui::makeSavesPage(const Game& game, const Opener& open)
 {

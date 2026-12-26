@@ -74,7 +74,4 @@ inline bool hasSaves(const Game& game) { return game.folder == "pokopia"; }
 bool backupAsked(const Game& game);
 // Back up, and the list of backups to restore, edit or delete (saves_page.cpp).
 brls::View* makeSavesPage(const Game& game, const Opener& open);
-// The save editor (save_tab.cpp) on the backup at this path; `closed` once it is gone.
-void openSaveEditor(const std::string& gameDir, const std::string& backup,
-                    std::function<void()> closed);
 } // namespace o2n::ui

@@ -4,6 +4,7 @@
 // PokoHexNX, the save editor: its screen (save_tab.cpp), and its pages by topic (editor_pages.cpp).
 #pragma once
 
+#include "save_steps.hpp"
 #include "tiles.hpp"
 
 #include "../save_editor/session.hpp"
@@ -32,14 +33,17 @@ enum class Topic
 };
 
 // Reads a backup, changes it in memory, and writes the changes as a new backup beside it
-// (save_editor/session.hpp). Neither the save in use nor the backup it began with is written.
+// (save_editor/session.hpp). The backup it began with is never written; the save in use only when the
+// player wants the new backup in the game (saves::restore).
 class Editor : public Screen
 {
   public:
-    Editor(const std::string& backup, std::function<void()> closed);
+    // On this backup, or on one it makes first of this player's save.
+    Editor(const Game& game, const saves::Backup& backup, const std::optional<O2nUiPlayer>& player,
+           std::function<void()> closed);
     ~Editor() override;
     // Once its window is open.
-    void start(const std::string& gameDir);
+    void start();
 
     // ---- For the pages ----
 
@@ -72,18 +76,26 @@ class Editor : public Screen
   private:
     struct Known // outlives the page while the names are made
     {
+        std::string backup; // its path, once there is one
         save::NameTables names;
         std::unique_ptr<save::EditSession> opened;
         bool alive = true;
     };
     const std::shared_ptr<Known> known = std::make_shared<Known>();
-    const std::string backup;
+    const std::string gameDir;
+    const saves::Place saved;
+    const std::string likely; // whose backup it is, as its name has it
+    const std::optional<O2nUiPlayer> player;
     const std::function<void()> closed;
     std::unique_ptr<save::EditSession> session;
     Topic now = Topic::Start;
 
     void show(Topic topic);
+    void readBackup();
     void begin(const std::string& problem);
+    void leaveWith(const std::string& title, const std::string& why);
+    void askToUse(const std::string& copy);
+    void use(const std::string& copy, const O2nUiPlayer& of);
     void sayChanges();
     bool goBack();
     void leaveApp();

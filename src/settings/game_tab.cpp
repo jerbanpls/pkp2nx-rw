@@ -6,6 +6,7 @@
 #include "games.hpp"
 #include "kit.hpp"
 #include "langpack.hpp"
+#include "save_steps.hpp"
 #include "screens.hpp"
 #include "update.hpp"
 #include "../save_editor/save_fields.hpp"
@@ -230,6 +231,8 @@ class GameTab : public Page
                 addGameOptions();
                 break;
             case GamePart::Extras:
+                addSaveEditor();
+                addLoadingScreen();
                 addEvents();
                 addExtras();
                 addMemoryAndCpu();
@@ -561,9 +564,30 @@ class GameTab : public Page
                          "the game the whole time, so leave it off if memory is short"));
         addSwitch("Console Language", &O2nConfig::system_language,
                   always("Starts the game in the language your console is set to, if the game has it"));
+    }
+
+    void addSaveEditor()
+    {
+        if (!hasSaves(game))
+            return;
+        add({section("Save Editor")});
+        auto* cell = new brls::DetailCell();
+        cell->setText("Edit My Save");
+        cell->setDetailText("Open");
+        cell->registerClickAction([this](brls::View*) {
+            editMySave(game, [] {});
+            return true;
+        });
+        addSetting(cell, [](bool) {},
+                   always("Change your name, coins, bag, villagers, moves and catalog. Your save is backed up first"));
+    }
+
+    void addLoadingScreen()
+    {
+        add({section("Loading Screen")});
         // in the order of O2N_LOADING_*
         addChoice(
-            "Loading Screen", {"Light", "Dark", "Ditto", "Off"},
+            "Picture While Loading", {"Light", "Dark", "Ditto", "Off"},
             [this] { return cfg.loading_screen; },
             [this](uint32_t chosen) { cfg.loading_screen = chosen; },
             [this] {

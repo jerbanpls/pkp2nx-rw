@@ -57,6 +57,7 @@ struct Answer
 {
     bool done = false;
     std::string title, text;
+    std::string path{}; // of the backup that was made
 };
 
 // The number of the save version in this backup, which grows with the game's; 0 when it is no whole

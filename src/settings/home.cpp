@@ -163,7 +163,7 @@ brls::View* o2n::ui::makeHome(const Game& game, const Opener& open, Place from)
     const bool saves   = hasSaves(game);
     auto* const save = smallTile(Mark::Save, "Saves", saves ? "Back up, restore, delete" : "Not for this game",
                                  color.sea, to(saves ? Place::Saves : Place::Home));
-    auto* const extras = smallTile(Mark::Star, "Extras", "Loading picture, events", color.quiet,
+    auto* const extras = smallTile(Mark::Star, "Extras", "Save editor, loading screen", color.quiet,
                                    to(Place::Extras));
     auto* const help   = smallTile(Mark::Question, "Something Wrong?", "Logs, last run, reset",
                                    color.warm, to(Place::Help));

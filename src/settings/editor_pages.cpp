@@ -184,7 +184,7 @@ brls::View* startPage(Editor& editor)
     big->addView(new MarkPicture(90.0f, Mark::Save, on.ink));
     big->addView(gapFiller());
     big->addView(headline(changes ? "Save Changes" : "No Changes Yet", 34.0f, on.ink));
-    big->addView(spaced(8.0f, wrapped(changes ? "Look them over, then save them as a new backup"
+    big->addView(spaced(8.0f, wrapped(changes ? "Look them over, then save them"
                                               : "Choose what to edit",
                                       20.0f, on.soft)));
 
@@ -606,10 +606,10 @@ brls::View* changesPage(Editor& editor)
         return page;
     brls::Button* const drop = button("Discard All Changes", ButtonKind::Plain, [&editor] { editor.discard(); }, 300.0f);
     drop->setMarginLeft(BETWEEN);
-    page->add({spaced(20.0f, row({button("Save as a New Backup", ButtonKind::Primary,
+    page->add({spaced(20.0f, row({button("Save", ButtonKind::Primary,
                                          [&editor] { editor.saveCopy(); }, 340.0f), drop})),
-               spaced(18.0f, note("Your save and the backup you started from stay as they are. The log only "
-                                  "says which fields changed, never names or values.", 17.0f))});
+               spaced(18.0f, note("Your changes are saved as a new backup. After that you choose whether to use "
+                                  "it in the game. The log only says which fields changed, never names or values.", 17.0f))});
     return page;
 }
 

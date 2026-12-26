@@ -370,7 +370,8 @@ Answer saves::backUp(const Place& place, const O2nUiPlayer& player, const Tell& 
         place.log("backup made");
         return {true, "Backup Finished",
                 "Your save was copied to the SD card, and the copy was checked.\n\n" +
-                    path.substr(path.rfind('/') + 1)};
+                    path.substr(path.rfind('/') + 1),
+                path};
     }
     catch (const NoRoom& e)
     {

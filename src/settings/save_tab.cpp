@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 //
-// The save editor's screen: opens the backup, goes from page to page, and saves the changed copy.
+// The save editor's screen: backs the save up, opens the backup, goes from page to page, saves the
+// changed copy, and puts it in the game when the player wants that.
 // It keeps a short log (pokohexnx.log in the logs folder, sent only with Send logs): the save's
 // version, the checks as numbers, and which fields changed; never names or values.
 
 #include "editor.hpp"
 
-#include "games.hpp"
-#include "screens.hpp"
 #include "../save_editor/tables_build.hpp"
 
 #include <cstring>
@@ -20,7 +19,8 @@
 #endif
 
 using namespace o2n::ui;
-namespace save = o2n::save;
+namespace save  = o2n::save;
+namespace saves = o2n::saves;
 
 namespace
 {
@@ -58,19 +58,20 @@ std::string nameLanguage()
 
 void editorLog(const std::string& line) { logLine("pokohexnx", line); }
 
-brls::View* waitingPage()
+brls::View* waitingPage(const std::string& what, const std::string& below)
 {
     auto* page = new Page();
-    page->add({card({text("Getting the Names from Your Game Files", 24.0f),
-                     spaced(8.0f, note("The first time this can take a minute.", 19.0f))})});
+    page->add({card({text(what, 24.0f), spaced(8.0f, note(below, 19.0f))})});
     return page;
 }
 
 } // namespace
 
-Editor::Editor(const std::string& from, std::function<void()> then)
-    : backup(from), closed(std::move(then))
+Editor::Editor(const Game& game, const o2n::saves::Backup& backup, const std::optional<O2nUiPlayer>& whose,
+               std::function<void()> then)
+    : gameDir(game.dir), saved(savesOf(game)), likely(backup.player), player(whose), closed(std::move(then))
 {
+    known->backup = backup.path;
     registerAction("", brls::BUTTON_B, [this](brls::View*) { return goBack(); }, true, false,
                    brls::SOUND_BACK);
     registerAction("", brls::BUTTON_X, [this](brls::View*) {
@@ -95,12 +96,48 @@ Editor::~Editor()
 
 // ---- Opening ----
 
+// A backup of the save first, unless it is about a backup.
+void Editor::start()
+{
+    if (!player)
+        return readBackup();
+    clear();
+    put("Save Editor", "", waitingPage("Backing Up Your Save First",
+                                       "This can take half a minute. Keep this app open."), {});
+    brls::Application::blockInputs(true);
+    stayAwake(true);
+    // The buttons are off, so nothing takes this page away before it is over.
+    brls::async([this] {
+        saves::Answer answer;
+        if (saves::lookForCutOff(saved).is == saves::CutOff::Is::Open)
+            answer = {false, "Finish the Restore First",
+                      "A restore of this save didn't get to its end. Open Saves: it asks you how to go on."};
+        else
+            answer = saves::backUp(saved, *player, [](const std::string&) {});
+        brls::sync([this, answer] {
+            stayAwake(false);
+            brls::Application::unblockInputs();
+            if (!answer.done)
+                return leaveWith(answer.title, answer.text);
+            known->backup = answer.path;
+            readBackup();
+        });
+    });
+}
+
+// Says how it ended, and closes the editor.
+void Editor::leaveWith(const std::string& title, const std::string& why)
+{
+    alert(title, why, [] { brls::Application::popActivity(); });
+}
+
 // The names first (made on the console the first time), then the backup.
-void Editor::start(const std::string& gameDir)
+void Editor::readBackup()
 {
     clear();
-    put("Save Editor", "", waitingPage(), {{"B", "Back"}});
-    brls::async([this, known = known, gameDir, from = backup] {
+    put("Save Editor", "", waitingPage("Getting the Names from Your Game Files",
+                                       "The first time this can take a minute."), {{"B", "Back"}});
+    brls::async([this, known = known, gameDir = gameDir, from = known->backup] {
         try
         {
             known->names = save::NameTables::from_file(save::ensure_pack(gameDir, nameLanguage()));
@@ -131,8 +168,7 @@ void Editor::begin(const std::string& problem)
     if (!session)
     {
         editorLog("open failed: " + problem);
-        return alert("Couldn't Open This Backup", problem + "\n\nNothing was changed.",
-                     [] { brls::Application::popActivity(); });
+        return leaveWith("Couldn't Open This Backup", problem + "\n\nNothing was changed.");
     }
     editorLog(std::string("open: save version ") + session->common().layout().label + ", names " +
               (names().loaded() ? names().tables().language : std::string("none")));
@@ -172,7 +208,7 @@ void Editor::open(Topic topic)
 void Editor::sayChanges()
 {
     const size_t count = session->pending().size();
-    say(count == 0   ? "Edits a copy. Your save stays as it is"
+    say(count == 0   ? "Your save is not changed until you say so"
         : count == 1 ? "1 change, not saved yet"
                      : std::to_string(count) + " changes, not saved yet");
 }
@@ -296,16 +332,16 @@ void Editor::saveCopy()
     stayAwake(true);
     // The buttons are off, so nothing takes this page away before it is over.
     brls::async([this] {
-        std::string problem;
+        std::string problem, copy;
         try
         {
-            session->save_copy();
+            copy = session->save_copy();
         }
         catch (const std::exception& e)
         {
             problem = e.what();
         }
-        brls::sync([this, problem] {
+        brls::sync([this, problem, copy] {
             stayAwake(false);
             brls::Application::unblockInputs();
             editorLog(problem.empty() ? "saved a new backup" : "save failed: " + problem);
@@ -315,21 +351,60 @@ void Editor::saveCopy()
                 alert("Not Saved", problem);
                 return guardTop();
             }
-            alert("Edited Copy Saved",
-                  "It is on the Saves page, marked as edited. Restore it there to play with it. The backup "
-                  "you started from is still there too.",
-                  [] { brls::Application::popActivity(); });
+            askToUse(copy);
         });
     });
 }
 
-void o2n::ui::openSaveEditor(const std::string& gameDir, const std::string& backup,
-                             std::function<void()> closed)
+// ---- Into the game ----
+
+void Editor::askToUse(const std::string& copy)
+{
+    const auto later = [] {
+        toast("Your edited save is on the Saves page");
+        brls::Application::popActivity();
+    };
+    const std::string warning = tooNewFor(copy);
+    decide("Your changes are saved. Use this save in the game now?\n\n" +
+               (warning.empty() ? "Your current save is backed up first." : warning),
+           "Not Now", later, "Use It", [this, copy] {
+               withGameClosed(saved, [this, copy] {
+                   if (player)
+                       return use(copy, *player);
+                   withPlayer(saved, "Use it for which player?", likely,
+                              [this, copy](const O2nUiPlayer& of, const std::string&) { use(copy, of); });
+               });
+           });
+    guardTop();
+}
+
+void Editor::use(const std::string& copy, const O2nUiPlayer& of)
+{
+    clear();
+    put("Save Editor", "", waitingPage("Putting Your Edited Save in the Game",
+                                       "This can take half a minute. Keep this app open."), {});
+    brls::Application::blockInputs(true);
+    stayAwake(true);
+    brls::async([this, copy, of] {
+        const saves::Answer answer = saves::restore(saved, copy, of, [](const std::string&) {});
+        brls::sync([this, answer] {
+            stayAwake(false);
+            brls::Application::unblockInputs();
+            if (!answer.done)
+                return leaveWith(answer.title, answer.text);
+            leaveWith("Your Edited Save Is in the Game",
+                      "Start the game to play with it. Your save from before is on the Saves page.");
+        });
+    });
+}
+
+void o2n::ui::openSaveEditor(const Game& game, const saves::Backup& backup,
+                             const std::optional<O2nUiPlayer>& player, std::function<void()> closed)
 {
     // In a box of its own: borealis puts its own + on the outermost view.
-    auto* editor = new Editor(backup, std::move(closed));
+    auto* editor = new Editor(game, backup, player, std::move(closed));
     editor->setGrow(1.0f);
     brls::Application::pushActivity(new brls::Activity(column({editor})));
     // Not before: what has the focus now gets it back when the editor closes.
-    editor->start(gameDir);
+    editor->start();
 }

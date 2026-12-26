@@ -138,6 +138,7 @@ only the short list of changes.
 Back up your save, put a backup back, or edit a copy, without another app. Close the game first.
 
 - **Back Up Now** copies your save to the SD card, into `/switch/pkp2nx/saves/`, and checks the copy.
+- **Edit My Save** backs your save up, then opens the save editor. **Extras** has it too.
 
 Press A on a backup for what you can do with it:
 
@@ -146,8 +147,8 @@ Press A on a backup for what you can do with it:
   the power goes during a restore, your save stays as it was or is the restored one, never a mix.
   Open the Saves page again and it tells you.
 - **Edit a Copy of It** opens the save editor: player, bag, villagers, moves, wheels and catalog. Items
-  and villagers are listed by name, from your own game files. It saves your changes as a new backup;
-  restore that one to play with them.
+  and villagers are listed by name, from your own game files. It saves your changes as a new backup
+  and asks if you want to use it in the game now. Choose **Not Now** to restore it later.
 - **Delete** removes that backup from the SD card, after a question. It cannot be brought back. The
   save you play with is not touched.
 
