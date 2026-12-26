@@ -29,6 +29,11 @@ since PKP1.3.2, including the test builds.
 Your save, settings, and finished shader pack are kept. You do not need to rebuild the
 shader pack.
 
+**Going back to an older desktop app?** After you build shaders with PKP1.4, the desktop app
+from PKP1.3.2 or older cannot read the shader work folder, so its next shader build starts
+from the beginning. Your finished shader pack and your Switch are not affected. The
+[usage guide](docs/usage.md#shader-pack) explains how to convert the folder back first.
+
 **Updating from PKP1.2.3 or older?** Follow the
 [PKP1.3 steps](https://pkp2nx.com/install#update-13) once first.
 
