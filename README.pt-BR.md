@@ -1,4 +1,4 @@
-<!-- i18n source: 0424dd4da1838a92c5fb9e03e18d781d9ac90d576525d3b38bb020370d6f0631 -->
+<!-- i18n source: 9889860494c8b554444942f35d4708bf5e3390c13befa4429a9ec1fb87c53ab4 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -81,6 +81,33 @@ Entre no Discord NX2NX1 em [discord.pkp2nx.com](https://discord.pkp2nx.com): um 
 
 Todas as mudanças, correções e problemas conhecidos estão no
 [changelog](CHANGELOG.md#pkp14) (em inglês).
+
+### Problemas conhecidos no PKP1.4
+
+- **Frame Generation (geração de quadros):** Muitos dos quadros extras nunca chegam à tela, então
+  o movimento fica menos suave do que deveria. O recurso ainda é experimental e vem desativado por
+  padrão.
+- **Configurações de imagem personalizadas:** Depois que você escolhe **Custom**, o app ainda pode
+  mostrar **Steady Speed** como opção em uso. Suas configurações estão salvas e funcionam. Só o
+  rótulo está errado.
+- **Editor de saves:** É difícil de encontrar. Vá em **Saves**, selecione um backup e escolha
+  **Edit a Copy of It**. Para jogar com as suas mudanças, restaure a cópia editada.
+- **Tela de carregamento:** As opções Ditto, Light, Dark e Off ficam bem no fim da página
+  **Extras**, em **Loading Screen**.
+- **Mac:** O download do PKP1.4 para Mac ainda não está pronto.
+
+### Em andamento para o PKP1.4.1
+
+- **Frame Generation mais suave:** Uma correção está em teste nos nossos consoles.
+- **Configurações de imagem personalizadas:** Corrigido e funcionando no nosso Switch V1.
+- **Editor de saves mais fácil:** Ele ganha um lugar próprio em **Extras** e menos etapas.
+- **Nomes mais claros:** **Picture** passa a ser **Graphics Settings**, e **This App** passa a ser
+  **App Settings**.
+- **Upscaling melhor:** Estamos procurando um método mais leve, com uma imagem mais limpa.
+- **Suporte a mouse:** Estamos trabalhando para permitir o uso de um mouse USB no jogo com o
+  console no dock.
+
+Os planos podem mudar antes do lançamento.
 
 <a id="updating-to-pkp14"></a>
 ## Atualizar para o PKP1.4

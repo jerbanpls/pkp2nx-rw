@@ -1,4 +1,4 @@
-<!-- i18n source: 0424dd4da1838a92c5fb9e03e18d781d9ac90d576525d3b38bb020370d6f0631 -->
+<!-- i18n source: 9889860494c8b554444942f35d4708bf5e3390c13befa4429a9ec1fb87c53ab4 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -82,6 +82,34 @@ Unisciti al Discord NX2NX1 su [discord.pkp2nx.com](https://discord.pkp2nx.com): 
 
 Tutte le modifiche, le correzioni e i problemi noti sono nel [changelog](CHANGELOG.md#pkp14) (in
 inglese).
+
+### Problemi noti in PKP1.4
+
+- **Frame Generation (generazione di fotogrammi):** Molti dei fotogrammi aggiuntivi non arrivano
+  mai sullo schermo, quindi il movimento è meno fluido di quanto dovrebbe essere. La funzione è
+  ancora sperimentale e disattivata per impostazione predefinita.
+- **Impostazioni dell'immagine personalizzate:** Dopo aver scelto **Custom**, l'app può mostrare
+  ancora **Steady Speed** come opzione in uso. Le tue impostazioni sono salvate e funzionano. Solo
+  l'etichetta è sbagliata.
+- **Editor dei salvataggi:** È difficile da trovare. Apri **Saves**, seleziona un backup e poi
+  scegli **Edit a Copy of It**. Per giocare con le tue modifiche, ripristina la copia modificata.
+- **Schermata di caricamento:** Le opzioni Ditto, Light, Dark e Off si trovano molto in basso
+  nella pagina **Extras**, sotto **Loading Screen**.
+- **Mac:** Il download di PKP1.4 per Mac non è ancora pronto.
+
+### In lavorazione per PKP1.4.1
+
+- **Frame Generation più fluida:** Una correzione è in prova sulle nostre console.
+- **Impostazioni dell'immagine personalizzate:** Risolto e funzionante sulla nostra Switch V1.
+- **Editor dei salvataggi più semplice:** Avrà un posto tutto suo in **Extras** e richiederà meno
+  passaggi.
+- **Nomi più chiari:** **Picture** diventa **Graphics Settings** e **This App** diventa **App
+  Settings**.
+- **Upscaling migliore:** Cerchiamo un metodo più leggero con un'immagine più pulita.
+- **Supporto per il mouse:** Stiamo lavorando per permettere l'uso di un mouse USB nel gioco con
+  la console nella dock.
+
+I piani possono cambiare prima dell'uscita.
 
 <a id="updating-to-pkp14"></a>
 ## Aggiornare a PKP1.4

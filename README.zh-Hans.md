@@ -1,4 +1,4 @@
-<!-- i18n source: 0424dd4da1838a92c5fb9e03e18d781d9ac90d576525d3b38bb020370d6f0631 -->
+<!-- i18n source: 9889860494c8b554444942f35d4708bf5e3390c13befa4429a9ec1fb87c53ab4 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -72,6 +72,25 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
 - **加载画面与跳过标题画面**：为启动过程选一张图片，或直接进入你的存档。
 
 所有改动、修复和已知问题都在[更新日志](CHANGELOG.md#pkp14)（英文）中。
+
+### PKP1.4 的已知问题
+
+- **Frame Generation（帧生成）：** 许多额外的帧没有显示到屏幕上，因此画面运动不如预期流畅。此功能仍处于实验阶段，默认关闭。
+- **自定义画面设置：** 选择 **Custom** 后，应用可能仍显示正在使用 **Steady Speed**。您的设置已保存并且有效，只是标签显示错误。
+- **存档编辑器：** 不容易找到。请打开 **Saves**，选择一个备份，然后选择 **Edit a Copy of It**。要使用修改后的存档游玩，请还原编辑过的副本。
+- **加载画面：** Ditto、Light、Dark 和 Off 选项位于 **Extras** 页面靠下的 **Loading Screen** 中。
+- **Mac：** PKP1.4 的 Mac 版下载尚未准备好。
+
+### PKP1.4.1 正在进行的工作
+
+- **更流畅的 Frame Generation：** 正在我们的主机上测试修复。
+- **自定义画面设置：** 已修复，并在我们的 Switch V1 上正常工作。
+- **更易用的存档编辑器：** 它将在 **Extras** 中拥有自己的位置，步骤也更少。
+- **更清楚的名称：** **Picture** 将改为 **Graphics Settings**，**This App** 将改为 **App Settings**。
+- **更好的画面放大：** 我们正在寻找负担更轻、画面更干净的方法。
+- **鼠标支持：** 我们正在努力让您在主机插入底座时，可以在游戏中使用 USB 鼠标。
+
+发布前计划可能会有变化。
 
 <a id="updating-to-pkp14"></a>
 ## 更新到 PKP1.4

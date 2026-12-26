@@ -1,4 +1,4 @@
-<!-- i18n source: 0424dd4da1838a92c5fb9e03e18d781d9ac90d576525d3b38bb020370d6f0631 -->
+<!-- i18n source: 9889860494c8b554444942f35d4708bf5e3390c13befa4429a9ec1fb87c53ab4 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -78,6 +78,28 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
   들어갈 수 있습니다.
 
 모든 변경 사항, 수정, 알려진 문제는 [변경 기록](CHANGELOG.md#pkp14)(영어)에 있습니다.
+
+### PKP1.4의 알려진 문제
+
+- **Frame Generation(프레임 생성):** 추가된 프레임 중 상당수가 화면에 표시되지 않아 움직임이 기대만큼 부드럽지 않습니다. 이 기능은 아직 실험적이며
+  기본적으로 꺼져 있습니다.
+- **사용자 지정 화면 설정:** **Custom**을 선택한 뒤에도 앱에 **Steady Speed**가 사용 중으로 표시될 수 있습니다. 설정은 저장되어 정상적으로
+  작동합니다. 표시만 잘못되었습니다.
+- **세이브 편집기:** 찾기 어렵습니다. **Saves**로 가서 백업을 선택한 다음 **Edit a Copy of It**을 선택하세요. 변경한 내용으로 플레이하려면
+  편집한 사본을 복원하세요.
+- **로딩 화면:** Ditto, Light, Dark, Off 선택 항목은 **Extras** 페이지의 한참 아래쪽 **Loading Screen**에 있습니다.
+- **Mac:** PKP1.4의 Mac용 다운로드는 아직 준비되지 않았습니다.
+
+### PKP1.4.1을 위해 작업 중
+
+- **더 부드러운 Frame Generation:** 수정 사항을 저희 콘솔에서 테스트하고 있습니다.
+- **사용자 지정 화면 설정:** 수정되었으며 저희 Switch V1에서 작동합니다.
+- **더 쉬운 세이브 편집기:** **Extras**에 별도의 자리가 생기고 단계가 줄어듭니다.
+- **더 알기 쉬운 이름:** **Picture**는 **Graphics Settings**로, **This App**은 **App Settings**로 바뀝니다.
+- **더 나은 업스케일링:** 더 가볍고 화면이 더 깨끗한 방법을 찾고 있습니다.
+- **마우스 지원:** 콘솔이 독에 있을 때 게임에서 USB 마우스를 사용할 수 있도록 작업하고 있습니다.
+
+출시 전에 계획이 바뀔 수 있습니다.
 
 <a id="updating-to-pkp14"></a>
 ## PKP1.4로 업데이트
