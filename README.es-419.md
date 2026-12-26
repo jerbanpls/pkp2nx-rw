@@ -1,4 +1,4 @@
-<!-- i18n source: 9889860494c8b554444942f35d4708bf5e3390c13befa4429a9ec1fb87c53ab4 -->
+<!-- i18n source: cf403ba1e277274e4a864fce7af6e5fc348e9cbc136c3d709b4433f0df584ffb -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -96,7 +96,6 @@ Todos los cambios, correcciones y problemas conocidos están en el
   editada.
 - **Pantalla de carga:** Las opciones Ditto, Light, Dark y Off están muy abajo en la página
   **Extras**, en **Loading Screen**.
-- **Mac:** La descarga de PKP1.4 para Mac todavía no está lista.
 
 ### En desarrollo para PKP1.4.1
 

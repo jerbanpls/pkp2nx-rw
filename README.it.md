@@ -1,4 +1,4 @@
-<!-- i18n source: 9889860494c8b554444942f35d4708bf5e3390c13befa4429a9ec1fb87c53ab4 -->
+<!-- i18n source: cf403ba1e277274e4a864fce7af6e5fc348e9cbc136c3d709b4433f0df584ffb -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -95,7 +95,6 @@ inglese).
   scegli **Edit a Copy of It**. Per giocare con le tue modifiche, ripristina la copia modificata.
 - **Schermata di caricamento:** Le opzioni Ditto, Light, Dark e Off si trovano molto in basso
   nella pagina **Extras**, sotto **Loading Screen**.
-- **Mac:** Il download di PKP1.4 per Mac non è ancora pronto.
 
 ### In lavorazione per PKP1.4.1
 

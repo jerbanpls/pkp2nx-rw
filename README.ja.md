@@ -1,4 +1,4 @@
-<!-- i18n source: 9889860494c8b554444942f35d4708bf5e3390c13befa4429a9ec1fb87c53ab4 -->
+<!-- i18n source: cf403ba1e277274e4a864fce7af6e5fc348e9cbc136c3d709b4433f0df584ffb -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -88,7 +88,6 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 - **カスタムの画質設定：** **Custom** を選んだ後も、アプリに **Steady Speed** が使用中と表示されることがあります。設定は保存され、正しく働いています。表示だけが間違っています。
 - **セーブエディター：** 見つけにくい場所にあります。**Saves** を開き、バックアップを選んでから **Edit a Copy of It** を選んでください。変更した内容で遊ぶには、編集したコピーを復元します。
 - **読み込み画面：** Ditto、Light、Dark、Off の選択肢は、**Extras** ページのかなり下にある **Loading Screen** にあります。
-- **Mac：** PKP1.4 の Mac 版ダウンロードはまだ準備できていません。
 
 ### PKP1.4.1 に向けて作業中
 

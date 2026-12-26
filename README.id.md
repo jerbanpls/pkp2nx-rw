@@ -1,4 +1,4 @@
-<!-- i18n source: 9889860494c8b554444942f35d4708bf5e3390c13befa4429a9ec1fb87c53ab4 -->
+<!-- i18n source: cf403ba1e277274e4a864fce7af6e5fc348e9cbc136c3d709b4433f0df584ffb -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -93,7 +93,6 @@ Semua perubahan, perbaikan, dan masalah yang diketahui ada di [changelog](CHANGE
   **Edit a Copy of It**. Untuk bermain dengan perubahanmu, pulihkan salinan yang sudah diedit.
 - **Layar pemuatan:** Pilihan Ditto, Light, Dark, dan Off ada jauh di bagian bawah halaman
   **Extras**, di bawah **Loading Screen**.
-- **Mac:** Unduhan PKP1.4 untuk Mac belum siap.
 
 ### Sedang Dikerjakan untuk PKP1.4.1
 
