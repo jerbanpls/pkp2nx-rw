@@ -932,7 +932,7 @@ static const Plain k_plain[] = {
      NULL},
     {"gpu_marks", KIND_WORDS, 4, F(marks), O2N_BAD_MARKS, 0, 0, "off|on", NULL},
     {"frame_gen_turns", KIND_WORDS, 4, F(fg_turns), O2N_BAD_FG_TURNS, 0, 0,
-     "off|hold|patient|alternate", NULL},
+     "patient|hold|off|alternate", NULL},
     {"picture_timing", KIND_WORDS, 4, F(picture_timing), O2N_BAD_PIC_TIMING, 0, 0, "off|on",
      NULL},
     {"fourth_core", KIND_WORDS, 4, F(fourth_core), O2N_BAD_FOURTH_CORE, 0, 0,
