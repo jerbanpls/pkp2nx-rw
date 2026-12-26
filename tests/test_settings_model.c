@@ -669,7 +669,7 @@ static void grid_game(const char *name, const O2nGameInfo *gi) {
 }
 
 #ifndef GRID_DIGEST
-#define GRID_DIGEST 17907855500859022411ull  // of the grid with the texts of PKP1.4
+#define GRID_DIGEST 13997170951047970923ull  // of the grid with the texts of PKP1.4.1 (Title Case)
 #endif
 
 // Texts that the grid does not ask for.
@@ -725,7 +725,7 @@ static void test_texture(void) {
         CHECK(C.texture_size == o2n_texture_size(i + 1) && (C.chosen & O2N_CHOSE_TEXTURE_SIZE));
         INT_IS(texture_choice(&C), i + 1);
         texture_note(&C, b, sizeof b);
-        STR_IS(b, "Cuts larger textures to this size. Changes little in this game: use Texture detail");
+        STR_IS(b, "Cuts larger textures to this size. Changes little in this game: use Texture Detail");
     }
     fresh_cfg();
     texture_set(&C, 0);

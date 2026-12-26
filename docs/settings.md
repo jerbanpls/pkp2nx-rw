@@ -61,8 +61,8 @@ time* is the work of the graphics chip for one picture: less is better.
 | Shadows High | 26.3 | 21.1 | 32 ms |
 | Shadows High, the game's distance | 26.2 | 22.0 | 31 ms |
 | Ambient occlusion on | 28.6 | 24.0 | 28 ms |
-| Texture detail 512 | 25.8 | 19.6 | 29 ms |
-| Texture detail Full | 28.2 | 22.4 | 27 ms |
+| Texture Detail 512 | 25.8 | 19.6 | 29 ms |
+| Texture Detail Full | 28.2 | 22.4 | 27 ms |
 | RAM compression off | 26.7 | 21.9 | 29 ms |
 | 4th CPU core off | 28.1 | 23.1 | 27 ms |
 
