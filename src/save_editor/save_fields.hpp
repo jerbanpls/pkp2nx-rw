@@ -41,6 +41,10 @@ struct GameFacts {
     virtual uint16_t recipe_item(int index) const = 0;
     virtual const std::vector<uint16_t>& cooking() const = 0;
     virtual bool photo_op_named(int index) const = 0;
+    virtual bool frame_named(int index) const = 0;
+    virtual bool filter_named(int index) const = 0;
+    // An item with a name that the game's list of items can have.
+    virtual bool item_listed(int item) const = 0;
 };
 
 // No tables: every fact unknown.
@@ -59,6 +63,9 @@ struct NoFacts final : GameFacts {
         return none;
     }
     bool photo_op_named(int) const override { return false; }
+    bool frame_named(int) const override { return false; }
+    bool filter_named(int) const override { return false; }
+    bool item_listed(int) const override { return false; }
 };
 
 struct Layout {
@@ -105,6 +112,7 @@ constexpr int kPokedexCount = 1024, kHabitatCount = 512, kHabitatSize = 12, kRec
               kRecipeSize = 6, kCookingCount = 101;
 constexpr int kPhotoHistorySize = 128, kFrameCount = 64, kFilterCount = 16;
 constexpr int kPaintColors = 18;
+constexpr uint8_t kObtained = 0x43; // what the game puts in the obtained list for a new item
 // The game's own limits: one for every item, and the one its Life Coins setter keeps to.
 constexpr int kStackMax = 99;
 constexpr int32_t kLifeCoinsMax = 999999;
@@ -151,7 +159,8 @@ class ItemSlot
     const GameFacts& facts_;
 };
 
-enum class CatalogueType { Pokedex, Habitats, Crafting, Cooking };
+// The last three are the collection: photo frames and filters, and every item that was ever obtained.
+enum class CatalogueType { Pokedex, Habitats, Crafting, Cooking, Frames, Filters, Items };
 
 class CommonSave
 {
@@ -237,7 +246,8 @@ class CommonSave
     void unlock_food_boost(int i);
 
     // Catalogue: state 0 (none), 1 (seen / discovered), 2 (registered /
-    // built / learned / known).
+    // built / learned / known / unlocked / obtained). The ids of a list end before catalogue_end().
+    int catalogue_end(CatalogueType t) const;
     bool catalogue_public(CatalogueType t, int i) const;
     std::vector<int> cooking_variants(int item) const;
     int catalogue_state(CatalogueType t, int i) const;
@@ -262,6 +272,11 @@ class CommonSave
     uint8_t* flags_bytes();
     const uint8_t* flags_bytes() const;
 
+    // The byte of a frame or filter, behind those of the photo ops.
+    size_t style_at(int i, bool filter) const
+    {
+        return layout_->photo_history + kPhotoHistorySize + (filter ? kFrameCount : 0) + size_t(i);
+    }
     void unlock_ids(CatalogueType t, const std::vector<int>& ids, bool partial);
 
     Container c_;

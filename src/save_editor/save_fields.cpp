@@ -147,7 +147,7 @@ void ItemSlot::set_raw_value(uint32_t v)
     // New items also need an entry in the collection.
     uint32_t id = v & kItemIdMask;
     if (obtained_ && id != 0 && id < uint32_t(obtained_count_) && obtained_[id] == 0) {
-        obtained_[id] = 0x43;
+        obtained_[id] = kObtained;
     }
 }
 
@@ -742,6 +742,26 @@ std::vector<int> CommonSave::cooking_variants(int item) const
     return out;
 }
 
+int CommonSave::catalogue_end(CatalogueType t) const
+{
+    switch (t) {
+    case CatalogueType::Pokedex:
+        return kPokedexCount;
+    case CatalogueType::Habitats:
+        return kHabitatCount;
+    case CatalogueType::Crafting:
+        return kRecipeCount;
+    case CatalogueType::Frames:
+        return kFrameCount;
+    case CatalogueType::Filters:
+        return kFilterCount;
+    case CatalogueType::Cooking: // by the item that is cooked
+    case CatalogueType::Items:
+        return layout_->obtained_count;
+    }
+    return 0;
+}
+
 bool CommonSave::catalogue_public(CatalogueType t, int i) const
 {
     if (i <= 0) {
@@ -767,6 +787,12 @@ bool CommonSave::catalogue_public(CatalogueType t, int i) const
         return i <= 0xFFFF && std::find(c.begin(), c.end(), uint16_t(i)) != c.end() &&
                facts_->item_named(uint16_t(i));
     }
+    case CatalogueType::Frames:
+        return i < kFrameCount && layout_->photo_history && facts_->frame_named(i);
+    case CatalogueType::Filters:
+        return i < kFilterCount && layout_->photo_history && facts_->filter_named(i);
+    case CatalogueType::Items:
+        return i < layout_->obtained_count && facts_->item_listed(i);
     }
     return false;
 }
@@ -795,6 +821,11 @@ int CommonSave::catalogue_state(CatalogueType t, int i) const
             }
         }
         return 0;
+    case CatalogueType::Frames:
+    case CatalogueType::Filters:
+        return style_unlocked(i, t == CatalogueType::Filters) ? 2 : 0;
+    case CatalogueType::Items:
+        return (*at(layout_->obtained + size_t(i), 1) & 1) ? 2 : 0;
     }
     return 0;
 }
@@ -815,12 +846,8 @@ void CommonSave::unlock(CatalogueType t, int i, bool partial)
 bool CommonSave::unlock_all(CatalogueType t)
 {
     need(layout_->pokedex, "The catalog");
-    int count = t == CatalogueType::Pokedex   ? kPokedexCount
-                : t == CatalogueType::Habitats ? kHabitatCount
-                : t == CatalogueType::Crafting ? kRecipeCount
-                                               : layout_->obtained_count;
     std::vector<int> ids;
-    for (int i = 1; i < count; i++) {
+    for (int i = 1; i < catalogue_end(t); i++) {
         if (catalogue_public(t, i) && can_unlock(t, i)) {
             ids.push_back(i);
         }
@@ -864,6 +891,13 @@ void CommonSave::unlock_ids(CatalogueType t, const std::vector<int>& ids, bool p
             off = layout_->cooking + v[0];
             break;
         }
+        case CatalogueType::Frames:
+        case CatalogueType::Filters:
+            off = style_at(id, t == CatalogueType::Filters);
+            break;
+        case CatalogueType::Items:
+            off = layout_->obtained + size_t(id);
+            break;
         }
         uint8_t* p = at(off, n);
         if (t == CatalogueType::Crafting) {
@@ -872,6 +906,7 @@ void CommonSave::unlock_ids(CatalogueType t, const std::vector<int>& ids, bool p
         } else {
             *p |= t == CatalogueType::Pokedex   ? (partial ? 8 : 3)
                   : t == CatalogueType::Habitats ? (partial ? 1 : 3)
+                  : t == CatalogueType::Items    ? kObtained
                                                  : 1;
         }
     }
@@ -904,8 +939,7 @@ bool CommonSave::style_unlocked(int i, bool filter) const
     if (i < 0 || i >= (filter ? kFilterCount : kFrameCount)) {
         fail("Select a frame or filter.");
     }
-    size_t base = layout_->photo_history + kPhotoHistorySize;
-    return i == 0 || (*at(base + (filter ? kFrameCount : 0) + i, 1) & 1) != 0;
+    return i == 0 || (*at(style_at(i, filter), 1) & 1) != 0;
 }
 
 // ---- Photo save (Save/ScreenshotSave.cs, Structures/PhotoEntry.cs)

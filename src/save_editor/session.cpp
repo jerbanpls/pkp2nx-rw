@@ -62,6 +62,22 @@ bool TableFacts::photo_op_named(int i) const
     return named(n_.tables().photo_ops, i);
 }
 
+bool TableFacts::frame_named(int i) const
+{
+    return named(n_.tables().frames, i);
+}
+bool TableFacts::filter_named(int i) const
+{
+    return named(n_.tables().filters, i);
+}
+bool TableFacts::item_listed(int i) const
+{
+    const GameTables& t = n_.tables();
+    return named(t.items, i) && t.items[size_t(i)].find_first_not_of('?') != std::string::npos &&
+           in(t.item_kinds, i) &&
+           std::find(std::begin(kKindsListed), std::end(kKindsListed), t.item_kinds[size_t(i)]) != std::end(kKindsListed);
+}
+
 std::vector<LayoutCheck> check_layout(const CommonSave& save, const GameFacts& facts)
 {
     std::vector<LayoutCheck> out;
@@ -253,8 +269,9 @@ std::vector<EditSession::Group> EditSession::groups() const
         { "Catalog", common_->has_catalogue() },
         { "Cooking", common_->has_catalogue() && l.cooking != 0 },
         { "Photo ops", common_->has_photo_history() },
+        { "Items", l.obtained != 0 },
     };
-    // A check that failed on this save turns its group off; abilities need the flags too.
+    // A check that failed on this save turns its group off; abilities need the flags, too.
     for (Group& x : g) {
         for (const LayoutCheck& c : checks_) {
             if (!c.ok && c.group == x.name) {
@@ -263,7 +280,9 @@ std::vector<EditSession::Group> EditSession::groups() const
         }
     }
     for (Group& x : g) {
-        if (std::string(x.name) == "Abilities" && !g[5].available) {
+        // The bag's check is also the one of the list of items.
+        const std::string name = x.name;
+        if ((name == "Abilities" && !g[5].available) || (name == "Items" && !g[2].available)) {
             x.available = false;
         }
     }
@@ -298,8 +317,29 @@ const char* EditSession::catalogue_name(CatalogueType t)
         return "Recipes";
     case CatalogueType::Cooking:
         return "Cooking";
+    case CatalogueType::Frames:
+        return "Photo Frames";
+    case CatalogueType::Filters:
+        return "Photo Filters";
+    case CatalogueType::Items:
+        return "Items Obtained";
     }
     return "";
+}
+
+const char* EditSession::catalogue_group(CatalogueType t)
+{
+    switch (t) {
+    case CatalogueType::Cooking:
+        return "Cooking";
+    case CatalogueType::Frames:
+    case CatalogueType::Filters:
+        return "Photo ops";
+    case CatalogueType::Items:
+        return "Items";
+    default:
+        return "Catalog";
+    }
 }
 
 CatalogueCount EditSession::catalogue(CatalogueType t) const
@@ -308,11 +348,7 @@ CatalogueCount EditSession::catalogue(CatalogueType t) const
     if (!common_->has_catalogue() || !names_.loaded()) {
         return n;
     }
-    int top = t == CatalogueType::Pokedex    ? kPokedexCount
-              : t == CatalogueType::Habitats ? kHabitatCount
-              : t == CatalogueType::Crafting ? kRecipeCount
-                                             : common_->layout().obtained_count;
-    for (int i = 1; i < top; i++) {
+    for (int i = 1; i < common_->catalogue_end(t); i++) {
         if (!common_->catalogue_public(t, i)) {
             continue;
         }
@@ -337,13 +373,18 @@ std::string EditSession::catalogue_text(CatalogueType t) const
         return std::to_string(n.full) + " learned" + all;
     case CatalogueType::Cooking:
         return std::to_string(n.full) + " cooked" + all;
+    case CatalogueType::Frames:
+    case CatalogueType::Filters:
+        return std::to_string(n.full) + " unlocked" + all;
+    case CatalogueType::Items:
+        return std::to_string(n.full) + " obtained" + all;
     }
     return "";
 }
 
 void EditSession::unlock_all(CatalogueType t)
 {
-    need_group(t == CatalogueType::Cooking ? "Cooking" : "Catalog");
+    need_group(catalogue_group(t));
     if (!names_.loaded()) {
         throw SaveError("The catalog needs the names from your game files.");
     }
@@ -360,11 +401,7 @@ std::vector<int> EditSession::catalogue_entries(CatalogueType t) const
     if (!common_->has_catalogue() || !names_.loaded()) {
         return out;
     }
-    int top = t == CatalogueType::Pokedex    ? kPokedexCount
-              : t == CatalogueType::Habitats ? kHabitatCount
-              : t == CatalogueType::Crafting ? kRecipeCount
-                                             : common_->layout().obtained_count;
-    for (int i = 1; i < top; i++) {
+    for (int i = 1; i < common_->catalogue_end(t); i++) {
         if (common_->catalogue_public(t, i)) {
             out.push_back(i);
         }
@@ -382,7 +419,12 @@ std::string EditSession::entry_name(CatalogueType t, int id) const
     case CatalogueType::Crafting:
         return names_.item(facts_.recipe_item(id));
     case CatalogueType::Cooking:
+    case CatalogueType::Items:
         return names_.item(id);
+    case CatalogueType::Frames:
+        return names_.frame(id);
+    case CatalogueType::Filters:
+        return names_.filter(id);
     }
     return "";
 }
@@ -399,13 +441,18 @@ std::string EditSession::entry_state(CatalogueType t, int id) const
         return s == 2 ? "learned" : "not yet";
     case CatalogueType::Cooking:
         return s == 2 ? "cooked" : "not yet";
+    case CatalogueType::Frames:
+    case CatalogueType::Filters:
+        return s == 2 ? "unlocked" : "not yet";
+    case CatalogueType::Items:
+        return s == 2 ? "obtained" : "not yet";
     }
     return "";
 }
 
 bool EditSession::can_unlock_entry(CatalogueType t, int id, bool partial) const
 {
-    if (!available(t == CatalogueType::Cooking ? "Cooking" : "Catalog") || !names_.loaded() ||
+    if (!available(catalogue_group(t)) || !names_.loaded() ||
         !common_->catalogue_public(t, id)) {
         return false;
     }
@@ -414,7 +461,7 @@ bool EditSession::can_unlock_entry(CatalogueType t, int id, bool partial) const
 
 void EditSession::unlock_entry(CatalogueType t, int id, bool partial)
 {
-    need_group(t == CatalogueType::Cooking ? "Cooking" : "Catalog");
+    need_group(catalogue_group(t));
     if (!names_.loaded()) {
         throw SaveError("The catalog needs the names from your game files.");
     }
@@ -426,7 +473,7 @@ void EditSession::unlock_entry(CatalogueType t, int id, bool partial)
     }
     change([this, t, id, partial] {
         watch(std::string("catalogue ") + catalogue_name(t) + " " + std::to_string(id),
-              std::string(catalogue_name(t)) + " " + entry_name(t, id),
+              std::string(catalogue_name(t)) + ", " + entry_name(t, id),
               [this, t, id] { return entry_state(t, id); });
         common_->unlock(t, id, partial);
     });

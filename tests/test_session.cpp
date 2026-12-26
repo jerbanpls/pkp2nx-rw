@@ -534,7 +534,7 @@ int main(int argc, char** argv)
         CHECK(!e->can_unlock_entry(CatalogueType::Pokedex, 2) && throws([&] { e->unlock_entry(CatalogueType::Pokedex, 2); }));
         CHECK(throws([&] { e->unlock_entry(CatalogueType::Pokedex, 500); }));
         CHECK(!e->can_unlock_entry(CatalogueType::Habitats, 1)); // no names for habitats
-        CHECK(e->undo() == "Pokedex Mon");
+        CHECK(e->undo() == "Pokedex, Mon");
         CHECK(e->entry_state(CatalogueType::Pokedex, 3) == "not yet" && e->pending().size() == 1);
         e->undo();
         CHECK(e->entry_state(CatalogueType::Pokedex, 2) == "seen" && e->can_undo());
@@ -553,6 +553,28 @@ int main(int argc, char** argv)
         CHECK(!o->available("Catalog") && o->available("Bag"));
         CHECK(throws([&] { o->unlock_all(CatalogueType::Pokedex); }));
         unlink(p.c_str());
+    }
+
+    // The list of items: never what teaches a recipe or is an outfit, nor what has no real name.
+    {
+        GameTables it = t;
+        it.item_kinds.assign(it.items.size(), 0);
+        it.items[6] = "Test Chair";
+        it.items[7] = "Test Hat";
+        it.items[8] = "???";
+        it.item_kinds[5] = 1;
+        it.item_kinds[6] = kKindRecipe;
+        it.item_kinds[7] = 19;
+        it.item_kinds[8] = 2;
+        it.item_kinds[99] = 7;
+        NameTables in = NameTables::from_bytes(encode_pack(it));
+        auto c = EditSession::open(src, in);
+        CHECK(c->catalogue_entries(CatalogueType::Items) == (std::vector<int>{ 5, 99 }));
+        c->unlock_all(CatalogueType::Items);
+        CHECK(c->pending().size() == 1 && c->pending()[0].what == "Items Obtained: 0 obtained of 2 -> 2 obtained of 2");
+        c->undo();
+        c->set_item(0, 6, 1);
+        CHECK(c->pending().size() == 1 && c->pending()[0].what == "Bag Slot 1: empty -> Test Chair (Recipe) x1");
     }
 
     // A backup without the common save, and a damaged one, are refused.

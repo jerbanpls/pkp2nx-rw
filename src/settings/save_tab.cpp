@@ -424,6 +424,7 @@ void Editor::saveCopy()
                 alert("Not Saved", problem);
                 return guardTop();
             }
+            show(now); // the changes are none any more
             askToUse(copy);
         });
     });

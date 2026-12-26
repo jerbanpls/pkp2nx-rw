@@ -124,7 +124,9 @@ void wheelRows(Editor& editor, Rows& page);
 void upgradeRows(Editor& editor, Rows& page);
 
 void catalogRows(Editor& editor, Rows& page);
+void collectionRows(Editor& editor, Rows& page);
 void entryRows(Editor& editor, Rows& page);
+Topic pageOf(save::CatalogueType list); // the page that has this list
 std::vector<int> entriesFound(const Editor& editor);
 
 } // namespace o2n::ui

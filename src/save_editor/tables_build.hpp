@@ -136,6 +136,10 @@ GameTables build_tables(GameArchive& a, const std::string& language);
 
 // Kinds of items (item_kinds), the same in 2.0.1 and 3.0.0.
 constexpr uint8_t kKindRecipe = 15; // the item teaches a recipe, and often has the name of what it makes
+// The kinds that the obtained list had in real saves (3.0.0): blocks, objects, what is worn, materials,
+// food, music and tools, journals. Recipes, hints and upgrades are used up when they are picked up, and
+// were never in it. Outfits (19) and hairstyles (20) are in it, but only change what the player can wear.
+constexpr uint8_t kKindsListed[] = { 1, 2, 5, 6, 7, 8, 13 };
 
 // The pack file the editor loads (docs/pokohexnx.md): "PKHXTBL1", u32
 // format version, then sections. Returns its bytes.

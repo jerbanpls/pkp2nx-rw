@@ -33,7 +33,8 @@ enum class Topic
     Wheels,
     Upgrades,
     Catalog,
-    Entries, // of one list of the catalog
+    Collection,
+    Entries, // of one list of the catalog or the collection
     Changes,
 };
 

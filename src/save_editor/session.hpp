@@ -31,6 +31,9 @@ class TableFacts final : public GameFacts
     uint16_t recipe_item(int index) const override;
     const std::vector<uint16_t>& cooking() const override { return n_.tables().cooking; }
     bool photo_op_named(int index) const override;
+    bool frame_named(int index) const override;
+    bool filter_named(int index) const override;
+    bool item_listed(int item) const override;
 
   private:
     const NameTables& n_;
@@ -100,6 +103,7 @@ class EditSession
     CatalogueCount catalogue(CatalogueType t) const;
     void unlock_all(CatalogueType t);
     static const char* catalogue_name(CatalogueType t);
+    static const char* catalogue_group(CatalogueType t); // for available()
     // Abilities: one move or reaction, or every one the game lists (one pending line).
     void learn_skill(int skill);
     std::string skills_text() const; // "7 of 10 learned"

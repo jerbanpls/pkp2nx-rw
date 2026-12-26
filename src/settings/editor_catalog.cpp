@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 //
-// The save editor's catalog: its lists, and the entries of one.
+// The save editor's catalog and collection: their lists, and the entries of one.
 
 #include "editor_rows.hpp"
 
@@ -14,40 +14,69 @@ using save::EditSession;
 namespace
 {
 
-constexpr CatalogueType LISTS[] = {CatalogueType::Pokedex, CatalogueType::Habitats,
-                                   CatalogueType::Crafting, CatalogueType::Cooking};
-
 std::string progress(const Editor& editor, CatalogueType list)
 {
     const save::CatalogueCount count = editor.save().catalogue(list);
     const char* const done           = list == CatalogueType::Pokedex    ? " registered"
                                        : list == CatalogueType::Habitats ? " built"
                                        : list == CatalogueType::Crafting ? " learned"
-                                                                         : " cooked";
+                                       : list == CatalogueType::Cooking  ? " cooked"
+                                       : list == CatalogueType::Items    ? " obtained"
+                                                                         : " unlocked";
     return outOf(count.full, count.total) + done;
+}
+
+void listRow(Editor& editor, Rows& page, CatalogueType list, const std::string& about = "")
+{
+    const std::string name = EditSession::catalogue_name(list);
+    if (!editor.save().available(EditSession::catalogue_group(list)))
+        return page.line(name + ": not for this save");
+    const auto press = [&editor, list](brls::DetailCell*) {
+        editor.list    = list;
+        editor.halfway = false;
+        editor.fromTheTop(Topic::Entries);
+        editor.open(Topic::Entries);
+    };
+    page.row(name, progress(editor, list), press, about);
+}
+
+// The lists need the names; else the page says so.
+bool begun(const Editor& editor, Rows& page)
+{
+    page.part("");
+    if (editor.names().loaded())
+        return true;
+    page.line("These lists need the names from your game files.");
+    return false;
 }
 
 } // namespace
 
+Topic o2n::ui::pageOf(CatalogueType list)
+{
+    return list == CatalogueType::Frames || list == CatalogueType::Filters || list == CatalogueType::Items
+               ? Topic::Collection
+               : Topic::Catalog;
+}
+
 void o2n::ui::catalogRows(Editor& editor, Rows& page)
 {
-    if (!editor.names().loaded())
-    {
-        page.part("");
-        return page.line("The catalog needs the names from your game files.");
-    }
-    page.part("");
-    for (const CatalogueType list : LISTS)
-        if (list == CatalogueType::Cooking && !editor.save().available("Cooking"))
-            page.line("Cooking: not for this save");
-        else
-            page.row(EditSession::catalogue_name(list), progress(editor, list),
-                     [&editor, list](brls::DetailCell*) {
-                         editor.list    = list;
-                         editor.halfway = false;
-                         editor.fromTheTop(Topic::Entries);
-                         editor.open(Topic::Entries);
-                     });
+    if (!begun(editor, page))
+        return;
+    for (const CatalogueType list : {CatalogueType::Pokedex, CatalogueType::Habitats, CatalogueType::Crafting,
+                                     CatalogueType::Cooking})
+        listRow(editor, page, list);
+}
+
+void o2n::ui::collectionRows(Editor& editor, Rows& page)
+{
+    if (!begun(editor, page))
+        return;
+    listRow(editor, page, CatalogueType::Frames);
+    listRow(editor, page, CatalogueType::Filters);
+    listRow(editor, page, CatalogueType::Items,
+            "The items that count as obtained. This puts nothing in your bag. Recipes, outfits, and hairstyles "
+            "are not in the list.");
 }
 
 std::vector<int> o2n::ui::entriesFound(const Editor& editor)

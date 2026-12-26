@@ -79,8 +79,9 @@ brls::View* startPage(Editor& editor)
                 says("Villagers", [&save] { return std::to_string(save.villagers().size()) + " villagers"; })),
            tile(Topic::Moves, Mark::Bolt, "Abilities", says("Abilities", [&save] { return save.skills_text(); })),
            tile(Topic::Wheels, Mark::Wheel, "Abilities", "What is on them")});
-    tiles({tile(Topic::Upgrades, Mark::Rise, "Function flags", "Bag size, PP, painting"),
-           tile(Topic::Catalog, Mark::Book, "Catalog", "Unlock entries")});
+    tiles({tile(Topic::Upgrades, Mark::Rise, "Function flags", "Bag size, PP"),
+           tile(Topic::Catalog, Mark::Book, "Catalog", "Unlock entries"),
+           tile(Topic::Collection, Mark::Picture, "Photo ops", "Photos, items")});
     topics->setGrow(2.2f);
     topics->setWidth(0.0f);
     topics->setMarginLeft(BETWEEN);
@@ -178,8 +179,10 @@ std::string o2n::ui::titleOf(const Editor& editor, Topic topic)
         case Topic::Reactions: return "Reactions";
         case Topic::Wheels:    return "Wheels";
         case Topic::Upgrades:  return "Upgrades";
-        case Topic::Catalog:
-        case Topic::Entries:   return "Catalog";
+        case Topic::Catalog:   return "Catalog";
+        case Topic::Collection:
+            return "Collection";
+        case Topic::Entries:   return EditSession::catalogue_name(editor.list);
         case Topic::Changes:   return "Changes";
         case Topic::Start:     break;
     }
@@ -207,7 +210,7 @@ Topic o2n::ui::above(const Editor& editor, Topic topic)
         case Topic::Items:     return slotIsEmpty(editor) ? Topic::Bag : Topic::Slot;
         case Topic::Villager:  return Topic::Villagers;
         case Topic::Reactions: return Topic::Moves;
-        case Topic::Entries:   return Topic::Catalog;
+        case Topic::Entries:   return pageOf(editor.list);
         default:               return Topic::Start;
     }
 }
@@ -232,6 +235,9 @@ brls::View* o2n::ui::makeEditorPage(Editor& editor, Topic topic)
         case Topic::Wheels:    wheelRows(editor, *page); break;
         case Topic::Upgrades:  upgradeRows(editor, *page); break;
         case Topic::Catalog:   catalogRows(editor, *page); break;
+        case Topic::Collection:
+            collectionRows(editor, *page);
+            break;
         default:               entryRows(editor, *page); break;
     }
     return page;

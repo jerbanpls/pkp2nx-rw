@@ -81,6 +81,9 @@ struct FakeFacts final : GameFacts {
     uint16_t recipe_item(int i) const override { return i >= 1 && i <= 20 ? uint16_t(100 + i) : 0; }
     const std::vector<uint16_t>& cooking() const override { return cook; }
     bool photo_op_named(int i) const override { return i >= 1 && i <= 60; }
+    bool frame_named(int i) const override { return i >= 1 && i <= 30; }
+    bool filter_named(int i) const override { return i >= 1 && i <= 8; }
+    bool item_listed(int i) const override { return i >= 1 && i < 2000; }
 };
 
 static const Layout& L(uint32_t v)
@@ -289,6 +292,14 @@ static void test_common_201()
     s.unlock_all(CatalogueType::Habitats);
     CHECK(s.catalogue_state(CatalogueType::Habitats, 200) == 2);
     CHECK(!s.catalogue_public(CatalogueType::Habitats, 201));
+    // The collection
+    s.unlock_all(CatalogueType::Frames);
+    s.unlock(CatalogueType::Filters, 8);
+    s.unlock(CatalogueType::Items, 77);
+    CHECK(s.style_unlocked(30, false) && s.style_unlocked(8, true) && !s.style_unlocked(7, true));
+    CHECK(s.data()[l.photo_history + 128 + 31] == 0 && s.data()[l.photo_history + 128 + 64 + 8] == 1);
+    CHECK(s.data()[l.obtained + 77] == 0x43 && s.data()[l.obtained + 78] == 0);
+    CHECK(!s.catalogue_public(CatalogueType::Items, 2400) && !s.catalogue_public(CatalogueType::Filters, 9));
 
     // Photo history and styles
     s.set_photo_completed(12, true);

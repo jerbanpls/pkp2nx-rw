@@ -33,6 +33,9 @@ AddressSanitizer on Linux and macOS), to look at the pages without a console.
 - `saves_page.cpp`: the Saves page. `saves.*`, `saves_restore.cpp`: what it does, without
   borealis; how a restore stays safe is at the top of `saves_restore.cpp`. `save_tab.cpp`: the
   save editor on one backup.
+  Its pages: `editor_pages.cpp` (the start, the player, the changes), `editor_bag.cpp`,
+  `editor_villagers.cpp`, `editor_moves.cpp`, `editor_upgrades.cpp`, `editor_catalog.cpp`;
+  `editor_rows.*` is what they share.
 - `remove_page.cpp`: the Remove card, with Remove files and Uninstall game. What
   may go is decided by `o2n/remove.h`.
 - `console_tab.cpp`: the System and About tabs and the tab frame.
