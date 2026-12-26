@@ -105,7 +105,8 @@ if(PLATFORM_SWITCH)
 endif()
 
 # --- the app ----------------------------------------------------------------------
-set(O2N_SAVE_EDITOR container jksv_zip save_fields stage tables_build tables session)
+set(O2N_SAVE_EDITOR container jksv_zip save_fields stage tables_build tables session session_facts
+    session_catalogue)
 list(TRANSFORM O2N_SAVE_EDITOR REPLACE "^(.+)$" "${O2N_ROOT}/src/save_editor/\\1.cpp")
 add_executable(o2n-settings
     main.cpp kit.cpp drawings.cpp tiles.cpp
