@@ -70,7 +70,7 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 - **Better Upscaling:** Two new choices make a lower 3D Resolution look clearer: **SGSR 1**, with
   the sharpest edges, and **Catmull-Rom**. **Bilinear + Sharpening** now really sharpens the
   picture. [Speed and how to get them](docs/settings.md#upscaling).
-- **Complete Save Editor (Experimental):** **Edit My Save** is now in **Extras** and **Saves**. Change your bag,
+- **Complete Save Editor:** **PokoHexNX (Beta)** is now in **Extras** and **Saves**. Change your bag,
   villagers, moves, upgrades, and collection, with an undo for every change. It backs up your save
   first and can put your changes into the game for you.
 - **Clearer Names:** **Picture** is now **Graphics Settings**, **This App** is **App Settings**,

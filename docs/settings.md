@@ -158,7 +158,7 @@ only the short list of changes.
 Back up your save, put a backup back, or edit a copy, without another app. Close the game first.
 
 - **Back Up Now** copies your save to the SD card, into `/switch/pkp2nx/saves/`, and checks the copy.
-- **Edit My Save** backs your save up, then opens the save editor. **Extras** has it too.
+- **PokoHexNX (Beta)** backs your save up, then opens the save editor. **Extras** has it too.
 
 Press A on a backup for what you can do with it:
 

@@ -60,7 +60,7 @@ class SavesPage : public brls::Box
         backUp->setWidth(brls::View::AUTO);
         backUp->setHeight(0.0f);
         backUp->setGrow(2.0f);
-        Tile* const edit = smallTile(Mark::Person, "Edit My Save", "Your save is backed up first", color.main,
+        Tile* const edit = smallTile(Mark::Person, "PokoHexNX (Beta)", "Save editor - Auto-backup enabled", color.main,
                                      [this] { editMySave(game, again); });
         edit->setWidth(brls::View::AUTO);
         edit->setHeight(0.0f);

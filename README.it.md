@@ -1,4 +1,4 @@
-<!-- i18n source: 16c79682e75a0c5f3ec251e3d3124a268e8a95e92285cfab24c97296e212df6a -->
+<!-- i18n source: ddebbeeb299e5af7eab630e164c78eb8536e794858d393485300c304dae5f238 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -67,7 +67,7 @@ Unisciti al Discord NX2NX1 su [discord.pkp2nx.com](https://discord.pkp2nx.com): 
   più bassa: **SGSR 1**, con i bordi più definiti, e **Catmull-Rom**. **Bilinear + Sharpening** ora
   aumenta davvero la nitidezza dell'immagine.
   [Velocità e come ottenerle](docs/settings.md#upscaling) (in inglese).
-- **Editor dei salvataggi completo (sperimentale):** **Edit My Save** (modifica il mio salvataggio) ora si trova in
+- **Editor dei salvataggi completo:** **PokoHexNX (Beta)** (modifica il mio salvataggio) ora si trova in
   **Extras** e **Saves**. Modifica borsa, abitanti, mosse, potenziamenti e collezione, con la
   possibilità di annullare ogni modifica. Prima fa un backup del salvataggio e può mettere le
   modifiche nel gioco al posto tuo.

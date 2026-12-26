@@ -1,4 +1,4 @@
-<!-- i18n source: 16c79682e75a0c5f3ec251e3d3124a268e8a95e92285cfab24c97296e212df6a -->
+<!-- i18n source: ddebbeeb299e5af7eab630e164c78eb8536e794858d393485300c304dae5f238 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -67,7 +67,7 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
   rendah terlihat lebih jelas: **SGSR 1**, dengan tepi paling tajam, dan **Catmull-Rom**. **Bilinear +
   Sharpening** kini benar-benar mempertajam gambar.
   [Kecepatan dan cara mendapatkannya](docs/settings.md#upscaling) (bahasa Inggris).
-- **Editor save yang lengkap (eksperimental):** **Edit My Save** (edit save saya) kini ada di **Extras** dan
+- **Editor save yang lengkap:** **PokoHexNX (Beta)** (edit save saya) kini ada di **Extras** dan
   **Saves**. Ubah tas, penghuni, jurus, peningkatan, dan koleksimu, dan setiap perubahan bisa
   dibatalkan. Editor ini mencadangkan save-mu dulu dan bisa memasukkan perubahanmu ke dalam game
   untukmu.

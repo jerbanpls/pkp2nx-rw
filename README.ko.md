@@ -1,4 +1,4 @@
-<!-- i18n source: 16c79682e75a0c5f3ec251e3d3124a268e8a95e92285cfab24c97296e212df6a -->
+<!-- i18n source: ddebbeeb299e5af7eab630e164c78eb8536e794858d393485300c304dae5f238 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -67,7 +67,7 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
   더 선명해 보입니다. 윤곽이 가장 또렷한 **SGSR 1**과 **Catmull-Rom**입니다. **Bilinear +
   Sharpening**은 이제 실제로 화면을 선명하게 합니다.
   [속도와 사용 방법](docs/settings.md#upscaling)(영어).
-- **완전한 세이브 편집기(실험적)**: **Edit My Save**가 이제 **Extras**와 **Saves**에 있습니다. 가방, 주민,
+- **완전한 세이브 편집기**: **PokoHexNX (Beta)**가 이제 **Extras**와 **Saves**에 있습니다. 가방, 주민,
   기술, 업그레이드, 컬렉션을 바꿀 수 있고 모든 변경은 되돌릴 수 있습니다. 먼저 세이브를
   백업하며, 변경한 내용을 게임에 대신 넣어 줄 수도 있습니다.
 - **더 알기 쉬운 이름**: **Picture**는 이제 **Graphics Settings**, **This App**은 **App Settings**,

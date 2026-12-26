@@ -1,4 +1,4 @@
-<!-- i18n source: 16c79682e75a0c5f3ec251e3d3124a268e8a95e92285cfab24c97296e212df6a -->
+<!-- i18n source: ddebbeeb299e5af7eab630e164c78eb8536e794858d393485300c304dae5f238 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -67,7 +67,7 @@ Tritt dem NX2NX1-Discord unter [discord.pkp2nx.com](https://discord.pkp2nx.com) 
   (3D-Auflösung) klarer aussehen: **SGSR 1** mit den schärfsten Kanten und **Catmull-Rom**.
   **Bilinear + Sharpening** schärft das Bild jetzt wirklich.
   [Geschwindigkeit und wie du sie bekommst](docs/settings.md#upscaling) (auf Englisch).
-- **Vollständiger Spielstand-Editor (experimentell):** **Edit My Save** (meinen Spielstand bearbeiten) findest du
+- **Vollständiger Spielstand-Editor:** **PokoHexNX (Beta)** (meinen Spielstand bearbeiten) findest du
   jetzt unter **Extras** und **Saves**. Ändere Tasche, Bewohner, Attacken, Verbesserungen und
   Sammlung. Jede Änderung lässt sich rückgängig machen. Der Editor sichert zuerst deinen Spielstand
   und kann deine Änderungen für dich ins Spiel übernehmen.

@@ -1,4 +1,4 @@
-<!-- i18n source: 16c79682e75a0c5f3ec251e3d3124a268e8a95e92285cfab24c97296e212df6a -->
+<!-- i18n source: ddebbeeb299e5af7eab630e164c78eb8536e794858d393485300c304dae5f238 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -67,7 +67,7 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
   見せる選択肢が 2 つ増えました。輪郭が最もシャープな **SGSR 1** と、**Catmull-Rom** です。
   **Bilinear + Sharpening** は、実際に映像をシャープにするようになりました。
   [速度と入手方法](docs/settings.md#upscaling)（英語）。
-- **本格的なセーブエディター（試験的）**：**Edit My Save** が **Extras** と **Saves** に入りました。バッグ、
+- **本格的なセーブエディター**：**PokoHexNX (Beta)** が **Extras** と **Saves** に入りました。バッグ、
   住民、わざ、アップグレード、コレクションを変更でき、どの変更も元に戻せます。最初にセーブデータを
   バックアップし、変更をゲームに反映することもできます。
 - **わかりやすい名前**：**Picture** は **Graphics Settings** に、**This App** は **App Settings** に、

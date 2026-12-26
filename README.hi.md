@@ -1,4 +1,4 @@
-<!-- i18n source: 16c79682e75a0c5f3ec251e3d3124a268e8a95e92285cfab24c97296e212df6a -->
+<!-- i18n source: ddebbeeb299e5af7eab630e164c78eb8536e794858d393485300c304dae5f238 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -66,7 +66,7 @@ NX2NX1 Discord से जुड़ें: [discord.pkp2nx.com](https://discord.p
   दिखाते हैं: सबसे तीखे किनारों वाला **SGSR 1**, और **Catmull-Rom**। **Bilinear + Sharpening** अब सच
   में तस्वीर को शार्प करता है। [रफ़्तार और इन्हें पाने का तरीक़ा](docs/settings.md#upscaling)
   (अंग्रेज़ी में)।
-- **पूरा सेव एडिटर (प्रायोगिक):** **Edit My Save** (मेरा सेव बदलें) अब **Extras** और **Saves** में है। अपना बैग,
+- **पूरा सेव एडिटर:** **PokoHexNX (Beta)** (मेरा सेव बदलें) अब **Extras** और **Saves** में है। अपना बैग,
   निवासी, मूव, अपग्रेड और कलेक्शन बदलें। हर बदलाव वापस लिया जा सकता है। यह पहले आपके सेव का बैकअप लेता
   है और आपके बदलाव आपके लिए गेम में डाल सकता है।
 - **ज़्यादा साफ़ नाम:** **Picture** अब **Graphics Settings** है, **This App** अब **App Settings** है,

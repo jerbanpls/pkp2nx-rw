@@ -1,4 +1,4 @@
-<!-- i18n source: 16c79682e75a0c5f3ec251e3d3124a268e8a95e92285cfab24c97296e212df6a -->
+<!-- i18n source: ddebbeeb299e5af7eab630e164c78eb8536e794858d393485300c304dae5f238 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -67,7 +67,7 @@ Pokopia a encontrar PKP2NX.
   (resolución 3D) más baja se vea más clara: **SGSR 1**, con los bordes más nítidos, y
   **Catmull-Rom**. **Bilinear + Sharpening** ahora sí aumenta la nitidez de la imagen.
   [Velocidad y cómo obtenerlas](docs/settings.md#upscaling) (en inglés).
-- **Editor de partidas guardadas completo (experimental):** **Edit My Save** está ahora en **Extras** y
+- **Editor de partidas guardadas completo:** **PokoHexNX (Beta)** está ahora en **Extras** y
   **Saves**. Cambia tu bolsa, los habitantes, los movimientos, las mejoras y la colección, y
   deshaz cualquier cambio si quieres. Primero hace una copia de seguridad de tu partida y puede
   poner los cambios en el juego por ti.

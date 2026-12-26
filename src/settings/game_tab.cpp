@@ -574,14 +574,14 @@ class GameTab : public Page
             return;
         add({section("Save Editor")});
         auto* cell = new brls::DetailCell();
-        cell->setText("Edit My Save");
+        cell->setText("PokoHexNX (Beta)");
         cell->setDetailText("Open");
         cell->registerClickAction([this](brls::View*) {
             editMySave(game, [] {});
             return true;
         });
         addSetting(cell, [](bool) {},
-                   always("Change your name, coins, bag, villagers, moves, upgrades, and catalog. Your save is backed up first"));
+                   always("Save editor - Auto-backup enabled"));
     }
 
     void addLoadingScreen()

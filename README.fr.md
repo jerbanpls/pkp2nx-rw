@@ -1,4 +1,4 @@
-<!-- i18n source: 16c79682e75a0c5f3ec251e3d3124a268e8a95e92285cfab24c97296e212df6a -->
+<!-- i18n source: ddebbeeb299e5af7eab630e164c78eb8536e794858d393485300c304dae5f238 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -68,7 +68,7 @@ Rejoignez le Discord NX2NX1 sur [discord.pkp2nx.com](https://discord.pkp2nx.com)
   **3D Resolution** (résolution 3D) plus basse : **SGSR 1**, avec les contours les plus nets, et
   **Catmull-Rom**. **Bilinear + Sharpening** accentue maintenant vraiment la netteté de l'image.
   [Vitesse et comment les obtenir](docs/settings.md#upscaling) (en anglais).
-- **Éditeur de sauvegarde complet (expérimental) :** **Edit My Save** se trouve maintenant dans **Extras** et
+- **Éditeur de sauvegarde complet :** **PokoHexNX (Beta)** se trouve maintenant dans **Extras** et
   **Saves**. Modifiez votre sac, les habitants, les capacités, les améliorations et la
   collection, avec la possibilité d'annuler chaque modification. Il copie d'abord votre
   sauvegarde et peut mettre vos modifications dans le jeu pour vous.

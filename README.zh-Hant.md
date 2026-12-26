@@ -1,4 +1,4 @@
-<!-- i18n source: 16c79682e75a0c5f3ec251e3d3124a268e8a95e92285cfab24c97296e212df6a -->
+<!-- i18n source: ddebbeeb299e5af7eab630e164c78eb8536e794858d393485300c304dae5f238 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -63,7 +63,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
 - **更好的畫面放大（Upscaling）**：兩個新選項讓較低的 **3D Resolution**（3D 解析度）看起來更清晰：
   邊緣最銳利的 **SGSR 1**，以及 **Catmull-Rom**。**Bilinear + Sharpening** 現在真的會銳化畫面。
   [速度和取得方法](docs/settings.md#upscaling)（英文）。
-- **完整的存檔編輯器（實驗性）**：**Edit My Save** 現在位於 **Extras** 和 **Saves** 中。你可以修改包包、居民、
+- **完整的存檔編輯器**：**PokoHexNX (Beta)** 現在位於 **Extras** 和 **Saves** 中。你可以修改包包、居民、
   招式、升級和收藏，每項變更都能復原。它會先備份你的存檔，還可以替你把變更放進遊戲。
 - **更清楚的名稱**：**Picture** 現在叫 **Graphics Settings**，**This App** 叫 **App Settings**，
   **Steady Speed** 叫 **Prioritize Performance**，**Always Sharp** 叫 **Prioritize Graphics**。

@@ -32,7 +32,7 @@ choices works without building shaders again.
   1280x720. **Catmull-Rom** is a little clearer than the game's own way and a little lighter than
   SGSR 1. On our Switch V2, 960x540 with SGSR 1 took 31.1 ms of graphics time per frame. 1280x720
   took 42.8 ms.
-- **Complete Save Editor (Experimental):** **Edit My Save** is now in **Extras** and **Saves**. It
+- **Complete Save Editor:** **PokoHexNX (Beta)** is now in **Extras** and **Saves**. It
   backs up your save first, then offers to put your changes into the game.
   - **Bag:** Choose any slot, fill the handy bag, and move, swap, or paint items.
   - **Villagers:** Search by name, show one area, or raise everyone's friendship at once.

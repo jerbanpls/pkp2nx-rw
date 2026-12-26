@@ -206,7 +206,7 @@ tell us how it went.
 
 ### Where is the save editor?
 
-In the PKP2NX app, open **Extras** or **Saves** and choose **Edit My Save**. It backs up your save
+In the PKP2NX app, open **Extras** or **Saves** and choose **PokoHexNX (Beta)**. It backs up your save
 first, and at the end it asks if you want to use the edited save. The editor is experimental, so
 keep a JKSV backup as well.
 
