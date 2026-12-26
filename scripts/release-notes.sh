@@ -7,18 +7,21 @@
 set -euo pipefail
 version="${1:?usage: scripts/release-notes.sh <version>}"
 version="${version#v}"
+# The repository, as owner/name: GitHub says it in a run, at home the remote does.
+repo="${GITHUB_REPOSITORY:-$(git -C "$(dirname "$0")" remote get-url origin 2>/dev/null |
+    sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##' || true)}"
 # The lines between "## <version>" and the next "## ", without empty ones at
 # either end. Nothing there: no release. A wrapped line goes back to the one
 # before: GitHub shows a new line in a release as a new line.
 # A link to a file of ours gets its full address: a release page is not in the
 # folder that CHANGELOG.md is in.
-awk -v heading="## $version" '
+awk -v heading="## $version" -v docs="](https://github.com/$repo/blob/main/docs/" '
     /^## / { inside = ($0 == heading && !seen); seen = seen || inside; next }
     !inside { next }
     /^ *```/ { code = !code; fence = 1 }
     /[^ \t\r]/ {
         text = $0
-        if (!code && !fence) gsub(/\]\(docs\//, "](https://github.com/jerbanpls/pkp2nx-rw/blob/main/docs/", text)
+        if (!code && !fence) gsub(/\]\(docs\//, docs, text)
         if (any && gap == "\n" && !code && !fence && !held && text !~ /^ *([-*+] |[0-9]+[.)] |[>|#])/) {
             sub(/^ +/, "", text); gap = " "
         }
