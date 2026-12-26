@@ -641,9 +641,32 @@ void EditSession::set_item(int slot, uint16_t id, int count)
         if (id != 0) {
             need_item(slot, id);
         }
+        if (common_->item(slot).empty()) {
+            need_open_slot(slot);
+        }
         watch_slot(slot);
         common_->item(slot).set(id, count);
     });
+}
+
+void EditSession::swap_slots(int from, int to)
+{
+    need_group("Bag");
+    change([this, from, to] {
+        need_open_slot(to);
+        watch_slot(from);
+        watch_slot(to);
+        ItemSlot other = common_->item(to);
+        common_->item(from).swap_with(other);
+    });
+}
+
+// The game shows no item in a slot that the player doesn't have yet.
+void EditSession::need_open_slot(int slot) const
+{
+    if (!common_->slot_open(slot)) {
+        throw SaveError("The bag isn't large enough for slot " + std::to_string(slot + 1) + " yet. See Upgrades.");
+    }
 }
 
 void EditSession::watch_slot(int slot)

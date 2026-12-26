@@ -34,6 +34,7 @@ static GameTables sample(bool full)
         t.item_paint[1234] = 5;
         t.item_kinds.assign(4600, 0);
         t.item_kinds[1234] = 2;
+        t.item_kinds[1] = kKindRecipe;
         t.map_parts.assign(4096 * 8, 0);
         t.map_buildings.assign(128 * 6, 0);
         t.dex_rows.assign(1024, 0xFFFF);

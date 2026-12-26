@@ -94,6 +94,7 @@ inline size_t abilities_size(const Layout& l)
     return size_t(kSkillCount * kSkillSize + kSkillWheel + l.reactions + kReactionWheel * 2);
 }
 constexpr int kFlagCount = 250, kFlagsSize = 32;
+constexpr int kFlagHandyBag = 107;
 constexpr int kPokedexCount = 1024, kHabitatCount = 512, kHabitatSize = 12, kRecipeCount = 1500,
               kRecipeSize = 6, kCookingCount = 101;
 constexpr int kPhotoHistorySize = 128, kFrameCount = 64, kFilterCount = 16;
@@ -130,6 +131,7 @@ class ItemSlot
     // An item and count; 0 for either clears the slot. Another item drops
     // the old item's variant and placement bits. A stack above kStackMax may only stay as it is.
     void set(uint16_t id, int count);
+    void swap_with(ItemSlot& other); // with paint and all
     int paint_count() const;
     bool allows_pattern() const;
     ItemPaint paint() const;
@@ -196,6 +198,12 @@ class CommonSave
     // How many of the bag's kMainInventoryCount slots the player can use: the first ones. All where
     // the flags of the larger bags are not known.
     int bag_open() const;
+    // The handy bag is the last ten slots (kMainInventoryCount and up).
+    bool handy_bag_open() const { return !has_flags() || flag(kFlagHandyBag); }
+    bool slot_open(int slot) const
+    {
+        return slot >= kMainInventoryCount ? slot < kInventoryCount && handy_bag_open() : slot >= 0 && slot < bag_open();
+    }
 
     // Abilities: skills 0..63, reactions 0..127, the wheels.
     static bool skill_public(int i) { return (i >= 1 && i <= 6) || (i >= 10 && i <= 13); }

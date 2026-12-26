@@ -86,6 +86,8 @@ class EditSession
     // one behind the save's list of items. What is in the slot already may stay.
     void need_item(int slot, long id);
     void set_item(int slot, uint16_t id, int count);
+    // Moves an item to another slot; what is there comes back.
+    void swap_slots(int from, int to);
     // The paint of the item in a slot, for one that can be painted. A pattern takes the place of the
     // first color. The colors have PokoHex's names; the patterns have none.
     void set_paint(int slot, const ItemPaint& paint);
@@ -165,6 +167,7 @@ class EditSession
     void refresh_lines();
     std::string slot_text(int slot) const; // "Chair x1 (Red / Blue)"
     void watch_slot(int slot);
+    void need_open_slot(int slot) const;
     std::string catalogue_text(CatalogueType t) const;
     std::string wheel_text(bool reactions) const;
     void watch_wheels();

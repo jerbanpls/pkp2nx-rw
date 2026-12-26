@@ -192,6 +192,7 @@ int o2n::ui::sheetsOf(const Editor& editor, Topic topic)
 {
     switch (topic)
     {
+        case Topic::Bag:       return BAG_SHEETS;
         case Topic::Items:     return sheetsFor(itemsFound(editor).size());
         case Topic::Villagers: return sheetsFor(villagersFound(editor).size());
         case Topic::Reactions: return sheetsFor(reactionsFound(editor).size());

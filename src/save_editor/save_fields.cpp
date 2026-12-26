@@ -177,6 +177,11 @@ void ItemSlot::set(uint16_t id, int count)
     set_count(uint8_t(count));
 }
 
+void ItemSlot::swap_with(ItemSlot& other)
+{
+    std::swap_ranges(raw_, raw_ + kItemSize, other.raw_);
+}
+
 int ItemSlot::paint_count() const
 {
     return paint_patterns_ ? facts_.paint(id()) & 3 : 0;

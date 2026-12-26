@@ -234,7 +234,11 @@ NameTables NameTables::from_file(const std::string& path)
     return from_bytes(bytes);
 }
 
-std::string NameTables::item(int id) const { return pick(t_.items, id, "Item"); }
+std::string NameTables::item(int id) const
+{
+    const bool recipe = id >= 0 && size_t(id) < t_.item_kinds.size() && t_.item_kinds[size_t(id)] == kKindRecipe;
+    return pick(t_.items, id, "Item") + (recipe ? " (Recipe)" : "");
+}
 std::string NameTables::dex(int slot) const { return pick(t_.dex, slot, "Pokedex"); }
 std::string NameTables::habitat(int id) const { return pick(t_.habitats, id, "Habitat"); }
 std::string NameTables::skill(int id) const { return pick(t_.skills, id, "Skill"); }

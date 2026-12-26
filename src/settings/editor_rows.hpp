@@ -94,6 +94,7 @@ void searchRow(Editor& editor, Rows& page, Topic topic, const std::string& all);
 
 // ---- The pages by topic ----
 
+constexpr int BAG_SHEETS = 2; // the bag, and the handy bag
 void bagRows(Editor& editor, Rows& page);
 void slotRows(Editor& editor, Rows& page);
 std::string slotTitle(const Editor& editor);

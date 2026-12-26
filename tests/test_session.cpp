@@ -276,6 +276,15 @@ int main(int argc, char** argv)
         CHECK(p->pending()[0].what == "Bag Slot 1: empty -> Test Pebble x7 (Pattern 12 / Blue)");
         CHECK(throws([&] { p->set_paint(0, { 19, 0, 0, 0 }); }) && throws([&] { p->set_paint(1, { 0, 0, 0, 1 }); }));
         CHECK(throws([&] { p->set_paint(2, { 1, 0, 0, 0 }); })); // an empty slot
+        // Moving takes the paint along; slots that the player doesn't have yet stay empty.
+        p->swap_slots(0, 1);
+        CHECK(p->pending()[1].what == "Bag Slot 2: empty -> Test Pebble x7 (Pattern 12 / Blue)");
+        p->swap_slots(1, 5);
+        CHECK(p->pending().size() == 2 && p->pending()[1].what.find("Bag Slot 6: empty -> Test Pebble x7") == 0);
+        CHECK(throws([&] { p->swap_slots(0, 20); }) && throws([&] { p->set_item(20, 5, 1); }));
+        CHECK(throws([&] { p->set_item(kMainInventoryCount, 5, 1); }));
+        p->undo();
+        p->undo();
         p->set_item(0, 99, 7);
         CHECK(p->pending()[0].what == "Bag Slot 1: empty -> Test Twig x7");
     }
