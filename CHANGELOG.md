@@ -11,9 +11,9 @@ winter building.
 
 You must own the game and supply your own dump. No game data is included.
 
-Both apps have been redesigned, you can now manage your saves inside them, and the Switch
-app can install the game itself. PKP2NX has also been rewritten for Pokopia. This list
-covers everything since PKP1.3.2, including the test builds.
+PKP2NX has been rewritten for Pokopia, both apps have been redesigned, and you can now
+manage your saves and install the game without extra tools. This list covers everything
+since PKP1.3.2, including the test builds.
 
 ### How to Update
 
@@ -30,6 +30,23 @@ shader pack.
 **Updating from PKP1.2.3 or older?** Follow the
 [PKP1.3 steps](https://pkp2nx.com/install#update-13) once first.
 
+### The Rewrite
+
+PKP2NX began on Ounce2NX, which supports many games. For PKP1.4, we rewrote it as our own
+code, made for Pokopia only:
+
+- **Everything Was Covered:** This includes the part that runs the game, the mods, the Switch
+  app, the desktop app, and the shader tools.
+- **Many Hidden Bugs Fixed:** Going through all of the code uncovered problems nobody had
+  reported yet. The ones you may have noticed are listed under Fixes.
+- **A Better Base for Updates:** Code made for one game is easier for us to fix and improve.
+- **Same Game, Same Save:** The game should play just as it did before. If something feels
+  worse, please let us know.
+
+Thank you to traumzip and everyone who contributed to
+[Ounce2NX](https://github.com/traumzip/Ounce2NX), the foundation PKP2NX was built on. Its
+license notice is still included with every download.
+
 ### What's New
 
 - **New Look:** Both apps have a new design with light and dark modes. The desktop app's first
@@ -41,6 +58,8 @@ shader pack.
   longer need a separate installer.
 - **Loading Screen:** Choose Ditto, Light, Dark, or Off instead of a black screen at startup.
 - **Skip the Title:** Go straight to your save. This is off by default in the Mods tab.
+- **Version Check:** The PKP2NX app warns you when the app and the game are on different
+  versions, and **Check for Update** brings them back in sync.
 - **New Save Editor Layout (Experimental):** The player, bag, villagers, moves, wheels, and
   catalog each have their own page. Items and villagers are now listed by name.
 
@@ -55,6 +74,9 @@ shader pack.
 - **Less Disk Space on exFAT Drives:** Shader work files use about 8 GB, down from as much as
   60 GB.
 
+- **Measured Settings:** The [settings guide](docs/settings.md) now shows how each major graphics
+  setting affected the frame rate on a Switch Lite, so you can choose what suits you.
+
 ### Changes
 
 - **Clearer Settings:** Each setting explains what it does and, where we measured it, how it
@@ -63,6 +85,8 @@ shader pack.
   cooking.
 - **Learn All Moves:** This now includes Strength, as well as Waterfall once you know Surf.
 - **Building Time Skip:** This option has moved to the Cheats tab.
+- **Simpler Desktop Setup:** The Setup page shows only what you need. The Dump page lists
+  recommended clock speeds for optional overclocking.
 - **Desktop App Updates:** The app now checks for updates only when you ask. To check
   automatically, turn on **Check at Start** in Settings.
 
@@ -77,6 +101,7 @@ shader pack.
 - "Save" no longer replaces "Search" in the Pokédex and crafting search (#18).
 - **Inventory Auto-Sort** now stays on after you enable it.
 - Setting **Texture Detail** to Full no longer causes the game to get stuck on the loading screen.
+- Choosing **Game's Own** weather now stops rain you turned on earlier.
 - The Sound tab has its correct name and icon again, and the game's own handy bag setting has
   returned.
 
@@ -84,6 +109,7 @@ shader pack.
 
 - The app now accepts a 3.0.0 update stored separately from the base game.
 - If the connection drops while copying, the copy continues where it stopped.
+- Missing tools, such as ffmpeg, are restored when the app starts.
 - Error messages now clearly explain a full SD card or an incorrect password.
 - The window now fits on small laptop screens.
 - Copied activity logs no longer include the name of your home folder.
