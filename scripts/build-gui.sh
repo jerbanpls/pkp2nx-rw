@@ -3,7 +3,8 @@
 # Copyright (C) 2026 PKP2NX contributors
 # Builds the desktop app (src/gui) and its resources into build/gui/.
 # ASAN=1 builds it with AddressSanitizer for checks; FAST_DEV=1 sooner and less optimized,
-# into build/gui-fast-dev/ (make fast-dev-gui).
+# into build/gui-fast-dev/ (make fast-dev-gui). O2N_UI_TOURS=OFF leaves out what our
+# screenshots are made with (src/settings/script.cpp), as releases do.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 exe=pkp2nx-gui
@@ -56,7 +57,7 @@ elif [ "${FAST_DEV:-}" = 1 ]; then
     cmake_args+=("-DCMAKE_C_FLAGS_FASTDEV=-O1 -DNDEBUG" "-DCMAKE_CXX_FLAGS_FASTDEV=-O1 -DNDEBUG")
 fi
 cmake -S src/gui -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$build_type" \
-    -DO2N_GUI_SYSTEM_SDL2="$system_sdl2" \
+    -DO2N_GUI_SYSTEM_SDL2="$system_sdl2" -DO2N_UI_TOURS="${O2N_UI_TOURS:-ON}" \
     ${cmake_args[@]+"${cmake_args[@]}"} >/dev/null
 ./scripts/ninja.sh -C "$out" pkp2nx-gui
 echo "build-gui: $out/$exe"

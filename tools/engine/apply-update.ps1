@@ -7,6 +7,10 @@
 param([int]$AppPid = 0, [Parameter(Mandatory)][string]$Zip, [Parameter(Mandatory)][string]$Root,
       [switch]$NoStart)
 $ErrorActionPreference = 'Stop'
+# The app starts this in its own folder, bin, and Windows moves no folder that a program runs in.
+# PowerShell has a place of its own beside the one of its process.
+[Environment]::CurrentDirectory = [IO.Path]::GetTempPath()
+Set-Location -LiteralPath ([IO.Path]::GetTempPath())
 $log = Join-Path ([IO.Path]::GetTempPath()) 'pkp2nx-update.log'
 function Say($m) { Add-Content -LiteralPath $log -Value ("{0} {1}" -f (Get-Date -Format s), $m) }
 $new = Join-Path $Root '.pkp2nx-update-new'

@@ -192,12 +192,13 @@ class SavesPage : public brls::Box
         if (players.size() == 1)
             return next(players[0], nameOf(players[0], 0));
         std::vector<std::string> names;
-        int first = -1; // none is ticked when it is not known whose it is
+        int first = -1, matches = 0; // none is ticked when it is not known whose it is
         for (const O2nUiPlayer& player : players)
         {
             names.push_back(nameOf(player, names.size()));
-            if (names.back() == likely)
-                first = static_cast<int>(names.size()) - 1;
+            if (likely.empty() || saves::nameInFiles(player) != likely)
+                continue;
+            first = matches++ ? -1 : static_cast<int>(names.size()) - 1;
         }
         // Its answer comes once the list is closed, so that another question can follow.
         auto chosen = std::make_shared<int>(-1);

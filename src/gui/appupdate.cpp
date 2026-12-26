@@ -109,12 +109,15 @@ bool startDetached(const std::vector<std::string>& argv, std::string& why,
     PROCESS_INFORMATION pi = {};
     DWORD flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW |
                   CREATE_UNICODE_ENVIRONMENT;
+    // Not in the app's folder, where the app itself runs: Windows moves no folder that a program
+    // runs in, and the update moves that one.
+    const std::wstring from = fs::temp_directory_path().wstring();
     // Out of a job the app may be in, where Windows allows it.
     BOOL ok = CreateProcessW(app.c_str(), cmd.data(), nullptr, nullptr, FALSE,
-                             flags | CREATE_BREAKAWAY_FROM_JOB, nullptr, nullptr, &si, &pi);
+                             flags | CREATE_BREAKAWAY_FROM_JOB, nullptr, from.c_str(), &si, &pi);
     if (!ok) {
         ok = CreateProcessW(app.c_str(), cmd.data(), nullptr, nullptr, FALSE, flags, nullptr,
-                            nullptr, &si, &pi);
+                            from.c_str(), &si, &pi);
     }
     if (!ok) {
         why = "could not start " + argv[0] + " (error " + std::to_string(GetLastError()) + ")";

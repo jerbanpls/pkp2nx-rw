@@ -1,4 +1,4 @@
-<!-- i18n source: 63cb2d3344225a91776506a22c0a13730a573ee8a3d26761ce35db8f90b9ff99 -->
+<!-- i18n source: 26af3f4ba57d755c6b2ef03077d07b186fadd332e258dc1ea7262c5587b66df4 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -81,7 +81,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
 
 | 你使用的是 | 這樣做 |
 |---|---|
-| **PKP1.3 或更新版本** | 在 Switch 上開啟 PKP2NX 應用程式，進入 **System → Updates**。在電腦上開啟桌面應用程式並接受更新。 |
+| **PKP1.3 或更新版本** | 在 Switch 上開啟 PKP2NX 應用程式，進入 **System → Updates**。在 Mac 和 Linux 上開啟桌面應用程式並接受更新。**在 Windows 上，這一次請從**[發布頁面](../../releases)**下載新的桌面應用程式**：舊版本的更新按鈕在 Windows 上無法使用。 |
 | **PKP1.3 或更新版本，並且使用 Link Play** | 先完成上一列的步驟。然後在桌面應用程式中選擇 **Prepare Pokopia** 和 **Copy and Install**。在 Switch 上開啟 PKP2NX 應用程式，選擇 **Install**。一起遊玩的每台主機都要這樣做：裝有舊標題的主機看不到裝有新標題的主機。 |
 | **PKP1.2.3 或更早版本** | <a id="updating-to-pkp13"></a>請先照 [PKP1.3 的步驟](https://pkp2nx.com/install#update-13)操作一次。這些步驟會重新建置標題，讓你的存檔能超過 64 MiB。 |
 | **遊戲版本 2.0.1a** | 更新桌面應用程式，然後把遊戲重新複製到主機。在主機上直接更新需要遊戲版本 3.0.0。 |

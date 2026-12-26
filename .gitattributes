@@ -19,3 +19,29 @@ tools/shaders/uam/o2n-uam.patch whitespace=-space-before-tab
 
 # hacBrewPack patches: src/*.c there is CRLF, so the patch is kept byte for byte.
 scripts/hacbrewpack-*.patch -text
+
+# What the apps bring along of this repository (git archive) is for preparing, copying, logging and
+# building. Our tests, charts, release work and pictures stay on GitHub.
+/.githooks export-ignore
+/.github export-ignore
+/tests export-ignore
+/docs/img export-ignore
+/README.*.md export-ignore
+/BUILD_OPT_LOG.md export-ignore
+/CONTRIBUTING.md export-ignore
+/PROJECT.md export-ignore
+/SW1_AUDIT.md export-ignore
+/scripts/check-*.py export-ignore
+/scripts/check-*.sh export-ignore
+/scripts/bundle_check.py export-ignore
+/scripts/discord_release_post.py export-ignore
+/scripts/pacing.py export-ignore
+/scripts/perf-*.py export-ignore
+/scripts/publish-testing-feed.sh export-ignore
+/scripts/release-*.sh export-ignore
+/scripts/sign-sums.py export-ignore
+/scripts/test-*.py export-ignore
+/scripts/test-*.sh export-ignore
+/tools/gpl_count.sh export-ignore
+/tools/lsfg_timing_report.py export-ignore
+/tools/host/*_test export-ignore

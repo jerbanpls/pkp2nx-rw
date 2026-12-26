@@ -1,4 +1,4 @@
-<!-- i18n source: 63cb2d3344225a91776506a22c0a13730a573ee8a3d26761ce35db8f90b9ff99 -->
+<!-- i18n source: 26af3f4ba57d755c6b2ef03077d07b186fadd332e258dc1ea7262c5587b66df4 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -94,7 +94,7 @@ quand même d'abord une copie de votre sauvegarde avec **JKSV**
 
 | Vous avez | Faites ceci |
 |---|---|
-| **PKP1.3 ou plus récent** | Sur la Switch, ouvrez l'application PKP2NX et allez dans **System → Updates**. Sur votre ordinateur, ouvrez l'application de bureau et acceptez sa mise à jour. |
+| **PKP1.3 ou plus récent** | Sur la Switch, ouvrez l'application PKP2NX et allez dans **System → Updates**. Sur Mac et Linux, ouvrez l'application de bureau et acceptez sa mise à jour. **Sous Windows, téléchargez la nouvelle application de bureau** depuis la [page des versions](../../releases), cette fois seulement : le bouton de mise à jour des anciennes versions n'y fonctionne pas. |
 | **PKP1.3 ou plus récent, et vous utilisez le Link Play** | Faites l'étape ci-dessus. Ensuite, dans l'application de bureau, sélectionnez **Prepare Pokopia** et **Copy and Install**. Sur la Switch, ouvrez l'application PKP2NX et sélectionnez **Install**. Faites-le sur chaque console avec laquelle vous jouez : une console avec l'ancien titre ne peut pas voir une console avec le nouveau. |
 | **PKP1.2.3 ou plus ancien** | <a id="updating-to-pkp13"></a>Suivez d'abord une fois les [étapes de PKP1.3](https://pkp2nx.com/install#update-13). Elles reconstruisent le titre pour que votre sauvegarde puisse dépasser 64 Mio. |
 | **Version 2.0.1a du jeu** | Mettez à jour l'application de bureau, puis copiez de nouveau le jeu sur la console. Les mises à jour depuis la console demandent la version 3.0.0 du jeu. |

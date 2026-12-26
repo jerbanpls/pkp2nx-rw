@@ -488,14 +488,14 @@ void ZipArchive::stream(const ZipEntry& e,
     }
 }
 
-std::string next_copy_path(const std::string& source)
+std::string next_copy_path(const std::string& source, const std::string& when)
 {
     std::string stem = source;
     if (stem.size() > 4 && stem.compare(stem.size() - 4, 4, ".zip") == 0) {
         stem.resize(stem.size() - 4);
     }
     for (int n = 1; n <= 999; n++) {
-        std::string dest = stem + "-pokohexnx-" + std::to_string(n) + ".zip";
+        std::string dest = stem + "-pokohexnx-" + when + std::to_string(n) + ".zip";
         if (!exists(dest)) {
             return dest;
         }
@@ -504,7 +504,7 @@ std::string next_copy_path(const std::string& source)
 }
 
 std::string write_edited_copy(const std::string& source,
-                              const std::map<std::string, std::vector<uint8_t>>& replace)
+                              const std::map<std::string, std::vector<uint8_t>>& replace, const std::string& when)
 {
     ZipArchive src(source);
     // Which entry each replacement is for; every one must match exactly one.
@@ -517,7 +517,7 @@ std::string write_edited_copy(const std::string& source,
         edits[e] = &r.second;
     }
 
-    std::string dest = next_copy_path(source), temp = dest + ".tmp";
+    std::string dest = next_copy_path(source, when), temp = dest + ".tmp";
     std::remove(temp.c_str()); // the half of a copy that was cut off
 
     std::vector<ZipEntry> placed;

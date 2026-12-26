@@ -277,8 +277,8 @@ def cmd_save_put(args, via):
     check_backup(path)
 
     def send(sd, card):
-        stem, end = os.path.splitext(name)
-        number, target = 1, "%s/saves/%s" % (sd.ROOT, name)
+        stem, end = os.path.splitext(name)[0], ".zip"  # the app there wants small letters
+        number, target = 1, "%s/saves/%s%s" % (sd.ROOT, stem, end)
         size = os.path.getsize(path)
         while card.size(target) is not None and not card.same(path, 0, size, target, True):
             number += 1

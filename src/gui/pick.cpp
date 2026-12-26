@@ -109,14 +109,17 @@ std::string choice(Pick what, const std::string& title, const std::string& start
 
 #else
 
-// Where a dialog opens. Without a folder, a Linux dialog takes the one the app
-// runs in, its own; macOS remembers the last one.
-std::string opensAt(const std::string& start)
+// Where a dialog opens. Without a folder, a Linux dialog takes the one the app runs in, its own.
+// macOS remembers the last one, and must do so: its "choose file" and "choose folder" show nothing
+// at all when they get a place that is not there (a keyset not chosen yet). Only a new file has a
+// name to start with.
+std::string opensAt(Pick what, const std::string& start)
 {
-#ifdef __linux__
-    return start[0] == '/' ? start : typedPath("~/" + start);
+#ifdef __APPLE__
+    return what == Pick::SaveAs ? start : "";
 #else
-    return start;
+    (void)what;
+    return start[0] == '/' ? start : typedPath("~/" + start);
 #endif
 }
 
@@ -124,7 +127,7 @@ std::string opensAt(const std::string& start)
 std::string choice(Pick what, const std::string& title, const std::string& from,
                    const std::vector<std::string>& kinds)
 {
-    const std::string start = opensAt(from);
+    const std::string start = opensAt(what, from);
     if (what == Pick::Folder)
         return pfd::select_folder(title, start).result();
     if (what == Pick::SaveAs)

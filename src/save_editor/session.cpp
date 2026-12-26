@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <ctime>
 #include <map>
 #include <set>
 
@@ -349,7 +350,9 @@ void EditSession::unlock_all(CatalogueType t)
         throw SaveError("The catalog needs the names from your game files.");
     }
     std::string before = catalogue_text(t);
-    common_->unlock_all(t);
+    if (!common_->unlock_all(t)) {
+        return; // no step to take back
+    }
     unlocks_.push_back({ t, 0 });
     note(std::string("catalogue ") + catalogue_name(t), catalogue_name(t), before, catalogue_text(t));
 }
@@ -724,7 +727,14 @@ std::string EditSession::save_copy()
     }
     std::map<std::string, std::vector<uint8_t>> replace;
     replace[entry_] = common_->write();
-    std::string path = write_edited_copy(source_, replace);
+    // With the time in it no later copy gets the name of one that was deleted: the PC app may
+    // still have that one.
+    char when[32] = "";
+    const std::time_t now = std::time(nullptr);
+    if (const std::tm* t = std::localtime(&now)) {
+        std::strftime(when, sizeof when, "%Y-%m-%d_%H-%M-%S-", t);
+    }
+    std::string path = write_edited_copy(source_, replace, when);
     pending_.clear();
     first_.clear();
     return path;

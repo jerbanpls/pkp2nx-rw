@@ -58,8 +58,8 @@ def try_ffmpeg(room, installed, checks):
 
 
 def try_update(room, archive, root):
-    """The app updates itself with engine/apply-update.ps1, which it starts from
-    another folder before it closes. Here the bundle is put over itself."""
+    """The app updates itself with a copy of engine/apply-update.ps1 outside of its
+    folder, which it starts before it closes, while it runs in bin. Here the bundle is put over itself."""
     app = root / "bin"
     script = room.folder / "apply-update.ps1"
     script.write_bytes((app / "engine/apply-update.ps1").read_bytes())
@@ -67,7 +67,8 @@ def try_update(room, archive, root):
 
     def update(zip_file, status):
         room.run(shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
-                 "-Zip", zip_file, "-Root", root, "-NoStart", status=status)
+                 "-Zip", zip_file, "-Root", root, "-NoStart", status=status,
+                 inside=app)
 
     def files():
         # Not the script's own two folders.

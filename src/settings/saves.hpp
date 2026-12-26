@@ -67,6 +67,9 @@ uint32_t versionOf(const std::string& backup);
 std::vector<O2nUiPlayer> players(const Place& place);
 bool gameRuns(const Place& place);
 
+// A player as the names of their backups have it.
+std::string nameInFiles(const O2nUiPlayer& player);
+
 // These two take a while and call `tell` with what they do now.
 using Tell = std::function<void(const std::string&)>;
 Answer backUp(const Place& place, const O2nUiPlayer& player, const Tell& tell);

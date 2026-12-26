@@ -76,11 +76,11 @@ missing.
 
 Lists what the app needs on this PC. If something is missing, it says how to get
 it. Your keyset is chosen here too; the app looks for `~/.switch/prod.keys` by
-itself. **Normal** shows what a player needs and whatever is missing; **Dev**,
+itself. **Normal** shows what a player needs and whatever is missing; **Show All**,
 at the top right, shows every part. There, under **Where files go**, you decide
 where finished titles and packs go, and where there is room for the work on a
-shader pack. **Build PKP2NX itself** is there on Linux and Mac only: the app does
-not build from source on Windows, and you do not need that to play.
+shader pack. **Build PKP2NX itself** is there only when the app works from your own
+copy of the source, on Linux and Mac; you do not need that to play.
 
 ### Every step
 

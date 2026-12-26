@@ -196,7 +196,8 @@ static void status_out_of_memory(void)
         O2N_ERR("memory: for a minute the game's threads have waited for memory all the time "
                 "(%lu waits so far): what the game has loaded does not fit",
                 LU(waits));
-        o2n_summary_note("The game ran out of memory. Choose a lower Texture detail.");
+        o2n_summary_note("The game ran out of memory. Choose a lower Texture detail, or "
+                         "turn on RAM compression.");
         boot_summary_entered();
     }
 }

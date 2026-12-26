@@ -91,9 +91,7 @@ std::string stamp(std::time_t when)
 // numbers a name that is taken in the same way.
 std::string freeName(const Place& place, const O2nUiPlayer& player, bool before)
 {
-    char who[64];
-    o2n_title_file_name(player.name, "Player", who, sizeof who);
-    const std::string stem = place.folder() + "/" + who + " - " +
+    const std::string stem = place.folder() + "/" + saves::nameInFiles(player) + " - " +
                              (before ? BEFORE + std::string(" - ") : "") +
                              stamp(std::time(nullptr));
     std::string path = stem + ZIP;
@@ -163,6 +161,20 @@ void addFrom(std::vector<Backup>& all, const std::string& folder, bool ours)
 }
 
 } // namespace
+
+std::string saves::nameInFiles(const O2nUiPlayer& player)
+{
+    char who[64];
+    o2n_title_file_name(player.name, "Player", who, sizeof who);
+    if (player.name[0] && std::string(who) == player.name)
+        return who;
+    // Letters went missing, maybe all of them: with a part of the account's number two players
+    // still have two names.
+    char tag[8];
+    const uint64_t id = player.id[0] ^ player.id[1];
+    std::snprintf(tag, sizeof tag, " %04x", static_cast<unsigned>((id ^ id >> 16 ^ id >> 32 ^ id >> 48) & 0xffff));
+    return who + std::string(tag);
+}
 
 void saves::logFailure(const Place& place, const char* step, const std::exception& e)
 {

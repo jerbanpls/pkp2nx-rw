@@ -803,7 +803,7 @@ void CommonSave::unlock(CatalogueType t, int i, bool partial)
     }
 }
 
-void CommonSave::unlock_all(CatalogueType t)
+bool CommonSave::unlock_all(CatalogueType t)
 {
     need(layout_->pokedex, "The catalog");
     int count = t == CatalogueType::Pokedex   ? kPokedexCount
@@ -817,6 +817,7 @@ void CommonSave::unlock_all(CatalogueType t)
         }
     }
     unlock_ids(t, ids, false);
+    return !ids.empty();
 }
 
 void CommonSave::unlock_ids(CatalogueType t, const std::vector<int>& ids, bool partial)

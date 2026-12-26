@@ -324,7 +324,7 @@ int main(int argc, char** argv)
         c->finish_name_talks();
         CHECK(c->pending().size() == 2);
         if (c->pending().size() == 2) {
-            CHECK(c->pending()[0].what == "Villager 0003 friendship: 20 -> 170");
+            CHECK(c->pending()[0].what == "Villager 3, friendship: 20 -> 170");
             CHECK(c->pending()[1].what == "Name talks: 0 of 2 done -> 2 of 2 done");
         }
         r[full->villager_home + 8 * kVillagerHomeSize] = 0;    // villager 8 loses its home
@@ -422,6 +422,7 @@ int main(int argc, char** argv)
         CatalogueCount n = c->catalogue(CatalogueType::Pokedex);
         CHECK(n.total == 3 && n.full == 0);
         c->unlock_all(CatalogueType::Pokedex);
+        c->unlock_all(CatalogueType::Pokedex); // nothing is left: no second step to take back
         CHECK(c->catalogue(CatalogueType::Pokedex).full == 3);
         CHECK(c->pending().size() == 1 && c->pending()[0].what == "Pokedex: 0 registered, 0 seen of 3 -> 3 registered, 0 seen of 3");
         // One entry at a time, with names; partial; undo one step.
@@ -446,7 +447,9 @@ int main(int argc, char** argv)
         e->undo_unlock();
         CHECK(e->pending().empty() && !e->can_undo_unlock() && throws([&] { e->undo_unlock(); }));
         e->unlock_all(CatalogueType::Pokedex);
+        e->unlock_all(CatalogueType::Pokedex);
         e->undo_unlock();
+        CHECK(!e->can_undo_unlock());
         CHECK(e->pending().empty() && e->catalogue(CatalogueType::Pokedex).full == 0);
         Bytes r = raw;
         r[full->pokedex + 9] = 3; // id 9 is not in the game's list

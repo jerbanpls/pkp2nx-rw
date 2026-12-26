@@ -89,7 +89,7 @@ Your save, settings, and finished shader pack are kept. Back up your save with *
 
 | You Have | Do This |
 |---|---|
-| **PKP1.3 or newer** | On the Switch, open the PKP2NX app and go to **System → Updates**. On your computer, open the desktop app and accept its update. |
+| **PKP1.3 or newer** | On the Switch, open the PKP2NX app and go to **System → Updates**. On Mac and Linux, open the desktop app and accept its update. **On Windows, download the new desktop app** from the [release page](../../releases) this one time: the update button in older versions does not work there. |
 | **PKP1.3 or newer, and you use Link Play** | Do the step above. Then, in the desktop app, select **Prepare Pokopia** and **Copy and Install**. On the Switch, open the PKP2NX app and select **Install**. Do this on every console you play with: a console with the old title cannot see one with the new title. |
 | **PKP1.2.3 or older** | <a id="updating-to-pkp13"></a>Follow the [PKP1.3 steps](https://pkp2nx.com/install#update-13) once first. They rebuild the title so that your save can grow past 64 MiB. |
 | **Game version 2.0.1a** | Update the desktop app, then copy the game to the console again. Updates on the console need game version 3.0.0. |

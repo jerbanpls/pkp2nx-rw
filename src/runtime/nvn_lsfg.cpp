@@ -111,6 +111,7 @@ struct Session {
 Session *gp = nullptr;
 #define g (*gp)
 Mutex g_st_lock;
+Mutex g_st_file_lock; /* taken before g_st_lock */
 
 struct StatusLock {
     StatusLock() { mutexLock(&g_st_lock); }
@@ -183,26 +184,38 @@ void note_status(o2n_lsfg_state_t state, const char *reason, bool partial)
     g.st_dirty = true;
 }
 
-/* File I/O: only where setup already reads the cache, or at off, never from
-   o2n_lsfg_run (its caller guards it against faults). */
-void write_status_now()
+/* Writes the file when the record changed; with `aged` also when its counts
+   are a minute old. g_st_file_lock is held, so that the newest record is
+   written last. Nobody waits for the card with g_st_lock. */
+void write_status_locked(bool aged)
 {
-    const StatusLock lock;
-    if (!g.st_dirty) {
-        return;
-    }
-    g.st_dirty = false;
-    g.st_runs = g.runs;
-    const char *build = "", *attempt = "";
-    o2n_summary_ids(&build, &attempt);
     o2n_lsfg_status_t st;
-    o2n_lsfg_status_fill(&st, g.st_state, g.st_reason, build, attempt, g.cache_key, g.runs,
-                         g.generated_frames, g.st_partial);
+    {
+        const StatusLock lock;
+        if (!g.st_dirty && !(aged && g.runs - g.st_runs >= kRecordEvery)) {
+            return;
+        }
+        g.st_dirty = false;
+        g.st_runs = g.runs;
+        const char *build = "", *attempt = "";
+        o2n_summary_ids(&build, &attempt);
+        o2n_lsfg_status_fill(&st, g.st_state, g.st_reason, build, attempt, g.cache_key, g.runs,
+                             g.generated_frames, g.st_partial);
+    }
     char path[512];
     o2n_log_path(path, sizeof(path), "%s", O2N_LSFG_STATUS_FILE);
     if (!o2n_lsfg_status_write(path, &st)) {
         O2N_ERR("NVN: frame gen: cannot write %s", path);
     }
+}
+
+/* File I/O: only where setup already reads the cache, or at off, never from
+   o2n_lsfg_run (its caller guards it against faults). */
+void write_status_now(bool aged = false)
+{
+    mutexLock(&g_st_file_lock);
+    write_status_locked(aged);
+    mutexUnlock(&g_st_file_lock);
 }
 
 /* The state and a stop's reason stay; the run ended, so the record is
@@ -726,17 +739,17 @@ extern "C" void o2n_nvn_lsfg_status(bool ended)
     }
     if (ended) {
         status_complete();
-    } else {
-        const StatusLock lock;
-        g.st_dirty |= g.runs - g.st_runs >= kRecordEvery;
     }
-    write_status_now();
+    write_status_now(true);
 }
 
 extern "C" void o2n_lsfg_flush_status(void)
 {
-    if (gp) {
-        write_status_now();
+    /* Every frame on the presenting thread: while the status thread writes,
+       a change waits for the next frame. */
+    if (gp && mutexTryLock(&g_st_file_lock)) {
+        write_status_locked(false);
+        mutexUnlock(&g_st_file_lock);
     }
 }
 

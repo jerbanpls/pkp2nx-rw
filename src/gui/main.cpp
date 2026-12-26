@@ -7,7 +7,9 @@
 #include "kit.hpp"
 #include "onlyone.hpp"
 #include "screens.hpp"
+#ifdef O2N_UI_TOURS
 #include "script.hpp"
+#endif
 #include "tasks.hpp"
 
 #include <borealis.hpp>
@@ -144,7 +146,9 @@ int main(int argc, char* argv[])
     watchConnection();
 
     brls::Application::pushActivity(mainActivity());
+#ifdef O2N_UI_TOURS
     ui::script::start();
+#endif
     refreshAll();
     while (brls::Application::mainLoop())
     {

@@ -59,11 +59,18 @@ bool needsAttention(const std::string& id, const json::Value& check)
            (id == "shader_python" && (python.running || (python.ran && !python.ok)));
 }
 
+// Whether the PKP2NX folder is somebody's own copy of the source. Only there are the tools for
+// building PKP2NX itself of use; a folder the app has set up brings everything built.
+bool ownSource()
+{
+    return !settings().repo.empty() && checkoutOrigin(settings().repo).empty();
+}
+
 // Whether PKP2NX can be built on this computer. Its programs for the console cannot be on Windows.
 bool canBuildApp()
 {
     static constexpr const char* kTools[] = {"devkitpro", "make", "cmake", "ninja"};
-    return protocolMinor() >= 3 && hello()["platform"].str() != "windows" &&
+    return ownSource() && protocolMinor() >= 3 && hello()["platform"].str() != "windows" &&
            std::all_of(std::begin(kTools), std::end(kTools), [](const char* tool) {
                return doctorCheck(tool)["status"].str() == "ok";
            });
@@ -84,7 +91,7 @@ class SetupTab : public brls::Box
         const desk::Page page(this);
         desk::PageHead head(page.header, "Setup");
         head.addBack(goBack, "Back");
-        head.actions->addView(new desk::Segmented({"Normal", "Dev"}, devView() ? 1 : 0, [this](int i) {
+        head.actions->addView(new desk::Segmented({"Normal", "Show All"}, devView() ? 1 : 0, [this](int i) {
             settings().view = i == 1 ? "dev" : "";
             saveSettings();
             refreshCheckout();
@@ -481,6 +488,8 @@ class SetupTab : public brls::Box
         key += "|" + hello()["protocol"].str() + "|" + hello()["platform"].str();
         // Their rows have one more button once a folder is chosen.
         key += "|" + settings().output + "|" + settings().work;
+        if (ownSource())
+            key += "|source";
         if (devView())
             key += "|dev";
         if (buildingShaders()) // the work folder waits for that
@@ -581,11 +590,16 @@ class SetupTab : public brls::Box
              "Only for changing its source: a release has it built.",
              {"devkitpro", "make", "cmake", "ninja"}},
         };
+        const std::vector<std::string> forBuilding = defs.back().ids;
+        if (!ownSource())
+            defs.pop_back();
 
         std::unordered_map<std::string, bool> claimed;
         for (const auto& g : defs)
             for (const auto& id : g.ids)
                 claimed[id] = true;
+        for (const auto& id : forBuilding)
+            claimed[id] = true;
 
         GroupDef other{"Other", "", {}};
         for (size_t i = 0; i < list.size(); ++i)

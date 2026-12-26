@@ -116,7 +116,7 @@ add_app() {
     done
     ./scripts/fetch-borealis.sh --with-sdl2 >/dev/null
     # The app is silent, so SDL2 comes without sound.
-    cmake -S src/gui -B "$app_build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    cmake -S src/gui -B "$app_build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DO2N_UI_TOURS=OFF \
         -DO2N_GUI_SYSTEM_SDL2=OFF -DSDL_AUDIO=OFF >/dev/null
     ./scripts/ninja.sh -C "$app_build" pkp2nx-gui
     # SDL2 leaves out, without a word, what it finds no development files for;

@@ -1,4 +1,4 @@
-<!-- i18n source: 63cb2d3344225a91776506a22c0a13730a573ee8a3d26761ce35db8f90b9ff99 -->
+<!-- i18n source: 26af3f4ba57d755c6b2ef03077d07b186fadd332e258dc1ea7262c5587b66df4 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -90,7 +90,7 @@ Spielstand trotzdem vorher mit **JKSV** (Homebrew-Menü → JKSV → Pokopia →
 
 | Du hast | So geht's |
 |---|---|
-| **PKP1.3 oder neuer** | Öffne auf der Switch die PKP2NX-App und geh zu **System → Updates**. Öffne auf deinem Computer die Desktop-App und nimm ihr Update an. |
+| **PKP1.3 oder neuer** | Öffne auf der Switch die PKP2NX-App und geh zu **System → Updates**. Öffne auf Mac und Linux die Desktop-App und nimm ihr Update an. **Lade die neue Desktop-App unter Windows** dieses eine Mal von der [Release-Seite](../../releases) herunter: Der Update-Knopf älterer Versionen funktioniert dort nicht. |
 | **PKP1.3 oder neuer, und du nutzt Link Play** | Mach den Schritt oben. Wähle dann in der Desktop-App **Prepare Pokopia** (Pokopia vorbereiten) und **Copy and Install** (kopieren und installieren). Öffne auf der Switch die PKP2NX-App und wähle **Install** (installieren). Mach das auf jeder Konsole, mit der du spielst: Eine Konsole mit dem alten Titel kann eine mit dem neuen Titel nicht sehen. |
 | **PKP1.2.3 oder älter** | <a id="updating-to-pkp13"></a>Mach zuerst einmal die [Schritte für PKP1.3](https://pkp2nx.com/install#update-13). Sie bauen den Titel neu, damit dein Spielstand über 64 MiB wachsen kann. |
 | **Spielversion 2.0.1a** | Aktualisiere die Desktop-App und kopiere das Spiel dann erneut auf die Konsole. Updates auf der Konsole brauchen Spielversion 3.0.0. |

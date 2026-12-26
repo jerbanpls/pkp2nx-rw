@@ -122,7 +122,7 @@ jobs:
           bash scripts/build-lsfg-verify.sh
           ./scripts/build-shader-tools.sh
           external/xlate/o2n_xlate selftest
-          O2N_GUI_SYSTEM_SDL2=OFF ./scripts/build-gui.sh
+          O2N_UI_TOURS=OFF O2N_GUI_SYSTEM_SDL2=OFF ./scripts/build-gui.sh
       - name: Package and test
         run: |
           set -euo pipefail
@@ -166,7 +166,7 @@ jobs:
           bash scripts/build-lsfg-verify.sh
           ./scripts/build-shader-tools.sh
           external/xlate/o2n_xlate.exe selftest
-          O2N_GUI_SYSTEM_SDL2=OFF ./scripts/build-gui.sh
+          O2N_UI_TOURS=OFF O2N_GUI_SYSTEM_SDL2=OFF ./scripts/build-gui.sh
       - name: Package and test
         run: |
           set -euo pipefail

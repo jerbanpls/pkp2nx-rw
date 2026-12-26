@@ -65,9 +65,9 @@ class Room:
                 if not name.upper().startswith(OUTSIDE)}
         self.settings = {**kept, "PATH": path, "HOME": str(self.home), **settings}
 
-    def start(self, *command, status=0):
-        """Runs a program to its end; anything but `status` is a failure."""
-        done = subprocess.run([str(word) for word in command], cwd=self.folder, env=self.settings,
+    def start(self, *command, status=0, inside=None):
+        """Runs a program to its end, in the folder `inside`; anything but `status` is a failure."""
+        done = subprocess.run([str(word) for word in command], cwd=inside or self.folder, env=self.settings,
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, encoding="utf-8", errors="replace", timeout=120)
         if done.returncode != status:
@@ -75,9 +75,9 @@ class Room:
                 Path(command[0]).name, done.returncode, status, done.stdout, done.stderr))
         return done
 
-    def run(self, *command, status=0):
+    def run(self, *command, status=0, inside=None):
         """The same; returns all that it printed."""
-        done = self.start(*command, status=status)
+        done = self.start(*command, status=status, inside=inside)
         return done.stdout + done.stderr
 
     def ask(self, python, script, *args):

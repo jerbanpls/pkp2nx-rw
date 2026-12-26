@@ -271,7 +271,7 @@ static void collisions()
     fs::remove_all(saveAt("a:b?"));
     put(saveAt("\xE3\x83\x9D"), saveOf(3));
     CHECK(saves::backUp(place, named("\xE3\x83\x9D"), QUIET).done);
-    CHECK(saves::list(place).at(0).player == "Player");
+    CHECK(saves::list(place).at(0).player == saves::nameInFiles(named("\xE3\x83\x9D")));
     fs::remove_all(saveAt("\xE3\x83\x9D"));
 }
 
@@ -531,7 +531,18 @@ static void puttingBack()
         const Files save = whole(get(saveAt("Ann")));
         const saves::CutOff cut = saves::lookForCutOff(place);
         if (cut.repair) {
-            ++lasts;
+            if (!lasts++) { // the same note, but the earlier save is back already
+                const Files wrong = get(saveAt("Ann")), notes = get(place.folder());
+                put(saveAt("Ann"), now);
+                CHECK(saves::lookForCutOff(place).is == saves::CutOff::Is::Over);
+                CHECK(saves::lookForCutOff(place).is == saves::CutOff::Is::None);
+                CHECK(get(saveAt("Ann")) == now);
+                put(place.folder(), notes);
+                fs::remove_all(saveAt("Ann")); // and with a player whose save is deleted
+                CHECK(saves::lookForCutOff(place).is == saves::CutOff::Is::None);
+                put(place.folder(), notes);
+                put(saveAt("Ann"), wrong);
+            }
             CHECK(saves::finish(place, cut, QUIET).done);
             CHECK(get(saveAt("Ann")) == now);
         } else // before anything was wrong, or between the wrong save and the note about it
@@ -539,6 +550,20 @@ static void puttingBack()
     }
     CHECK(lasts * stride > 20);
     std::printf("putting back: %ld cuts mended at the next start\n", lasts);
+}
+
+static void names()
+{
+    situation = "names";
+    O2nUiPlayer a = {}, b = {};
+    a.id[0] = 0x1234, b.id[0] = 0x1235;
+    const auto named = [](O2nUiPlayer& p, const char* name) {
+        std::snprintf(p.name, sizeof p.name, "%s", name);
+        return saves::nameInFiles(p);
+    };
+    CHECK(named(a, "Ann") == "Ann" && named(b, "Ann") == "Ann");
+    CHECK(named(a, "\u3042") == "Player 1234" && named(b, "\u3042") == "Player 1235");
+    CHECK(named(a, "Jos\u00e9") == "Jos 1234" && named(a, "") == "Player 1234");
 }
 
 static void words()
@@ -571,6 +596,7 @@ int main(int argc, char** argv)
         stride = std::atol(every);
     std::printf("every %ld. step\n", stride);
     words();
+    names();
     roundTrip();
     collisions();
     deleting();

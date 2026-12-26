@@ -86,7 +86,7 @@ and can cause boot crashes if they are outdated.
    - Wait until **This computer** says **Everything needed is here**. What is
      missing is listed there with what to do. (The Switch's address counts too:
      that is the next step.)
-   - The page shows only what you need. **Dev** at the top right shows every
+   - The page shows only what you need. **Show All** at the top right shows every
      part the app checks.
 3. **Go back to the first page and open `Connection`:**
    - Pick how to reach your Switch: **Wi-Fi (FTP)** (start your FTP app on the Switch and

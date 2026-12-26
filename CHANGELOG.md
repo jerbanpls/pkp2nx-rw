@@ -19,7 +19,9 @@ since PKP1.3.2, including the test builds.
 
 1. **Back up your save** with JKSV (Homebrew Menu → JKSV → Pokopia → Back Up).
 2. **On your Switch:** Open the PKP2NX app, then go to **System → Updates**.
-3. **On your computer:** Open the desktop app and accept its update, or download it below.
+3. **On a Mac or Linux computer:** Open the desktop app and accept its update.
+   **On Windows:** Download the new desktop app below and extract it to a new folder. The update
+   button in older versions does not work on Windows. This is fixed from PKP1.4 on.
 4. **If you use Link Play:** In the desktop app, select **Prepare Pokopia**, then **Copy and
    Install**. Next, open the PKP2NX app on your Switch and select **Install**. Do this on every
    console you play with. Consoles with the old title cannot see consoles with the new one.
@@ -111,6 +113,7 @@ license notice is still included with every download.
 - **Add Item** now uses only unlocked bag slots. Recipes are labeled so you can tell them apart
   from items with the same name.
 - "Save" no longer replaces "Search" in the Pokédex and crafting search (#18).
+- With **Frame Generation** on, the game no longer waits for the SD card once a minute.
 - **Inventory Auto-Sort** now stays on after you enable it.
 - Setting **Texture Detail** to Full no longer causes the game to get stuck on the loading screen.
 - Choosing **Game's Own** weather now stops rain you turned on earlier.
@@ -124,6 +127,9 @@ license notice is still included with every download.
 - Missing tools, such as ffmpeg, are restored when the app starts.
 - Error messages now clearly explain a full SD card or an incorrect password.
 - The window now fits on small laptop screens.
+- **Windows:** The app can now install its own updates.
+- **Mac:** Buttons such as **Choose Keyset** and **Extract a NUP** now open the file window.
+- Setup no longer lists developer tools that players do not need.
 - Copied activity logs no longer include the name of your home folder.
 
 ### Known Issues
@@ -141,7 +147,7 @@ license notice is still included with every download.
   default. If you have one of these consoles, please send us your log.
 - **Game Version 2.0.1a:** Mods, extra settings tabs, and updates on the console require version
   3.0.0.
-- **Mac:** We have not received any reports from Mac users yet.
+- **Mac:** The Mac app gets little testing. The file window fix above has not been tried on a Mac yet.
 
 ### Need Help?
 

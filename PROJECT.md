@@ -65,6 +65,10 @@ GitHub releases (`.github/workflows/release.yml`); the website is pkp2nx.com.
 - `src/common/log.c`, `util.c`, `romfs.c`, `commit.c` and `nvn_cmd.c` run on game threads: no newlib, no floating point.
 - Mods install only on the game build they check for (`pkp_mods.cpp`); see `docs/modding.md`.
 - Release builds are made on Ubuntu 22.04 (glibc limit) by the release workflow, from a git checkout.
+- The downloads carry of this repository what `git archive` gives: `.gitattributes` leaves out our tests, charts and
+  release tools. A new script that no player needs gets a line there.
+- After a full release, run `scripts/publish-testing-feed.sh` with its tag. Otherwise "Test builds: on" keeps offering
+  the older test build.
 
 ## 6. Build and verify
 From the repository root, after first setup (`./scripts/bootstrap.sh`, then `source scripts/env.sh`):

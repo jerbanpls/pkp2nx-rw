@@ -286,6 +286,14 @@ bool findNote(const Place& place, CutOff& note)
     return readNote(notePath(place), note) || readNote(notePath(place) + ".new", note);
 }
 
+bool hasSave(const Place& place, const O2nUiPlayer& player)
+{
+    const std::vector<O2nUiPlayer> have = players(place);
+    return std::any_of(have.begin(), have.end(), [&](const O2nUiPlayer& p) {
+        return !std::memcmp(p.id, player.id, sizeof p.id);
+    });
+}
+
 // ---- After a step that failed ----
 
 bool stageIsThere(const Place& place, const O2nUiPlayer& player)
@@ -396,10 +404,7 @@ Answer restoreIt(const Place& place, const std::string& backup, const O2nUiPlaye
         return notRestored("This backup is damaged. Choose another one.");
     }
 
-    const std::vector<O2nUiPlayer> have = players(place);
-    if (std::none_of(have.begin(), have.end(), [&](const O2nUiPlayer& p) {
-            return !std::memcmp(p.id, player.id, sizeof p.id);
-        }))
+    if (!hasSave(place, player))
         return {false, "No save to restore to",
                 "This player has no save yet. Start the game once with this player, close it, and "
                 "then restore the backup."};
@@ -413,6 +418,10 @@ Answer restoreIt(const Place& place, const std::string& backup, const O2nUiPlaye
     catch (const std::exception& e)
     {
         logFailure(place, "restore, backup before", e);
+        if (repair && dynamic_cast<const NoRoom*>(&e)) // it may have been played on since
+            return {false, "Your save needs attention",
+                    "The save that is there now is backed up first, and the SD card is too full for "
+                    "that. Nothing was changed. Free up some space, then open this page again."};
         // A save that a restore left wrong may not even be readable.
         if (!repair)
             return notRestored(dynamic_cast<const NoRoom*>(&e)
@@ -521,7 +530,25 @@ CutOff saves::lookForCutOff(const Place& place)
     place.log("a restore was cut off");
     try
     {
+        if (!hasSave(place, cut.player)) // deleted since: there is nothing left to finish
+        {
+            place.log("its save is gone");
+            removeNote(place);
+            return {};
+        }
         cut.is = CutOff::Is::Open;
+        if (cut.repair && isThere(cut.backup))
+        {
+            const save::ZipArchive zip(cut.backup);
+            if (isRestored(place, cut.player, &zip, allIn(zip))) // only the note was left
+            {
+                removeNote(place);
+                cut.is   = CutOff::Is::Over;
+                cut.text = "This app was closed while your earlier save was put back, but that was "
+                           "finished. Your save was checked.";
+                return cut;
+            }
+        }
         if (cut.repair)
         {
             cut.text = "Your save isn't right: a restore went wrong and was cut off. Your earlier "

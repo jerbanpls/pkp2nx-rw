@@ -223,7 +223,7 @@ class CommonSave
     int catalogue_state(CatalogueType t, int i) const;
     bool can_unlock(CatalogueType t, int i, bool partial = false) const;
     void unlock(CatalogueType t, int i, bool partial = false);
-    void unlock_all(CatalogueType t);
+    bool unlock_all(CatalogueType t); // whether anything was left to unlock
     bool can_undo() const { return !undo_.empty(); }
     bool can_redo() const { return !redo_.empty(); }
     void undo();

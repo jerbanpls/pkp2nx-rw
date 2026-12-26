@@ -482,6 +482,8 @@ class GameTab : public Page
         addChoice(
             "4th CPU core", {"Off", "PKP2NX only", "Shared with the game", "If the game asks"},
             [this] {
+                if (cfg.fourth_core == O2N_CORE3_SHARED_ALTERNATE) // only by hand
+                    return 2u;
                 const auto* at = std::find(std::begin(CORE), std::end(CORE), cfg.fourth_core);
                 return at == std::end(CORE) ? 0u : static_cast<uint32_t>(at - CORE);
             },

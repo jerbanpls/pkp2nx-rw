@@ -29,6 +29,7 @@ o2n_fetched(O2N_FONTS fonts IBMPlexSans-Regular.ttf fetch-fonts.sh "fonts")
 # Linux has an SDL2 of its own; elsewhere borealis builds the copy it brings.
 string(COMPARE EQUAL "${CMAKE_HOST_SYSTEM_NAME}" "Linux" O2N_HOST_IS_LINUX)
 option(O2N_GUI_SYSTEM_SDL2 "use the system's SDL2" ${O2N_HOST_IS_LINUX})
+option(O2N_UI_TOURS "play the button presses in the file O2N_UI_SCRIPT, for our screenshots" ON)
 option(WIN32_TERMINAL "Show a console window on Windows" OFF)
 
 foreach(switch PLATFORM_DESKTOP USE_SDL2)
@@ -96,8 +97,11 @@ add_executable(pkp2nx-gui
     # the engine and what the app does itself
     engine.cpp proc.cpp tasks.cpp game_state.cpp prepare.cpp
     connection.cpp saves.cpp json.cpp paths.cpp appupdate.cpp selfupdate.cpp onlyone.cpp
-    "${O2N_SETTINGS_SRC}/kit.cpp" "${O2N_SETTINGS_SRC}/drawings.cpp"
-    "${O2N_SETTINGS_SRC}/script.cpp")
+    "${O2N_SETTINGS_SRC}/kit.cpp" "${O2N_SETTINGS_SRC}/drawings.cpp")
+if(O2N_UI_TOURS)
+    target_sources(pkp2nx-gui PRIVATE "${O2N_SETTINGS_SRC}/script.cpp")
+    target_compile_definitions(pkp2nx-gui PRIVATE O2N_UI_TOURS=1)
+endif()
 add_dependencies(pkp2nx-gui o2n_gui_resources o2n_gui_fetch)
 target_compile_definitions(pkp2nx-gui PRIVATE O2N_UI_DESKTOP=1 O2N_UI_VERSION="${O2N_VERSION}")
 target_include_directories(pkp2nx-gui PRIVATE
