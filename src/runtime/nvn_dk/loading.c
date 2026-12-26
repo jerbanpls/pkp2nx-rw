@@ -572,10 +572,8 @@ static Shown present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_
     g_pres.waited.ring += g_ring_use.waited - waits; /* only what this present waited */
 
     const uint64_t start = armGetSystemTick();
-    if (fg && g_fg_turns.now == O2N_FG_TURNS_HOLD) {
-        o2n_fgpace_hold();
-    } else if (fg && g_fg_turns.now == O2N_FG_TURNS_TIMES) {
-        o2n_fgpace_time();
+    if (fg && g_fg_turns.now != O2N_FG_TURNS_OFF) {
+        o2n_fgpace_hold(g_fg_turns.now == O2N_FG_TURNS_PATIENT);
     }
     image_present(q, w, img);
     g_pres.waited.show += armGetSystemTick() - start;

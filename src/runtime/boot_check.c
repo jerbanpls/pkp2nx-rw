@@ -134,7 +134,7 @@ static const Message k_faults[] = {
      "phase length of 100-60000 ms",
      {0}},
     {O2N_BAD_MARKS, "gpu_marks" ON_OFF, {0}},
-    {O2N_BAD_FG_TURNS, "frame_gen_turns must be off, hold, times or alternate", {0}},
+    {O2N_BAD_FG_TURNS, "frame_gen_turns must be off, hold, patient or alternate", {0}},
     {O2N_BAD_PIC_TIMING, "picture_timing" ON_OFF, {0}},
     {O2N_BAD_READBACK, "gpu_readback" ON_OFF, {0}},
     {O2N_BAD_PASSTHROUGH_TEST, "gpu_passthrough_test" ON_OFF, {0}},

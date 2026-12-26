@@ -145,11 +145,10 @@ CXXFLAGS := $(filter-out -std=gnu11,$(CFLAGS)) -std=gnu++20 -fno-rtti -fno-excep
 #                               the game's vsync needs it too (gfx_service.c)
 #   nwindowQueueBuffer          can keep the game's picture until the display has taken the
 #                               generated one before it (frame_gen_turns hold, nvn_fgpace.c)
-#   bqQueueBuffer               can give a picture the time to show it at (frame_gen_turns times)
 #   dk::detail::Blit2DEngine, Device::calcZcullStorageInfo
 #                               put right on their way into deko3d (third_party/deko3d)
 WRAPPED  := __libnx_exception_entry nvioctlChannel_KickoffPb nvGpuChannelAppendEntry \
-            dkMemBlockDestroy viOpenDisplay nwindowQueueBuffer bqQueueBuffer \
+            dkMemBlockDestroy viOpenDisplay nwindowQueueBuffer \
             _ZN2dk6detail12Blit2DEngineEPNS0_6CmdBufERKNS0_9ImageInfoES5_RKNS0_10BlitParamsEiijj \
             _ZN2dk6detail6Device20calcZcullStorageInfoERNS0_16ZcullStorageInfoEjjj13DkImageFormat8DkMsMode
 

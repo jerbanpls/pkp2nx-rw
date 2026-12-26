@@ -703,9 +703,6 @@ static bool present_generated(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost *
         dkCmdBufBlitImage(q->cb, &v, &all, screen, &all, 0, 0);
         o2n_fgpace_picture(q->cb, true);
         ring_submit(q);
-        if (g_fg_turns.now == O2N_FG_TURNS_TIMES) {
-            o2n_fgpace_time();
-        }
         image_present(q, w, *img);
         o2n_fgpace_queued();
         g_fg_pairs++;

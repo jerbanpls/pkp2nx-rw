@@ -1133,13 +1133,12 @@ void           o2n_fgpace_drawn(DkCmdBuf cb);      /* behind the game's own fram
 void           o2n_fgpace_start(DkDevice dev);
 void           o2n_fgpace_asked(void); /* a present of the game begins */
 void           o2n_fgpace_picture(DkCmdBuf cb, bool generated); /* after its copy */
-void           o2n_fgpace_hold(void);      /* the next image is the game's behind a generated one:
+void           o2n_fgpace_hold(bool patient);      /* the next image is the game's behind a generated one:
                                                the display gets it a refresh after that one */
 void           o2n_fgpace_hand_over(void); /* before anything else goes to the display */
 void           o2n_fgpace_queued(void);
 void           o2n_fgpace_break(void); /* a present without frame generation */
 void           o2n_fgpace_log(bool split);
-void           o2n_fgpace_time(void);      /* the next image carries the time to show it at */
 void           o2n_fgpace_turns_log(uint32_t turns); /* O2N_FG_TURNS_* of these frames */
 
 /* The present gate, several steps a frame, the frame trace (nvn.c). */

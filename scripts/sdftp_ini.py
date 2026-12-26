@@ -71,7 +71,7 @@ CHOICES = (
     ("texture_size", ("full", "2048", "1024", "512", "256", "128"),
      "The Texture size setting's default " + DOCS))
 FAULT_FINDING = (
-    ("frame_gen_turns", "off hold times alternate"),
+    ("frame_gen_turns", "off hold patient alternate"),
     ("picture_timing", "off on"),
     ("gpu_serialize", "off lists calls queues kick own"),
     ("gpu_async_submit", "on off"),

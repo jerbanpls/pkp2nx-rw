@@ -72,7 +72,8 @@ static uint64_t now_ns(void)
 #define TAKEN_AFTER_NS 2000000ull   /* the display takes its pictures just after a refresh */
 #define TAKEN_DONE_NS 1000000ull    /* the GPU has to be done so long before it */
 #define HOLD_LONGEST_NS 85000000ull /* 5 refreshes: then it goes, whatever is known */
-#define HAND_OVER_NS 20000000ull    /* the next present waits no longer */
+#define HAND_OVER_NS 20000000ull    /* the next present waits no longer, */
+#define PATIENT_NS 45000000ull      /* or no longer than this with `patient` */
 
 enum { BY_REFRESH, BY_THREAD_LATE, BY_PRESENT, HAND_OVERS };
 
@@ -88,6 +89,7 @@ static struct {
     uint64_t kept_ns;
     Result last_rc;
     /* the service thread's */
+    uint64_t longest;      /* the next present's wait */
     bool next;             /* the next image is to be kept */
     bool open;             /* picture `number` has no time yet */
     uint64_t number;
@@ -351,7 +353,7 @@ static void history_ask(void)
     g.unmatched += !o2n_fgp_history_take(&g.pace, h, n);
 }
 
-void o2n_fgpace_hold(void)
+void o2n_fgpace_hold(bool patient)
 {
     const uint64_t made = g.pace.made;
     const O2nFgpPic *const x = made > 1 ? o2n_fgp_pic(&g.pace, made - 1) : NULL;
@@ -362,6 +364,7 @@ void o2n_fgpace_hold(void)
     }
     h.before = &g.mark[(made - 2) % O2N_FGP_PICS];
     h.number = made - 1;
+    h.longest = patient ? PATIENT_NS : HAND_OVER_NS;
     h.next = true;
 }
 
@@ -372,7 +375,7 @@ void o2n_fgpace_hand_over(void)
     }
     if (holds()) {
         const uint64_t from = now_ns();
-        while (holds() && now_ns() - from < HAND_OVER_NS) {
+        while (holds() && now_ns() - from < h.longest) {
             (void)o2n_nvn_serve_early();
             svcSleepThread(250000);
         }
@@ -387,109 +390,9 @@ void o2n_fgpace_hand_over(void)
     }
 }
 
-/* --- frame_gen_turns times ------------------------------------------------------------
- * Each picture says when it is to be shown, and nobody here waits. The display
- * queue is Android's: it leaves a picture alone until the time it carries, in
- * nanoseconds of the system's clock, which is also the clock of the times that
- * the queue tells. Whether Nintendo's keeps to that is what the log shows.
- *   A frame's two pictures get neighbouring refreshes, and each frame begins
- * where the one before it ended. Only a frame that cannot be done by then
- * begins later, by whole refreshes. The time is half a refresh before the one
- * that is meant, so that a small error of the clock does not matter. */
-
-#define TIMES_DROP 32u /* how slowly the guess of the GPU's time comes down */
-
-static struct {
-    uint64_t next;       /* for the next image, 0: none */
-    uint64_t last;       /* the refresh meant for the newest picture, 0: none */
-    uint64_t need;       /* from the present of a generated picture to the GPU's end of it */
-    uint64_t taken_from; /* pictures whose need is known */
-    uint32_t n, late, unsure;
-    uint64_t slack_ns;
-} s;
-
-Result __real_bqQueueBuffer(Binder *b, s32 buf, const BqBufferInput *in, BqBufferOutput *out);
-Result __wrap_bqQueueBuffer(Binder *b, s32 buf, const BqBufferInput *in, BqBufferOutput *out);
-Result __wrap_bqQueueBuffer(Binder *b, s32 buf, const BqBufferInput *in, BqBufferOutput *out)
-{
-    NWindow *const window = g_o2n_gfx.window;
-    if (!s.next || !window || b != &window->bq) {
-        return __real_bqQueueBuffer(b, buf, in, out);
-    }
-    BqBufferInput with = *in;
-    with.timestamp = (s64)s.next;
-    s.next = 0;
-    return __real_bqQueueBuffer(b, buf, &with, out);
-}
-
-/* Up at once, down slowly. */
-static void times_learn(void)
-{
-    const uint64_t made = g.pace.made;
-    uint64_t i = s.taken_from;
-    i = made > O2N_FGP_PICS && i < made - O2N_FGP_PICS ? made - O2N_FGP_PICS : i;
-    for (; i < made; i++) {
-        const O2nFgpPic *const x = o2n_fgp_pic(&g.pace, i);
-        if (x && x->generated) {
-            if (!x->done || !x->queued) {
-                break;
-            }
-            const uint64_t took = x->done > x->queued ? x->done - x->queued : 0;
-            s.need = took > s.need ? took : s.need - (s.need - took) / TIMES_DROP;
-        }
-    }
-    s.taken_from = i;
-}
-
-void o2n_fgpace_time(void)
-{
-    const uint64_t made = g.pace.made;
-    const O2nFgpPic *const x = runs() && made ? o2n_fgp_pic(&g.pace, made - 1) : NULL;
-    const uint64_t n = __atomic_load_n(&g.ticks.n, __ATOMIC_ACQUIRE);
-    const uint64_t period = __atomic_load_n(&g.ticks.period, __ATOMIC_ACQUIRE);
-    s.next = 0;
-    if (!x || !n || !period || !__atomic_load_n(&g.ticking, __ATOMIC_ACQUIRE)) {
-        s.last = 0;
-        s.unsure++;
-        return;
-    }
-    const uint64_t tick = g.ticks.at[(n - 1) % O2N_FGP_TICKS];
-    const uint64_t after = s.last ? s.last + period : 0; /* the one behind the last picture */
-    uint64_t at = after;
-    if (x->generated || !s.last) {
-        times_learn();
-        const uint64_t ready = now_ns() + s.need + TAKEN_DONE_NS;
-        const uint64_t soonest = tick + (ready > tick ? (ready - tick + period - 1) / period : 0) * period;
-        /* `after` was counted from an older refresh: a quarter is for that. */
-        if (!s.last || soonest > after + period / 4 || after > soonest + 4 * period) {
-            at = soonest;
-            s.late += s.last != 0;
-        } else {
-            /* on today's grid */
-            at = tick + (after > tick ? (after - tick + period / 2) / period : 0) * period;
-            s.slack_ns += at - soonest < 8 * period ? at - soonest : 0;
-        }
-    }
-    s.last = at;
-    s.next = at - period / 2;
-    s.n++;
-}
-
-static void times_log(void)
-{
-    O2N_INFO_LONG("NVN: frame gen turns: times: %u pictures got one, %u frames began later than "
-                  "right behind the one before, %u had none; a generated picture is taken to need "
-                  "%lu us after its present; %lu us to spare a frame",
-                  s.n, s.late, s.unsure, (unsigned long)(s.need / 1000u),
-                  (unsigned long)(s.slack_ns / 1000u / (s.n > 1 ? s.n / 2 : 1)));
-    s.n = s.late = s.unsure = 0;
-    s.slack_ns = 0;
-}
-
 void o2n_fgpace_turns_log(uint32_t turns)
 {
-    static const char *const k_name[] = {"off", "hold", "times"};
-    times_log();
+    static const char *const k_name[] = {"off", "hold", "patient"};
     mutexLock(&h.lock);
     const uint32_t n = h.ways[BY_REFRESH] + h.ways[BY_THREAD_LATE] + h.ways[BY_PRESENT];
     O2N_INFO_LONG("NVN: frame gen turns: it was %s in these frames; game's pictures handed over "
@@ -512,7 +415,6 @@ void o2n_fgpace_queued(void)
 {
     O2nFgpPic *x = runs() && g.pace.made ? o2n_fgp_pic(&g.pace, g.pace.made - 1) : NULL;
     h.next = false;
-    s.next = 0;
     if (!x || !x->asked || x->queued) {
         return;
     }
@@ -531,7 +433,6 @@ void o2n_fgpace_queued(void)
 
 void o2n_fgpace_break(void)
 {
-    s.last = 0;
     if (runs()) {
         o2n_fgp_break(&g.pace);
     }

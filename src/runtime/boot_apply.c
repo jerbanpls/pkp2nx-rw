@@ -545,8 +545,8 @@ static void apply_gpu_aids(void)
     if (gi->fg_turns) {
         static const char *const k_turns[] = {"hold: the game's picture is handed over after the "
                                               "display took the generated one",
-                                              "times: each picture carries the time to show it at",
-                                              "alternate: off, hold and times in turns"};
+                                              "patient: hold, and the next present waits longer for it",
+                                              "alternate: off, hold and patient in turns"};
         PROFILE("frame_gen_turns: %s", k_turns[gi->fg_turns - 1]);
     }
     if (gi->picture_timing) {

@@ -123,9 +123,9 @@ typedef enum {
 /* GPU and timing switches: the values of the members of the same name. A
    value named ALTERNATE takes turns between the other two, to compare them. */
 /* frame_gen_turns: how each of frame generation's two pictures gets a refresh of its own:
-   nothing done for it; the second is handed over after the first was taken; both carry the
-   time to be shown at. alternate: the three in turns, to compare. */
-enum { O2N_FG_TURNS_OFF, O2N_FG_TURNS_HOLD, O2N_FG_TURNS_TIMES, O2N_FG_TURNS_ALTERNATE };
+   nothing done for it; the second is handed over after the first was taken (hold); the same,
+   and the next present waits longer for that (patient). alternate: the three in turns, to compare. */
+enum { O2N_FG_TURNS_OFF, O2N_FG_TURNS_HOLD, O2N_FG_TURNS_PATIENT, O2N_FG_TURNS_ALTERNATE };
 enum { O2N_BARRIER_L2_OFF, O2N_BARRIER_L2_ON, O2N_BARRIER_L2_ALTERNATE };
 enum { O2N_BIND_CACHE_OFF, O2N_BIND_CACHE_ON, O2N_BIND_CACHE_ALTERNATE };
 enum { O2N_GS_FOLD_OFF, O2N_GS_FOLD_ON, O2N_GS_FOLD_ALTERNATE };
