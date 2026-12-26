@@ -156,6 +156,8 @@ bool decode_pack(const std::vector<uint8_t>& p, GameTables& out, std::string* ke
             ok = read_strings(b, n, t.frames);
         } else if (tag == "FILT") {
             ok = read_strings(b, n, t.filters);
+        } else if (tag == "VILL") {
+            ok = read_strings(b, n, t.villagers);
         } else {
             return fail(why, "name pack has an unknown part " + tag);
         }
@@ -232,4 +234,5 @@ std::string NameTables::reaction(int id) const { return pick(t_.reactions, id, "
 std::string NameTables::photo_op(int id) const { return pick(t_.photo_ops, id, "Photo op"); }
 std::string NameTables::frame(int id) const { return pick(t_.frames, id, "Frame"); }
 std::string NameTables::filter(int id) const { return pick(t_.filters, id, "Filter"); }
+std::string NameTables::villager(int id) const { return pick(t_.villagers, id, "Villager"); }
 }

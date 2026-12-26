@@ -440,6 +440,15 @@ bool CommonSave::flag(int index) const
     return (flags_bytes()[index >> 3] & (1 << (index & 7))) != 0;
 }
 
+int CommonSave::bag_open() const
+{
+    if (!has_flags()) {
+        return kMainInventoryCount;
+    }
+    // As the game counts them (3.0.0, main+0x317ac8): the largest bag received decides.
+    return flag(66) ? 120 : flag(65) ? 90 : flag(64) ? 60 : flag(63) ? 30 : 20;
+}
+
 void CommonSave::set_flag(int index, bool value)
 {
     if (index < 1 || index >= kFlagCount) {

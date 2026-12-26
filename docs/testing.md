@@ -128,12 +128,12 @@ test also needs the log steps above.
 - **Setup:** back up your save with JKSV as well, once. Close the game. Settings app → **Saves**.
 - **Steps:**
   1. Choose **Back up now**. The backup appears in the list with today's date.
-  2. Press X on it. Change one thing and save. Go back: the list has an **Edited copy**.
+  2. Press A on it, then **Edit a copy of it**. Change one thing, press X, then **Save as a new
+     backup**. The list now has an **Edited copy**.
   3. Restore the edited copy. Start the game, check the change, and close the game.
   4. Restore the backup marked **Before a restore**, and check that the change is gone.
-  5. In the editor also try **Wheels, Dive and food boosts** (swap two wheel slots, unlock
-     Dive) and a list's **choose single entries** (unlock one entry, then **Take
-     back last unlock**).
+  5. In the editor also try **Bag** (add an item by its name), **Wheels** (swap two places) and a
+     list of the **Catalog** (unlock one entry, then **Take back the last unlock**).
 - **Should happen:** each step says that it finished, and the game loads the save you restored.
   While the game is open the page offers to close it and changes nothing before that.
 - **Send:** a photo of any odd screen or error, and the logs.

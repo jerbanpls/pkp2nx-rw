@@ -113,7 +113,8 @@ Press A on a backup for what you can do with it:
   always backed up first; it appears in the list as **Before a restore**. If the app is closed or
   the power goes during a restore, your save stays as it was or is the restored one, never a mix.
   Open the Saves page again and it tells you.
-- **Edit a copy** opens the save editor. It saves your changes as a new backup;
+- **Edit a copy of it** opens the save editor: player, bag, villagers, moves, wheels and catalog. Items
+  and villagers are listed by name, from your own game files. It saves your changes as a new backup;
   restore that one to play with them.
 - **Delete** removes that backup from the SD card, after a question. It cannot be brought back. The
   save you play with is not touched.

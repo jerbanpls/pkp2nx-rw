@@ -145,11 +145,11 @@ std::string strip_tags(const std::string& s)
 
 // Table numbers per entry count (see ArchiveLayout).
 const ArchiveLayout kLayouts[] = {
-    { 11783, false, 853, 4600, 2, 64, 28, 0, 4453, 3001, false, false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { 11783, false, 853, 4600, 2, 64, 28, 0, 4453, 3001, false, false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
     { 12298, true, 983, 4600, 3, 68, 34, 0x3A, 4645, 3001, true, true, 40, 80, 0x41, 0x4D, 41, 42, 44, 34, 51, 1066,
-      493, 490, 4933, 4537, 4942, 2332, 5059, 4870, 4141 },
+      493, 490, 4933, 4537, 4942, 2332, 5059, 4870, 4141, 2260 },
     { 12897, true, 1097, 6000, 3, 56, 34, 0x2E, 4914, 4000, true, false, 44, 84, 0x46, 0x52, 45, 46, 48, 38, 55, 1186,
-      551, 548, 5211, 4797, 5220, 5373, 5337, 5148, 4356 },
+      551, 548, 5211, 4797, 5220, 5373, 5337, 5148, 4356, 2439 },
 };
 }
 
@@ -547,6 +547,11 @@ GameTables build_tables(GameArchive& a, const std::string& language)
     t.photo_ops = text_table(a, l->photo_names + lang, 101, 8, 128, "photo");
     t.frames = text_table(a, l->frame_names + lang, 64, 8, 64, "photo");
     t.filters = text_table(a, l->filter_names + lang, 16, 8, 16, "photo");
+    t.villagers = text_table(a, l->villager_names + lang, 1024, 8, 1024, "villager");
+    for (std::string& v : t.villagers) {
+        v = strip_tags(v);
+    }
+    t.villagers.insert(t.villagers.begin(), 4, "");
     return t;
 }
 
@@ -616,6 +621,7 @@ std::vector<uint8_t> encode_pack(const GameTables& t, const std::string& key)
         add("PHOT", strings(t.photo_ops));
         add("FRAM", strings(t.frames));
         add("FILT", strings(t.filters));
+        add("VILL", strings(t.villagers));
     }
     section(o, "END.", {});
     return o;

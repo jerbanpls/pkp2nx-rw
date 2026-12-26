@@ -1,8 +1,8 @@
 # PokoHexNX name tables
 
 The save editor in PKP2NX Settings (PokoHexNX, a translation of PokoHex by
-berichan, GPL-3.0) shows item, Pokedex, habitat, move, reaction and photo
-names, and needs a few of the game's parameter tables. None of them ships
+berichan, GPL-3.0) shows item, Pokedex, habitat, move, reaction, photo and
+villager names, and needs a few of the game's parameter tables. None of them ships
 with PKP2NX. The console builds them from the game files you already copied
 to the SD card, the first time the editor opens, and keeps the result on
 your card.
@@ -34,7 +34,7 @@ Any other count is refused with its number in the message; table numbers are
 never guessed. The 3.0.0 numbers were found by table shape in a 3.0.0 dump and
 checked against known item, move and Pokedex names.
 
-## Pack format (version 1)
+## Pack format (version 2)
 
 Little endian. `"PKHXTBL1"`, u32 format version, u32 entry count of the
 archive, then sections until `END.`: a 4-byte tag, a u32 body size, the body.
@@ -51,6 +51,7 @@ A table the version does not have is left out.
 | `DEXR` | words: the dex table row of each Pokedex slot (0xFFFF: none) |
 | `RECI`, `COOK` | words: the item of each recipe / cooking variant |
 | `DEXN`, `HABN`, `SKIL`, `REAC`, `PHOT`, `FRAM`, `FILT` | strings |
+| `VILL` | strings: one per villager number of a save |
 
 Strings: u32 count, then each UTF-8 string ending in a 0 byte. Words: u32
 count, then u16 values.

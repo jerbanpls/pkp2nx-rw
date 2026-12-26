@@ -39,6 +39,12 @@ enum class Mark
     Half,
     Tick,
     Waves, // a wireless connection
+    Person,
+    Bag,
+    House,
+    Bolt,
+    Wheel,
+    Book,
 };
 
 // A line drawing in a square.

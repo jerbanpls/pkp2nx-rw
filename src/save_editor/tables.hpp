@@ -45,6 +45,7 @@ class NameTables
     std::string photo_op(int id) const;
     std::string frame(int id) const;
     std::string filter(int id) const;
+    std::string villager(int id) const;
 
     bool has_paint() const { return !t_.item_paint.empty(); }
     bool has_map() const { return !t_.map_parts.empty(); }

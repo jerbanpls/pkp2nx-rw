@@ -502,8 +502,7 @@ void EditSession::need_item(int slot, long id)
                                                      : id > 0 && id <= long(kItemIdMask) &&
                                                            facts_.item_named(uint16_t(id));
     if (!known && id != common_->item(slot).id()) {
-        throw SaveError("The game has no item " + std::to_string(id) +
-                        ". Look up its number with Find an item.");
+        throw SaveError("The game has no item " + std::to_string(id) + ".");
     }
 }
 
@@ -677,13 +676,6 @@ std::vector<int> EditSession::villagers() const
     return out;
 }
 
-static std::string villager_label(int i)
-{
-    char b[24];
-    std::snprintf(b, sizeof b, "Villager %04d", i);
-    return b;
-}
-
 void EditSession::set_friendship(int villager, int value)
 {
     need_group("Villagers");
@@ -696,7 +688,7 @@ void EditSession::set_friendship(int villager, int value)
         throw SaveError("Enter friendship points between 0 and " + std::to_string(top) + ".");
     }
     common_->set_friendship(villager, uint16_t(value));
-    note("friendship " + std::to_string(villager), villager_label(villager) + " friendship",
+    note("friendship " + std::to_string(villager), names_.villager(villager) + ", friendship",
          std::to_string(before), std::to_string(value));
 }
 

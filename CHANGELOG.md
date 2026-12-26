@@ -64,7 +64,9 @@ are kept.
 - **An incomplete copy of the add-on content (DLC)** is said at the start, with what to do.
 - **Updates on the Switch:** leaving the page during a download is safe, the console stays awake,
   and an update that was cut off starts again cleanly.
-- **Save editor:** B asks before it drops your changes.
+- **The save editor has the new look:** a start page, and one page each for player, bag, villagers, moves,
+  wheels and catalog. Villagers and items have their names, you add an item by searching for it,
+  and only bag slots you have unlocked are filled. **+** and B ask before they drop your changes.
 - **The last run's text** says so when the game ran out of memory, when the firmware is too old, or
   when a setting on the SD card stops the game.
 - **Consoles fitted with 8 GB of memory: the game keeps to what a normal Switch has.** With large

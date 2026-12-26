@@ -231,6 +231,14 @@ static void test_common_201()
     CHECK(s.flag(9) && s.data()[l.flags + 1] == 2);
     s.set_flag(9, false);
     CHECK(!s.flag(9) && throws([&] { s.flag(0); }) && throws([&] { s.flag(250); }));
+    // The bag grows with the flags 63 to 66; the largest one decides.
+    CHECK(s.bag_open() == 20);
+    s.set_flag(63, true);
+    CHECK(s.bag_open() == 30);
+    s.set_flag(66, true);
+    CHECK(s.bag_open() == 120);
+    s.set_flag(63, false);
+    s.set_flag(66, false);
 
     // Abilities: learning fills the first empty wheel slot; Surf needs its flag.
     s.learn_skill(2);
@@ -313,7 +321,7 @@ static void test_other_versions()
     CHECK(s.item(3).count() == 2 && s.item(3).paint_count() == 0);
     CHECK(!s.has_villagers() && throws([&] { s.friendship(0); }));
     CHECK(!s.has_abilities() && throws([&] { s.learn_skill(1); }));
-    CHECK(!s.has_flags() && throws([&] { s.flag(1); }));
+    CHECK(!s.has_flags() && throws([&] { s.flag(1); }) && s.bag_open() == 120);
     CHECK(!s.has_catalogue() && throws([&] { s.unlock_all(CatalogueType::Pokedex); }));
     CHECK(!s.has_photo_history() && throws([&] { s.photo_completed(1); }));
 

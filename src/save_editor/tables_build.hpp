@@ -101,6 +101,7 @@ struct ArchiveLayout {
     int parts, parts_stride, part_colors, part_patterns, variations, sizes, models, blocks, buildings;
     int dex, recipes, cooking;
     int dex_names, habitat_names, skill_names, reaction_names, photo_names, frame_names, filter_names;
+    int villager_names; // its rows start at villager number 4
 };
 const ArchiveLayout* archive_layout(int entry_count);
 
@@ -120,6 +121,7 @@ struct GameTables {
     std::vector<uint16_t> recipes;      // 1500
     std::vector<uint16_t> cooking;      // 101
     std::vector<std::string> dex, habitats, skills, reactions, photo_ops, frames, filters;
+    std::vector<std::string> villagers; // by the number a save has for each
 };
 
 // Reads every table PokoHex reads, in one language. Throws SaveError.
@@ -128,7 +130,7 @@ GameTables build_tables(GameArchive& a, const std::string& language);
 
 // The pack file the editor loads (docs/pokohexnx.md): "PKHXTBL1", u32
 // format version, then sections. Returns its bytes.
-constexpr uint32_t kPackVersion = 1;
+constexpr uint32_t kPackVersion = 2;
 // `key` (GameArchive::key) is stored in the pack, so a changed game rebuilds it.
 std::vector<uint8_t> encode_pack(const GameTables& t, const std::string& key = "");
 // The key stored in a pack's bytes; empty when they are not a pack of this format.

@@ -203,6 +203,36 @@ void MarkPicture::draw(NVGcontext* vg, float x, float y, float w, float, brls::S
             dot(vg, 24, 38, 3.2f, ink);
             nvgBeginPath(vg);
             break;
+        case Mark::Person:
+            nvgCircle(vg, 24, 16, 8);
+            nvgMoveTo(vg, 8, 41);
+            nvgBezierTo(vg, 9, 24, 39, 24, 40, 41);
+            break;
+        case Mark::Bag:
+            line(vg, {{10, 17}, {38, 17}, {41, 41}, {7, 41}, {10, 17}});
+            nvgMoveTo(vg, 17, 22);
+            nvgBezierTo(vg, 16, 3, 32, 3, 31, 22);
+            break;
+        case Mark::House:
+            line(vg, {{6, 24}, {24, 8}, {42, 24}});
+            line(vg, {{11, 21}, {11, 41}, {37, 41}, {37, 21}});
+            line(vg, {{20, 41}, {20, 30}, {28, 30}, {28, 41}});
+            break;
+        case Mark::Bolt:
+            line(vg, {{27, 6}, {11, 27}, {23, 27}, {20, 42}, {37, 20}, {25, 20}, {27, 6}});
+            break;
+        case Mark::Wheel:
+            nvgCircle(vg, 24, 24, 18);
+            nvgMoveTo(vg, 31, 24);
+            nvgCircle(vg, 24, 24, 6);
+            for (const auto& [dx, dy] : {std::pair{0, -1}, {0, 1}, {-1, 0}, {1, 0}})
+                line(vg, {{24.0f + 6 * dx, 24.0f + 6 * dy}, {24.0f + 18 * dx, 24.0f + 18 * dy}});
+            break;
+        case Mark::Book:
+            line(vg, {{24, 13}, {24, 41}});
+            line(vg, {{24, 13}, {17, 9}, {6, 9}, {6, 36}, {17, 36}, {24, 41}, {31, 36}, {42, 36}, {42, 9},
+                      {31, 9}, {24, 13}});
+            break;
     }
     nvgStroke(vg);
     nvgRestore(vg);

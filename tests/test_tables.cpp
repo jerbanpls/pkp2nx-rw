@@ -46,6 +46,7 @@ static GameTables sample(bool full)
         t.photo_ops = { "Pose A" };
         t.frames = { "Plain" };
         t.filters = { "Sepia Test" };
+        t.villagers = { "", "", "", "", "", "Neighbor" };
     }
     return t;
 }
@@ -80,6 +81,7 @@ static void check_numeric(const NameTables& n)
     CHECK(n.photo_op(0) == "Photo op 0");
     CHECK(n.frame(0) == "Frame 0");
     CHECK(n.filter(0) == "Filter 0");
+    CHECK(n.villager(5) == "Villager 5");
     CHECK(!n.has_paint() && !n.has_map());
 }
 
@@ -102,7 +104,7 @@ int main(int argc, char** argv)
         CHECK(t.dex_rows == s.dex_rows && t.recipes == s.recipes && t.cooking == s.cooking);
         CHECK(t.dex == s.dex && t.habitats == s.habitats && t.skills == s.skills);
         CHECK(t.reactions == s.reactions && t.photo_ops == s.photo_ops);
-        CHECK(t.frames == s.frames && t.filters == s.filters);
+        CHECK(t.frames == s.frames && t.filters == s.filters && t.villagers == s.villagers);
 
         std::string path = dir + "/good.pack";
         CHECK(write_file(path, good));

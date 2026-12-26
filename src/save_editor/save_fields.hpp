@@ -189,6 +189,9 @@ class CommonSave
     // Function flags 1..249.
     bool flag(int index) const;
     void set_flag(int index, bool value);
+    // How many of the bag's kMainInventoryCount slots the player can use: the first ones. All where
+    // the flags of the larger bags are not known.
+    int bag_open() const;
 
     // Abilities: skills 0..63, reactions 0..127, the wheels.
     static bool skill_public(int i) { return (i >= 1 && i <= 6) || (i >= 10 && i <= 13); }

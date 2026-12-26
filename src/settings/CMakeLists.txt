@@ -110,7 +110,7 @@ list(TRANSFORM O2N_SAVE_EDITOR REPLACE "^(.+)$" "${O2N_ROOT}/src/save_editor/\\1
 add_executable(o2n-settings
     main.cpp kit.cpp drawings.cpp tiles.cpp
     games.cpp home.cpp install.cpp install_page.cpp game_tab.cpp langpack.cpp console_tab.cpp remove_page.cpp # the pages
-    saves_page.cpp saves.cpp saves_restore.cpp save_tab.cpp installed_game.cpp
+    saves_page.cpp saves.cpp saves_restore.cpp save_tab.cpp editor_pages.cpp installed_game.cpp
     ${O2N_SAVE_EDITOR}
     "${O2N_ROOT}/src/runtime/romfs_list.c" # what the runtime takes of a language pack
     script.cpp)
