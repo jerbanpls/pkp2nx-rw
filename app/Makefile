@@ -165,7 +165,7 @@ LIBPATHS := $(foreach folder,$(LIBDIRS),-L$(folder)/lib) -L$(BUILD)
 # (romfs.o does call newlib, in what boot does before the game runs.)
 # tests/test_game_thread_objects.py looks through the objects of this list.
 GAME_THREAD_OBJS := gate.o ipc.o ipc_msg.o ipc_table.o ipc_am.o ipc_media.o ipc_fs.o ipc_net.o \
-                    iface.o gfx.o gfx_hooks.o crash.o s2only.o gamelog.o gift.o readplan.o \
+                    iface.o gfx.o gfx_hooks.o crash.o s2only.o mouse.o usb_mouse.o gamelog.o gift.o readplan.o \
                     zerofill.o commit.o commit_wait.o nvn_cmd.o romfs.o romfs_io.o romfs_ring.o \
                     log.o util.o donespans.o
 $(GAME_THREAD_OBJS): CFLAGS += -mgeneral-regs-only -fno-tree-loop-distribute-patterns

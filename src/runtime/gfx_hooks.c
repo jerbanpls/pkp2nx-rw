@@ -567,6 +567,7 @@ static const O2nHookDef k_hooks[] = {
     {"_ZN2nn3hid15GetNmouseStatesEPiPNS0_11NmouseStateEiNS0_12NmouseHandleE", FN(o2n_s2_nmouse_states)},
     {"_ZN2nn3hid32SetNmouseButtonConfigJoyLeftJcmsERKNS0_29NmouseButtonConfigJoyLeftJcmsE", FN(o2n_s2_nmouse_config)},
     {"_ZN2nn3hid33SetNmouseButtonConfigJoyRightJcmsERKNS0_30NmouseButtonConfigJoyRightJcmsE", FN(o2n_s2_nmouse_config)},
+    {O2N_S2_PAD_JOY_DUAL, FN(o2n_s2_npad_joy_dual)},
 
     {"_ZN2nn4nifm24GetCurrentNetworkProfileEPNS0_20NetworkProfileDataV2E", FN(o2n_s2_nifm_current_profile)},
     {O2N_S2_EV_NIFM_AVAILABLE, FN(o2n_s2_nifm_available)},

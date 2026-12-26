@@ -14,6 +14,9 @@
     "_ZN2nn4nifm6detail24GetGeneralServicePointerEPNS_2sf13SharedPointerINS1_15IGeneralServiceEEE"
 #define O2N_S2_NIFM_CONVERT_V1 \
     "_ZN2nn4nifm6detail37ConvertNetworkProfileDataToNifmFromSfEPNS0_20NetworkProfileDataV2ERKNS1_2sf20NetworkProfileDataV1E"
+#define O2N_S2_MOUSE_START "_ZN2nn3hid6detail15InitializeMouseEv" /* returns its result */
+#define O2N_S2_PAD_JOY_DUAL "_ZN2nn3hid12GetNpadStateEPNS0_16NpadJoyDualStateERKj"
+#define O2N_S2_PADS_JOY_DUAL "_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyDualStateEiRKj"
 #define O2N_S2_EV_NIFM_AVAILABLE "_ZN2nn4nifm18IsNetworkAvailableEv"
 #define O2N_S2_EV_NIFM_ADDRESS "_ZN2nn4nifm26GetCurrentPrimaryIpAddressEPNS_6socket6InAddrE"
 #define O2N_S2_EV_NTC_RESULT \
@@ -87,7 +90,7 @@ void o2n_s2_jcms_state(void *out, const uint32_t *handle);
 /* several at once */
 int o2n_s2_jcms_states(void *out, int n, const uint32_t *handle);
 
-/* ---- the controllers used as mice (nmouse) ---- */
+/* ---- the controllers used as mice (nmouse): usb_mouse.c ---- */
 
 void o2n_s2_nmouse_initialize(void *work, size_t size, int w, int h);
 void o2n_s2_nmouse_finalize(void);
@@ -99,6 +102,8 @@ int o2n_s2_nmouse_handles(void *out, int n, uint32_t id);
 bool o2n_s2_nmouse_types(uint32_t *out, uint64_t handle);
 bool o2n_s2_nmouse_states(int *count, void *out, int n, uint64_t handle);
 void o2n_s2_nmouse_config(const void *config);
+/* The state of two detached Joy-Cons, with the clicks of the mouse. */
+void o2n_s2_npad_joy_dual(void *out, const uint32_t *id);
 
 /* ---- network status (nifm) ---- */
 

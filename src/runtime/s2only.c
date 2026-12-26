@@ -48,14 +48,8 @@ static int64_t days_from_civil(int64_t y, int m, int d) {
     return era * 146097 + doe - 719468;
 }
 
-static uint64_t system_tick(void) {
-    uint64_t t;
-    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(t));
-    return t;
-}
-
 static int64_t game_clock(void) {
-    return g_clock_target + (int64_t)((system_tick() - g_clock_tick0) / TICK_HZ);
+    return g_clock_target + (int64_t)((o2n_system_tick() - g_clock_tick0) / TICK_HZ);
 }
 
 static uint32_t console_time(int64_t *out) {
@@ -137,7 +131,7 @@ uint32_t o2n_s2_stpl_guest_hold(void) {
     return 0u;
 }
 
-/* nn::hid Jcms / Nmouse */
+/* nn::hid Jcms. Nmouse, the pointer: usb_mouse.c */
 void o2n_s2_jcms_initialize(void *work, size_t size) {
     S2_ONCE("nn::hid::InitializeJcms: no Joy-Con 2 mouse sensor on a Switch 1");
 }
@@ -171,45 +165,6 @@ int o2n_s2_jcms_states(void *out, int n, const uint32_t *handle) {
 
 void o2n_s2_jcms_stop(const uint32_t *handle) {
     S2_ONCE("nn::hid::StopJcms: no sensor to stop");
-}
-
-void o2n_s2_nmouse_initialize(void *work, size_t size, int w, int h) {
-    S2_ONCE("nn::hid::InitializeNmouse: no Joy-Con 2 mouse pointer on a Switch 1");
-}
-
-void o2n_s2_nmouse_finalize(void) {
-    S2_ONCE("nn::hid::FinalizeNmouse: nothing to release");
-}
-
-void o2n_s2_nmouse_sources(uint32_t types) {
-    S2_ONCE("nn::hid::SetMergedNmouseSourceTypes: no device");
-}
-
-bool o2n_s2_nmouse_merged(uint64_t *out) {
-    S2_ONCE("nn::hid::GetMergedNmouseHandle: handle 0, with no states");
-    if (out) *out = 0ull;
-    return true;
-}
-
-int o2n_s2_nmouse_handles(void *out, int n, uint32_t id) {
-    S2_ONCE("nn::hid::GetNmouseHandles: none");
-    return 0;
-}
-
-bool o2n_s2_nmouse_types(uint32_t *out, uint64_t handle) {
-    S2_ONCE("nn::hid::GetNmouseTypeSet: none");
-    if (out) *out = 0u;
-    return true;
-}
-
-bool o2n_s2_nmouse_states(int *count, void *out, int n, uint64_t handle) {
-    S2_ONCE("nn::hid::GetNmouseStates: none");
-    if (count) *count = 0;
-    return true;
-}
-
-void o2n_s2_nmouse_config(const void *config) {
-    S2_ONCE("nn::hid::SetNmouseButtonConfigJoy*Jcms: no sensor to configure");
 }
 
 /* Whether a method of the SDK sends nifm command 5: its thunk has both the size
@@ -282,7 +237,7 @@ void o2n_s2_start(const O2nS2Sdk *sdk, bool online, uint32_t clock_date) {
         g_clock_target = days_from_civil(clock_date / 10000u,
                                          (int)((clock_date / 100u) % 100u),
                                          (int)(clock_date % 100u)) * 86400 + 12 * 3600;
-        g_clock_tick0 = system_tick();
+        g_clock_tick0 = o2n_system_tick();
     }
     O2N_INFO("s2only: online events %s; game clock %s%04u-%02u-%02u%s; the console's user clock function %s",
              online ? "on" : "off",

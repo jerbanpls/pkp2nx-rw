@@ -24,6 +24,7 @@
 #include "o2n/modhook.h"
 #include "o2n/player.h"
 #include "o2n/s2only.h"
+#include "o2n/usb_mouse.h"
 #include "o2n/upscale.h"
 #include "o2n/zerofill.h"
 
@@ -258,6 +259,9 @@ static bool hook_wanted(const char *name)
     if (strncmp(name, "_ZN2nn4bcat", 11) == 0) { /* Mystery Gift (o2n/gift.h) */
         return cfg->online_events && o2n_gift_cache()->files > 0;
     }
+    if (strcmp(name, O2N_S2_PAD_JOY_DUAL) == 0) {
+        return o2n_usb_mouse_possible();
+    }
     for (size_t k = 0; k < O2N_ARRAY_SIZE(k_needs); k++) {
         if (strcmp(name, k_needs[k].name) == 0) {
             return (k_needs[k].online && cfg->online_events) ||
@@ -386,6 +390,7 @@ static void sdk_functions(void)
         }
         nifmExit();
     }
+    o2n_usb_mouse_start(symbol(O2N_S2_MOUSE_START, false), symbol(O2N_S2_PADS_JOY_DUAL, false));
     o2n_mods_set_cloud(g_boot.cfg->cloud_host, g_boot.cfg->cloud_time_port);
     g_o2n_gfx_sdk.attach_event = symbol(O2N_SDK_ATTACH_EVENT, false);
 }

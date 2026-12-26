@@ -97,3 +97,15 @@ static inline void o2n_wr64(void *p, uint64_t v)
 {
     __builtin_memcpy(p, &v, sizeof(v));
 }
+
+/* ---- time ---- */
+
+#ifdef __aarch64__
+/* The console's clock, 19200000 ticks a second. */
+static inline uint64_t o2n_system_tick(void)
+{
+    uint64_t t;
+    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(t));
+    return t;
+}
+#endif
