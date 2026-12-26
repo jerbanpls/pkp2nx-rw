@@ -6,7 +6,9 @@ released.
 
 ## PKP1.4.1
 
-Smoother frame generation, clearer pictures at a lower resolution, and an easier save editor.
+The three game bugs that Pokopia's own 3.0.1 update fixes are now fixed in PKP2NX for game version
+3.0.0. This version also brings smoother frame generation, clearer pictures at a lower resolution,
+and an easier save editor.
 
 You must own the game and supply your own dump. No game data is included.
 
@@ -45,14 +47,21 @@ choices works without building shaders again.
 - **Clearer Names:** **Picture** is now **Graphics Settings**, **This App** is **App Settings**,
   **Steady Speed** is **Prioritize Performance**, and **Always Sharp** is **Prioritize Graphics**.
 
-### Fixes
+### Game Bugs Fixed: The Same Three as Game Version 3.0.1
+
+Pokopia's 3.0.1 update fixes three bugs, and PKP2NX does not support that update yet. We made our own
+fixes for all three, so **stay on 3.0.0: you are not missing these fixes.** They are always on, and
+there is nothing to set up.
 
 - **Snowflake Party Cooking Pot:** You can cook at it right away. The game used to keep it closed
-  until you finished the "Time to Party!" request for the other cooking pot.
-- **Professor Tangrowth's Accessories:** You can take an accessory off Professor Tangrowth again,
-  even if the game stopped offering it.
+  until you finished the "Time to Party!" request in Rocky Ridges.
+- **Professor's Headpiece:** Professor Tangrowth could get stuck wearing it. If that happened in your
+  save, stand next to him and press **Y** to take it off. This works for his other accessories too.
 - **Photo Challenge Text:** The English text of the 100,000-point challenge asked for 10,000 points.
   It now shows the right number.
+
+### PKP2NX Fixes
+
 - **Frame Generation:** About half of the extra frames never reached the screen. In our test on a
   Switch V1, 0.2% are lost now. It is still experimental and off by default.
 - **Bilinear + Sharpening:** This choice made no visible difference. It now sharpens the picture when
@@ -65,8 +74,9 @@ choices works without building shaders again.
 
 - **Frame Generation:** Buttons react a little later while it is on.
 - **USB Mouse:** Not tested with a real mouse. If yours does not work, please tell us which one it is.
+- **Fan:** Tested on a Switch V2 in handheld mode only.
 - **Game Version 3.0.1 and Newer:** Not supported yet. We are preparing PKP2NX for it. Stay on 3.0.0
-  for now. If you choose a newer update, the desktop app now tells you before it builds anything.
+  for now; its three fixes are already in PKP1.4.1. If you choose a newer update, the desktop app now tells you before it builds anything.
 - **Loading Pauses:** The game may pause for about 0.5 to 1.5 seconds when a new area loads.
 - **Docked Mode and OLED Models:** These have not been tested.
 - **Everything Else:** The other known issues of [PKP1.4](#pkp14) still apply.
