@@ -4,8 +4,9 @@
 // sharpens in one pass.
 // Copyright (c) 2025, Qualcomm Innovation Center, Inc. All rights reserved.
 // SPDX-License-Identifier: BSD-3-Clause (text in third_party/sgsr/LICENSE)
-// Changed for PKP2NX: it reads linear light, and keeps to the part of the
-// texture that holds the scene.
+// Changed for PKP2NX: it reads linear light, keeps to the part of the texture
+// that holds the scene, and its strength is set by comparing it with the game's
+// own picture at the full size.
 // The game uses that shader for other copies, too: whatever is not enlarged stays
 // a plain copy, and so do the two texels at the picture's rim.
 #version 450 core
@@ -25,9 +26,10 @@ vec3 to_eye(vec3 light)
     return sqrt(max(light, vec3(0.0)));
 }
 
-const float EDGE_THRESHOLD = 8.0 / 255.0; // below it the plain stretch stays
+const float EDGE_THRESHOLD = 4.0 / 255.0; // below it the plain stretch stays
 const float EDGE_SHARPNESS = 2.0;
-const float MOST_CHANGE = 23.0 / 255.0;
+const float MOST_CHANGE = 48.0 / 255.0;
+const float BEYOND = 0.1; // of the four nearest texels' range: how far past it
 
 float lanczos2(float x)
 {
@@ -94,7 +96,8 @@ vec3 enlarged(vec2 at, vec2 size, vec3 colour)
 
     float highest = max(max(left.y, left.z), max(right.x, right.w));
     float lowest = min(min(left.y, left.z), min(right.x, right.w));
-    float change = clamp(EDGE_SHARPNESS * all.y / all.x, lowest, highest) - (colour.y - mean);
+    float past = BEYOND * (highest - lowest);
+    float change = clamp(EDGE_SHARPNESS * all.y / all.x, lowest - past, highest + past) - (colour.y - mean);
     return clamp(colour + clamp(change, -MOST_CHANGE, MOST_CHANGE), 0.0, 1.0);
 }
 
