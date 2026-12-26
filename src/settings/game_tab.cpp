@@ -579,7 +579,7 @@ class GameTab : public Page
             return true;
         });
         addSetting(cell, [](bool) {},
-                   always("Change your name, coins, bag, villagers, moves and catalog. Your save is backed up first"));
+                   always("Change your name, coins, bag, villagers, moves, upgrades, and catalog. Your save is backed up first"));
     }
 
     void addLoadingScreen()
