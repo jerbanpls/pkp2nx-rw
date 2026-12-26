@@ -11,6 +11,11 @@
 //
 // The English text of the 100,000-point photo challenge says 10,000. The game counts to 100,000, as its other languages say. The text is
 // corrected where the game looks up a challenge's title and description, in a copy; the game's own text is not touched.
+//
+// The Professor's Headpiece. An accessory on Professor Tangrowth could stay on him for good. The game puts it on him by one set of
+// questions and offers the button that takes it off by another. Where its own rule for the button says no, the Professor alone still
+// gets it while he wears something, except from a visitor of another town, whom the game refuses everywhere. Which question said no
+// goes to the log.
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -76,12 +81,52 @@ void h_challenge_text(::Ctx* c, uint64_t, void* user) {
     c->x[0] = reinterpret_cast<uint64_t>(out.text);
 }
 
+// ---------------------------------------------------------------- the Professor's Headpiece
+constexpr uint64_t kTakeOffAsked = M(0x447f9c);    // the only bl to the rule below; x0 = the wearer, w1 = the player
+constexpr uint64_t kMayTakeOff = M(0x2e2ce0);      // (wearer, player) -> bit 0
+constexpr uint64_t kIsVisitor = M(0x16f7c);        // (player) -> bit 0
+constexpr uint64_t kCharacterOf = M(0x2a475c);     // (handle) -> the character's number, 0 if none
+constexpr uint64_t kMapAllows = M(0xc5a80);        // () -> bit 0
+constexpr uint64_t kStoryFlag = M(0x34484);        // (flag) -> bit 0
+constexpr uint64_t kHandle = 0x2a10, kKnowsPlayer = 0x2be0, kWorn = 0x2538;   // in the wearer
+constexpr uint32_t kProfessor = 44, kProfessorsFlag = 172, kWornSlots = 7, kAccessories = 99;
+
+std::atomic<uint32_t> g_take_off_last{~0u};
+
+bool wears_something(uint64_t wearer) {
+    for (uint32_t i = 0; i < kWornSlots; ++i) {
+        uint8_t accessory = 0;
+        if (guest::read(wearer + kWorn + i * 4, accessory) && accessory && accessory <= kAccessories) return true;
+    }
+    return false;
+}
+
+int h_take_off(::Ctx* c, uint64_t, void*) {
+    const uint64_t wearer = c->x[0], player = c->x[1];
+    uint64_t may = guest::call(c, g_base + kMayTakeOff, wearer, player) & 1;
+    if (static_cast<uint16_t>(guest::call(c, g_base + kCharacterOf, wearer + kHandle)) == kProfessor && wears_something(wearer)) {
+        uint8_t knows = 0;
+        guest::read(wearer + kKnowsPlayer, knows);
+        const uint32_t visitor = guest::call(c, g_base + kIsVisitor, player) & 1, map = guest::call(c, g_base + kMapAllows, 0) & 1,
+                       flag = guest::call(c, g_base + kStoryFlag, kProfessorsFlag) & 1;
+        const uint32_t now = static_cast<uint32_t>(may) | visitor << 1 | map << 2 | flag << 3 | (knows & 1u) << 4;
+        // Asked every frame somebody stands there: a line only when an answer changes.
+        if (g_take_off_last.exchange(now, std::memory_order_relaxed) != now)
+            NXLOG_I(kTag, "take off the Professor's accessory: the game says %s (visitor %u, map %u, story %u, met %u)",
+                    may ? "yes" : "no", visitor, map, flag, knows & 1u);
+        if (!visitor) may = 1;
+    }
+    c->x[0] = may;
+    return 1;
+}
+
 void install(const FeatureInstall& in) {
     g_base = in.base;
     in.hooks.add_inline(in.base + kChallengeTextA, &h_challenge_text, &g_challenge[0]);
     in.hooks.add_inline(in.base + kChallengeTextB, &h_challenge_text, &g_challenge[1]);
     in.hooks.add_call(in.base + kPotPromptAsks, &h_pot_prompt);
     in.hooks.add_call(in.base + kPotPressedAsks, &h_pot_pressed);
+    in.hooks.add_call(in.base + kTakeOffAsked, &h_take_off);
 }
 
 }  // namespace
