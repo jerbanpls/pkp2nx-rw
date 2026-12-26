@@ -62,12 +62,12 @@ the shader pack again.
 ### Fixed
 
 **In the game**
-- Craft from anywhere now counts items in the Portal Pod, at any distance (#19).
-- Refill PP fills up to your real maximum.
-- Add item uses only the bag slots you have unlocked, and marks recipes so you can tell them
+- **Crafting range** now counts items in the Portal Pod, at any distance (#19).
+- **Refill PP** fills up to your real maximum.
+- **Add item** uses only the bag slots you have unlocked, and marks recipes so you can tell them
   from the item with the same name.
 - "Save" no longer appears where "Search" belongs in the Pokedex and the crafting search (#18).
-- Inventory auto-sort stays on after you turn it on.
+- **Inventory auto-sort** stays on after you turn it on.
 - Texture detail **Full** no longer gets stuck on the loading screen.
 - The Sound tab has its right name and icon again, and the game's own handy bag setting is back.
 
