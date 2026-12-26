@@ -41,6 +41,10 @@ struct GameFacts {
     virtual uint16_t recipe_item(int index) const = 0;
     virtual const std::vector<uint16_t>& cooking() const = 0;
     virtual bool photo_op_named(int index) const = 0;
+    virtual bool frame_named(int index) const = 0;
+    virtual bool filter_named(int index) const = 0;
+    // An item with a name that the game's list of items can have.
+    virtual bool item_listed(int item) const = 0;
 };
 
 // No tables: every fact unknown.
@@ -59,6 +63,9 @@ struct NoFacts final : GameFacts {
         return none;
     }
     bool photo_op_named(int) const override { return false; }
+    bool frame_named(int) const override { return false; }
+    bool filter_named(int) const override { return false; }
+    bool item_listed(int) const override { return false; }
 };
 
 struct Layout {
@@ -94,10 +101,21 @@ inline size_t abilities_size(const Layout& l)
     return size_t(kSkillCount * kSkillSize + kSkillWheel + l.reactions + kReactionWheel * 2);
 }
 constexpr int kFlagCount = 250, kFlagsSize = 32;
+// Flags of what the player gets in the story. The names are PokoHex's (FunctionFlagInfo.cs); Strength and
+// Waterfall were tried in the game (3.0.0, 2026-12-23). A larger bag or more PP has the flags of the
+// smaller steps, too.
+constexpr int kFlagWaterfall = 58, kFlagStrength = 59, kFlagBagSize = 63, kFlagPatterns = 77,
+              kFlagPaintAreas = 78, kFlagPainting = 79, kFlagJump = 82, kFlagMaxPp = 102, kFlagHandyBag = 107;
+constexpr int kBagSizes[] = { 20, 30, 60, 90, 120 }; // the slots at each step
+constexpr int kUpgradeSteps = 4;                     // of the bag and of the PP
 constexpr int kPokedexCount = 1024, kHabitatCount = 512, kHabitatSize = 12, kRecipeCount = 1500,
               kRecipeSize = 6, kCookingCount = 101;
 constexpr int kPhotoHistorySize = 128, kFrameCount = 64, kFilterCount = 16;
 constexpr int kPaintColors = 18;
+constexpr uint8_t kObtained = 0x43; // what the game puts in the obtained list for a new item
+// The game's own limits: one for every item, and the one its Life Coins setter keeps to.
+constexpr int kStackMax = 99;
+constexpr int32_t kLifeCoinsMax = 999999;
 
 struct ItemPaint {
     uint16_t color1 = 0, color2 = 0, color3 = 0, pattern = 0;
@@ -125,8 +143,9 @@ class ItemSlot
     void set_count(uint8_t c) { raw_[4] = c; }
     bool empty() const { return id() == 0; }
     // An item and count; 0 for either clears the slot. Another item drops
-    // the old item's variant and placement bits.
+    // the old item's variant and placement bits. A stack above kStackMax may only stay as it is.
     void set(uint16_t id, int count);
+    void swap_with(ItemSlot& other); // with paint and all
     int paint_count() const;
     bool allows_pattern() const;
     ItemPaint paint() const;
@@ -140,7 +159,8 @@ class ItemSlot
     const GameFacts& facts_;
 };
 
-enum class CatalogueType { Pokedex, Habitats, Crafting, Cooking };
+// The last three are the collection: photo frames and filters, and every item that was ever obtained.
+enum class CatalogueType { Pokedex, Habitats, Crafting, Cooking, Frames, Filters, Items };
 
 class CommonSave
 {
@@ -183,6 +203,7 @@ class CommonSave
         uint8_t type, stage;
         uint16_t unique_id;
         int16_t x, y, z;
+        bool given() const { return type != 0; }
     };
     Home villager_home(int i) const;
 
@@ -191,7 +212,15 @@ class CommonSave
     void set_flag(int index, bool value);
     // How many of the bag's kMainInventoryCount slots the player can use: the first ones. All where
     // the flags of the larger bags are not known.
-    int bag_open() const;
+    int bag_open() const { return has_flags() ? kBagSizes[upgrade_step(kFlagBagSize)] : kMainInventoryCount; }
+    // 0 to kUpgradeSteps, by the largest that was received: kFlagBagSize or kFlagMaxPp.
+    int upgrade_step(int first_flag) const;
+    // The handy bag is the last ten slots (kMainInventoryCount and up).
+    bool handy_bag_open() const { return !has_flags() || flag(kFlagHandyBag); }
+    bool slot_open(int slot) const
+    {
+        return slot >= kMainInventoryCount ? slot < kInventoryCount && handy_bag_open() : slot >= 0 && slot < bag_open();
+    }
 
     // Abilities: skills 0..63, reactions 0..127, the wheels.
     static bool skill_public(int i) { return (i >= 1 && i <= 6) || (i >= 10 && i <= 13); }
@@ -217,17 +246,14 @@ class CommonSave
     void unlock_food_boost(int i);
 
     // Catalogue: state 0 (none), 1 (seen / discovered), 2 (registered /
-    // built / learned / known). Each unlock is one undoable step.
+    // built / learned / known / unlocked / obtained). The ids of a list end before catalogue_end().
+    int catalogue_end(CatalogueType t) const;
     bool catalogue_public(CatalogueType t, int i) const;
     std::vector<int> cooking_variants(int item) const;
     int catalogue_state(CatalogueType t, int i) const;
     bool can_unlock(CatalogueType t, int i, bool partial = false) const;
     void unlock(CatalogueType t, int i, bool partial = false);
     bool unlock_all(CatalogueType t); // whether anything was left to unlock
-    bool can_undo() const { return !undo_.empty(); }
-    bool can_redo() const { return !redo_.empty(); }
-    void undo();
-    void redo();
 
     // Photo history (1..127 completed) and styles (frames 0..63, filters 0..15).
     bool photo_completed(int i) const;
@@ -246,17 +272,16 @@ class CommonSave
     uint8_t* flags_bytes();
     const uint8_t* flags_bytes() const;
 
-    struct Change {
-        size_t off;
-        std::vector<uint8_t> before, after;
-    };
-    void apply(const std::vector<Change>& edit, bool restore);
+    // The byte of a frame or filter, behind those of the photo ops.
+    size_t style_at(int i, bool filter) const
+    {
+        return layout_->photo_history + kPhotoHistorySize + (filter ? kFrameCount : 0) + size_t(i);
+    }
     void unlock_ids(CatalogueType t, const std::vector<int>& ids, bool partial);
 
     Container c_;
     const Layout* layout_;
     const GameFacts* facts_;
-    std::vector<std::vector<Change>> undo_, redo_;
 };
 
 // The photo save (SCSHDAT.BIN): 187 entries of 26 bytes and a JPEG pool.

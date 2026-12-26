@@ -65,6 +65,17 @@ brls::View* waitingPage(const std::string& what, const std::string& below)
     return page;
 }
 
+// One line of a question; the names of a whole wheel are longer than that.
+std::string shortened(const std::string& words)
+{
+    size_t end = 60;
+    if (words.size() <= end)
+        return words;
+    while (end > 0 && (static_cast<unsigned char>(words[end]) & 0xC0) == 0x80)
+        --end; // not in the middle of a letter
+    return words.substr(0, end) + "...";
+}
+
 } // namespace
 
 Editor::Editor(const Game& game, const o2n::saves::Backup& backup, const std::optional<O2nUiPlayer>& whose,
@@ -76,7 +87,14 @@ Editor::Editor(const Game& game, const o2n::saves::Backup& backup, const std::op
                    brls::SOUND_BACK);
     registerAction("", brls::BUTTON_X, [this](brls::View*) {
         if (session && now != Topic::Changes)
+        {
+            before = now;
             open(Topic::Changes);
+        }
+        return true;
+    }, true);
+    registerAction("", brls::BUTTON_Y, [this](brls::View*) {
+        undo();
         return true;
     }, true);
     registerAction("", brls::BUTTON_START, [this](brls::View*) {
@@ -191,9 +209,11 @@ void Editor::show(Topic topic)
     std::vector<Hint> hints{{"A", "Choose"}, {"B", "Back"}};
     if (sheetsOf(*this, topic) > 1)
         hints.insert(hints.begin(), {"L / R", "Other Page"});
+    if (session->can_undo())
+        hints.push_back({"Y", "Undo"});
     if (topic != Topic::Changes && topic != Topic::Start)
         hints.push_back({"X", "Changes"});
-    put(titleOf(topic), "", makeEditorPage(*this, topic), hints);
+    put(titleOf(*this, topic), "", makeEditorPage(*this, topic), hints);
     sayChanges();
 }
 
@@ -221,8 +241,23 @@ bool Editor::goBack()
         askFirst("Leave without saving?\n\nYour changes are lost.", "Leave",
                  [] { brls::Application::popActivity(); });
     else
-        open(now == Topic::Items ? Topic::Bag : now == Topic::Entries ? Topic::Catalog : Topic::Start);
+        open(now == Topic::Changes ? before : above(*this, now));
     return true;
+}
+
+// Takes back the last change, on whatever page it was made.
+void Editor::undo()
+{
+    if (!session)
+        return;
+    if (!session->can_undo())
+        return toast("Nothing to undo");
+    std::string what;
+    if (edit([&what](save::EditSession& of) { what = of.undo(); }))
+    {
+        toast("Undone: " + what);
+        again();
+    }
 }
 
 bool Editor::turn(int step)
@@ -232,11 +267,30 @@ bool Editor::turn(int step)
     const int sheets = sheetsOf(*this, now);
     if (sheets > 1)
     {
-        sheet = (sheet + step + sheets) % sheets;
+        sheet[now] = (sheetOf(now) + step + sheets) % sheets;
         place.erase(now);
         again();
     }
     return true;
+}
+
+int Editor::sheetOf(Topic topic) const
+{
+    const auto open = sheet.find(topic);
+    return open == sheet.end() ? 0 : open->second;
+}
+
+std::string Editor::wordsOf(Topic topic) const
+{
+    const auto words = wanted.find(topic);
+    return words == wanted.end() ? "" : words->second;
+}
+
+void Editor::fromTheTop(Topic topic)
+{
+    sheet.erase(topic);
+    wanted.erase(topic);
+    place.erase(topic);
 }
 
 void Editor::leaveApp()
@@ -321,6 +375,25 @@ void Editor::discard()
     });
 }
 
+void Editor::takeBack(const save::PendingChange& change)
+{
+    std::vector<std::string> with;
+    if (!edit([&](save::EditSession& of) { with = of.goes_with(change.key); }))
+        return;
+    std::string question = "Undo this change?\n\n" + shortened(change.what);
+    if (!with.empty())
+        question += "\n\nThis changes with it:";
+    constexpr size_t SHOWN = 3;
+    for (size_t i = 0; i < with.size() && i < SHOWN; ++i)
+        question += "\n" + shortened(with[i]);
+    if (with.size() > SHOWN)
+        question += "\nand " + std::to_string(with.size() - SHOWN) + " more";
+    askFirst(question, "Undo", [this, key = change.key] {
+        if (edit([&key](save::EditSession& of) { of.drop(key); }))
+            again();
+    });
+}
+
 void Editor::saveCopy()
 {
     std::string fields;
@@ -351,6 +424,7 @@ void Editor::saveCopy()
                 alert("Not Saved", problem);
                 return guardTop();
             }
+            show(now); // the changes are none any more
             askToUse(copy);
         });
     });

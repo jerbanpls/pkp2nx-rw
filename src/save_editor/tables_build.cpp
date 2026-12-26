@@ -145,11 +145,11 @@ std::string strip_tags(const std::string& s)
 
 // Table numbers per entry count (see ArchiveLayout).
 const ArchiveLayout kLayouts[] = {
-    { 11783, false, 853, 4600, 2, 64, 28, 0, 4453, 3001, false, false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { 11783, false, 853, 4600, 2, 64, 28, 0, 4453, 3001, false, false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
     { 12298, true, 983, 4600, 3, 68, 34, 0x3A, 4645, 3001, true, true, 40, 80, 0x41, 0x4D, 41, 42, 44, 34, 51, 1066,
-      493, 490, 4933, 4537, 4942, 2332, 5059, 4870, 4141, 2260 },
+      493, 490, 4933, 4537, 4942, 2332, 5059, 4870, 4141, 2260, 5086, 128 },
     { 12897, true, 1097, 6000, 3, 56, 34, 0x2E, 4914, 4000, true, false, 44, 84, 0x46, 0x52, 45, 46, 48, 38, 55, 1186,
-      551, 548, 5211, 4797, 5220, 5373, 5337, 5148, 4356, 2439 },
+      551, 548, 5211, 4797, 5220, 2538, 5337, 5148, 4356, 2439, 5364, 254 },
 };
 }
 
@@ -342,6 +342,17 @@ std::vector<std::string> items(GameArchive& a, const ArchiveLayout& l, int lang)
     return out;
 }
 
+// What each item is, by the game's own number.
+std::vector<uint8_t> item_kinds(GameArchive& a, const ArchiveLayout& l)
+{
+    auto it = param_table(a, l.item_table, l.item_count, l.item_version, l.item_stride, 0, "item");
+    std::vector<uint8_t> out(size_t(l.item_count), 0);
+    for (int i = 1; i < l.item_count; i++) {
+        out[size_t(i)] = it[64 + size_t(i) * size_t(l.item_stride) + size_t(l.item_kind)];
+    }
+    return out;
+}
+
 // GamePaintDumper.GetPaintList
 std::vector<uint8_t> paint(GameArchive& a, const ArchiveLayout& l)
 {
@@ -525,6 +536,7 @@ GameTables build_tables(GameArchive& a, const std::string& language)
     if (l->paint) {
         t.item_paint = paint(a, *l);
     }
+    t.item_kinds = item_kinds(a, *l);
     t.map_parts = map_parts(a, *l);
     t.map_buildings = buildings(a, *l);
     t.dex_rows = dex_rows(a, *l);
@@ -543,7 +555,7 @@ GameTables build_tables(GameArchive& a, const std::string& language)
         h = strip_tags(h);
     }
     t.skills = text_table(a, l->skill_names + lang, 61, 8, 64, "player ability");
-    t.reactions = text_table(a, l->reaction_names + lang, 128, 8, 128, "player ability");
+    t.reactions = text_table(a, l->reaction_names + lang, l->reactions, 8, size_t(l->reactions), "player ability");
     t.photo_ops = text_table(a, l->photo_names + lang, 101, 8, 128, "photo");
     t.frames = text_table(a, l->frame_names + lang, 64, 8, 64, "photo");
     t.filters = text_table(a, l->filter_names + lang, 16, 8, 16, "photo");
@@ -552,6 +564,10 @@ GameTables build_tables(GameArchive& a, const std::string& language)
         v = strip_tags(v);
     }
     t.villagers.insert(t.villagers.begin(), 4, "");
+    t.areas = text_table(a, l->area_names + lang, 32, 8, 32, "area");
+    for (std::string& v : t.areas) {
+        v = strip_tags(v);
+    }
     return t;
 }
 
@@ -608,6 +624,7 @@ std::vector<uint8_t> encode_pack(const GameTables& t, const std::string& key)
     add("LANG", std::vector<uint8_t>(t.language.begin(), t.language.end()));
     add("ITEM", strings(t.items));
     add("PANT", t.item_paint);
+    add("KIND", t.item_kinds);
     add("MAPP", t.map_parts);
     add("BLDG", t.map_buildings);
     if (!t.dex_rows.empty()) {
@@ -622,6 +639,7 @@ std::vector<uint8_t> encode_pack(const GameTables& t, const std::string& key)
         add("FRAM", strings(t.frames));
         add("FILT", strings(t.filters));
         add("VILL", strings(t.villagers));
+        add("AREA", strings(t.areas));
     }
     section(o, "END.", {});
     return o;

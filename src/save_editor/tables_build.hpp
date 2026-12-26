@@ -90,7 +90,9 @@ class GameArchive
 
 // The table numbers of one game version (PokoHex's constants for 11783 and
 // 12298; 12897 (game 3.0.0) found in a dump by table shape and
-// checked against known item, move and Pokedex names, 2026-12-18).
+// checked against known item, move and Pokedex names, 2026-12-18; its
+// reaction names 2026-12-26: the 71 named rows are exactly the ids that have a
+// place in the reaction list, u16 +14 of the 24-byte rows of table 591).
 struct ArchiveLayout {
     int entry_count;
     bool full; // false: item names only
@@ -102,6 +104,8 @@ struct ArchiveLayout {
     int dex, recipes, cooking;
     int dex_names, habitat_names, skill_names, reaction_names, photo_names, frame_names, filter_names;
     int villager_names; // its rows start at villager number 4
+    int area_names;
+    int reactions; // rows of the reaction names
 };
 const ArchiveLayout* archive_layout(int entry_count);
 
@@ -114,6 +118,7 @@ struct GameTables {
     std::string language;
     std::vector<std::string> items;     // the version's item count (4600 or 6000)
     std::vector<uint8_t> item_paint;    // one byte per item (empty: paint not known)
+    std::vector<uint8_t> item_kinds;    // one byte per item, the game's own number (empty: not known)
     std::vector<uint8_t> map_parts;     // 4096 * 8 (base u16, item u16, w, h, d, editable);
                                         // w, h, d and editable 0 when map moves are not known
     std::vector<uint8_t> map_buildings; // 128 * 6 (item, floor, roof)
@@ -122,15 +127,23 @@ struct GameTables {
     std::vector<uint16_t> cooking;      // 101
     std::vector<std::string> dex, habitats, skills, reactions, photo_ops, frames, filters;
     std::vector<std::string> villagers; // by the number a save has for each
+    std::vector<std::string> areas;     // by the stage number of a villager's home
 };
 
 // Reads every table PokoHex reads, in one language. Throws SaveError.
 GameTables build_tables(ArchiveSource& src, const std::string& language);
 GameTables build_tables(GameArchive& a, const std::string& language);
 
+// Kinds of items (item_kinds), the same in 2.0.1 and 3.0.0.
+constexpr uint8_t kKindRecipe = 15; // the item teaches a recipe, and often has the name of what it makes
+// The kinds that the obtained list had in real saves (3.0.0): blocks, objects, what is worn, materials,
+// food, music and tools, journals. Recipes, hints and upgrades are used up when they are picked up, and
+// were never in it. Outfits (19) and hairstyles (20) are in it, but only change what the player can wear.
+constexpr uint8_t kKindsListed[] = { 1, 2, 5, 6, 7, 8, 13 };
+
 // The pack file the editor loads (docs/pokohexnx.md): "PKHXTBL1", u32
 // format version, then sections. Returns its bytes.
-constexpr uint32_t kPackVersion = 2;
+constexpr uint32_t kPackVersion = 3;
 // `key` (GameArchive::key) is stored in the pack, so a changed game rebuilds it.
 std::vector<uint8_t> encode_pack(const GameTables& t, const std::string& key = "");
 // The key stored in a pack's bytes; empty when they are not a pack of this format.

@@ -209,8 +209,8 @@ int main(int argc, char** argv)
     s->set_item(0, 5, 3);
     s->set_item(1, 99, 1);
     CHECK(s->pending().size() == 4);
-    CHECK(s->pending()[2].what == "Bag slot 1: empty -> Test Pebble x3");
-    CHECK(s->pending()[3].what == "Bag slot 2: empty -> Test Twig x1");
+    CHECK(s->pending()[2].what == "Bag Slot 1: empty -> Test Pebble x3");
+    CHECK(s->pending()[3].what == "Bag Slot 2: empty -> Test Twig x1");
     // Refused edits leave the list alone.
     CHECK(throws([&] { s->set_life_coins(-1); }));
     CHECK(throws([&] { s->set_item(0, 5, 300); }));
@@ -220,9 +220,22 @@ int main(int argc, char** argv)
     CHECK(throws([&] { s->set_player_name(""); }));
     CHECK(s->pending().size() == 4);
 
-    // Discard reads the backup again.
+    // Any edit can be taken back: the last one, or all of one line.
+    CHECK(s->undo() == "Bag Slot 2" && s->pending().size() == 3);
+    s->set_item(1, 99, 2);
+    s->set_item(0, 99, 4);
+    CHECK(s->goes_with("bag 0").empty() && s->pending().size() == 4);
+    CHECK(s->drop("bag 0").empty());
+    CHECK(s->pending().size() == 3 && s->pending()[2].what == "Bag Slot 2: empty -> Test Twig x2");
+    CHECK(s->common().life_coins() == 7000 && s->common().player_name() == "Robin");
+    if (full->obtained) { // nothing is left of it, not even the mark in the list of items
+        CHECK(const_cast<CommonSave&>(s->common()).data()[full->obtained + 5] == 0);
+    }
+
+    // Discard takes back all.
     s->discard();
     CHECK(s->pending().empty() && s->common().life_coins() == 1200);
+    CHECK(const_cast<CommonSave&>(s->common()).data() == raw);
     CHECK(throws([&] { s->save_copy(); })); // nothing to save
 
     // Save: a new file next to the source, the source unchanged, the copy holds the edits.
@@ -232,6 +245,11 @@ int main(int argc, char** argv)
     CHECK(s->pending().empty());
     CHECK(copy != src && copy.find("-pokohexnx-") != std::string::npos);
     CHECK(slurp(src) == src_before);
+    // Later edits begin at the copy.
+    CHECK(!s->can_undo());
+    s->set_life_coins(9);
+    s->discard();
+    CHECK(s->common().life_coins() == 7000);
     {
         auto c = EditSession::open(copy, names);
         CHECK(c->common().life_coins() == 7000);
@@ -241,12 +259,42 @@ int main(int argc, char** argv)
         CHECK(o && z.read(*o, 64) == other);
     }
 
+    // Paint: only what the item has room for, in the line of its slot; another count keeps it.
+    {
+        GameTables pt = t;
+        pt.item_paint.assign(pt.items.size(), 0);
+        pt.item_paint[5] = 2 | 4; // two colors, patterns
+        pt.item_paint[99] = 1;
+        NameTables pn = NameTables::from_bytes(encode_pack(pt));
+        auto p = EditSession::open(src, pn);
+        p->set_item(0, 5, 1);
+        p->set_item(1, 99, 1);
+        p->set_paint(0, { 2, 3, 0, 0 });
+        CHECK(p->pending()[0].what == "Bag Slot 1: empty -> Test Pebble x1 (Red / Blue)");
+        p->set_paint(0, { 0, 3, 0, 12 });
+        p->set_item(0, 5, 7);
+        CHECK(p->pending()[0].what == "Bag Slot 1: empty -> Test Pebble x7 (Pattern 12 / Blue)");
+        CHECK(throws([&] { p->set_paint(0, { 19, 0, 0, 0 }); }) && throws([&] { p->set_paint(1, { 0, 0, 0, 1 }); }));
+        CHECK(throws([&] { p->set_paint(2, { 1, 0, 0, 0 }); })); // an empty slot
+        // Moving takes the paint along; slots that the player doesn't have yet stay empty.
+        p->swap_slots(0, 1);
+        CHECK(p->pending()[1].what == "Bag Slot 2: empty -> Test Pebble x7 (Pattern 12 / Blue)");
+        p->swap_slots(1, 5);
+        CHECK(p->pending().size() == 2 && p->pending()[1].what.find("Bag Slot 6: empty -> Test Pebble x7") == 0);
+        CHECK(throws([&] { p->swap_slots(0, 20); }) && throws([&] { p->set_item(20, 5, 1); }));
+        CHECK(throws([&] { p->set_item(kMainInventoryCount, 5, 1); }));
+        p->undo();
+        p->undo();
+        p->set_item(0, 99, 7);
+        CHECK(p->pending()[0].what == "Bag Slot 1: empty -> Test Twig x7");
+    }
+
     // Without names: numeric item text, editing still works.
     {
         NameTables none;
         auto n = EditSession::open(src, none);
         n->set_item(0, 5, 2);
-        CHECK(n->pending().size() == 1 && n->pending()[0].what == "Bag slot 1: empty -> Item 5 x2");
+        CHECK(n->pending().size() == 1 && n->pending()[0].what == "Bag Slot 1: empty -> Item 5 x2");
         if (full->obtained_count) {
             const uint16_t last = uint16_t(full->obtained_count - 1);
             n->set_item(1, last, 1);
@@ -325,6 +373,16 @@ int main(int argc, char** argv)
             CHECK(c->pending()[0].what == "Villager 3, friendship: 20 -> 170");
             CHECK(c->pending()[1].what == "Name Talks: 0 of 2 done -> 2 of 2 done");
         }
+        // Everyone at once: one line, and the line of the one changed before follows it.
+        c->discard();
+        c->set_friendship(3, 50);
+        c->max_friendships();
+        CHECK(c->pending().size() == 2 && c->pending()[0].what == "Villager 3, friendship: 20 -> 170");
+        CHECK(c->pending().size() == 2 && c->pending()[1].what == "Everyone's Friendship: 0 of 2 at 170 -> 2 of 2 at 170");
+        c->drop("friendships");
+        CHECK(c->common().friendship(3) == 50 && c->common().friendship(8) == 20);
+        c->finish_name_talk(8);
+        CHECK(c->name_talks_text() == "1 of 2 done" && throws([&] { c->finish_name_talk(4); }));
         r[full->villager_home + 8 * kVillagerHomeSize] = 0;    // villager 8 loses its home
         write_zip(p, { { "G00/CMNDAT.BIN", make_file(full->version, r) } });
         auto o = EditSession::open(p, names);
@@ -349,6 +407,15 @@ int main(int argc, char** argv)
             CHECK(c->pending()[0].what.find("not learned -> learned") != std::string::npos);
             CHECK(c->pending()[2].what == "Reactions: 0 of 5 learned -> 5 of 5 learned");
         }
+        // One reaction, and every move, each as a step of its own.
+        c->discard();
+        c->learn_reaction(3);
+        CHECK(c->pending().size() == 2 && c->pending()[0].what == "Reaction Wave: not learned -> learned");
+        CHECK(c->reactions_text() == "1 of 5 learned" && throws([&] { c->learn_reaction(6); }));
+        c->learn_all_skills();
+        CHECK(c->skills_text() == "10 of 10 learned" && c->common().skill_learned(11));
+        c->undo();
+        CHECK(c->skills_text() == "0 of 10 learned" && c->common().reaction_learned(3));
         // Wheels: swap, empty, refusals; moving back leaves no line.
         auto w = EditSession::open(src, rn);
         w->learn_skill(1);
@@ -366,6 +433,9 @@ int main(int argc, char** argv)
         CHECK(throws([&] { w->set_skill_wheel(3, 10); })); // not a wheel move
         CHECK(throws([&] { w->set_skill_wheel(8, 1); }));  // no such slot
         w->set_skill_wheel(2, 0);
+        w->set_skill_wheel(4, 3); // the same moves with an empty place between them: also a change
+        CHECK(w->pending()[1].what.find(", -, -, ") != std::string::npos);
+        w->set_skill_wheel(4, 0);
         CHECK(w->skill_wheel(2) == 0 && w->wheel_name(false, 0) == "empty");
         // Reaction wheel
         w->learn_all_reactions();
@@ -383,6 +453,14 @@ int main(int argc, char** argv)
         w->unlock_dive();
         CHECK(w->dive_unlocked() && w->can_unlock_food_boost(10));
         w->unlock_food_boost(10);
+        // Without the move, what needs it goes, too.
+        std::vector<std::string> with = w->goes_with("skill 10");
+        CHECK(with.size() == 2 && with[0] == "Dive: locked -> unlocked" && w->dive_unlocked());
+        w->drop("skill 10");
+        CHECK(!w->dive_unlocked() && !w->food_boost_unlocked(10) && w->liquid_absorption_unlocked());
+        w->learn_skill(10);
+        w->unlock_dive();
+        w->unlock_food_boost(10);
         w->unlock_food_boost(1);
         CHECK(w->food_boost_unlocked(10) && w->food_boost_unlocked(1));
         bool dive_line = false, liquid_line = false, boost_lines = false;
@@ -392,6 +470,24 @@ int main(int argc, char** argv)
             boost_lines |= pc.what.find("Food Boost (") == 0;
         }
         CHECK(dive_line && liquid_line && boost_lines);
+        // Upgrades: a larger bag has the smaller ones, too; never down; some need another first.
+        auto u = EditSession::open(src, rn);
+        CHECK(u->common().bag_open() == 20 && !u->common().handy_bag_open());
+        CHECK(throws([&] { u->set_item(25, 5, 1); }));
+        u->set_bag_step(3);
+        CHECK(u->common().bag_open() == 90 && u->common().flag(63) && u->common().flag(64) && !u->common().flag(66));
+        CHECK(u->pending()[0].what == "Bag Size: 20 slots -> 90 slots" && throws([&] { u->set_bag_step(2); }));
+        u->set_item(25, 5, 1);
+        CHECK(throws([&] { u->unlock_upgrade(Upgrade::Patterns); }) && throws([&] { u->unlock_upgrade(Upgrade::Waterfall); }));
+        u->unlock_upgrade(Upgrade::Painting);
+        u->unlock_upgrade(Upgrade::Patterns);
+        u->unlock_upgrade(Upgrade::HandyBag);
+        u->set_item(kMainInventoryCount + 9, 5, 1);
+        u->set_pp_step(4);
+        CHECK(u->pending().size() == 7 && u->common().flag(102) && u->common().flag(105));
+        CHECK(u->goes_with("bag size").size() == 1); // the item in slot 26
+        u->drop("flag 79");
+        CHECK(!u->upgrade_unlocked(Upgrade::Patterns) && u->upgrade_unlocked(Upgrade::HandyBag) && u->pending().size() == 5);
         // Learned wheel on a save written and read back
         std::string wp = jk + "/wheel.zip";
         write_zip(wp, { { "G00/CMNDAT.BIN", make_file(full->version, raw) } });
@@ -438,16 +534,16 @@ int main(int argc, char** argv)
         CHECK(!e->can_unlock_entry(CatalogueType::Pokedex, 2) && throws([&] { e->unlock_entry(CatalogueType::Pokedex, 2); }));
         CHECK(throws([&] { e->unlock_entry(CatalogueType::Pokedex, 500); }));
         CHECK(!e->can_unlock_entry(CatalogueType::Habitats, 1)); // no names for habitats
-        e->undo_unlock();
+        CHECK(e->undo() == "Pokedex, Mon");
         CHECK(e->entry_state(CatalogueType::Pokedex, 3) == "not yet" && e->pending().size() == 1);
-        e->undo_unlock();
-        CHECK(e->entry_state(CatalogueType::Pokedex, 2) == "seen" && e->can_undo_unlock());
-        e->undo_unlock();
-        CHECK(e->pending().empty() && !e->can_undo_unlock() && throws([&] { e->undo_unlock(); }));
+        e->undo();
+        CHECK(e->entry_state(CatalogueType::Pokedex, 2) == "seen" && e->can_undo());
+        e->undo();
+        CHECK(e->pending().empty() && !e->can_undo() && throws([&] { e->undo(); }));
         e->unlock_all(CatalogueType::Pokedex);
-        e->unlock_all(CatalogueType::Pokedex);
-        e->undo_unlock();
-        CHECK(!e->can_undo_unlock());
+        e->unlock_all(CatalogueType::Pokedex); // nothing is left: no second step to take back
+        e->undo();
+        CHECK(!e->can_undo());
         CHECK(e->pending().empty() && e->catalogue(CatalogueType::Pokedex).full == 0);
         Bytes r = raw;
         r[full->pokedex + 9] = 3; // id 9 is not in the game's list
@@ -457,6 +553,28 @@ int main(int argc, char** argv)
         CHECK(!o->available("Catalog") && o->available("Bag"));
         CHECK(throws([&] { o->unlock_all(CatalogueType::Pokedex); }));
         unlink(p.c_str());
+    }
+
+    // The list of items: never what teaches a recipe or is an outfit, nor what has no real name.
+    {
+        GameTables it = t;
+        it.item_kinds.assign(it.items.size(), 0);
+        it.items[6] = "Test Chair";
+        it.items[7] = "Test Hat";
+        it.items[8] = "???";
+        it.item_kinds[5] = 1;
+        it.item_kinds[6] = kKindRecipe;
+        it.item_kinds[7] = 19;
+        it.item_kinds[8] = 2;
+        it.item_kinds[99] = 7;
+        NameTables in = NameTables::from_bytes(encode_pack(it));
+        auto c = EditSession::open(src, in);
+        CHECK(c->catalogue_entries(CatalogueType::Items) == (std::vector<int>{ 5, 99 }));
+        c->unlock_all(CatalogueType::Items);
+        CHECK(c->pending().size() == 1 && c->pending()[0].what == "Items Obtained: 0 obtained of 2 -> 2 obtained of 2");
+        c->undo();
+        c->set_item(0, 6, 1);
+        CHECK(c->pending().size() == 1 && c->pending()[0].what == "Bag Slot 1: empty -> Test Chair (Recipe) x1");
     }
 
     // A backup without the common save, and a damaged one, are refused.

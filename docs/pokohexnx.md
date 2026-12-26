@@ -34,7 +34,7 @@ Any other count is refused with its number in the message; table numbers are
 never guessed. The 3.0.0 numbers were found by table shape in a 3.0.0 dump and
 checked against known item, move and Pokedex names.
 
-## Pack format (version 2)
+## Pack format (version 3)
 
 Little endian. `"PKHXTBL1"`, u32 format version, u32 entry count of the
 archive, then sections until `END.`: a 4-byte tag, a u32 body size, the body.
@@ -46,12 +46,14 @@ A table the version does not have is left out.
 | `LANG` | the language code (`jp en fr it de es zht ko zhs`) |
 | `ITEM` | strings: one per item id |
 | `PANT` | one paint byte per item id (bits 0-1 colors, bit 2 patterns) |
+| `KIND` | one byte per item id: the game's number for what it is (15: teaches a recipe) |
 | `MAPP` | 4096 rows of 8 bytes: base part u16, item u16, width, height, depth, movable |
 | `BLDG` | 128 rows of 6 bytes: item u16, floor variation u16, roof variation u16 |
 | `DEXR` | words: the dex table row of each Pokedex slot (0xFFFF: none) |
 | `RECI`, `COOK` | words: the item of each recipe / cooking variant |
 | `DEXN`, `HABN`, `SKIL`, `REAC`, `PHOT`, `FRAM`, `FILT` | strings |
 | `VILL` | strings: one per villager number of a save |
+| `AREA` | strings: one per stage number |
 
 Strings: u32 count, then each UTF-8 string ending in a 0 byte. Words: u32
 count, then u16 values.

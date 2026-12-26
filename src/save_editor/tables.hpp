@@ -37,7 +37,7 @@ class NameTables
     const GameTables& tables() const { return t_; }
     const std::string& key() const { return key_; }
 
-    std::string item(int id) const;
+    std::string item(int id) const; // one that teaches a recipe says so: "Test Chair (Recipe)"
     std::string dex(int slot) const;
     std::string habitat(int id) const;
     std::string skill(int id) const;
@@ -46,6 +46,7 @@ class NameTables
     std::string frame(int id) const;
     std::string filter(int id) const;
     std::string villager(int id) const;
+    std::string area(int stage) const;
 
     bool has_paint() const { return !t_.item_paint.empty(); }
     bool has_map() const { return !t_.map_parts.empty(); }

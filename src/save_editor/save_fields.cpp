@@ -147,7 +147,7 @@ void ItemSlot::set_raw_value(uint32_t v)
     // New items also need an entry in the collection.
     uint32_t id = v & kItemIdMask;
     if (obtained_ && id != 0 && id < uint32_t(obtained_count_) && obtained_[id] == 0) {
-        obtained_[id] = 0x43;
+        obtained_[id] = kObtained;
     }
 }
 
@@ -161,8 +161,9 @@ void ItemSlot::set_id(uint16_t id)
 
 void ItemSlot::set(uint16_t id, int count)
 {
-    if (id > kItemIdMask || count < 0 || count > 255) {
-        fail("Choose an item and a count from 0 to 255.");
+    const bool as_it_is = id == this->id() && count == this->count();
+    if (id > kItemIdMask || count < 0 || (count > kStackMax && !as_it_is)) {
+        fail("Choose an item and a count from 0 to " + std::to_string(kStackMax) + ".");
     }
     if (id == 0 || count == 0) {
         std::memset(raw_, 0, kItemSize);
@@ -174,6 +175,11 @@ void ItemSlot::set(uint16_t id, int count)
     }
     set_id(id);
     set_count(uint8_t(count));
+}
+
+void ItemSlot::swap_with(ItemSlot& other)
+{
+    std::swap_ranges(raw_, raw_ + kItemSize, other.raw_);
 }
 
 int ItemSlot::paint_count() const
@@ -333,8 +339,8 @@ int32_t CommonSave::life_coins() const
 void CommonSave::set_life_coins(int32_t coins)
 {
     need(layout_->coins, "Life Coin editing");
-    if (coins < 0) {
-        fail("Life Coins cannot be negative.");
+    if (coins < 0 || coins > kLifeCoinsMax) {
+        fail("Enter Life Coins from 0 to " + std::to_string(kLifeCoinsMax) + ".");
     }
     wr32(at(layout_->coins, 4), uint32_t(coins));
 }
@@ -440,13 +446,15 @@ bool CommonSave::flag(int index) const
     return (flags_bytes()[index >> 3] & (1 << (index & 7))) != 0;
 }
 
-int CommonSave::bag_open() const
+int CommonSave::upgrade_step(int first_flag) const
 {
-    if (!has_flags()) {
-        return kMainInventoryCount;
+    // As the game counts the bag (3.0.0, main+0x317ac8) and the PP (main+0x329040).
+    for (int step = kUpgradeSteps; step > 0; step--) {
+        if (flag(first_flag + step - 1)) {
+            return step;
+        }
     }
-    // As the game counts them (3.0.0, main+0x317ac8): the largest bag received decides.
-    return flag(66) ? 120 : flag(65) ? 90 : flag(64) ? 60 : flag(63) ? 30 : 20;
+    return 0;
 }
 
 void CommonSave::set_flag(int index, bool value)
@@ -487,7 +495,8 @@ int reaction_wheel_at(const Layout& l)
 
 bool CommonSave::reaction_public(int i) const
 {
-    return i >= 1 && i <= 100 && facts_->reaction_named(i);
+    // The game's list has the reactions with a name, and no others (tables_build.hpp).
+    return i >= 1 && i < layout_->reactions && facts_->reaction_named(i);
 }
 
 uint32_t CommonSave::skill_uses(int i) const
@@ -733,6 +742,26 @@ std::vector<int> CommonSave::cooking_variants(int item) const
     return out;
 }
 
+int CommonSave::catalogue_end(CatalogueType t) const
+{
+    switch (t) {
+    case CatalogueType::Pokedex:
+        return kPokedexCount;
+    case CatalogueType::Habitats:
+        return kHabitatCount;
+    case CatalogueType::Crafting:
+        return kRecipeCount;
+    case CatalogueType::Frames:
+        return kFrameCount;
+    case CatalogueType::Filters:
+        return kFilterCount;
+    case CatalogueType::Cooking: // by the item that is cooked
+    case CatalogueType::Items:
+        return layout_->obtained_count;
+    }
+    return 0;
+}
+
 bool CommonSave::catalogue_public(CatalogueType t, int i) const
 {
     if (i <= 0) {
@@ -758,6 +787,12 @@ bool CommonSave::catalogue_public(CatalogueType t, int i) const
         return i <= 0xFFFF && std::find(c.begin(), c.end(), uint16_t(i)) != c.end() &&
                facts_->item_named(uint16_t(i));
     }
+    case CatalogueType::Frames:
+        return i < kFrameCount && layout_->photo_history && facts_->frame_named(i);
+    case CatalogueType::Filters:
+        return i < kFilterCount && layout_->photo_history && facts_->filter_named(i);
+    case CatalogueType::Items:
+        return i < layout_->obtained_count && facts_->item_listed(i);
     }
     return false;
 }
@@ -786,6 +821,11 @@ int CommonSave::catalogue_state(CatalogueType t, int i) const
             }
         }
         return 0;
+    case CatalogueType::Frames:
+    case CatalogueType::Filters:
+        return style_unlocked(i, t == CatalogueType::Filters) ? 2 : 0;
+    case CatalogueType::Items:
+        return (*at(layout_->obtained + size_t(i), 1) & 1) ? 2 : 0;
     }
     return 0;
 }
@@ -806,12 +846,8 @@ void CommonSave::unlock(CatalogueType t, int i, bool partial)
 bool CommonSave::unlock_all(CatalogueType t)
 {
     need(layout_->pokedex, "The catalog");
-    int count = t == CatalogueType::Pokedex   ? kPokedexCount
-                : t == CatalogueType::Habitats ? kHabitatCount
-                : t == CatalogueType::Crafting ? kRecipeCount
-                                               : layout_->obtained_count;
     std::vector<int> ids;
-    for (int i = 1; i < count; i++) {
+    for (int i = 1; i < catalogue_end(t); i++) {
         if (catalogue_public(t, i) && can_unlock(t, i)) {
             ids.push_back(i);
         }
@@ -834,7 +870,6 @@ void CommonSave::unlock_ids(CatalogueType t, const std::vector<int>& ids, bool p
             fail("There is no room for more recipes in the learned order.");
         }
     }
-    std::vector<Change> edit;
     for (int id : ids) {
         size_t off = 0, n = 1;
         switch (t) {
@@ -856,52 +891,25 @@ void CommonSave::unlock_ids(CatalogueType t, const std::vector<int>& ids, bool p
             off = layout_->cooking + v[0];
             break;
         }
+        case CatalogueType::Frames:
+        case CatalogueType::Filters:
+            off = style_at(id, t == CatalogueType::Filters);
+            break;
+        case CatalogueType::Items:
+            off = layout_->obtained + size_t(id);
+            break;
         }
-        const uint8_t* p = at(off, n);
-        Change c{ off, std::vector<uint8_t>(p, p + n), std::vector<uint8_t>(p, p + n) };
+        uint8_t* p = at(off, n);
         if (t == CatalogueType::Crafting) {
-            wr16(c.after.data() + 2, uint16_t(++order));
-            c.after[4] |= 2;
+            wr16(p + 2, uint16_t(++order));
+            p[4] |= 2;
         } else {
-            uint8_t mask = t == CatalogueType::Pokedex   ? (partial ? 8 : 3)
-                           : t == CatalogueType::Habitats ? (partial ? 1 : 3)
-                                                          : 1;
-            c.after[0] |= mask;
+            *p |= t == CatalogueType::Pokedex   ? (partial ? 8 : 3)
+                  : t == CatalogueType::Habitats ? (partial ? 1 : 3)
+                  : t == CatalogueType::Items    ? kObtained
+                                                 : 1;
         }
-        edit.push_back(std::move(c));
     }
-    // The whole action is gathered before the save changes.
-    apply(edit, false);
-    undo_.push_back(std::move(edit));
-    redo_.clear();
-}
-
-void CommonSave::apply(const std::vector<Change>& edit, bool restore)
-{
-    for (const Change& c : edit) {
-        const std::vector<uint8_t>& src = restore ? c.before : c.after;
-        std::memcpy(at(c.off, src.size()), src.data(), src.size());
-    }
-}
-
-void CommonSave::undo()
-{
-    if (undo_.empty()) {
-        return;
-    }
-    apply(undo_.back(), true);
-    redo_.push_back(std::move(undo_.back()));
-    undo_.pop_back();
-}
-
-void CommonSave::redo()
-{
-    if (redo_.empty()) {
-        return;
-    }
-    apply(redo_.back(), false);
-    undo_.push_back(std::move(redo_.back()));
-    redo_.pop_back();
 }
 
 // ---- Photo history and styles (Structures/PhotoHistory.cs, PhotoStyleHistory.cs)
@@ -931,8 +939,7 @@ bool CommonSave::style_unlocked(int i, bool filter) const
     if (i < 0 || i >= (filter ? kFilterCount : kFrameCount)) {
         fail("Select a frame or filter.");
     }
-    size_t base = layout_->photo_history + kPhotoHistorySize;
-    return i == 0 || (*at(base + (filter ? kFrameCount : 0) + i, 1) & 1) != 0;
+    return i == 0 || (*at(style_at(i, filter), 1) & 1) != 0;
 }
 
 // ---- Photo save (Save/ScreenshotSave.cs, Structures/PhotoEntry.cs)

@@ -233,6 +233,14 @@ void MarkPicture::draw(NVGcontext* vg, float x, float y, float w, float, brls::S
             line(vg, {{24, 13}, {17, 9}, {6, 9}, {6, 36}, {17, 36}, {24, 41}, {31, 36}, {42, 36}, {42, 9},
                       {31, 9}, {24, 13}});
             break;
+        case Mark::Rise:
+            line(vg, {{24, 41}, {24, 8}});
+            line(vg, {{10, 22}, {24, 8}, {38, 22}});
+            break;
+        case Mark::Picture:
+            line(vg, {{7, 9}, {41, 9}, {41, 39}, {7, 39}, {7, 9}});
+            line(vg, {{12, 33}, {21, 21}, {28, 30}, {32, 25}, {37, 33}});
+            break;
     }
     nvgStroke(vg);
     nvgRestore(vg);

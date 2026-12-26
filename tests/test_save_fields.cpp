@@ -81,6 +81,9 @@ struct FakeFacts final : GameFacts {
     uint16_t recipe_item(int i) const override { return i >= 1 && i <= 20 ? uint16_t(100 + i) : 0; }
     const std::vector<uint16_t>& cooking() const override { return cook; }
     bool photo_op_named(int i) const override { return i >= 1 && i <= 60; }
+    bool frame_named(int i) const override { return i >= 1 && i <= 30; }
+    bool filter_named(int i) const override { return i >= 1 && i <= 8; }
+    bool item_listed(int i) const override { return i >= 1 && i < 2000; }
 };
 
 static const Layout& L(uint32_t v)
@@ -114,12 +117,17 @@ static void test_items()
     ItemSlot item(b, nullptr, 0, false, none);
     item.set_raw_value(0x80000194);
     item.set_count(2);
-    item.set(404, 255);
+    item.set(404, 99);
     CHECK(item.raw_value() == 0x80000194u);
-    CHECK(item.count() == 255);
+    CHECK(item.count() == 99);
+    // The game's limit is 99; a larger stack that is there already may stay, not grow or shrink above it.
+    CHECK(throws([&] { item.set(404, 100); }));
+    item.set_count(200);
+    item.set(404, 200);
+    CHECK(item.count() == 200 && throws([&] { item.set(404, 150); }) && throws([&] { item.set(405, 200); }));
     item.set(1419, 1);
     CHECK(item.raw_value() == 1419u);
-    CHECK(throws([&] { item.set(1419, 256); }));
+    CHECK(throws([&] { item.set(1419, 100); }));
     item.set(1419, 0);
     CHECK(item.raw_value() == 0u && item.count() == 0);
     CHECK(throws([&] { item.set(0x2000, 1); }));
@@ -191,7 +199,7 @@ static void test_common_201()
     // PokoHex LifeCoinTests.EditAndRoundTripLifeCoins
     CHECK(s.has_coins() && s.life_coins() == 82930);
     s.set_life_coins(999999);
-    CHECK(throws([&] { s.set_life_coins(-1); }));
+    CHECK(throws([&] { s.set_life_coins(-1); }) && throws([&] { s.set_life_coins(1000000); }));
     CHECK(s.life_coins() == 999999);
 
     // Name: every copy equal to the old one changes, the other is kept.
@@ -268,16 +276,12 @@ static void test_common_201()
     s.unlock_food_boost(10);
     CHECK(s.food_boost_unlocked(10));
 
-    // Catalogue: one step each, undo and redo.
+    // Catalogue
     CHECK(s.catalogue_state(CatalogueType::Pokedex, 5) == 0);
     CHECK(throws([&] { s.catalogue_state(CatalogueType::Pokedex, 7); })); // unnamed
     s.unlock(CatalogueType::Pokedex, 5, true);
     CHECK(s.catalogue_state(CatalogueType::Pokedex, 5) == 1);
     s.unlock(CatalogueType::Pokedex, 5);
-    CHECK(s.catalogue_state(CatalogueType::Pokedex, 5) == 2);
-    s.undo();
-    CHECK(s.catalogue_state(CatalogueType::Pokedex, 5) == 1);
-    s.redo();
     CHECK(s.catalogue_state(CatalogueType::Pokedex, 5) == 2);
     s.unlock_all(CatalogueType::Crafting);
     CHECK(s.catalogue_state(CatalogueType::Crafting, 20) == 2);
@@ -285,11 +289,17 @@ static void test_common_201()
     s.unlock_all(CatalogueType::Cooking);
     CHECK(s.cooking_variants(3000) == (std::vector<int>{ 1, 2 }));
     CHECK(s.catalogue_state(CatalogueType::Cooking, 3001) == 2 && s.data()[l.cooking + 2] == 0);
-    s.undo();
-    CHECK(s.catalogue_state(CatalogueType::Cooking, 3000) == 0);
     s.unlock_all(CatalogueType::Habitats);
     CHECK(s.catalogue_state(CatalogueType::Habitats, 200) == 2);
     CHECK(!s.catalogue_public(CatalogueType::Habitats, 201));
+    // The collection
+    s.unlock_all(CatalogueType::Frames);
+    s.unlock(CatalogueType::Filters, 8);
+    s.unlock(CatalogueType::Items, 77);
+    CHECK(s.style_unlocked(30, false) && s.style_unlocked(8, true) && !s.style_unlocked(7, true));
+    CHECK(s.data()[l.photo_history + 128 + 31] == 0 && s.data()[l.photo_history + 128 + 64 + 8] == 1);
+    CHECK(s.data()[l.obtained + 77] == 0x43 && s.data()[l.obtained + 78] == 0);
+    CHECK(!s.catalogue_public(CatalogueType::Items, 2400) && !s.catalogue_public(CatalogueType::Filters, 9));
 
     // Photo history and styles
     s.set_photo_completed(12, true);
