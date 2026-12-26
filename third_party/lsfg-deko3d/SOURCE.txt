@@ -8,9 +8,16 @@ Authors:       PalindromicBreadLoaf (palindromicbreadloaf@tuta.com); adapted
                from Dolphin-NX (Dolphin Emulator Project), per the file notices
 Licence:       GPL-3.0-or-later (LICENSE.md). CMakeLists.txt and version.hpp.in
                carry GPL-2.0-or-later notices, as upstream.
-Changes:       Copied unchanged. Only the library folder was taken (src/,
+Changes:       PKP2NX added src/dxbc_container.cpp, src/dxbc_module.cpp and
+               include/lsfg/common/dxbc_module.hpp, and their use in
+               shader_set, prepare.cpp and CMakeLists.txt, for a Lossless.dll
+               with DXBC shaders only. The rest is unchanged. Only the library folder was taken (src/,
                include/, LICENSE.md, README.md, CMakeLists.txt, version.hpp.in).
                No NetherSX2_nx host code, no lsfg-vk, no Lossless.dll, no shaders.
+
+The added part needs LSFG_DXBC_ROOT, DXVK's shader translator (zlib license),
+from thirdparty/dxbc of https://github.com/ducvd89/bloodframe at commit
+2eff8c871a7dadc59dc42afd2ebaac9b6c4def79. It is not copied here either.
 
 Dependencies the library's build names (not copied here). The library's own
 CMakeLists.txt takes them as LSFG_SPIRV_CROSS_ROOT and UAM_ROOT; the pins are

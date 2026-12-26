@@ -145,7 +145,8 @@ measured speed gain.
 
 Leave this off for regular play. It can cause input lag, uneven motion,
 visual glitches or instability. You need your own licensed copy of Lossless
-Scaling. No DLL or generated shaders are included.
+Scaling; the version Steam installs today works. No DLL or generated shaders
+are included.
 
 1. On a Linux PC, run `bash scripts/build-lsfg-prep.sh` from the checkout.
    The script lists the build dependencies at the top.

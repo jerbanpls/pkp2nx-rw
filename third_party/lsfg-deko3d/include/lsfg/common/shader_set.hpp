@@ -23,6 +23,7 @@ struct ShaderSet {
     std::uint32_t block_size{};
     std::uint32_t low_precision_block{};
     std::uint32_t high_precision_block{};
+    bool dxbc{}; // the modules are DXBC, one block for both precisions (dxbc_module.hpp)
 };
 
 inline constexpr std::uint32_t performance_offset = 23;

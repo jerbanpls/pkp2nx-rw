@@ -13,6 +13,11 @@ namespace {
 
 constexpr std::uint32_t minimum_block_size = 26;
 
+// The DXBC shaders of version 3.1 have fixed numbers: 254 + block_index, in the order of the
+// SPIR-V blocks. 254 itself is no shader.
+constexpr std::uint32_t dxbc_first_id = 254;
+constexpr std::uint32_t dxbc_block_size = 49;
+
 constexpr std::array<ChainSlot, 26> chain{{
     {"mipmaps", 1, false},
     {"alpha.0", 13, true},
@@ -47,6 +52,31 @@ struct SpirvResource {
     std::size_t index{};
 };
 
+bool is_dxbc(const std::span<const std::uint8_t> bytes) noexcept {
+    static constexpr std::array<std::uint8_t, 4> name{'D', 'X', 'B', 'C'};
+    return bytes.size() > name.size() && std::ranges::equal(bytes.first(name.size()), name);
+}
+
+// The set of a DLL without SPIR-V, complete or not at all.
+ErrorCode identify_dxbc(
+    const std::span<const std::uint8_t> image,
+    const std::span<const pe::Resource> resources,
+    ShaderSet& out) {
+    for (std::uint32_t index = 1; index < dxbc_block_size; ++index) {
+        if (std::ranges::none_of(resources, [&](const pe::Resource& resource) {
+                return resource.type == pe::resource_type_rcdata
+                    && resource.id == dxbc_first_id + index
+                    && is_dxbc(pe::resource_data(image, resource));
+            })) {
+            return ErrorCode::shader_set_unknown;
+        }
+    }
+    out.first_resource_id = dxbc_first_id;
+    out.block_size = dxbc_block_size;
+    out.dxbc = true;
+    return ErrorCode::ok;
+}
+
 }
 
 std::span<const ChainSlot> chain_slots() noexcept {
@@ -72,7 +102,7 @@ ErrorCode identify(
     }
 
     if (modules.empty()) {
-        return ErrorCode::shader_set_unknown;
+        return identify_dxbc(image, resources, out);
     }
 
     std::ranges::sort(modules, [](const SpirvResource& left, const SpirvResource& right) {
