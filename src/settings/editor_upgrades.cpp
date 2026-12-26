@@ -17,8 +17,8 @@ namespace
 
 void askToUnlock(Editor& editor, const std::string& what, std::function<void(EditSession&)> unlock)
 {
-    editor.askFirst(what + "?\n\nThe game gives this in its story. It isn't known what a request does that "
-                           "gives you something you already have.",
+    editor.askFirst(what + "?\n\nYou normally get this in the story. We don't know how the "
+                           "story behaves later if you already have it.",
                     "Unlock", [&editor, unlock = std::move(unlock)] {
                         if (editor.edit(unlock))
                             editor.again(); // another row may have waited for it
