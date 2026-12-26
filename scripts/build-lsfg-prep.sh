@@ -2,7 +2,8 @@
 # Build the host tool external/bin/o2n-lsfg-prep (never part of the repository).
 # It runs the vendored lsfg-deko3d prepare step on the user's own Lossless.dll.
 # Fetches, at pinned commits, into external/:
-#   uam (PalindromicBreadLoaf fork, MIT)   external/lsfg-uam-src
+#   uam (PalindromicBreadLoaf fork, MIT)   external/lsfg-uam-src, with
+#                                          tools/lsfg/uam.patch
 #   SPIRV-Cross (Apache-2.0)               external/lsfg-spirv-cross-src
 #   DXVK's shader translator (zlib), of which Bloodframe keeps a copy without
 #   the rest of DXVK                       external/lsfg-dxbc-src
@@ -54,7 +55,14 @@ fetch() { # <url> <commit> <dir>
         git -C "$3" checkout --quiet --force "$2"
     fi
 }
+# The changes in tools/lsfg/uam.patch, once: a checkout that has them stays as it is.
+patch_uam() {
+    git -C "$UAM_SRC" apply --reverse --check "$ROOT/tools/lsfg/uam.patch" 2>/dev/null && return
+    git -C "$UAM_SRC" checkout --quiet --force "$UAM_COMMIT"
+    git -C "$UAM_SRC" apply "$ROOT/tools/lsfg/uam.patch" || fail "tools/lsfg/uam.patch does not fit"
+}
 fetch "$UAM_URL" "$UAM_COMMIT" "$UAM_SRC"
+patch_uam
 fetch "$SPIRV_URL" "$SPIRV_COMMIT" "$SPIRV_SRC"
 fetch "$DXBC_URL" "$DXBC_COMMIT" "$DXBC_SRC"
 
