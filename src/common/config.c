@@ -435,6 +435,7 @@ static const Setting k_settings[] = {
     SETTING("video_capture", SET_ONOFF, video_capture),
     SETTING("system_language", SET_ONOFF, system_language),
     SETTING("loading_screen", SET_WORDS, loading_screen, .words = O2N_WORDS_LOADING),
+    SETTING("custom_picture", SET_ONOFF, custom_picture),
     SETTING("render", SET_SIZE, render, .chose = O2N_CHOSE_RENDER),
     SETTING("upscaling", SET_UPSCALING, upscaling, .chose = O2N_CHOSE_UPSCALING),
     SETTING("dynamic", SET_ONOFF, dynamic, .chose = O2N_CHOSE_DYNAMIC),

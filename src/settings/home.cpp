@@ -60,7 +60,7 @@ class RunSettings
 
     Way way() const
     {
-        const bool full = offered() && o2n_row_state(info, &cfg, &RENDER).chosen == 0 &&
+        const bool full = offered() && !cfg.custom_picture && o2n_row_state(info, &cfg, &RENDER).chosen == 0 &&
                           o2n_row_state(info, &cfg, &FPS).chosen == limit;
         return !full ? Way::Custom : cfg.dynamic ? Way::Steady : Way::Sharp;
     }
@@ -74,13 +74,17 @@ class RunSettings
         return size + (cfg.fps_limit ? ", up to " + std::to_string(cfg.fps_limit) + " fps" : ", no FPS limit");
     }
 
-    // False when it could not be written.
+    // False when it could not be written. Custom changes no setting: it is only
+    // remembered, as the player may keep what one of the other two has set.
     bool choose(Way to)
     {
+        cfg.custom_picture = to == Way::Custom;
+        if (to == Way::Custom)
+            return save();
         o2n_row_choose(info, &cfg, &RENDER, 0); // the largest
         o2n_row_choose(info, &cfg, &FPS, limit);
         o2n_row_choose(info, &cfg, &DYNAMIC, to == Way::Steady);
-        return readable && o2n_config_save(&cfg, file.c_str());
+        return save();
     }
 
     const std::string file;
@@ -89,6 +93,8 @@ class RunSettings
     static constexpr uint32_t NONE = UINT32_MAX;
     static constexpr O2nRow RENDER{O2N_ROW_RENDER}, FLOOR{O2N_ROW_FLOOR}, FPS{O2N_ROW_FPS},
         DYNAMIC{O2N_ROW_DYNAMIC};
+
+    bool save() const { return readable && o2n_config_save(&cfg, file.c_str()); }
 
     // The choice of a row that begins with these words.
     uint32_t numberOf(const O2nRow& row, const std::string& words) const
@@ -204,12 +210,10 @@ brls::View* o2n::ui::makePictureChoice(const Game& game, const Opener& open)
     {
         const Surface& on = way == now ? color.main : color.plain;
         auto* tile        = new Tile(on, [game, open, way = way] {
-            if (way == Way::Custom)
-                return open(Place::AllPicture);
             RunSettings run(game);
             if (!run.choose(way))
                 return alert("Couldn't Save", "Could not write " + run.file + ".");
-            open(Place::Picture);
+            open(way == Way::Custom ? Place::AllPicture : Place::Picture);
         });
         if (way != Way::Steady)
             tile->setMarginLeft(BETWEEN);

@@ -127,6 +127,7 @@ static const char settings[] =
     "system_language=off\n"
     "fps_limit=30\n"
     "fps_limit = 45\n"
+    "custom_picture=on\n"
     "render=1024x576\n"
     "upscaling=sharp\n"
     "dynamic=off\n"
@@ -209,7 +210,7 @@ static void preferences(void)
     CHECK(c.fps_limit==45 && c.render.w==1024 && c.render.h==576);
     CHECK(!strcmp(c.upscaling,"sharp") && !c.dynamic && c.chosen==O2N_CHOSE_ALL);
     CHECK(c.floor.w==512 && c.floor.h==288 && c.texture_size==256 && c.ram_compression);
-    CHECK(c.loading_screen==O2N_LOADING_DARK);
+    CHECK(c.loading_screen==O2N_LOADING_DARK && c.custom_picture);
     CHECK(c.extra_memory && c.romfs_read_ahead && c.gpu_pool_premap && c.frame_gen && c.fourth_core==2);
     CHECK(c.online_events && c.clock_date==20240229);
     CHECK(!strcmp(c.cloud_host,"demo.invalid") && c.cloud_time_port==1234);
@@ -222,7 +223,7 @@ static void preferences(void)
     put("settings.ini.tmp","fps_limit=21\n");
     CHECK(o2n_config_save(&c,"settings.ini"));
     CHECK(o2n_config_load(&back,"settings.ini"));
-    CHECK(back.fps_limit==45 && back.option_on[0] && back.cloud_time_port==1234);
+    CHECK(back.custom_picture && back.fps_limit==45 && back.option_on[0] && back.cloud_time_port==1234);
     CHECK(back.clock_date==20240229 && back.log_level==2 && back.render.w==1024);
     FILE *fp=fopen("settings.ini","r");
     if (!fp) exit(2);

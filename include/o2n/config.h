@@ -185,6 +185,7 @@ typedef struct {
     uint32_t fps_limit;
     O2nSize render;                 /* <width>x<height> */
     char upscaling[O2N_OPTION_NAME_MAX]; /* an upscaler's name, "" = none */
+    bool custom_picture;            /* the player picked Custom; only the settings app reads it */
     bool dynamic;                   /* dynamic resolution */
     O2nSize floor;                  /* dynamic_floor */
     uint32_t texture_size;          /* longest texture side kept, 0 = full */
