@@ -53,6 +53,21 @@ O2nUiIcon o2n_ui_icon_compare(uint64_t tid);
 /* Makes the HOME menu forget all icons and names, so that it reads them again. */
 uint32_t o2n_ui_icon_cache_clear(void);
 
+/* ---- The fan ---- */
+
+typedef struct {
+    uint32_t rc;    /* not 0: nothing could be asked */
+    float celsius;  /* the chip */
+    float level;    /* 0 to 1 */
+} O2nUiFan;
+
+O2nUiFan o2n_ui_fan_now(void);
+/* The folder with the programs that the console starts by itself. */
+const char *o2n_ui_fan_programs(void);
+/* Starts our fan program, which has to be in that folder, or ends it. */
+uint32_t o2n_ui_fan_start(void);
+void o2n_ui_fan_stop(void);
+
 /* ---- A game's save (platform_*_saves.c) ---- */
 
 /* An account of the console. */

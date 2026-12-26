@@ -4,6 +4,7 @@
 // The tab of one game: its settings in sections, then what is known about its files.
 
 #include "games.hpp"
+#include "fan.hpp"
 #include "kit.hpp"
 #include "langpack.hpp"
 #include "save_steps.hpp"
@@ -233,6 +234,7 @@ class GameTab : public Page
             case GamePart::Extras:
                 addSaveEditor();
                 addLoadingScreen();
+                add({section("Fan (Optional)"), makeFanSetting()});
                 addEvents();
                 addExtras();
                 addMemoryAndCpu();
