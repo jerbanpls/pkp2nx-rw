@@ -835,7 +835,6 @@ void CommonSave::unlock_ids(CatalogueType t, const std::vector<int>& ids, bool p
             fail("There is no room for more recipes in the learned order.");
         }
     }
-    std::vector<Change> edit;
     for (int id : ids) {
         size_t off = 0, n = 1;
         switch (t) {
@@ -858,51 +857,16 @@ void CommonSave::unlock_ids(CatalogueType t, const std::vector<int>& ids, bool p
             break;
         }
         }
-        const uint8_t* p = at(off, n);
-        Change c{ off, std::vector<uint8_t>(p, p + n), std::vector<uint8_t>(p, p + n) };
+        uint8_t* p = at(off, n);
         if (t == CatalogueType::Crafting) {
-            wr16(c.after.data() + 2, uint16_t(++order));
-            c.after[4] |= 2;
+            wr16(p + 2, uint16_t(++order));
+            p[4] |= 2;
         } else {
-            uint8_t mask = t == CatalogueType::Pokedex   ? (partial ? 8 : 3)
-                           : t == CatalogueType::Habitats ? (partial ? 1 : 3)
-                                                          : 1;
-            c.after[0] |= mask;
+            *p |= t == CatalogueType::Pokedex   ? (partial ? 8 : 3)
+                  : t == CatalogueType::Habitats ? (partial ? 1 : 3)
+                                                 : 1;
         }
-        edit.push_back(std::move(c));
     }
-    // The whole action is gathered before the save changes.
-    apply(edit, false);
-    undo_.push_back(std::move(edit));
-    redo_.clear();
-}
-
-void CommonSave::apply(const std::vector<Change>& edit, bool restore)
-{
-    for (const Change& c : edit) {
-        const std::vector<uint8_t>& src = restore ? c.before : c.after;
-        std::memcpy(at(c.off, src.size()), src.data(), src.size());
-    }
-}
-
-void CommonSave::undo()
-{
-    if (undo_.empty()) {
-        return;
-    }
-    apply(undo_.back(), true);
-    redo_.push_back(std::move(undo_.back()));
-    undo_.pop_back();
-}
-
-void CommonSave::redo()
-{
-    if (redo_.empty()) {
-        return;
-    }
-    apply(redo_.back(), false);
-    undo_.push_back(std::move(redo_.back()));
-    redo_.pop_back();
 }
 
 // ---- Photo history and styles (Structures/PhotoHistory.cs, PhotoStyleHistory.cs)

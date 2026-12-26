@@ -220,17 +220,13 @@ class CommonSave
     void unlock_food_boost(int i);
 
     // Catalogue: state 0 (none), 1 (seen / discovered), 2 (registered /
-    // built / learned / known). Each unlock is one undoable step.
+    // built / learned / known).
     bool catalogue_public(CatalogueType t, int i) const;
     std::vector<int> cooking_variants(int item) const;
     int catalogue_state(CatalogueType t, int i) const;
     bool can_unlock(CatalogueType t, int i, bool partial = false) const;
     void unlock(CatalogueType t, int i, bool partial = false);
     bool unlock_all(CatalogueType t); // whether anything was left to unlock
-    bool can_undo() const { return !undo_.empty(); }
-    bool can_redo() const { return !redo_.empty(); }
-    void undo();
-    void redo();
 
     // Photo history (1..127 completed) and styles (frames 0..63, filters 0..15).
     bool photo_completed(int i) const;
@@ -249,17 +245,11 @@ class CommonSave
     uint8_t* flags_bytes();
     const uint8_t* flags_bytes() const;
 
-    struct Change {
-        size_t off;
-        std::vector<uint8_t> before, after;
-    };
-    void apply(const std::vector<Change>& edit, bool restore);
     void unlock_ids(CatalogueType t, const std::vector<int>& ids, bool partial);
 
     Container c_;
     const Layout* layout_;
     const GameFacts* facts_;
-    std::vector<std::vector<Change>> undo_, redo_;
 };
 
 // The photo save (SCSHDAT.BIN): 187 entries of 26 bytes and a JPEG pool.

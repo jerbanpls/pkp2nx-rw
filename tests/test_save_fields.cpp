@@ -273,16 +273,12 @@ static void test_common_201()
     s.unlock_food_boost(10);
     CHECK(s.food_boost_unlocked(10));
 
-    // Catalogue: one step each, undo and redo.
+    // Catalogue
     CHECK(s.catalogue_state(CatalogueType::Pokedex, 5) == 0);
     CHECK(throws([&] { s.catalogue_state(CatalogueType::Pokedex, 7); })); // unnamed
     s.unlock(CatalogueType::Pokedex, 5, true);
     CHECK(s.catalogue_state(CatalogueType::Pokedex, 5) == 1);
     s.unlock(CatalogueType::Pokedex, 5);
-    CHECK(s.catalogue_state(CatalogueType::Pokedex, 5) == 2);
-    s.undo();
-    CHECK(s.catalogue_state(CatalogueType::Pokedex, 5) == 1);
-    s.redo();
     CHECK(s.catalogue_state(CatalogueType::Pokedex, 5) == 2);
     s.unlock_all(CatalogueType::Crafting);
     CHECK(s.catalogue_state(CatalogueType::Crafting, 20) == 2);
@@ -290,8 +286,6 @@ static void test_common_201()
     s.unlock_all(CatalogueType::Cooking);
     CHECK(s.cooking_variants(3000) == (std::vector<int>{ 1, 2 }));
     CHECK(s.catalogue_state(CatalogueType::Cooking, 3001) == 2 && s.data()[l.cooking + 2] == 0);
-    s.undo();
-    CHECK(s.catalogue_state(CatalogueType::Cooking, 3000) == 0);
     s.unlock_all(CatalogueType::Habitats);
     CHECK(s.catalogue_state(CatalogueType::Habitats, 200) == 2);
     CHECK(!s.catalogue_public(CatalogueType::Habitats, 201));

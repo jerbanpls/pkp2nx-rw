@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 //
-// PokoHexNX, the save editor: its screen (save_tab.cpp), and its pages by topic (editor_pages.cpp).
+// PokoHexNX, the save editor: its screen (save_tab.cpp), and its pages by topic (editor_pages.cpp,
+// editor_rows.hpp).
 #pragma once
 
 #include "save_steps.hpp"
@@ -65,11 +66,18 @@ class Editor : public Screen
     void askFirst(const std::string& question, const std::string& yes, std::function<void()> then);
     void saveCopy();
     void discard();
+    // One line of the changes, after a question.
+    void takeBack(const save::PendingChange& change);
 
     std::map<Topic, int> place; // the row last chosen on each page
     int slot = 0;               // of the bag, for the item to come
-    std::string wanted;         // the words searched for among the items
-    int sheet = 0;              // of a list too long for one page
+    // Of a list too long for one page: the sheet that is open, and the words searched for in it.
+    std::map<Topic, int> sheet;
+    std::map<Topic, std::string> wanted;
+    int sheetOf(Topic topic) const;
+    std::string wordsOf(Topic topic) const;
+    // On this page the list begins anew.
+    void fromTheTop(Topic topic);
     save::CatalogueType list = save::CatalogueType::Pokedex;
     bool halfway = false; // the entries are marked as seen only
 
@@ -88,7 +96,8 @@ class Editor : public Screen
     const std::optional<O2nUiPlayer> player;
     const std::function<void()> closed;
     std::unique_ptr<save::EditSession> session;
-    Topic now = Topic::Start;
+    Topic now    = Topic::Start;
+    Topic before = Topic::Start; // where the changes were opened
 
     void show(Topic topic);
     void readBackup();
@@ -98,6 +107,7 @@ class Editor : public Screen
     void use(const std::string& copy, const O2nUiPlayer& of);
     void sayChanges();
     bool goBack();
+    void undo();
     void leaveApp();
     bool turn(int step);
     void guardTop();
@@ -107,6 +117,8 @@ class Editor : public Screen
 
 brls::View* makeEditorPage(Editor& editor, Topic topic);
 const char* titleOf(Topic topic);
+// The page that B goes back to.
+Topic above(const Editor& editor, Topic topic);
 // How many sheets the list on this page has; 1 where there is none.
 int sheetsOf(const Editor& editor, Topic topic);
 

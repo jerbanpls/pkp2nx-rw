@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -52,6 +53,8 @@ struct CatalogueCount {
 struct PendingChange {
     std::string key;  // one per field ("coins", "name", "bag 12")
     std::string what; // "Life Coins: 1200 -> 5000"
+    std::string label, first;         // "Life Coins", and its value before the first change
+    std::function<std::string()> now; // its value now
 };
 
 class EditSession
@@ -74,8 +77,9 @@ class EditSession
     bool available(const char* group) const;
     const std::vector<LayoutCheck>& checks() const { return checks_; }
 
-    // Edits. Each throws SaveError with a plain message when refused, and
-    // records one pending line per field (back to the old value: no line).
+    // Edits. Each throws SaveError with a plain message when refused, and then leaves the save as it
+    // was. There is one pending line per field (back to the old value: no line), and each edit is one
+    // step that undo() and drop() can take back.
     void set_life_coins(int32_t coins);
     void set_player_name(const std::string& name);
     // Refuses a number the game has no item for: one without a name, or without a name pack
@@ -107,40 +111,52 @@ class EditSession
     void unlock_liquid_absorption();
     void unlock_food_boost(int skill);
     // One catalogue entry (ids are the game's; names come from the tables). `partial` marks it seen /
-    // found only (Pokedex and Habitats). PokoHex has no way back for one entry: undo_unlock() takes
-    // back the latest unlock (one entry or "unlock all"), one step at a time; Discard takes back all.
+    // found only (Pokedex and Habitats).
     std::vector<int> catalogue_entries(CatalogueType t) const; // the ids the game lists
     std::string entry_name(CatalogueType t, int id) const;
     std::string entry_state(CatalogueType t, int id) const; // "not yet", "seen", "registered", ...
     bool can_unlock_entry(CatalogueType t, int id, bool partial = false) const;
     void unlock_entry(CatalogueType t, int id, bool partial = false);
-    bool can_undo_unlock() const { return !unlocks_.empty(); }
-    void undo_unlock();
     // Villagers: the indexes that hold one; friendship 0..max(170, current); the name talk.
     std::vector<int> villagers() const;
     static constexpr int kFriendshipMax = 170;
     void set_friendship(int villager, int value);
+    std::string name_talks_text() const; // "12 of 82 done"
     void finish_name_talks(); // every villager's, one pending line
 
     const std::vector<PendingChange>& pending() const { return pending_; }
-    // Drops every edit (the backup is read again).
+    // Takes back the last edit, whatever it was; returns the name of its field.
+    bool can_undo() const { return !steps_.empty(); }
+    std::string undo();
+    // Takes back every edit of one pending line. What was only possible with it goes, too: the other
+    // lines that are gone or different after it. goes_with() tells them without changing anything.
+    std::vector<std::string> drop(const std::string& key);
+    std::vector<std::string> goes_with(const std::string& key);
+    // Takes back every edit since the backup was opened or saved.
     void discard();
-    // Writes the edits as a new backup; returns its path and clears the list.
+    // Writes the edits as a new backup; returns its path and clears the list. Later edits begin there.
     std::string save_copy();
 
   private:
     EditSession(std::string source, const NameTables& names);
     void load();
-    void note(const std::string& key, const std::string& label, const std::string& before,
-              const std::string& after);
+    // An edit is kept as what it does, and taken back by doing the others again on the save as it was.
+    struct Step {
+        std::function<void()> act;
+        std::vector<std::string> keys; // the lines it changed
+        std::string label;             // of the first of them
+    };
+    void change(std::function<void()> act);
+    // For the inside of an edit, before it changes a field: the field's line.
+    void watch(const std::string& key, const std::string& label, std::function<std::string()> now);
+    void run(Step& step);
+    void do_again();
+    void refresh_lines();
     std::string item_text(uint16_t id, int count) const;
+    void watch_slot(int slot);
     std::string catalogue_text(CatalogueType t) const;
     std::string wheel_text(bool reactions) const;
-    void note_wheels(const std::string& skills_before, const std::string& reactions_before);
-    struct UnlockStep {
-        CatalogueType type;
-        int id; // 0: unlock all
-    };
+    void watch_wheels();
     void need_group(const char* group) const;
 
     std::string source_;
@@ -150,7 +166,8 @@ class EditSession
     std::unique_ptr<CommonSave> common_;
     std::vector<LayoutCheck> checks_;
     std::vector<PendingChange> pending_;
-    std::vector<UnlockStep> unlocks_;
-    std::vector<std::string> first_; // the value before the first edit, per pending key
+    std::vector<uint8_t> base_; // the save's data without the steps
+    std::vector<Step> steps_;
+    std::vector<std::pair<std::string, std::string>> watched_; // of the step that runs: key, value before
 };
 }

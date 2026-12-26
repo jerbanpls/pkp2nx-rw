@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+//
+// What the pages of the save editor are made of: rows to choose, and lists that are cut into sheets.
+
+#pragma once
+
+#include "editor.hpp"
+
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace o2n::ui
+{
+
+std::string outOf(int part, int whole); // "3 of 10"
+std::string lower(std::string words);
+bool hasWords(const std::string& name, const std::string& words); // whatever is large or small
+
+// A page of rows. It opens on the row that was chosen last.
+class Rows : public Page
+{
+  public:
+    using Press = std::function<void(brls::DetailCell*)>;
+
+    Rows(Editor& of, Topic is) : editor(of), topic(is) {}
+
+    void part(const std::string& title, const std::string& about = "")
+    {
+        if (!title.empty())
+            add({section(title)});
+        add({box = card()});
+        if (about.empty())
+            return;
+        brls::Label* const words = note(about, 17.0f);
+        words->setMarginBottom(14.0f); // the frame of a chosen row needs room
+        box->addView(words);
+    }
+
+    void line(const std::string& words) { box->addView(spaced(8.0f, note(words, 17.0f))); }
+
+    brls::DetailCell* row(const std::string& name, const std::string& value, Press press)
+    {
+        auto* const cell = new brls::DetailCell();
+        const int number = static_cast<int>(rows.size());
+        cell->setText(name);
+        cell->setDetailText(value);
+        cell->registerClickAction([this, cell, number, press = std::move(press)](brls::View*) {
+            editor.place[topic] = number;
+            press(cell);
+            return true;
+        });
+        box->addView(cell);
+        rows.push_back(cell);
+        return cell;
+    }
+
+    brls::View* getDefaultFocus() override
+    {
+        const auto last = editor.place.find(topic);
+        if (last == editor.place.end() || last->second >= static_cast<int>(rows.size()))
+            return Page::getDefaultFocus();
+        return rows[static_cast<size_t>(last->second)];
+    }
+
+  private:
+    Editor& editor;
+    const Topic topic;
+    brls::Box* box = nullptr;
+    std::vector<brls::View*> rows;
+};
+
+// ---- Long lists ----
+
+// How many sheets so many rows take, and the part of a list that is on the page now.
+int sheetsFor(size_t rows);
+std::vector<int> onSheet(const Editor& editor, Topic topic, const std::vector<int>& all);
+// The title of its part: which sheet it is, when there are more.
+std::string sheetTitle(const Editor& editor, Topic topic, const std::string& name, size_t rows);
+// The row that asks for the words to look for among the names on this page.
+void searchRow(Editor& editor, Rows& page, Topic topic, const std::string& all);
+
+// ---- The pages by topic ----
+
+void bagRows(Editor& editor, Rows& page);
+void itemRows(Editor& editor, Rows& page);
+std::vector<int> itemsFound(const Editor& editor);
+std::string slotsUsed(const Editor& editor);
+
+void villagerRows(Editor& editor, Rows& page);
+
+void moveRows(Editor& editor, Rows& page);
+void wheelRows(Editor& editor, Rows& page);
+std::string movesLearned(const Editor& editor);
+
+void catalogRows(Editor& editor, Rows& page);
+void entryRows(Editor& editor, Rows& page);
+
+} // namespace o2n::ui

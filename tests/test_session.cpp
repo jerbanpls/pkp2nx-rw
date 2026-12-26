@@ -209,8 +209,8 @@ int main(int argc, char** argv)
     s->set_item(0, 5, 3);
     s->set_item(1, 99, 1);
     CHECK(s->pending().size() == 4);
-    CHECK(s->pending()[2].what == "Bag slot 1: empty -> Test Pebble x3");
-    CHECK(s->pending()[3].what == "Bag slot 2: empty -> Test Twig x1");
+    CHECK(s->pending()[2].what == "Bag Slot 1: empty -> Test Pebble x3");
+    CHECK(s->pending()[3].what == "Bag Slot 2: empty -> Test Twig x1");
     // Refused edits leave the list alone.
     CHECK(throws([&] { s->set_life_coins(-1); }));
     CHECK(throws([&] { s->set_item(0, 5, 300); }));
@@ -220,9 +220,22 @@ int main(int argc, char** argv)
     CHECK(throws([&] { s->set_player_name(""); }));
     CHECK(s->pending().size() == 4);
 
-    // Discard reads the backup again.
+    // Any edit can be taken back: the last one, or all of one line.
+    CHECK(s->undo() == "Bag Slot 2" && s->pending().size() == 3);
+    s->set_item(1, 99, 2);
+    s->set_item(0, 99, 4);
+    CHECK(s->goes_with("bag 0").empty() && s->pending().size() == 4);
+    CHECK(s->drop("bag 0").empty());
+    CHECK(s->pending().size() == 3 && s->pending()[2].what == "Bag Slot 2: empty -> Test Twig x2");
+    CHECK(s->common().life_coins() == 7000 && s->common().player_name() == "Robin");
+    if (full->obtained) { // nothing is left of it, not even the mark in the list of items
+        CHECK(const_cast<CommonSave&>(s->common()).data()[full->obtained + 5] == 0);
+    }
+
+    // Discard takes back all.
     s->discard();
     CHECK(s->pending().empty() && s->common().life_coins() == 1200);
+    CHECK(const_cast<CommonSave&>(s->common()).data() == raw);
     CHECK(throws([&] { s->save_copy(); })); // nothing to save
 
     // Save: a new file next to the source, the source unchanged, the copy holds the edits.
@@ -232,6 +245,11 @@ int main(int argc, char** argv)
     CHECK(s->pending().empty());
     CHECK(copy != src && copy.find("-pokohexnx-") != std::string::npos);
     CHECK(slurp(src) == src_before);
+    // Later edits begin at the copy.
+    CHECK(!s->can_undo());
+    s->set_life_coins(9);
+    s->discard();
+    CHECK(s->common().life_coins() == 7000);
     {
         auto c = EditSession::open(copy, names);
         CHECK(c->common().life_coins() == 7000);
@@ -246,7 +264,7 @@ int main(int argc, char** argv)
         NameTables none;
         auto n = EditSession::open(src, none);
         n->set_item(0, 5, 2);
-        CHECK(n->pending().size() == 1 && n->pending()[0].what == "Bag slot 1: empty -> Item 5 x2");
+        CHECK(n->pending().size() == 1 && n->pending()[0].what == "Bag Slot 1: empty -> Item 5 x2");
         if (full->obtained_count) {
             const uint16_t last = uint16_t(full->obtained_count - 1);
             n->set_item(1, last, 1);
@@ -366,6 +384,9 @@ int main(int argc, char** argv)
         CHECK(throws([&] { w->set_skill_wheel(3, 10); })); // not a wheel move
         CHECK(throws([&] { w->set_skill_wheel(8, 1); }));  // no such slot
         w->set_skill_wheel(2, 0);
+        w->set_skill_wheel(4, 3); // the same moves with an empty place between them: also a change
+        CHECK(w->pending()[1].what.find(", -, -, ") != std::string::npos);
+        w->set_skill_wheel(4, 0);
         CHECK(w->skill_wheel(2) == 0 && w->wheel_name(false, 0) == "empty");
         // Reaction wheel
         w->learn_all_reactions();
@@ -382,6 +403,14 @@ int main(int argc, char** argv)
         w->learn_skill(10);
         w->unlock_dive();
         CHECK(w->dive_unlocked() && w->can_unlock_food_boost(10));
+        w->unlock_food_boost(10);
+        // Without the move, what needs it goes, too.
+        std::vector<std::string> with = w->goes_with("skill 10");
+        CHECK(with.size() == 2 && with[0] == "Dive: locked -> unlocked" && w->dive_unlocked());
+        w->drop("skill 10");
+        CHECK(!w->dive_unlocked() && !w->food_boost_unlocked(10) && w->liquid_absorption_unlocked());
+        w->learn_skill(10);
+        w->unlock_dive();
         w->unlock_food_boost(10);
         w->unlock_food_boost(1);
         CHECK(w->food_boost_unlocked(10) && w->food_boost_unlocked(1));
@@ -438,16 +467,16 @@ int main(int argc, char** argv)
         CHECK(!e->can_unlock_entry(CatalogueType::Pokedex, 2) && throws([&] { e->unlock_entry(CatalogueType::Pokedex, 2); }));
         CHECK(throws([&] { e->unlock_entry(CatalogueType::Pokedex, 500); }));
         CHECK(!e->can_unlock_entry(CatalogueType::Habitats, 1)); // no names for habitats
-        e->undo_unlock();
+        CHECK(e->undo() == "Pokedex Mon");
         CHECK(e->entry_state(CatalogueType::Pokedex, 3) == "not yet" && e->pending().size() == 1);
-        e->undo_unlock();
-        CHECK(e->entry_state(CatalogueType::Pokedex, 2) == "seen" && e->can_undo_unlock());
-        e->undo_unlock();
-        CHECK(e->pending().empty() && !e->can_undo_unlock() && throws([&] { e->undo_unlock(); }));
+        e->undo();
+        CHECK(e->entry_state(CatalogueType::Pokedex, 2) == "seen" && e->can_undo());
+        e->undo();
+        CHECK(e->pending().empty() && !e->can_undo() && throws([&] { e->undo(); }));
         e->unlock_all(CatalogueType::Pokedex);
-        e->unlock_all(CatalogueType::Pokedex);
-        e->undo_unlock();
-        CHECK(!e->can_undo_unlock());
+        e->unlock_all(CatalogueType::Pokedex); // nothing is left: no second step to take back
+        e->undo();
+        CHECK(!e->can_undo());
         CHECK(e->pending().empty() && e->catalogue(CatalogueType::Pokedex).full == 0);
         Bytes r = raw;
         r[full->pokedex + 9] = 3; // id 9 is not in the game's list

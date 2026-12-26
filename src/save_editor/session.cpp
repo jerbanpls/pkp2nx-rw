@@ -237,9 +237,7 @@ void EditSession::load()
     common_.reset(new CommonSave(CommonSave::open(file.data(), file.size(), facts_)));
     entry_ = e->name;
     checks_ = check_layout(*common_, facts_);
-    pending_.clear();
-    first_.clear();
-    unlocks_.clear();
+    base_ = common_->data();
 }
 
 std::vector<EditSession::Group> EditSession::groups() const
@@ -349,12 +347,11 @@ void EditSession::unlock_all(CatalogueType t)
     if (!names_.loaded()) {
         throw SaveError("The catalog needs the names from your game files.");
     }
-    std::string before = catalogue_text(t);
-    if (!common_->unlock_all(t)) {
-        return; // no step to take back
-    }
-    unlocks_.push_back({ t, 0 });
-    note(std::string("catalogue ") + catalogue_name(t), catalogue_name(t), before, catalogue_text(t));
+    change([this, t] {
+        watch(std::string("catalogue ") + catalogue_name(t), catalogue_name(t),
+              [this, t] { return catalogue_text(t); });
+        common_->unlock_all(t);
+    });
 }
 
 std::vector<int> EditSession::catalogue_entries(CatalogueType t) const
@@ -427,51 +424,144 @@ void EditSession::unlock_entry(CatalogueType t, int id, bool partial)
     if (!common_->can_unlock(t, id, partial)) {
         throw SaveError("That entry is already at this step.");
     }
-    std::string before = entry_state(t, id);
-    common_->unlock(t, id, partial);
-    unlocks_.push_back({ t, id });
-    note(std::string("catalogue ") + catalogue_name(t) + " " + std::to_string(id),
-         std::string(catalogue_name(t)) + " " + entry_name(t, id), before, entry_state(t, id));
+    change([this, t, id, partial] {
+        watch(std::string("catalogue ") + catalogue_name(t) + " " + std::to_string(id),
+              std::string(catalogue_name(t)) + " " + entry_name(t, id),
+              [this, t, id] { return entry_state(t, id); });
+        common_->unlock(t, id, partial);
+    });
 }
 
-void EditSession::undo_unlock()
-{
-    if (unlocks_.empty() || !common_->can_undo()) {
-        throw SaveError("Nothing to take back.");
-    }
-    UnlockStep u = unlocks_.back();
-    std::string name = u.id ? "" : catalogue_name(u.type);
-    std::string after = u.id ? entry_state(u.type, u.id) : catalogue_text(u.type);
-    common_->undo();
-    unlocks_.pop_back();
-    std::string now = u.id ? entry_state(u.type, u.id) : catalogue_text(u.type);
-    if (u.id) {
-        note(std::string("catalogue ") + catalogue_name(u.type) + " " + std::to_string(u.id),
-             std::string(catalogue_name(u.type)) + " " + entry_name(u.type, u.id), after, now);
-    } else {
-        note(std::string("catalogue ") + name, name, after, now);
-    }
-}
+// ---- The steps
 
-void EditSession::note(const std::string& key, const std::string& label, const std::string& before,
-                       const std::string& after)
+void EditSession::watch(const std::string& key, const std::string& label, std::function<std::string()> now)
 {
-    for (size_t i = 0; i < pending_.size(); i++) {
-        if (pending_[i].key == key) {
-            if (after == first_[i]) {
-                pending_.erase(pending_.begin() + long(i));
-                first_.erase(first_.begin() + long(i));
-            } else {
-                pending_[i].what = label + ": " + first_[i] + " -> " + after;
-            }
+    std::string is = now();
+    watched_.emplace_back(key, is);
+    for (const PendingChange& p : pending_) {
+        if (p.key == key) {
             return;
         }
     }
-    if (after != before) {
-        pending_.push_back({ key, label + ": " + before + " -> " + after });
-        first_.push_back(before);
+    pending_.push_back({ key, "", label, is, std::move(now) });
+}
+
+void EditSession::run(Step& step)
+{
+    watched_.clear();
+    step.act();
+    step.keys.clear();
+    for (const auto& [key, before] : watched_) {
+        for (const PendingChange& p : pending_) {
+            if (p.key == key && p.now() != before) {
+                if (step.keys.empty()) {
+                    step.label = p.label;
+                }
+                step.keys.push_back(key);
+            }
+        }
     }
 }
+
+void EditSession::refresh_lines()
+{
+    std::vector<PendingChange> left;
+    for (PendingChange& p : pending_) {
+        std::string is = p.now();
+        if (is != p.first) {
+            p.what = p.label + ": " + p.first + " -> " + is;
+            left.push_back(std::move(p));
+        }
+    }
+    pending_ = std::move(left);
+}
+
+void EditSession::change(std::function<void()> act)
+{
+    Step step{ std::move(act), {}, "" };
+    try {
+        run(step);
+    } catch (...) {
+        do_again(); // it may have done a part
+        throw;
+    }
+    refresh_lines();
+    if (!step.keys.empty()) {
+        steps_.push_back(std::move(step));
+    }
+}
+
+void EditSession::do_again()
+{
+    for (bool all = false; !all;) {
+        common_->data() = base_;
+        pending_.clear();
+        all = true;
+        for (size_t i = 0; i < steps_.size(); i++) {
+            try {
+                run(steps_[i]);
+            } catch (const SaveError&) {
+                // It needed one that was taken back.
+                steps_.erase(steps_.begin() + long(i));
+                all = false;
+                break;
+            }
+        }
+    }
+    // One that changes nothing any more is none to take back.
+    steps_.erase(std::remove_if(steps_.begin(), steps_.end(), [](const Step& s) { return s.keys.empty(); }),
+                 steps_.end());
+    refresh_lines();
+}
+
+std::string EditSession::undo()
+{
+    if (steps_.empty()) {
+        throw SaveError("Nothing to take back.");
+    }
+    std::string label = steps_.back().label;
+    steps_.pop_back();
+    do_again();
+    return label;
+}
+
+std::vector<std::string> EditSession::drop(const std::string& key)
+{
+    const std::vector<PendingChange> before = pending_;
+    steps_.erase(std::remove_if(steps_.begin(), steps_.end(),
+                                [&key](const Step& s) {
+                                    return std::find(s.keys.begin(), s.keys.end(), key) != s.keys.end();
+                                }),
+                 steps_.end());
+    do_again();
+    std::vector<std::string> with;
+    for (const PendingChange& p : before) {
+        const bool same = std::any_of(pending_.begin(), pending_.end(), [&p](const PendingChange& now) {
+            return now.key == p.key && now.what == p.what;
+        });
+        if (!same && p.key != key) {
+            with.push_back(p.what);
+        }
+    }
+    return with;
+}
+
+std::vector<std::string> EditSession::goes_with(const std::string& key)
+{
+    const std::vector<Step> all = steps_;
+    std::vector<std::string> with = drop(key);
+    steps_ = all;
+    do_again();
+    return with;
+}
+
+void EditSession::discard()
+{
+    steps_.clear();
+    do_again();
+}
+
+// ---- The fields
 
 std::string EditSession::item_text(uint16_t id, int count) const
 {
@@ -484,17 +574,19 @@ std::string EditSession::item_text(uint16_t id, int count) const
 void EditSession::set_life_coins(int32_t coins)
 {
     need_group("Life Coins");
-    std::string before = std::to_string(common_->life_coins());
-    common_->set_life_coins(coins);
-    note("coins", "Life Coins", before, std::to_string(coins));
+    change([this, coins] {
+        watch("coins", "Life Coins", [this] { return std::to_string(common_->life_coins()); });
+        common_->set_life_coins(coins);
+    });
 }
 
 void EditSession::set_player_name(const std::string& name)
 {
     need_group("Player Name");
-    std::string before = common_->player_name();
-    common_->set_player_name(name);
-    note("name", "Player Name", before, common_->player_name());
+    change([this, name] {
+        watch("name", "Player Name", [this] { return common_->player_name(); });
+        common_->set_player_name(name);
+    });
 }
 
 void EditSession::need_item(int slot, long id)
@@ -512,25 +604,32 @@ void EditSession::need_item(int slot, long id)
 void EditSession::set_item(int slot, uint16_t id, int count)
 {
     need_group("Bag");
-    ItemSlot s = common_->item(slot);
-    if (id != 0) {
-        need_item(slot, id);
-    }
-    std::string before = item_text(s.id(), s.count());
-    s.set(id, count);
-    note("bag " + std::to_string(slot), "Bag slot " + std::to_string(slot + 1), before,
-         item_text(s.id(), s.count()));
+    change([this, slot, id, count] {
+        if (id != 0) {
+            need_item(slot, id);
+        }
+        watch_slot(slot);
+        common_->item(slot).set(id, count);
+    });
+}
+
+void EditSession::watch_slot(int slot)
+{
+    watch("bag " + std::to_string(slot), "Bag Slot " + std::to_string(slot + 1), [this, slot] {
+        const ItemSlot s = common_->item(slot);
+        return item_text(s.id(), s.count());
+    });
 }
 
 void EditSession::learn_skill(int skill)
 {
     need_group("Abilities");
-    std::string before = common_->skill_learned(skill) ? "learned" : "not learned";
-    std::string wb = wheel_text(false), rb = wheel_text(true);
-    common_->learn_skill(skill);
-    note("skill " + std::to_string(skill), "Move " + names_.skill(skill), before,
-         common_->skill_learned(skill) ? "learned" : "not learned");
-    note_wheels(wb, rb);
+    change([this, skill] {
+        watch("skill " + std::to_string(skill), "Move " + names_.skill(skill),
+              [this, skill] { return common_->skill_learned(skill) ? "learned" : "not learned"; });
+        watch_wheels();
+        common_->learn_skill(skill);
+    });
 }
 
 std::string EditSession::wheel_name(bool reactions, int id) const
@@ -544,20 +643,26 @@ std::string EditSession::wheel_name(bool reactions, int id) const
 std::string EditSession::wheel_text(bool reactions) const
 {
     std::string out;
-    int n = reactions ? kReactionWheelSlots : kSkillWheelSlots;
+    int n = reactions ? kReactionWheelSlots : kSkillWheelSlots, empty = 0;
     for (int i = 0; i < n; i++) {
         int id = reactions ? common_->reaction_slot(i) : common_->skill_slot(i);
         if (id != 0) {
-            out += (out.empty() ? "" : ", ") + wheel_name(reactions, id);
+            // An empty place before it counts: where something is matters, too.
+            for (; empty > 0; empty--) {
+                out += "-, ";
+            }
+            out += wheel_name(reactions, id) + ", ";
+        } else {
+            empty++;
         }
     }
-    return out.empty() ? "empty" : out;
+    return out.empty() ? "empty" : out.substr(0, out.size() - 2);
 }
 
-void EditSession::note_wheels(const std::string& skills_before, const std::string& reactions_before)
+void EditSession::watch_wheels()
 {
-    note("skill wheel", "Move Wheel", skills_before, wheel_text(false));
-    note("reaction wheel", "Reaction Wheel", reactions_before, wheel_text(true));
+    watch("skill wheel", "Move Wheel", [this] { return wheel_text(false); });
+    watch("reaction wheel", "Reaction Wheel", [this] { return wheel_text(true); });
 }
 
 uint8_t EditSession::skill_wheel(int slot) const
@@ -576,9 +681,10 @@ void EditSession::set_skill_wheel(int slot, int skill)
     if (skill < 0 || skill > 255) {
         throw SaveError("Choose a move or leave the slot empty.");
     }
-    std::string wb = wheel_text(false), rb = wheel_text(true);
-    common_->set_skill_slot(slot, uint8_t(skill));
-    note_wheels(wb, rb);
+    change([this, slot, skill] {
+        watch_wheels();
+        common_->set_skill_slot(slot, uint8_t(skill));
+    });
 }
 
 void EditSession::set_reaction_wheel(int slot, int reaction)
@@ -587,9 +693,10 @@ void EditSession::set_reaction_wheel(int slot, int reaction)
     if (reaction < 0 || reaction > 255) {
         throw SaveError("Choose a reaction or leave the slot empty.");
     }
-    std::string wb = wheel_text(false), rb = wheel_text(true);
-    common_->set_reaction_slot(slot, uint8_t(reaction));
-    note_wheels(wb, rb);
+    change([this, slot, reaction] {
+        watch_wheels();
+        common_->set_reaction_slot(slot, uint8_t(reaction));
+    });
 }
 
 bool EditSession::dive_unlocked() const
@@ -620,26 +727,30 @@ static const char* on_off(bool b)
 void EditSession::unlock_dive()
 {
     need_group("Abilities");
-    bool before = common_->dive_unlocked();
-    common_->unlock_dive();
-    note("dive", "Dive", on_off(before), on_off(common_->dive_unlocked()));
+    change([this] {
+        watch("dive", "Dive", [this] { return on_off(common_->dive_unlocked()); });
+        common_->unlock_dive();
+    });
 }
 
 void EditSession::unlock_liquid_absorption()
 {
     need_group("Abilities");
-    bool before = common_->liquid_absorption_unlocked();
-    common_->unlock_liquid_absorption();
-    note("liquid absorption", "Liquid Absorption", on_off(before), on_off(common_->liquid_absorption_unlocked()));
+    change([this] {
+        watch("liquid absorption", "Liquid Absorption",
+              [this] { return on_off(common_->liquid_absorption_unlocked()); });
+        common_->unlock_liquid_absorption();
+    });
 }
 
 void EditSession::unlock_food_boost(int skill)
 {
     need_group("Abilities");
-    bool before = common_->has_food_boost(skill) && common_->food_boost_unlocked(skill);
-    common_->unlock_food_boost(skill);
-    note("food boost " + std::to_string(skill), "Food Boost (" + names_.skill(skill) + ")", on_off(before),
-         on_off(common_->food_boost_unlocked(skill)));
+    change([this, skill] {
+        watch("food boost " + std::to_string(skill), "Food Boost (" + names_.skill(skill) + ")",
+              [this, skill] { return on_off(common_->food_boost_unlocked(skill)); });
+        common_->unlock_food_boost(skill);
+    });
 }
 
 std::string EditSession::reactions_text() const
@@ -657,15 +768,15 @@ std::string EditSession::reactions_text() const
 void EditSession::learn_all_reactions()
 {
     need_group("Abilities");
-    std::string before = reactions_text();
-    std::string wb = wheel_text(false), rb = wheel_text(true);
-    for (int i = 1; i < common_->layout().reactions; i++) {
-        if (common_->reaction_public(i) && !common_->reaction_learned(i)) {
-            common_->learn_reaction(i);
+    change([this] {
+        watch("reactions", "Reactions", [this] { return reactions_text(); });
+        watch_wheels();
+        for (int i = 1; i < common_->layout().reactions; i++) {
+            if (common_->reaction_public(i)) {
+                common_->learn_reaction(i);
+            }
         }
-    }
-    note("reactions", "Reactions", before, reactions_text());
-    note_wheels(wb, rb);
+    });
 }
 
 std::vector<int> EditSession::villagers() const
@@ -690,29 +801,29 @@ void EditSession::set_friendship(int villager, int value)
     if (value < 0 || value > top) {
         throw SaveError("Enter friendship points between 0 and " + std::to_string(top) + ".");
     }
-    common_->set_friendship(villager, uint16_t(value));
-    note("friendship " + std::to_string(villager), names_.villager(villager) + ", friendship",
-         std::to_string(before), std::to_string(value));
+    change([this, villager, value] {
+        watch("friendship " + std::to_string(villager), names_.villager(villager) + ", friendship",
+              [this, villager] { return std::to_string(common_->friendship(villager)); });
+        common_->set_friendship(villager, uint16_t(value));
+    });
+}
+
+std::string EditSession::name_talks_text() const
+{
+    const std::vector<int> all = villagers();
+    const auto done = std::count_if(all.begin(), all.end(), [this](int i) { return common_->name_conversation_done(i); });
+    return std::to_string(done) + " of " + std::to_string(all.size()) + " done";
 }
 
 void EditSession::finish_name_talks()
 {
     need_group("Villagers");
-    int done = 0, total = 0;
-    for (int i : villagers()) {
-        total++;
-        done += common_->name_conversation_done(i);
-    }
-    std::string before = std::to_string(done) + " of " + std::to_string(total) + " done";
-    for (int i : villagers()) {
-        common_->set_name_conversation_done(i, true);
-    }
-    note("name talks", "Name Talks", before, std::to_string(total) + " of " + std::to_string(total) + " done");
-}
-
-void EditSession::discard()
-{
-    load();
+    change([this] {
+        watch("name talks", "Name Talks", [this] { return name_talks_text(); });
+        for (int i : villagers()) {
+            common_->set_name_conversation_done(i, true);
+        }
+    });
 }
 
 std::string EditSession::save_copy()
@@ -730,8 +841,9 @@ std::string EditSession::save_copy()
         std::strftime(when, sizeof when, "%Y-%m-%d_%H-%M-%S-", t);
     }
     std::string path = write_edited_copy(source_, replace, when);
+    base_ = common_->data();
+    steps_.clear();
     pending_.clear();
-    first_.clear();
     return path;
 }
 }
