@@ -289,7 +289,7 @@ Two things you may want from the card:
 the home screen. What you change here takes effect the next time the game
 starts.
 
-**Picture** has **Steady Speed**, **Always Sharp** and **Custom**. Under **Custom**
+**Graphics Settings** has **Prioritize Performance**, **Prioritize Graphics** and **Custom**. Under **Custom**
 are all picture settings, also those that only this game has: **Shadows**, for
 example, and **Texture Detail**, where less looks softer and leaves more memory
 free. The [settings guide](settings.md) says what each one does and costs.

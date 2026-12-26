@@ -27,7 +27,7 @@ your test is lost.
 ## Before Any Test
 
 - **Back up your save** with JKSV (Pokopia, then a new backup).
-- **Write down your setup:** PKP2NX version (PKP2NX app on the Switch, **This App**),
+- **Write down your setup:** PKP2NX version (PKP2NX app on the Switch, **App Settings**),
   console model, firmware and Atmosphère version, handheld or docked, and any
   overclock tool with its clocks.
 
@@ -128,12 +128,12 @@ test also needs the log steps above.
 - **Setup:** back up your save with JKSV as well, once. Close the game. Settings app → **Saves**.
 - **Steps:**
   1. Choose **Back Up Now**. The backup appears in the list with today's date.
-  2. Press A on it, then **Edit a Copy of It**. Change one thing, press X, then **Save as a new
-     backup**. The list now has an **Edited copy**.
+  2. Press A on it, then **Edit a Copy of It**. Change one thing, press X, then **Save**.
+     Answer **Not Now**. The list now has an **Edited copy**.
   3. Restore the edited copy. Start the game, check the change, and close the game.
   4. Restore the backup marked **Before a restore**, and check that the change is gone.
-  5. In the editor also try **Bag** (add an item by its name), **Wheels** (swap two places) and a
-     list of the **Catalog** (unlock one entry, then **Take Back the Last Unlock**).
+  5. In the editor also try **Bag** (add an item by its name, then paint one), **Wheels** (swap two
+     places), **Upgrades**, and a list of the **Catalog** (unlock one entry, then press Y to undo it).
 - **Should happen:** each step says that it finished, and the game loads the save you restored.
   While the game is open the page offers to close it and changes nothing before that.
 - **Send:** a photo of any odd screen or error, and the logs.

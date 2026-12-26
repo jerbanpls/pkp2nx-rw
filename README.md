@@ -19,10 +19,10 @@ rewritten as its own code.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
-  <img alt="The PKP2NX app on the Switch, with tiles for Picture, Saves, Extras, Something wrong, and This app" src="docs/img/switch-home.png">
+  <img alt="The PKP2NX app on the Switch, with tiles for Graphics Settings, Saves, Extras, Something Wrong, and App Settings" src="docs/img/switch-home.png">
 </picture>
 
-**Latest release: [PKP1.4](../../releases/latest)** ·
+**Latest release: [PKP1.4.1](../../releases/latest)** ·
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Report a bug](../../issues)**
 
@@ -63,7 +63,26 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 | [Language Packs](docs/language-packs.md) | Using a community fan translation (not tested by PKP2NX, not included) |
 | [FAQ](docs/faq.md) | Common questions and problems |
 
-## What's New in PKP1.4
+## What's New in PKP1.4.1
+
+- **Smoother Frame Generation:** Almost every extra frame now reaches the screen. In our test on a
+  Switch V1, half of them were lost before. It is still experimental and off by default.
+- **Better Upscaling:** Two new choices make a lower 3D Resolution look clearer: **SGSR 1**, with
+  the sharpest edges, and **Catmull-Rom**. **Bilinear + Sharpening** now really sharpens the
+  picture. [Speed and how to get them](docs/settings.md#upscaling).
+- **Complete Save Editor (Experimental):** **Edit My Save** is now in **Extras** and **Saves**. Change your bag,
+  villagers, moves, upgrades, and collection, with an undo for every change. It backs up your save
+  first and can put your changes into the game for you.
+- **Clearer Names:** **Picture** is now **Graphics Settings**, **This App** is **App Settings**,
+  **Steady Speed** is **Prioritize Performance**, and **Always Sharp** is **Prioritize Graphics**.
+- **USB Mouse (Experimental):** Use a USB mouse as the game's pointer while the console is in its
+  dock. Detach both Joy-Con from the console first. We have not tried it with a real mouse yet.
+- **Custom Stays Selected:** The app no longer shows another choice after you select **Custom**.
+- **Two Game Bugs Fixed:** You can cook at the snowflake party cooking pot right away, and the
+  100,000-point photo challenge shows the right number in English.
+
+<details>
+<summary><b>New in PKP1.4</b></summary>
 
 - **Rewritten for Pokopia:** The code that began as Ounce2NX is now our own, made for this one
   game. Many hidden bugs were fixed along the way.
@@ -80,46 +99,40 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
   seconds instead of 112. Shader builds took about 40% less time on a small Windows laptop.
 - **Loading Screen and Skip the Title:** Choose a picture for startup, or go straight to your save.
 
-Every change, fix, and known issue is in the [changelog](CHANGELOG.md#pkp14).
+</details>
 
-### Known Issues in PKP1.4
+Every change, fix, and known issue is in the [changelog](CHANGELOG.md#pkp141).
 
-- **Frame Generation:** Many of the extra frames never reach the screen, so motion is less smooth
-  than it should be. It is still experimental and off by default.
-- **Custom Picture Settings:** After you choose **Custom**, the app may still show **Steady
-  Speed** as in use. Your settings are saved and work. Only the label is wrong.
-- **Save Editor:** It is hard to find. Go to **Saves**, select a backup, and then choose **Edit a
-  Copy of It**. To play with your changes, restore the edited copy.
-- **Loading Screen:** The Ditto, Light, Dark, and Off choices are far down the **Extras** page,
-  under **Loading Screen**.
+### Known Issues in PKP1.4.1
 
-### In Progress for PKP1.4.1
+- **Frame Generation:** It is still experimental. Buttons react a little later while it is on.
+- **USB Mouse:** Not yet tested with a real mouse. If it does not work for you, please tell us which
+  mouse you have.
+- **Game Version 3.0.1:** Not supported yet. Stay on 3.0.0 for now.
 
-- **Smoother Frame Generation:** A fix is being tested on our consoles.
-- **Custom Picture Settings:** Fixed and working on our Switch V1.
-- **Easier Save Editor:** It gets its own place in **Extras** and fewer steps.
-- **Clearer Names:** **Picture** becomes **Graphics Settings**, and **This App** becomes **App
-  Settings**.
-- **Better Upscaling:** We are looking for a lighter method with a cleaner picture.
-- **Mouse Support:** We are working on using a USB mouse in the game while the console is in its
-  dock.
+### In Progress
+
+- **Game Version 3.0.1:** We are preparing PKP2NX for it.
+- **Performance:** We are working on a higher frame rate in busy towns.
 
 Plans can change before release.
 
-## Updating to PKP1.4
+## Updating to PKP1.4.1
 
 Your save, settings, and finished shader pack are kept. Back up your save with **JKSV** first anyway
 (Homebrew Menu → JKSV → Pokopia → Back Up).
 
 | You Have | Do This |
 |---|---|
-| **PKP1.3 or newer** | On the Switch, open the PKP2NX app and go to **System → Updates**. On Mac and Linux, open the desktop app and accept its update. **On Windows, download the new desktop app** from the [release page](../../releases) this one time: the update button in older versions does not work there. |
-| **PKP1.3 or newer, and you use Link Play** | Do the step above. Then, in the desktop app, select **Prepare Pokopia** and **Copy and Install**. On the Switch, open the PKP2NX app and select **Install**. Do this on every console you play with: a console with the old title cannot see one with the new title. |
+| **PKP1.4** | On the Switch, open the PKP2NX app and go to **This App → Updates**. On your computer, open the desktop app and accept its update. For the new **Upscaling** choices, then select **Build Again** at the shader pack step and copy the game to your Switch once. |
+| **PKP1.3 to PKP1.3.2** | On the Switch, open the PKP2NX app and go to **System → Updates**. On Mac and Linux, open the desktop app and accept its update. **On Windows, download the new desktop app** from the [release page](../../releases) this one time: the update button in older versions does not work there. For the new **Upscaling** choices, then select **Build Again** at the shader pack step and copy the game to your Switch once. |
+| **PKP1.3 to PKP1.3.2, and you use Link Play** | Do the step above. Then, in the desktop app, select **Prepare Pokopia** and **Copy and Install**. On the Switch, open the PKP2NX app and select **Install**. Do this on every console you play with: a console with the old title cannot see one with the new title. |
 | **PKP1.2.3 or older** | <a id="updating-to-pkp13"></a>Follow the [PKP1.3 steps](https://pkp2nx.com/install#update-13) once first. They rebuild the title so that your save can grow past 64 MiB. |
 | **Game version 2.0.1a** | Update the desktop app, then copy the game to the console again. Updates on the console need game version 3.0.0. |
 | **New to PKP2NX** | Start with the [Quick Start](#quick-start). |
 
-After PKP1.4, updates are under **This App → Updates**.
+The app calls this page **App Settings** from PKP1.4.1 on, **This App** in PKP1.4, and **System**
+before that.
 
 ## Getting Started
 
@@ -350,7 +363,7 @@ These pictures come from the apps running on a computer with a test SD card, not
 
 | How the Game Runs | Picture Settings |
 |---|---|
-| ![Three choices for how the game runs: Steady speed, Always sharp, and Custom](docs/img/switch-run.png) | ![Picture settings: 3D resolution, upscaling, FPS limit, and dynamic resolution, each with a short note](docs/img/switch-picture.png) |
+| ![Three choices for how the game runs: Prioritize Performance, Prioritize Graphics, and Custom](docs/img/switch-run.png) | ![Picture settings: 3D resolution, upscaling, FPS limit, and dynamic resolution, each with a short note](docs/img/switch-picture.png) |
 
 | Saves on the Switch | Saves on the Computer |
 |---|---|
@@ -400,7 +413,8 @@ These pictures come from the apps running on a computer with a test SD card, not
 - **Computers:** Windows (64-bit), Linux, or a Mac with Apple silicon. The Mac download can arrive
   a little after the others, and nobody has reported on a real Mac yet. If the Windows app gives
   you trouble, the Linux app also runs in WSL2.
-- **Save editor and console language:** Both are experimental and not yet tested on a console.
+- **Save editor:** Experimental. We have used it on one Switch V2 with game version 3.0.0.
+- **Console language:** Experimental and not yet tested on a console.
 - **4th CPU core sharing:** Not yet tested with Link Play.
 - **Consoles modified with 8 GB of memory:** Not tested. **Extra memory** is off by default.
 - **You build your own title:** releases contain the tools, never the game.
@@ -409,20 +423,22 @@ These pictures come from the apps running on a computer with a test SD card, not
 ## FAQ
 
 **How do I update PKP2NX?**
-Open the PKP2NX app in the Homebrew Menu, then go to **This App → Updates** (**System → Updates**
-before PKP1.4). It installs signed updates without a computer. Coming from PKP1.2.3 or older, you
-need the desktop app once: see [Updating to PKP1.4](#updating-to-pkp14).
+Open the PKP2NX app in the Homebrew Menu, then go to **App Settings → Updates** (**This App** in
+PKP1.4, **System** before that). It installs signed updates without a computer. Coming from PKP1.2.3 or older, you
+need the desktop app once: see [Updating to PKP1.4.1](#updating-to-pkp141).
 
-**Do I have to rebuild the shader pack for PKP1.4?**
-No. Your finished shader pack keeps working. The optional **Lighter Shaders** setting is the only
-thing that needs a pack built with PKP1.4.
+**Do I have to rebuild the shader pack for PKP1.4.1?**
+No. Your finished shader pack keeps working. Only the new **Upscaling** choices need three small
+shaders: select **Build Again** in the desktop app, then copy the game to your Switch. This is quick
+if the desktop app still has its shader work folder. Without that folder, everything is built again,
+which can take hours.
 
 **My save failed with "not enough free storage space".**
 That is the 64 MiB limit from before PKP1.3 ([#5](../../issues/5)). Back up with JKSV, then follow
 the [PKP1.3 steps](https://pkp2nx.com/install#update-13).
 
 **An update made things worse. How do I go back?**
-**This App → Updates → Undo Last Update** puts the previous files back, until you select **Keep
+**App Settings → Updates → Undo Last Update** puts the previous files back, until you select **Keep
 This Update**. If the app does not start at all, open the separate **PKP2NX Rescue** app in the
 Homebrew Menu.
 
@@ -551,6 +567,8 @@ no game art.
 - [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere): how the console's
   kernel behaves
 - [nx-hbloader](https://github.com/switchbrew/nx-hbloader): loading a program's code
+- [Snapdragon Game Super Resolution](https://github.com/SnapdragonStudios/snapdragon-gsr)
+  (Qualcomm): the SGSR 1 upscaler
 - [FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR)
   by AMD: enlarging the picture
 - [libvpx](https://chromium.googlesource.com/webm/libvpx): decoding the movies

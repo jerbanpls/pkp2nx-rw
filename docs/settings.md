@@ -8,11 +8,11 @@ file keys).
 
 | Tile | What is there |
 |---|---|
-| **Picture** | How the game should run: **Steady Speed**, **Always Sharp**, or **Custom**, which opens **Graphics** and **More Picture and Speed**. |
+| **Graphics Settings** | How the game should run: **Prioritize Performance**, **Prioritize Graphics**, or **Custom**, which opens **Graphics** and **More Picture and Speed**. |
 | **Saves** | Back up, restore and edit your save |
 | **Extras** | **Events**, **Extras**, **Memory and CPU**, **Experimental** |
 | **Something Wrong?** | The last run, logs, the HOME menu icons, repair of the title, recommended clocks; and on a page of their own **Reset**, **Troubleshooting**, **Details**, **Remove** |
-| **This App** | Colors, updates, about |
+| **App Settings** | Colors, updates, about |
 
 The pictures below come from the app running on a computer, not from a console.
 
@@ -20,7 +20,7 @@ The pictures below come from the app running on a computer, not from a console.
 
 ![Graphics settings](img/switch-picture.png)
 
-## Picture: Graphics
+## Graphics Settings: Graphics
 
 | Setting | Does | Does not |
 |---|---|---|
@@ -33,7 +33,7 @@ The pictures below come from the app running on a computer, not from a console.
 
 Rows that do nothing under your current choices show their note in orange.
 
-## Picture: More Picture and Speed (Pokopia)
+## Graphics Settings: More Picture and Speed (Pokopia)
 
 | Setting | Does | Does not |
 |---|---|---|
@@ -66,7 +66,7 @@ time* is the work of the graphics chip for one picture: less is better.
 | RAM compression off | 26.7 | 21.9 | 29 ms |
 | 4th CPU core off | 28.1 | 23.1 | 27 ms |
 
-**Upscaling, measured on a Switch V2** (CPU 1224 MHz, GPU 768 MHz, memory
+<a id="upscaling"></a>**Upscaling, measured on a Switch V2** (CPU 1224 MHz, GPU 768 MHz, memory
 1600 MHz), one start each, at the same spot. *This step* is only the part that
 enlarges the picture:
 
@@ -88,7 +88,7 @@ console's normal clocks the size counts for more: 16.2 frames a second at
 
 ### Lighter Shaders
 
-Under **Picture**, at the end of **Graphics**. Off by default. A shader is a
+Under **Graphics Settings**, at the end of **Graphics**. Off by default. A shader is a
 small program that tells the graphics chip how to draw something. With this on, three of the game's own shaders are replaced by
 edited copies that leave out work you cannot see:
 
@@ -158,9 +158,10 @@ Press A on a backup for what you can do with it:
   always backed up first; it appears in the list as **Before a restore**. If the app is closed or
   the power goes during a restore, your save stays as it was or is the restored one, never a mix.
   Open the Saves page again and it tells you.
-- **Edit a Copy of It** opens the save editor: player, bag, villagers, moves, wheels and catalog. Items
-  and villagers are listed by name, from your own game files. It saves your changes as a new backup
-  and asks if you want to use it in the game now. Choose **Not Now** to restore it later.
+- **Edit a Copy of It** opens the save editor: player, bag, villagers, moves, wheels, upgrades,
+  catalog, and collection. Items and villagers are listed by name, from your own game files. Press Y
+  to undo the last change. It saves your changes as a new backup and asks if you want to use it in
+  the game now. Choose **Not Now** to restore it later.
 - **Delete** removes that backup from the SD card, after a question. It cannot be brought back. The
   save you play with is not touched.
 
@@ -204,7 +205,7 @@ are included.
    and `manifest.bin`) directly into `/switch/pkp2nx/lsfg/cache/`.
    Check that `/switch/pkp2nx/lsfg/cache/manifest.bin` exists.
    An extra folder level or a lone `key.txt` prevents loading.
-4. In the PKP2NX app on the Switch, set **FPS Limit** to 30 under **Picture**,
+4. In the PKP2NX app on the Switch, set **FPS Limit** to 30 under **Graphics Settings**,
    then turn on **Extras → Experimental → Frame Generation (LSFG)** and restart
    the game.
    If the cache fails to load, generation switches off for that run.
@@ -218,7 +219,7 @@ or **Something Wrong? → Fetch Logs → Send Logs** in the desktop app. Check t
 in your private `logs.ini` before confirming. Text logs can contain addresses and serial numbers.
 The receiver returns a report ID. Keep the configuration and reports private.
 
-## Updates (This App → Updates)
+## Updates (App Settings → Updates)
 
 Off until you turn it on; then it connects only when you press **Check for Update**, and only to this
 project's GitHub releases. Updates are signed with the release key and checked before anything is

@@ -1,4 +1,4 @@
-<!-- i18n source: cf403ba1e277274e4a864fce7af6e5fc348e9cbc136c3d709b4433f0df584ffb -->
+<!-- i18n source: 95dfcd1639c9b9e704720cd1b49a605434e124b93a2a2b81912c004c8f9e226c -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -23,10 +23,10 @@ sudah ditulis ulang menjadi kodenya sendiri.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
-  <img alt="Aplikasi PKP2NX di Switch, dengan kotak Picture (gambar), Saves (save), Extras (ekstra), Something wrong (ada masalah), dan This app (aplikasi ini)" src="docs/img/switch-home.png">
+  <img alt="Aplikasi PKP2NX di Switch, dengan kotak Graphics Settings (pengaturan grafis), Saves (save), Extras (ekstra), Something Wrong (ada masalah), dan App Settings (pengaturan aplikasi)" src="docs/img/switch-home.png">
 </picture>
 
-**Rilis terbaru: [PKP1.4](../../releases/latest)** ·
+**Rilis terbaru: [PKP1.4.1](../../releases/latest)** ·
 **Situs: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Laporkan bug](../../issues)**
 
@@ -58,7 +58,31 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
 - **Tunjukkan buatanmu:** tangkapan layar atau klip pulaumu yang berjalan di PKP2NX, di Discord.
 - **Kirim hasil tes atau laporan bug** ([caranya](https://pkp2nx.com/testing)). Setiap laporan membuat versi berikutnya lebih baik.
 
-## Yang baru di PKP1.4
+## Yang baru di PKP1.4.1
+
+- **Frame Generation (pembuatan frame tambahan) yang lebih mulus:** Hampir semua frame tambahan kini
+  sampai ke layar. Dalam pengujian kami di Switch V1, sebelumnya setengahnya hilang. Fitur ini masih
+  eksperimental dan mati secara bawaan.
+- **Upscaling yang lebih baik:** Dua pilihan baru membuat **3D Resolution** (resolusi 3D) yang lebih
+  rendah terlihat lebih jelas: **SGSR 1**, dengan tepi paling tajam, dan **Catmull-Rom**. **Bilinear +
+  Sharpening** kini benar-benar mempertajam gambar.
+  [Kecepatan dan cara mendapatkannya](docs/settings.md#upscaling) (bahasa Inggris).
+- **Editor save yang lengkap (eksperimental):** **Edit My Save** (edit save saya) kini ada di **Extras** dan
+  **Saves**. Ubah tas, penghuni, jurus, peningkatan, dan koleksimu, dan setiap perubahan bisa
+  dibatalkan. Editor ini mencadangkan save-mu dulu dan bisa memasukkan perubahanmu ke dalam game
+  untukmu.
+- **Nama yang lebih jelas:** **Picture** kini menjadi **Graphics Settings**, **This App** menjadi
+  **App Settings**, **Steady Speed** menjadi **Prioritize Performance** (utamakan performa), dan
+  **Always Sharp** menjadi **Prioritize Graphics** (utamakan grafis).
+- **Mouse USB (eksperimental):** Pakai mouse USB sebagai penunjuk di dalam game saat konsol berada
+  di dock. Lepaskan dulu kedua Joy-Con dari konsol. Kami belum mencobanya dengan mouse sungguhan.
+- **Custom tetap terpilih:** Aplikasi tidak lagi menampilkan pilihan lain setelah kamu memilih
+  **Custom**.
+- **Dua bug game diperbaiki:** Kamu bisa langsung memasak di panci pesta kepingan salju, dan tantangan
+  foto 100.000 poin menampilkan angka yang benar dalam bahasa Inggris.
+
+<details>
+<summary><b>Yang baru di PKP1.4</b></summary>
 
 - **Ditulis ulang untuk Pokopia:** Kode yang berawal sebagai Ounce2NX kini menjadi kode kami
   sendiri, dibuat untuk satu game ini. Banyak bug tersembunyi ikut diperbaiki.
@@ -78,52 +102,43 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
 - **Layar pemuatan dan lewati layar judul:** Pilih gambar untuk saat mulai, atau langsung masuk ke
   save-mu.
 
-Semua perubahan, perbaikan, dan masalah yang diketahui ada di [changelog](CHANGELOG.md#pkp14)
+</details>
+
+Semua perubahan, perbaikan, dan masalah yang diketahui ada di [changelog](CHANGELOG.md#pkp141)
 (bahasa Inggris).
 
-### Masalah yang Diketahui di PKP1.4
+### Masalah yang Diketahui di PKP1.4.1
 
-- **Frame Generation (pembuatan frame tambahan):** Banyak frame tambahan tidak pernah sampai ke
-  layar, sehingga gerakan kurang mulus dari yang seharusnya. Fitur ini masih eksperimental dan
-  nonaktif secara bawaan.
-- **Pengaturan gambar kustom:** Setelah kamu memilih **Custom**, aplikasi mungkin masih
-  menampilkan **Steady Speed** sebagai pilihan yang dipakai. Pengaturanmu tersimpan dan berfungsi.
-  Hanya labelnya yang salah.
-- **Editor save:** Fitur ini sulit ditemukan. Buka **Saves**, pilih sebuah cadangan, lalu pilih
-  **Edit a Copy of It**. Untuk bermain dengan perubahanmu, pulihkan salinan yang sudah diedit.
-- **Layar pemuatan:** Pilihan Ditto, Light, Dark, dan Off ada jauh di bagian bawah halaman
-  **Extras**, di bawah **Loading Screen**.
+- **Frame Generation (pembuatan frame tambahan):** Fitur ini masih eksperimental. Tombol bereaksi
+  sedikit lebih lambat saat fitur ini aktif.
+- **Mouse USB:** Belum diuji dengan mouse sungguhan. Jika tidak berfungsi, tolong beri tahu kami mouse
+  apa yang kamu pakai.
+- **Versi game 3.0.1:** Belum didukung. Untuk sekarang, tetaplah di 3.0.0.
 
-### Sedang Dikerjakan untuk PKP1.4.1
+### Sedang Dikerjakan
 
-- **Frame Generation yang lebih mulus:** Perbaikannya sedang diuji di konsol kami.
-- **Pengaturan gambar kustom:** Sudah diperbaiki dan berfungsi di Switch V1 kami.
-- **Editor save yang lebih mudah:** Editor ini mendapat tempat sendiri di **Extras** dengan lebih
-  sedikit langkah.
-- **Nama yang lebih jelas:** **Picture** menjadi **Graphics Settings**, dan **This App** menjadi
-  **App Settings**.
-- **Upscaling yang lebih baik:** Kami mencari metode yang lebih ringan dengan gambar yang lebih
-  bersih.
-- **Dukungan mouse:** Kami sedang mengerjakan penggunaan mouse USB di dalam game saat konsol
-  berada di dock.
+- **Versi game 3.0.1:** Kami sedang menyiapkan PKP2NX untuk versi ini.
+- **Performa:** Kami sedang mengupayakan frame rate yang lebih tinggi di kota yang ramai.
 
 Rencana dapat berubah sebelum rilis.
 
-<a id="updating-to-pkp14"></a>
-## Memperbarui ke PKP1.4
+<a id="updating-to-pkp141"></a>
+## Memperbarui ke PKP1.4.1
 
 Save, pengaturan, dan paket shader yang sudah jadi tetap aman. Tetap cadangkan save-mu dengan
 **JKSV** dulu (menu homebrew → JKSV → Pokopia → Back Up).
 
 | Kamu punya | Lakukan ini |
 |---|---|
-| **PKP1.3 atau lebih baru** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **System → Updates**. Di Mac dan Linux, buka aplikasi desktop dan terima pembaruannya. **Di Windows, unduh aplikasi desktop yang baru** dari [halaman rilis](../../releases) sekali ini saja: tombol pembaruan di versi lama tidak berfungsi di sana. |
-| **PKP1.3 atau lebih baru, dan kamu memakai Link Play** | Lakukan langkah di atas. Lalu, di aplikasi desktop, pilih **Prepare Pokopia** (siapkan Pokopia) dan **Copy and Install** (salin dan pasang). Di Switch, buka aplikasi PKP2NX dan pilih **Install** (pasang). Lakukan ini di setiap konsol yang kamu pakai bermain bersama: konsol dengan title lama tidak bisa melihat konsol dengan title baru. |
+| **PKP1.4** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **This App → Updates**. Di komputer, buka aplikasi desktop dan terima pembaruannya. Untuk pilihan **Upscaling** yang baru, setelah itu pilih **Build Again** (build lagi) di langkah paket shader dan salin game ke Switch-mu satu kali. |
+| **PKP1.3 sampai PKP1.3.2** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **System → Updates**. Di Mac dan Linux, buka aplikasi desktop dan terima pembaruannya. **Di Windows, unduh aplikasi desktop yang baru** dari [halaman rilis](../../releases) sekali ini saja: tombol pembaruan di versi lama tidak berfungsi di sana. Untuk pilihan **Upscaling** yang baru, setelah itu pilih **Build Again** (build lagi) di langkah paket shader dan salin game ke Switch-mu satu kali. |
+| **PKP1.3 sampai PKP1.3.2, dan kamu memakai Link Play** | Lakukan langkah di atas. Lalu, di aplikasi desktop, pilih **Prepare Pokopia** (siapkan Pokopia) dan **Copy and Install** (salin dan pasang). Di Switch, buka aplikasi PKP2NX dan pilih **Install** (pasang). Lakukan ini di setiap konsol yang kamu pakai bermain bersama: konsol dengan title lama tidak bisa melihat konsol dengan title baru. |
 | **PKP1.2.3 atau lebih lama** | <a id="updating-to-pkp13"></a>Ikuti dulu [langkah PKP1.3](https://pkp2nx.com/install#update-13) sekali. Langkah itu mem-build ulang title agar save-mu bisa melewati 64 MiB. |
 | **Versi game 2.0.1a** | Perbarui aplikasi desktop, lalu salin lagi game ke konsol. Pembaruan langsung dari konsol memerlukan versi game 3.0.0. |
 | **Baru memakai PKP2NX** | Mulai dari [Mulai cepat](#quick-start). |
 
-Setelah PKP1.4, pembaruan ada di **This App → Updates**.
+Aplikasi menamai halaman ini **App Settings** mulai PKP1.4.1, **This App** di PKP1.4, dan **System**
+di versi sebelumnya.
 
 ### Yang kamu perlukan
 
@@ -240,21 +255,23 @@ chmod +x PKP2NX-x86_64.AppImage
 ## FAQ
 
 **Bagaimana cara memperbarui PKP2NX?**
-Buka aplikasi PKP2NX di menu homebrew, lalu masuk ke **This App → Updates** (**System → Updates**
-sebelum PKP1.4). Aplikasi ini memasang pembaruan bertanda tangan tanpa komputer. Jika kamu datang
-dari PKP1.2.3 atau lebih lama, kamu perlu aplikasi desktop sekali: lihat
-[Memperbarui ke PKP1.4](#updating-to-pkp14).
+Buka aplikasi PKP2NX di menu homebrew, lalu masuk ke **App Settings → Updates** (**This App** di
+PKP1.4, **System** di versi sebelumnya). Aplikasi ini memasang pembaruan bertanda tangan tanpa
+komputer. Jika kamu datang dari PKP1.2.3 atau lebih lama, kamu perlu aplikasi desktop sekali: lihat
+[Memperbarui ke PKP1.4.1](#updating-to-pkp141).
 
-**Apakah saya harus mem-build ulang paket shader untuk PKP1.4?**
-Tidak. Paket shader yang sudah jadi tetap berfungsi. Hanya pengaturan opsional **Lighter Shaders**
-yang memerlukan paket hasil build PKP1.4.
+**Apakah saya harus mem-build ulang paket shader untuk PKP1.4.1?**
+Tidak. Paket shader yang sudah jadi tetap berfungsi. Hanya pilihan **Upscaling** yang baru yang
+memerlukan tiga shader kecil: pilih **Build Again** di aplikasi desktop, lalu salin game ke
+Switch-mu. Prosesnya cepat jika aplikasi desktop masih punya folder kerja shader. Tanpa folder itu,
+semuanya di-build ulang, dan itu bisa memakan waktu berjam-jam.
 
 **Penyimpanan gagal dengan pesan "not enough free storage space".**
 Itu batas 64 MiB dari sebelum PKP1.3 ([#5](../../issues/5)). Buat cadangan dengan JKSV, lalu ikuti
 [langkah PKP1.3](https://pkp2nx.com/install#update-13).
 
 **Pembaruan membuat keadaan lebih buruk. Bagaimana cara kembali?**
-**This App → Updates → Undo Last Update** (batalkan pembaruan terakhir) mengembalikan file
+**App Settings → Updates → Undo Last Update** (batalkan pembaruan terakhir) mengembalikan file
 sebelumnya, selama kamu belum memilih **Keep This Update** (pertahankan pembaruan ini). Jika
 aplikasinya sama sekali tidak mau terbuka, buka aplikasi terpisah **PKP2NX Rescue** di menu
 homebrew.

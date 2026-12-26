@@ -101,8 +101,8 @@ copied by hand are not checked.
 
 ### How do I update PKP2NX, or go back after an update?
 
-Open the PKP2NX app in the homebrew menu, then **This App → Updates** (**System →
-Updates** through PKP1.4-pre3). **Undo
+Open the PKP2NX app in the homebrew menu, then **App Settings → Updates** (**This App** in
+PKP1.4, **System** before that). **Undo
 last update** puts the previous files back until you press **Keep this
 update**. If the settings app does not start, open the separate **PKP2NX
 Rescue** app in the homebrew menu. Coming from PKP1.1, install PKP1.2 once
@@ -180,25 +180,38 @@ Yes: download `PKP2NX-windows-x86_64.zip` (see the [README](../README.md#getting
 If it gives you trouble, the Linux app in WSL2 is the fallback
 ([README](../README.md#getting-started)).
 
-### What are the known issues in PKP1.4, and what is being fixed?
+### What are the known issues in PKP1.4.1, and what is being worked on?
 
-- **Frame Generation:** Many of the extra frames never reach the screen, so motion is less smooth
-  than it should be. It is experimental and off by default.
-- **Custom Picture Settings:** After you choose **Custom**, the app may still show **Steady
-  Speed** as in use. Your settings are saved and work. Only the label is wrong.
+- **Frame Generation:** It is still experimental and off by default. Buttons react a little later
+  while it is on.
+- **USB Mouse:** Not yet tested with a real mouse.
+- **Game Version 3.0.1:** Not supported yet. We are preparing PKP2NX for it. Stay on 3.0.0 for now.
 
-We are working on these for PKP1.4.1, along with an easier save editor, clearer names, better
-upscaling, and mouse support in the game. Plans can change before release. The full list is in the
-[changelog](../CHANGELOG.md#pkp14).
+The full list is in the [changelog](../CHANGELOG.md#pkp141). Plans can change before release.
+
+### Which upscaling should I choose?
+
+It only matters when **3D Resolution** is below 1280x720. **SGSR 1** has the sharpest edges.
+**Bilinear + Sharpening** is the default, and **Catmull-Rom** is the lightest of the three. Try
+them and keep the one you like best. If the picture does not change, your shader pack does not have
+the new shaders yet: select **Build Again** in the desktop app, then copy the game to your Switch.
+[What each one costs](settings.md#upscaling).
+
+### Can I use a mouse?
+
+Yes, as an experiment. Put the console in its dock, connect a USB mouse, and detach both Joy-Con.
+The mouse then moves the game's pointer. We have not tested this with a real mouse yet, so please
+tell us how it went.
 
 ### Where is the save editor?
 
-Go to **Saves**, select a backup, and then choose **Edit a Copy of It**. To play with your changes,
-restore the edited copy. The editor is experimental, so keep a JKSV backup as well.
+In the PKP2NX app, open **Extras** or **Saves** and choose **Edit My Save**. It backs up your save
+first, and at the end it asks if you want to use the edited save. The editor is experimental, so
+keep a JKSV backup as well.
 
 ### How do I change the loading screen?
 
-In the PKP2NX app, open **Extras** and scroll down to **Loading Screen**. Choose **Ditto**,
+In the PKP2NX app, open **Extras** and select **Loading Screen**. Choose **Ditto**,
 **Light**, **Dark**, or **Off**.
 
 ### The game crashed or looks wrong. How do I report it?

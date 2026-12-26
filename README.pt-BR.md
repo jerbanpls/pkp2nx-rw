@@ -1,4 +1,4 @@
-<!-- i18n source: cf403ba1e277274e4a864fce7af6e5fc348e9cbc136c3d709b4433f0df584ffb -->
+<!-- i18n source: 95dfcd1639c9b9e704720cd1b49a605434e124b93a2a2b81912c004c8f9e226c -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -23,10 +23,10 @@ traumzip, e desde então foi reescrito com código próprio.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
-  <img alt="O app PKP2NX no Switch, com blocos para Picture, Saves, Extras, Something wrong e This app" src="docs/img/switch-home.png">
+  <img alt="O app PKP2NX no Switch, com blocos para Graphics Settings, Saves, Extras, Something Wrong e App Settings" src="docs/img/switch-home.png">
 </picture>
 
-**Versão mais recente: [PKP1.4](../../releases/latest)** ·
+**Versão mais recente: [PKP1.4.1](../../releases/latest)** ·
 **Site: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Relatar um bug](../../issues)**
 
@@ -58,7 +58,30 @@ Entre no Discord NX2NX1 em [discord.pkp2nx.com](https://discord.pkp2nx.com): um 
 - **Mostre o que você fez:** uma captura ou um vídeo da sua ilha rodando no PKP2NX, no Discord.
 - **Envie um resultado de teste ou um relato de erro** ([como](https://pkp2nx.com/testing)). Cada relato melhora a próxima versão.
 
-## Novidades do PKP1.4
+## Novidades do PKP1.4.1
+
+- **Frame Generation (geração de quadros) mais suave:** quase todos os quadros extras agora
+  chegam à tela. No nosso teste em um Switch V1, metade deles se perdia antes. O recurso ainda
+  é experimental e vem desligado por padrão.
+- **Upscaling melhor:** duas novas opções deixam mais nítida uma **3D Resolution** (resolução
+  3D) mais baixa: **SGSR 1**, com os contornos mais nítidos, e **Catmull-Rom**. **Bilinear +
+  Sharpening** agora realmente aumenta a nitidez da imagem.
+  [Velocidade e como obter as opções](docs/settings.md#upscaling) (em inglês).
+- **Editor de saves completo (experimental):** **Edit My Save** agora está em **Extras** e **Saves**. Mude sua
+  bolsa, os moradores, os movimentos, as melhorias e a coleção, com a opção de desfazer cada
+  mudança. Ele faz um backup do save primeiro e pode colocar as mudanças no jogo para você.
+- **Nomes mais claros:** **Picture** agora é **Graphics Settings**, **This App** é **App
+  Settings**, **Steady Speed** é **Prioritize Performance**, e **Always Sharp** é **Prioritize
+  Graphics**.
+- **Mouse USB (experimental):** use um mouse USB como ponteiro do jogo com o console no dock. Antes,
+  solte os dois Joy-Con do console. Ainda não testamos com um mouse de verdade.
+- **Custom continua selecionado:** o app não mostra mais outra opção depois que você seleciona
+  **Custom**.
+- **Dois bugs do jogo corrigidos:** você já pode cozinhar de imediato na panela da festa dos
+  flocos de neve, e o desafio de fotos de 100.000 pontos mostra o número certo em inglês.
+
+<details>
+<summary><b>Novidades do PKP1.4</b></summary>
 
 - **Reescrito para o Pokopia:** o código que começou como Ounce2NX agora é nosso,
   feito só para este jogo. Muitos bugs escondidos foram corrigidos no caminho.
@@ -79,37 +102,28 @@ Entre no Discord NX2NX1 em [discord.pkp2nx.com](https://discord.pkp2nx.com): um 
 - **Tela de carregamento e pular a tela de título:** escolha uma imagem para a
   inicialização ou vá direto para o seu save.
 
+</details>
+
 Todas as mudanças, correções e problemas conhecidos estão no
-[changelog](CHANGELOG.md#pkp14) (em inglês).
+[changelog](CHANGELOG.md#pkp141) (em inglês).
 
-### Problemas conhecidos no PKP1.4
+### Problemas conhecidos no PKP1.4.1
 
-- **Frame Generation (geração de quadros):** Muitos dos quadros extras nunca chegam à tela, então
-  o movimento fica menos suave do que deveria. O recurso ainda é experimental e vem desativado por
-  padrão.
-- **Configurações de imagem personalizadas:** Depois que você escolhe **Custom**, o app ainda pode
-  mostrar **Steady Speed** como opção em uso. Suas configurações estão salvas e funcionam. Só o
-  rótulo está errado.
-- **Editor de saves:** É difícil de encontrar. Vá em **Saves**, selecione um backup e escolha
-  **Edit a Copy of It**. Para jogar com as suas mudanças, restaure a cópia editada.
-- **Tela de carregamento:** As opções Ditto, Light, Dark e Off ficam bem no fim da página
-  **Extras**, em **Loading Screen**.
+- **Frame Generation (geração de quadros):** O recurso ainda é experimental. Os botões respondem
+  um pouco mais tarde enquanto ele está ligado.
+- **Mouse USB:** Ainda não testado com um mouse de verdade. Se não funcionar para você, conte para
+  nós qual é o seu mouse.
+- **Versão 3.0.1 do jogo:** Ainda não é compatível. Por enquanto, fique na 3.0.0.
 
-### Em andamento para o PKP1.4.1
+### Em andamento
 
-- **Frame Generation mais suave:** Uma correção está em teste nos nossos consoles.
-- **Configurações de imagem personalizadas:** Corrigido e funcionando no nosso Switch V1.
-- **Editor de saves mais fácil:** Ele ganha um lugar próprio em **Extras** e menos etapas.
-- **Nomes mais claros:** **Picture** passa a ser **Graphics Settings**, e **This App** passa a ser
-  **App Settings**.
-- **Upscaling melhor:** Estamos procurando um método mais leve, com uma imagem mais limpa.
-- **Suporte a mouse:** Estamos trabalhando para permitir o uso de um mouse USB no jogo com o
-  console no dock.
+- **Versão 3.0.1 do jogo:** Estamos preparando o PKP2NX para ela.
+- **Desempenho:** Estamos trabalhando em uma taxa de quadros mais alta nas cidades movimentadas.
 
 Os planos podem mudar antes do lançamento.
 
-<a id="updating-to-pkp14"></a>
-## Atualizar para o PKP1.4
+<a id="updating-to-pkp141"></a>
+## Atualizar para o PKP1.4.1
 
 Seu save, suas configurações e o pacote de shaders já pronto são mantidos. Mesmo
 assim, faça antes um backup do save com o **JKSV**
@@ -117,13 +131,15 @@ assim, faça antes um backup do save com o **JKSV**
 
 | Você tem | Faça isto |
 |---|---|
-| **PKP1.3 ou mais novo** | No Switch, abra o app PKP2NX e vá em **System → Updates**. No Mac e no Linux, abra o app de desktop e aceite a atualização dele. **No Windows, baixe o novo app de desktop** na [página de versões](../../releases) só desta vez: o botão de atualização das versões anteriores não funciona lá. |
-| **PKP1.3 ou mais novo, e você usa Link Play** | Faça o passo acima. Depois, no app de desktop, selecione **Prepare Pokopia** e **Copy and Install**. No Switch, abra o app PKP2NX e selecione **Install**. Faça isso em todos os consoles com que você joga: um console com o título antigo não enxerga um com o título novo. |
+| **PKP1.4** | No Switch, abra o app PKP2NX e vá em **This App → Updates**. No computador, abra o app de desktop e aceite a atualização dele. Para as novas opções de **Upscaling**, selecione depois **Build Again** na etapa do pacote de shaders e copie o jogo para o seu Switch uma vez. |
+| **PKP1.3 a PKP1.3.2** | No Switch, abra o app PKP2NX e vá em **System → Updates**. No Mac e no Linux, abra o app de desktop e aceite a atualização dele. **No Windows, baixe o novo app de desktop** na [página de versões](../../releases) só desta vez: o botão de atualização das versões anteriores não funciona lá. Para as novas opções de **Upscaling**, selecione depois **Build Again** na etapa do pacote de shaders e copie o jogo para o seu Switch uma vez. |
+| **PKP1.3 a PKP1.3.2, e você usa Link Play** | Faça o passo acima. Depois, no app de desktop, selecione **Prepare Pokopia** e **Copy and Install**. No Switch, abra o app PKP2NX e selecione **Install**. Faça isso em todos os consoles com que você joga: um console com o título antigo não enxerga um com o título novo. |
 | **PKP1.2.3 ou anterior** | <a id="updating-to-pkp13"></a>Siga antes, uma vez, os [passos do PKP1.3](https://pkp2nx.com/install#update-13). Eles geram o título de novo para que seu save possa passar de 64 MiB. |
 | **Versão 2.0.1a do jogo** | Atualize o app de desktop e copie o jogo para o console de novo. As atualizações pelo console precisam da versão 3.0.0 do jogo. |
 | **Novo no PKP2NX** | Comece pelo [Início rápido](#quick-start). |
 
-Depois do PKP1.4, as atualizações ficam em **This App → Updates**.
+O app chama essa página de **App Settings** a partir do PKP1.4.1, de **This App** no PKP1.4 e de
+**System** antes disso.
 
 ### O que você precisa
 
@@ -243,21 +259,24 @@ chmod +x PKP2NX-x86_64.AppImage
 ## Perguntas frequentes
 
 **Como atualizo o PKP2NX?**
-Abra o app PKP2NX no menu de homebrew e vá em **This App → Updates**
-(**System → Updates** antes do PKP1.4). Ele instala atualizações assinadas sem um
-computador. Vindo do PKP1.2.3 ou anterior, você precisa do app de desktop uma vez:
-veja [Atualizar para o PKP1.4](#updating-to-pkp14).
+Abra o app PKP2NX no menu de homebrew e vá em **App Settings → Updates**
+(**This App** no PKP1.4, **System** antes disso). Ele instala atualizações assinadas sem
+um computador. Vindo do PKP1.2.3 ou anterior, você precisa do app de desktop uma vez:
+veja [Atualizar para o PKP1.4.1](#updating-to-pkp141).
 
-**Preciso gerar o pacote de shaders de novo para o PKP1.4?**
-Não. Seu pacote de shaders já pronto continua funcionando. A configuração opcional
-**Lighter Shaders** é a única coisa que precisa de um pacote gerado com o PKP1.4.
+**Preciso gerar o pacote de shaders de novo para o PKP1.4.1?**
+Não. Seu pacote de shaders já pronto continua funcionando. Só as novas opções de
+**Upscaling** precisam de três shaders pequenos: selecione **Build Again** no app de
+desktop e copie o jogo para o seu Switch. É rápido se o app de desktop ainda tiver a
+pasta de trabalho dos shaders. Sem essa pasta, tudo é gerado de novo, o que pode levar
+horas.
 
 **Meu save falhou com "not enough free storage space".**
 É o limite de 64 MiB de antes do PKP1.3 ([#5](../../issues/5)). Faça backup com o
 JKSV e siga os [passos do PKP1.3](https://pkp2nx.com/install#update-13).
 
 **Uma atualização piorou as coisas. Como volto atrás?**
-**This App → Updates → Undo Last Update** coloca os arquivos anteriores de volta,
+**App Settings → Updates → Undo Last Update** coloca os arquivos anteriores de volta,
 até você selecionar **Keep This Update**. Se o app nem abrir, abra o app separado
 **PKP2NX Rescue** no menu de homebrew.
 

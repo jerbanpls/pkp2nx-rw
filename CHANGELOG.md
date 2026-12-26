@@ -4,6 +4,75 @@ What is new in each version. The text of a release on GitHub is made from the
 list here (`scripts/release-notes.sh`), so a version without one cannot be
 released.
 
+## PKP1.4.1
+
+Smoother frame generation, clearer pictures at a lower resolution, and an easier save editor.
+
+You must own the game and supply your own dump. No game data is included.
+
+### How to Update
+
+1. **Back up your save** with JKSV (Homebrew Menu → JKSV → Pokopia → Back Up).
+2. **On your Switch:** Open the PKP2NX app, then go to **This App → Updates** (**System → Updates**
+   before PKP1.4).
+3. **On your computer:** Open the desktop app and accept its update. **On Windows with PKP1.3.2 or
+   older:** Download the new desktop app below and extract it to a new folder.
+4. **For the new Upscaling choices:** In the desktop app, go to the shader pack step and select
+   **Build Again**, then copy the game to your Switch. Only three small shaders are new. If the
+   desktop app no longer has its shader work folder, everything is built again, which can take hours.
+
+Your save, settings, and finished shader pack are kept. Everything except the new **Upscaling**
+choices works without building shaders again.
+
+### What's New
+
+- **Two New Upscaling Choices:** **SGSR 1** has the sharpest edges when **3D Resolution** is below
+  1280x720. **Catmull-Rom** is a little clearer than the game's own way and a little lighter than
+  SGSR 1. On our Switch V2, 960x540 with SGSR 1 took 31.1 ms of graphics time per frame. 1280x720
+  took 42.8 ms.
+- **Complete Save Editor (Experimental):** **Edit My Save** is now in **Extras** and **Saves**. It
+  backs up your save first, then offers to put your changes into the game.
+  - **Bag:** Choose any slot, fill the handy bag, and move, swap, or paint items.
+  - **Villagers:** Search by name, show one area, or raise everyone's friendship at once.
+  - **Upgrades:** Bag size, handy bag, PP, Jump, Strength, Waterfall, and painting.
+  - **Collection:** Photo frames, photo filters, and the list of items you have obtained.
+  - **Undo:** Press **Y** to take back the last change, or pick one on the **Changes** page.
+- **USB Mouse (Experimental):** Connect a USB mouse to the dock and detach both Joy-Con to use it as
+  the game's pointer. We have not tested this with a real mouse yet.
+- **Clearer Names:** **Picture** is now **Graphics Settings**, **This App** is **App Settings**,
+  **Steady Speed** is **Prioritize Performance**, and **Always Sharp** is **Prioritize Graphics**.
+
+### Fixes
+
+- **Snowflake Party Cooking Pot:** You can cook at it right away. The game used to keep it closed
+  until you finished the "Time to Party!" request for the other cooking pot.
+- **Photo Challenge Text:** The English text of the 100,000-point challenge asked for 10,000 points.
+  It now shows the right number.
+- **Frame Generation:** About half of the extra frames never reached the screen. In our test on a
+  Switch V1, 0.2% are lost now. It is still experimental and off by default.
+- **Bilinear + Sharpening:** This choice made no visible difference. It now sharpens the picture when
+  **3D Resolution** is below 1280x720.
+- **Reactions in the Save Editor:** With game version 3.0.0, it listed the wrong reactions. All 71
+  are there now, and you can learn them one by one or all at once.
+- **Custom:** After you select **Custom**, the app no longer shows another choice as in use.
+
+### Known Issues
+
+- **Frame Generation:** Buttons react a little later while it is on.
+- **USB Mouse:** Not tested with a real mouse. If yours does not work, please tell us which one it is.
+- **Game Version 3.0.1:** Not supported yet. We are preparing PKP2NX for it. Stay on 3.0.0 for now.
+- **Loading Pauses:** The game may pause for about 0.5 to 1.5 seconds when a new area loads.
+- **Docked Mode and OLED Models:** These have not been tested.
+- **Everything Else:** The other known issues of [PKP1.4](#pkp14) still apply.
+
+### Need Help?
+
+Open an issue on GitHub and attach `/switch/pkp2nx/games/pokopia/logs/last.log`. If the game
+crashed, attach `prev.log` from the same folder instead. To return to your previous version,
+go to **App Settings → Updates → Undo Last Update** before you select **Keep This Update**.
+
+Thank you to everyone who tested, reported bugs, and sent logs.
+
 ## PKP1.4
 
 **Happy holidays from PKP2NX!** This is our biggest update yet, just in time for some cozy

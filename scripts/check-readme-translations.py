@@ -20,7 +20,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The English sections the translations carry, by heading. The intro is the
 # text before the first of them. Rename here when a heading is renamed.
-SECTIONS = ["## Website", "## What's New in PKP1.4", "## Updating to PKP1.4", "### What You Need",
+SECTIONS = ["## Website", "## What's New in PKP1.4.1", "## Updating to PKP1.4.1", "### What You Need",
             "### Quick Start", "## FAQ", "## Legal"]
 LANGS = ["pt-BR", "pt-PT", "es-419", "fr", "de", "it", "zh-Hans", "zh-Hant",
          "ja", "ko", "hi", "id"]

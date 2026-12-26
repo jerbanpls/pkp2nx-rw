@@ -1,4 +1,4 @@
-<!-- i18n source: cf403ba1e277274e4a864fce7af6e5fc348e9cbc136c3d709b4433f0df584ffb -->
+<!-- i18n source: 95dfcd1639c9b9e704720cd1b49a605434e124b93a2a2b81912c004c8f9e226c -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -23,10 +23,10 @@ riscritto con codice proprio.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
-  <img alt="L'app PKP2NX sulla Switch, con i riquadri Picture (immagine), Saves (salvataggi), Extras (extra), Something wrong (qualcosa non va) e This app (questa app)" src="docs/img/switch-home.png">
+  <img alt="L'app PKP2NX sulla Switch, con i riquadri Graphics Settings (impostazioni grafiche), Saves (salvataggi), Extras (extra), Something Wrong (qualcosa non va) e App Settings (impostazioni dell'app)" src="docs/img/switch-home.png">
 </picture>
 
-**Ultima versione: [PKP1.4](../../releases/latest)** ·
+**Ultima versione: [PKP1.4.1](../../releases/latest)** ·
 **Sito: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Segnala un bug](../../issues)**
 
@@ -58,7 +58,31 @@ Unisciti al Discord NX2NX1 su [discord.pkp2nx.com](https://discord.pkp2nx.com): 
 - **Mostra cosa hai fatto:** uno screenshot o una clip della tua isola con PKP2NX, nel Discord.
 - **Invia un risultato di test o una segnalazione di errore** ([come](https://pkp2nx.com/testing)). Ogni segnalazione migliora la prossima versione.
 
-## Novità di PKP1.4
+## Novità di PKP1.4.1
+
+- **Frame Generation (generazione di fotogrammi) più fluida:** quasi tutti i fotogrammi aggiuntivi
+  ora arrivano sullo schermo. Nel nostro test su una Switch V1, prima se ne perdeva la metà. La
+  funzione è ancora sperimentale e disattivata di default.
+- **Upscaling migliore:** due nuove opzioni rendono più nitida una **3D Resolution** (risoluzione 3D)
+  più bassa: **SGSR 1**, con i bordi più definiti, e **Catmull-Rom**. **Bilinear + Sharpening** ora
+  aumenta davvero la nitidezza dell'immagine.
+  [Velocità e come ottenerle](docs/settings.md#upscaling) (in inglese).
+- **Editor dei salvataggi completo (sperimentale):** **Edit My Save** (modifica il mio salvataggio) ora si trova in
+  **Extras** e **Saves**. Modifica borsa, abitanti, mosse, potenziamenti e collezione, con la
+  possibilità di annullare ogni modifica. Prima fa un backup del salvataggio e può mettere le
+  modifiche nel gioco al posto tuo.
+- **Nomi più chiari:** **Picture** ora si chiama **Graphics Settings**, **This App** diventa **App
+  Settings**, **Steady Speed** diventa **Prioritize Performance** (priorità alle prestazioni) e
+  **Always Sharp** diventa **Prioritize Graphics** (priorità alla grafica).
+- **Mouse USB (sperimentale):** usa un mouse USB come puntatore del gioco con la console nella dock.
+  Prima stacca entrambi i Joy-Con dalla console. Non lo abbiamo ancora provato con un mouse vero.
+- **Custom resta selezionato:** l'app non mostra più un'altra opzione dopo che hai selezionato
+  **Custom**.
+- **Corretti due bug del gioco:** puoi cucinare subito nella pentola della festa dei fiocchi di neve,
+  e la sfida fotografica da 100.000 punti mostra il numero giusto in inglese.
+
+<details>
+<summary><b>Novità di PKP1.4</b></summary>
 
 - **Riscritto per Pokopia:** il codice nato come Ounce2NX ora è nostro, fatto per questo unico
   gioco. Lungo la strada sono stati corretti molti bug nascosti.
@@ -80,51 +104,43 @@ Unisciti al Discord NX2NX1 su [discord.pkp2nx.com](https://discord.pkp2nx.com): 
 - **Schermata di caricamento e salto del titolo:** scegli un'immagine per l'avvio, oppure vai
   direttamente al tuo salvataggio.
 
-Tutte le modifiche, le correzioni e i problemi noti sono nel [changelog](CHANGELOG.md#pkp14) (in
+</details>
+
+Tutte le modifiche, le correzioni e i problemi noti sono nel [changelog](CHANGELOG.md#pkp141) (in
 inglese).
 
-### Problemi noti in PKP1.4
+### Problemi noti in PKP1.4.1
 
-- **Frame Generation (generazione di fotogrammi):** Molti dei fotogrammi aggiuntivi non arrivano
-  mai sullo schermo, quindi il movimento è meno fluido di quanto dovrebbe essere. La funzione è
-  ancora sperimentale e disattivata per impostazione predefinita.
-- **Impostazioni dell'immagine personalizzate:** Dopo aver scelto **Custom**, l'app può mostrare
-  ancora **Steady Speed** come opzione in uso. Le tue impostazioni sono salvate e funzionano. Solo
-  l'etichetta è sbagliata.
-- **Editor dei salvataggi:** È difficile da trovare. Apri **Saves**, seleziona un backup e poi
-  scegli **Edit a Copy of It**. Per giocare con le tue modifiche, ripristina la copia modificata.
-- **Schermata di caricamento:** Le opzioni Ditto, Light, Dark e Off si trovano molto in basso
-  nella pagina **Extras**, sotto **Loading Screen**.
+- **Frame Generation (generazione di fotogrammi):** La funzione è ancora sperimentale. Quando è
+  attiva, i pulsanti rispondono un po' più tardi.
+- **Mouse USB:** Non ancora provato con un mouse vero. Se il tuo non funziona, facci sapere quale
+  mouse hai.
+- **Versione del gioco 3.0.1:** Non ancora supportata. Per ora resta alla 3.0.0.
 
-### In lavorazione per PKP1.4.1
+### In lavorazione
 
-- **Frame Generation più fluida:** Una correzione è in prova sulle nostre console.
-- **Impostazioni dell'immagine personalizzate:** Risolto e funzionante sulla nostra Switch V1.
-- **Editor dei salvataggi più semplice:** Avrà un posto tutto suo in **Extras** e richiederà meno
-  passaggi.
-- **Nomi più chiari:** **Picture** diventa **Graphics Settings** e **This App** diventa **App
-  Settings**.
-- **Upscaling migliore:** Cerchiamo un metodo più leggero con un'immagine più pulita.
-- **Supporto per il mouse:** Stiamo lavorando per permettere l'uso di un mouse USB nel gioco con
-  la console nella dock.
+- **Versione del gioco 3.0.1:** Stiamo preparando PKP2NX per questa versione.
+- **Prestazioni:** Stiamo lavorando per ottenere più fotogrammi al secondo nelle città affollate.
 
 I piani possono cambiare prima dell'uscita.
 
-<a id="updating-to-pkp14"></a>
-## Aggiornare a PKP1.4
+<a id="updating-to-pkp141"></a>
+## Aggiornare a PKP1.4.1
 
 Il tuo salvataggio, le impostazioni e il pacchetto shader già pronto restano. Fai comunque prima un
 backup del salvataggio con **JKSV** (menu homebrew → JKSV → Pokopia → Back Up).
 
 | Hai | Fai così |
 |---|---|
-| **PKP1.3 o più recente** | Sulla Switch, apri l'app PKP2NX e vai su **System → Updates**. Su Mac e Linux, apri l'app desktop e accetta il suo aggiornamento. **Su Windows, scarica la nuova app desktop** dalla [pagina delle versioni](../../releases) solo per questa volta: lì il pulsante di aggiornamento delle versioni precedenti non funziona. |
-| **PKP1.3 o più recente, e usi il Link Play** | Fai il passo qui sopra. Poi, nell'app desktop, seleziona **Prepare Pokopia** (prepara Pokopia) e **Copy and Install** (copia e installa). Sulla Switch, apri l'app PKP2NX e seleziona **Install** (installa). Fallo su ogni console con cui giochi: una console con il vecchio titolo non può vederne una con il nuovo titolo. |
+| **PKP1.4** | Sulla Switch, apri l'app PKP2NX e vai su **This App → Updates**. Sul computer, apri l'app desktop e accetta il suo aggiornamento. Per le nuove opzioni di **Upscaling**, seleziona poi **Build Again** (crea di nuovo) nel passo del pacchetto shader e copia il gioco sulla tua Switch una volta. |
+| **Da PKP1.3 a PKP1.3.2** | Sulla Switch, apri l'app PKP2NX e vai su **System → Updates**. Su Mac e Linux, apri l'app desktop e accetta il suo aggiornamento. **Su Windows, scarica la nuova app desktop** dalla [pagina delle versioni](../../releases) solo per questa volta: lì il pulsante di aggiornamento delle versioni precedenti non funziona. Per le nuove opzioni di **Upscaling**, seleziona poi **Build Again** (crea di nuovo) nel passo del pacchetto shader e copia il gioco sulla tua Switch una volta. |
+| **Da PKP1.3 a PKP1.3.2, e usi il Link Play** | Fai il passo qui sopra. Poi, nell'app desktop, seleziona **Prepare Pokopia** (prepara Pokopia) e **Copy and Install** (copia e installa). Sulla Switch, apri l'app PKP2NX e seleziona **Install** (installa). Fallo su ogni console con cui giochi: una console con il vecchio titolo non può vederne una con il nuovo titolo. |
 | **PKP1.2.3 o precedente** | <a id="updating-to-pkp13"></a>Segui prima, una volta, i [passaggi di PKP1.3](https://pkp2nx.com/install#update-13). Ricreano il titolo, così il tuo salvataggio può superare i 64 MiB. |
 | **Versione del gioco 2.0.1a** | Aggiorna l'app desktop, poi copia di nuovo il gioco sulla console. Gli aggiornamenti dalla console richiedono la versione 3.0.0 del gioco. |
 | **Nuovo su PKP2NX** | Inizia dall'[Avvio rapido](#quick-start). |
 
-Dopo PKP1.4, gli aggiornamenti si trovano in **This App → Updates**.
+L'app chiama questa pagina **App Settings** da PKP1.4.1 in poi, **This App** in PKP1.4 e **System**
+nelle versioni precedenti.
 
 ### Cosa ti serve
 
@@ -245,20 +261,23 @@ chmod +x PKP2NX-x86_64.AppImage
 ## FAQ
 
 **Come aggiorno PKP2NX?**
-Apri l'app PKP2NX nel menu homebrew, poi vai su **This App → Updates** (**System → Updates** prima
-di PKP1.4). Installa aggiornamenti firmati senza un computer. Se arrivi da PKP1.2.3 o precedente, ti
-serve una volta l'app desktop: vedi [Aggiornare a PKP1.4](#updating-to-pkp14).
+Apri l'app PKP2NX nel menu homebrew, poi vai su **App Settings → Updates** (**This App** in PKP1.4,
+**System** nelle versioni precedenti). Installa aggiornamenti firmati senza un computer. Se arrivi da
+PKP1.2.3 o precedente, ti serve una volta l'app desktop: vedi
+[Aggiornare a PKP1.4.1](#updating-to-pkp141).
 
-**Devo ricreare il pacchetto shader per PKP1.4?**
-No. Il tuo pacchetto shader già pronto continua a funzionare. Solo l'impostazione facoltativa
-**Lighter Shaders** richiede un pacchetto creato con PKP1.4.
+**Devo ricreare il pacchetto shader per PKP1.4.1?**
+No. Il tuo pacchetto shader già pronto continua a funzionare. Solo le nuove opzioni di **Upscaling**
+richiedono tre piccoli shader: seleziona **Build Again** nell'app desktop, poi copia il gioco sulla
+tua Switch. È un'operazione rapida se l'app desktop ha ancora la sua cartella di lavoro degli shader.
+Senza quella cartella viene ricreato tutto, e possono volerci ore.
 
 **Il salvataggio è fallito con "not enough free storage space".**
 È il limite di 64 MiB che c'era prima di PKP1.3 ([#5](../../issues/5)). Fai un backup con JKSV, poi
 segui i [passaggi di PKP1.3](https://pkp2nx.com/install#update-13).
 
 **Un aggiornamento ha peggiorato le cose. Come torno indietro?**
-**This App → Updates → Undo Last Update** (annulla l'ultimo aggiornamento) rimette i file
+**App Settings → Updates → Undo Last Update** (annulla l'ultimo aggiornamento) rimette i file
 precedenti, finché non selezioni **Keep This Update** (tieni questo aggiornamento). Se l'app non
 parte proprio, apri l'app separata **PKP2NX Rescue** nel menu homebrew.
 

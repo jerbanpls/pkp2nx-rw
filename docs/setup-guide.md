@@ -115,7 +115,7 @@ and can cause boot crashes if they are outdated.
    *Browse SD Card*, and install `/switch/pkp2nx/install/<GameName>.nsp`.)
 3. Return to the HOME menu and launch the game like any normal Switch title.
 4. **To change how the game runs:** open **PKP2NX** in the homebrew menu again.
-   **Picture** has the resolution and the FPS limit, **Extras** the events and the
+   **Graphics Settings** has the resolution and the FPS limit, **Extras** the events and the
    loading picture, **Saves** the backups of your save. Then start the game again:
    changes apply from the next start.
 

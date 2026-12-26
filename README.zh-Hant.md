@@ -1,4 +1,4 @@
-<!-- i18n source: cf403ba1e277274e4a864fce7af6e5fc348e9cbc136c3d709b4433f0df584ffb -->
+<!-- i18n source: 95dfcd1639c9b9e704720cd1b49a605434e124b93a2a2b81912c004c8f9e226c -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -22,10 +22,10 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
-  <img alt="Switch 上的 PKP2NX 應用程式，有 Picture、Saves、Extras、Something wrong 和 This app 幾個方塊" src="docs/img/switch-home.png">
+  <img alt="Switch 上的 PKP2NX 應用程式，有 Graphics Settings、Saves、Extras、Something Wrong 和 App Settings 幾個方塊" src="docs/img/switch-home.png">
 </picture>
 
-**最新版本：[PKP1.4](../../releases/latest)** ·
+**最新版本：[PKP1.4.1](../../releases/latest)** ·
 **網站：[pkp2nx.com](https://pkp2nx.com/)** ·
 **[回報問題](../../issues)**
 
@@ -56,7 +56,23 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
 - **分享你的成果**:在 Discord 發一張你在 PKP2NX 上執行的島嶼截圖或影片。
 - **提交測試結果或錯誤回報**([方法](https://pkp2nx.com/testing))。每份回報都會讓下一個版本更好。
 
-## PKP1.4 新內容
+## PKP1.4.1 新內容
+
+- **更流暢的 Frame Generation（畫格生成）**：現在幾乎每個額外的畫格都能顯示到螢幕上。在我們的 Switch V1
+  測試中，以前有一半會遺失。此功能仍在實驗階段，預設為關閉。
+- **更好的畫面放大（Upscaling）**：兩個新選項讓較低的 **3D Resolution**（3D 解析度）看起來更清晰：
+  邊緣最銳利的 **SGSR 1**，以及 **Catmull-Rom**。**Bilinear + Sharpening** 現在真的會銳化畫面。
+  [速度和取得方法](docs/settings.md#upscaling)（英文）。
+- **完整的存檔編輯器（實驗性）**：**Edit My Save** 現在位於 **Extras** 和 **Saves** 中。你可以修改包包、居民、
+  招式、升級和收藏，每項變更都能復原。它會先備份你的存檔，還可以替你把變更放進遊戲。
+- **更清楚的名稱**：**Picture** 現在叫 **Graphics Settings**，**This App** 叫 **App Settings**，
+  **Steady Speed** 叫 **Prioritize Performance**，**Always Sharp** 叫 **Prioritize Graphics**。
+- **USB 滑鼠（實驗性）**：主機插入底座時，可以用 USB 滑鼠作為遊戲中的指標。請先把兩個 Joy-Con 從主機上取下。我們還沒有用真正的滑鼠試過。
+- **Custom 保持選取**：選擇 **Custom** 後，應用程式不再顯示成其他選項。
+- **修正兩個遊戲錯誤**：雪花派對的烹飪鍋現在可以馬上使用，100,000 分的拍照挑戰在英文版中會顯示正確的數字。
+
+<details>
+<summary><b>PKP1.4 新內容</b></summary>
 
 - **為 Pokopia 重寫**：最初來自 Ounce2NX 的程式碼，現在已經是我們自己的程式碼，專為這一款遊戲編寫。
   過程中也修正了許多隱藏的錯誤。
@@ -71,41 +87,39 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
   在一台小型 Windows 筆記型電腦上，建置著色器的時間減少了約 40%。
 - **載入畫面與略過標題畫面**：為啟動過程選一張圖片，或直接進入你的存檔。
 
-所有變更、修正和已知問題都在[更新日誌](CHANGELOG.md#pkp14)（英文）中。
+</details>
 
-### PKP1.4 的已知問題
+所有變更、修正和已知問題都在[更新日誌](CHANGELOG.md#pkp141)（英文）中。
 
-- **Frame Generation（畫格生成）：** 許多額外的畫格沒有顯示到螢幕上，因此畫面動作不如預期流暢。此功能仍在實驗階段，預設為關閉。
-- **自訂畫面設定：** 選擇 **Custom** 後，應用程式可能仍顯示正在使用 **Steady Speed**。您的設定已儲存並且有效，只是標籤顯示錯誤。
-- **存檔編輯器：** 不容易找到。請開啟 **Saves**，選擇一個備份，然後選擇 **Edit a Copy of It**。若要使用修改後的存檔遊玩，請還原編輯過的副本。
-- **載入畫面：** Ditto、Light、Dark 和 Off 選項位於 **Extras** 頁面靠下的 **Loading Screen** 中。
+### PKP1.4.1 的已知問題
 
-### PKP1.4.1 正在進行的工作
+- **Frame Generation（畫格生成）：** 此功能仍在實驗階段。開啟時，按鍵反應會稍慢一點。
+- **USB 滑鼠：** 尚未用真正的滑鼠測試。如果你的滑鼠無法使用，請告訴我們是哪一款。
+- **遊戲版本 3.0.1：** 尚不支援。目前請繼續使用 3.0.0。
 
-- **更流暢的 Frame Generation：** 正在我們的主機上測試修正。
-- **自訂畫面設定：** 已修正，並在我們的 Switch V1 上正常運作。
-- **更易用的存檔編輯器：** 它將在 **Extras** 中有自己的位置，步驟也更少。
-- **更清楚的名稱：** **Picture** 將改為 **Graphics Settings**，**This App** 將改為 **App Settings**。
-- **更好的畫面放大：** 我們正在尋找負擔更輕、畫面更乾淨的方法。
-- **滑鼠支援：** 我們正在努力讓您在主機插入底座時，可以在遊戲中使用 USB 滑鼠。
+### 正在進行的工作
+
+- **遊戲版本 3.0.1：** 我們正在為它準備 PKP2NX。
+- **效能：** 我們正在努力提高熱鬧城鎮中的畫格率。
 
 發布前計畫可能會有變動。
 
-<a id="updating-to-pkp14"></a>
-## 更新到 PKP1.4
+<a id="updating-to-pkp141"></a>
+## 更新到 PKP1.4.1
 
 你的存檔、設定和已完成的著色器包都會保留。但還是請先用 **JKSV** 備份存檔
 （homebrew 選單 → JKSV → Pokopia → Back Up）。
 
 | 你使用的是 | 這樣做 |
 |---|---|
-| **PKP1.3 或更新版本** | 在 Switch 上開啟 PKP2NX 應用程式，進入 **System → Updates**。在 Mac 和 Linux 上開啟桌面應用程式並接受更新。**在 Windows 上，這一次請從**[發布頁面](../../releases)**下載新的桌面應用程式**：舊版本的更新按鈕在 Windows 上無法使用。 |
-| **PKP1.3 或更新版本，並且使用 Link Play** | 先完成上一列的步驟。然後在桌面應用程式中選擇 **Prepare Pokopia** 和 **Copy and Install**。在 Switch 上開啟 PKP2NX 應用程式，選擇 **Install**。一起遊玩的每台主機都要這樣做：裝有舊標題的主機看不到裝有新標題的主機。 |
+| **PKP1.4** | 在 Switch 上開啟 PKP2NX 應用程式，進入 **This App → Updates**。在電腦上開啟桌面應用程式並接受更新。如果想使用新的 **Upscaling** 選項，接著在著色器包步驟選擇 **Build Again**，再把遊戲複製到 Switch 一次。 |
+| **PKP1.3 到 PKP1.3.2** | 在 Switch 上開啟 PKP2NX 應用程式，進入 **System → Updates**。在 Mac 和 Linux 上開啟桌面應用程式並接受更新。**在 Windows 上，這一次請從**[發布頁面](../../releases)**下載新的桌面應用程式**：舊版本的更新按鈕在 Windows 上無法使用。如果想使用新的 **Upscaling** 選項，接著在著色器包步驟選擇 **Build Again**，再把遊戲複製到 Switch 一次。 |
+| **PKP1.3 到 PKP1.3.2，並且使用 Link Play** | 先完成上一列的步驟。然後在桌面應用程式中選擇 **Prepare Pokopia** 和 **Copy and Install**。在 Switch 上開啟 PKP2NX 應用程式，選擇 **Install**。一起遊玩的每台主機都要這樣做：裝有舊標題的主機看不到裝有新標題的主機。 |
 | **PKP1.2.3 或更早版本** | <a id="updating-to-pkp13"></a>請先照 [PKP1.3 的步驟](https://pkp2nx.com/install#update-13)操作一次。這些步驟會重新建置標題，讓你的存檔能超過 64 MiB。 |
 | **遊戲版本 2.0.1a** | 更新桌面應用程式，然後把遊戲重新複製到主機。在主機上直接更新需要遊戲版本 3.0.0。 |
 | **第一次使用 PKP2NX** | 從[快速開始](#quick-start)開始。 |
 
-更新到 PKP1.4 之後，更新功能位於 **This App → Updates**。
+這個頁面在 PKP1.4.1 及之後的應用程式中叫 **App Settings**，在 PKP1.4 中叫 **This App**，更早的版本中叫 **System**。
 
 ### 你需要準備
 
@@ -216,20 +230,21 @@ chmod +x PKP2NX-x86_64.AppImage
 ## 常見問題
 
 **怎麼更新 PKP2NX？**
-在 homebrew 選單中開啟 PKP2NX 應用程式，然後進入 **This App → Updates**（PKP1.4 之前是
-**System → Updates**）。它不需電腦就能安裝已簽章的更新。如果你是從 PKP1.2.3 或更早版本升級，
-需要用一次桌面應用程式：見[更新到 PKP1.4](#updating-to-pkp14)。
+在 homebrew 選單中開啟 PKP2NX 應用程式，然後進入 **App Settings → Updates**（PKP1.4 中是
+**This App**，更早的版本中是 **System**）。它不需電腦就能安裝已簽章的更新。如果你是從 PKP1.2.3
+或更早版本升級，需要用一次桌面應用程式：見[更新到 PKP1.4.1](#updating-to-pkp141)。
 
-**PKP1.4 需要重新建置著色器包嗎？**
-不需要。你已完成的著色器包可以繼續使用。只有選用的 **Lighter Shaders** 設定需要用
-PKP1.4 建置的著色器包。
+**PKP1.4.1 需要重新建置著色器包嗎？**
+不需要。你已完成的著色器包可以繼續使用。只有新的 **Upscaling** 選項需要三個小著色器：在桌面應用程式中選擇
+**Build Again**，然後把遊戲複製到 Switch。如果桌面應用程式還保留著色器工作資料夾，這會很快。
+沒有這個資料夾時，所有內容都要重新建置，可能需要幾個小時。
 
 **儲存失敗，顯示 "not enough free storage space"。**
 這是 PKP1.3 之前的 64 MiB 限制（[#5](../../issues/5)）。先用 JKSV 備份，然後照
 [PKP1.3 的步驟](https://pkp2nx.com/install#update-13)操作。
 
 **更新後情況變糟了，怎麼退回？**
-**This App → Updates → Undo Last Update** 會還原之前的檔案，直到你選擇
+**App Settings → Updates → Undo Last Update** 會還原之前的檔案，直到你選擇
 **Keep This Update** 為止。如果應用程式完全打不開，請在 homebrew 選單中開啟獨立的
 **PKP2NX Rescue** 應用程式。
 
