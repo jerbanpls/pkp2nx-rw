@@ -153,9 +153,10 @@ static const O2nPackIndex *load_find(uint64_t key, uint64_t *src, PackPart **par
                      LU(*src), from_fix(*part) ? O2N_PACK_FIX_NAME : O2N_PACK_NAME);
             return ix;
         }
-        O2N_ERR("NVN: shader_swap: for shader %016lx the pack has no %016lx to put in its place; "
-                "it stays as the game made it",
-                LU(key), LU(*src));
+        /* no fault: a pack made before that edit existed stays good */
+        O2N_INFO("NVN: shader_swap: for shader %016lx the pack has no %016lx to put in its place; "
+                 "it stays as the game made it",
+                 LU(key), LU(*src));
         *src = key;
         ix = pack_find(key, part);
     }
