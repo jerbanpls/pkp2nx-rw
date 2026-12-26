@@ -145,6 +145,22 @@ typedef struct {
     bool on;       /* in effect now; changes while the game runs */
 } O2nLockSpin;
 
+/* fourth_core = shared: the game's workers on the console's core 3 as well. */
+typedef struct {
+    bool used;       /* the setting asks for it */
+    bool alternates; /* shared_alternate: on and off in turns, to compare */
+    bool on;         /* in effect now */
+} O2nShare3;
+
+/* The game's threads by that, each counted once. */
+typedef struct {
+    uint32_t there;       /* the kernel lets them run on core 3 */
+    uint32_t waiting;     /* workers without it: off now, or too urgent */
+    uint32_t kept;        /* the game chose their cores */
+    uint32_t unknown;     /* closed, or not readable */
+    uint32_t refused, rc; /* masks the kernel refused since the start, its last answer */
+} O2nShare3Count;
+
 /* Which call keeps the memory, for a report. */
 typedef struct {
     uint32_t svc;      /* call number; 0: held, no call's */
@@ -187,6 +203,7 @@ extern O2nStopInfo g_o2n_stop; /* reason is written last */
 extern O2nGateStats g_o2n_gate_stats;
 extern O2nGatePhys g_o2n_gate_phys;
 extern O2nLockSpin g_o2n_lock_spin;
+extern O2nShare3 g_o2n_share3;
 
 /* A thread whose calls are timed: found by its TLS address (0: not known yet). */
 typedef struct {
@@ -223,6 +240,8 @@ uint32_t o2n_gate_threads(uint32_t *out, uint32_t max); /* handles of those ther
 /* The priority the game gave the calling thread, -1: not known; tid (or NULL) gets its id. */
 int32_t o2n_gate_own_priority(uint64_t *tid);
 int32_t o2n_gate_vcore_of(uint64_t tid); /* the core past 2 it was pinned to, or -1 */
+void o2n_gate_share3(bool on); /* the workers get core 3, or lose it */
+O2nShare3Count o2n_gate_share3_count(void);
 /* threads of the runtime, listed by name */
 void o2n_gate_note_own_thread(const char *name, uint32_t handle); /* keeps the pointer */
 uint32_t o2n_gate_own_threads(const char **names, uint32_t *handles, uint32_t max);

@@ -288,7 +288,8 @@ def either(lines, key, *words):
 
 def add_play(ini, prof, lines):
     """What is not about the picture: cores, rumble, online play, events."""
-    core = either(lines, "fourth_core", "off", "on", "service")
+    core = either(lines, "fourth_core", "off", "on", "service", "shared",
+                  "shared_alternate")
     ini.single("What of the game's process runs on the console's core 3\n" + DOCS,
                "fourth_core", core if core != "off" else None)
 

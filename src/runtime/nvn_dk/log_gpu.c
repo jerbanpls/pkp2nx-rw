@@ -395,6 +395,20 @@ static void fp_lock_spin_log(uint64_t n)
                   TENTHS(moved * 10 / n));
 }
 
+static void fp_share3_log(void)
+{
+    if (!g_o2n_share3.used) {
+        return;
+    }
+    const O2nShare3Count s = o2n_gate_share3_count();
+    /* scripts/pacing.py reads the first part. */
+    O2N_INFO_LONG("frame pacing: shared core 3: it was %s in these frames (%s). %u game threads may "
+                  "run there, %u workers may not now, %u have cores the game chose, %u could not be "
+                  "read; %u masks refused since the start (last 0x%x)",
+                  g_o2n_share3.on ? "on" : "off", g_o2n_share3.alternates ? "in turns" : "always",
+                  s.there, s.waiting, s.kept, s.unknown, s.refused, s.rc);
+}
+
 /* The place of the largest of n counts, the first of equal ones. */
 static uint32_t largest_at(const uint64_t *count, uint32_t n)
 {
@@ -637,6 +651,7 @@ static void fp_pass_log(uint64_t n)
              "%lu.%lu a frame were the same as before and did not",
              TENTHS(g_sum.vtx_sent * 10 / n), TENTHS(g_sum.vtx_repeats * 10 / n));
     fp_lock_spin_log(n);
+    fp_share3_log();
     char hits[640];
     fp_probe_list(w->probe, w->probe_frames, hits, sizeof(hits));
     if (hits[0]) {

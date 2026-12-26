@@ -24,7 +24,7 @@ what the Switch 1 does not have. `src/common/` has the parts that are also built
 **Kernel and services**
 
 - `gate.c` and `gate_asm.s`: every supervisor call of the game comes here. `gate_threads.h` is the
-  list of the game's threads that the gate keeps.
+  list of the game's threads that the gate keeps, `gate_share3.h` lets its workers use core 3.
 - `ipc*.c` and `iface.c`: its requests to services, and which commands a Switch 1 knows.
 - `crash.c` reports a crash on any thread; `stall*.c` a game that stopped presenting.
 

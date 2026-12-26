@@ -20,10 +20,11 @@ where the log has nothing. Times are ms a frame unless something else is said.
   restor, relief unpacking compressed memory; pauses when memory ran short
   GPU clock      the least and the most ms from a present to the GPU's end
   lock spin      lock_spin on or off; checking on all threads
+  core 3         fourth_core shared on or off
 
-With gpu_frame_ahead or lock_spin set to alternate, a log compares with
-itself: the first changes every 1200 frames, the second every 600, so take
-rows that differ in one of them only.
+With gpu_frame_ahead or lock_spin set to alternate, or fourth_core to
+shared_alternate, a log compares with itself. They change at different
+frames, so take rows that differ in one of them only.
 """
 import re
 import sys
@@ -50,12 +51,13 @@ REPORTS = [(re.compile(text), columns) for text, columns in (
      "its present", ("least", "most")),
     (NUM + " ms a frame checking on all threads; it was (on|off) in these frames",
      ("checking", "spin")),
+    ("frame pacing: shared core 3: it was (on|off) in these frames", ("core 3",)),
     (r"chunks unpacked \(" + NUM + r" ms a frame\), (\d+) pauses because memory had run out",
      ("restor", "relief")))]
 
 TABLE = (("frames", -13), ("ms", 6), ("34+", 5), ("30fps", 5), ("20fps", 5), ("GPU", 6), ("gap", 6),
          ("win", 6), ("fence", 6), ("path", 6), ("fa", 4), ("early", 6), ("settle", 6),
-         ("restor", 6), ("relief", 6), ("GPU clock", 15), ("lock spin", 9))
+         ("restor", 6), ("relief", 6), ("GPU clock", 15), ("lock spin", 9), ("core 3", 7))
 
 
 def windows(path):

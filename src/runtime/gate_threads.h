@@ -31,6 +31,7 @@
 static struct {
     uint32_t handle;
     uint64_t given; /* thread id << GIVEN_PRIO_BITS | priority; 0: not known */
+    bool worker;    /* the game lets it run on all its cores (gate_share3.h) */
 } g_thread[O2N_GATE_MAX_THREADS];
 static uint32_t g_threads_over; /* one did not fit: no reclaim can pause it */
 
@@ -68,6 +69,7 @@ static void threads_forget(uint32_t handle)
         uint32_t was = __atomic_load_n(&g_thread[i].handle, __ATOMIC_ACQUIRE);
         if (was == handle) {
             __atomic_store_n(&g_thread[i].given, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_thread[i].worker, false, __ATOMIC_RELEASE);
             /* Last, as it frees the slot. */
             __atomic_compare_exchange_n(&g_thread[i].handle, &was, 0, false, __ATOMIC_RELEASE,
                                         __ATOMIC_RELAXED);

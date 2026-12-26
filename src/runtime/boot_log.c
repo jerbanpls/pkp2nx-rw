@@ -55,7 +55,7 @@ static void log_settings(const O2nConfig *cfg)
                   cfg->upscaling[0] ? cfg->upscaling : "none", on_off(cfg->dynamic), cfg->floor.w,
                   cfg->floor.h, cfg->texture_size, cfg->docked_output, cfg->fps_limit,
                   o2n_setting_word(O2N_WORDS_FOURTH_CORE,
-                                   cfg->fourth_core <= 2 ? (int)cfg->fourth_core : 0),
+                                   (int)cfg->fourth_core),
                   o2n_setting_word(O2N_WORDS_LOADING, cfg->loading_screen < O2N_LOADING_CHOICES
                                                           ? (int)cfg->loading_screen : 0),
                   on_off(cfg->diagnostics),

@@ -142,7 +142,7 @@ static const Message k_faults[] = {
      "online_events must be on or off; event must be '<YYYY-MM-DD> "
      "<YYYY-MM-DD> <label>' (at most %u, the label under %u characters)",
      {O2N_EVENT_MAX, O2N_EVENT_LABEL_MAX}},
-    {O2N_BAD_FOURTH_CORE, "fourth_core must be off, on or service", {0}},
+    {O2N_BAD_FOURTH_CORE, "fourth_core must be off, on, service, shared or shared_alternate", {0}},
     {O2N_BAD_SERIALIZE,
      "gpu_serialize must be off, lists, calls, queues, kick or own",
      {0}},

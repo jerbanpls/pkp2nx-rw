@@ -51,7 +51,7 @@ static const Words k_words[] = {
     [O2N_WORDS_TRACE] = {0, 3, {"off", "first", "all"}},
     [O2N_WORDS_BOOT_STOP] = {0, 3, {"selftest", "map", "run"}},
     [O2N_WORDS_LOADING] = {0, O2N_LOADING_CHOICES, {"light", "dark", "ditto", "off"}},
-    [O2N_WORDS_FOURTH_CORE] = {0, 3, {"off", "on", "service"}},
+    [O2N_WORDS_FOURTH_CORE] = {0, 5, {"off", "on", "service", "shared", "shared_alternate"}},
     [O2N_WORDS_GPU_TIMING] = {0, 3, {"auto", "on", "off"}},
 };
 
@@ -931,7 +931,7 @@ static const Plain k_plain[] = {
      NULL},
     {"gpu_marks", KIND_WORDS, 4, F(marks), O2N_BAD_MARKS, 0, 0, "off|on", NULL},
     {"fourth_core", KIND_WORDS, 4, F(fourth_core), O2N_BAD_FOURTH_CORE, 0, 0,
-     "off|on|service", NULL},
+     "off|on|service|shared|shared_alternate", NULL},
     {"online_events", KIND_ONOFF_OR_OFF, 1, F(online_events), O2N_BAD_EVENTS, 0, 0, NULL, NULL},
     {"gpu_readback", KIND_WORDS, 4, F(readback), O2N_BAD_READBACK, 0, 0, "off|on", NULL},
     {"gpu_passthrough_test", KIND_WORDS, 4, F(passthrough_test), O2N_BAD_PASSTHROUGH_TEST,

@@ -30,6 +30,7 @@
 #include "o2n/spin.h"
 #include "o2n/util.h"
 
+#include "gate_share3.h"
 #include "gate_threads.h"
 
 #define LU(x) ((unsigned long)(x))
@@ -371,7 +372,7 @@ uint32_t o2n_gate_own_threads(const char **names, uint32_t *handles, uint32_t ma
    Horizon runs its services and the title's NPDM lets it. Cores 4 and up still
    fold. Five workers folded onto three cores would share cores 1 and 2. */
 
-#define APP_CORES 7ull
+#define APP_CORES GAME_CORES
 
 static uint64_t bit(uint32_t n)
 {
@@ -1756,6 +1757,12 @@ static void svc_set_priority(Call *c)
     pass_on(c);
     if (!succeeded(c)) {
         threads_undo(&change);
+    } else if (share3_used()) {
+        /* Made more urgent than the main thread it has to leave core 3, and may come back. */
+        const uint32_t i = share3_slot(id);
+        if (share3_worker(i)) {
+            share3_apply(i, (uint32_t)c->in[0]);
+        }
     }
 }
 
@@ -1777,14 +1784,29 @@ static void svc_set_core_mask(Call *c)
         c->r[1] = (uint32_t)sent_core;
         c->r[2] = sent;
     }
+    u64 tid = 0;
+    svcGetThreadId(&tid, handle);
+    if (share3_used()) {
+        sent = share3_mask(share3_slot(tid), mask, sent);
+        c->r[2] = sent;
+    }
     pass_on(c);
     if (succeeded(c)) {
         pinned_note(handle, mask);
     }
-    u64 tid = 0;
-    svcGetThreadId(&tid, handle);
     O2N_INFO("game thread %lu: core mask 0x%lx, ideal core %d -> mask 0x%lx, ideal %d: 0x%x",
              LU(tid), LU(mask), core, LU(sent), sent_core, (uint32_t)c->r[0]);
+}
+
+/* A worker that shares core 3 has the mask the game gave it. */
+static void svc_get_core_mask(Call *c)
+{
+    pass_on(c);
+    u64 tid = 0;
+    if (share3_used() && succeeded(c) && R_SUCCEEDED(svcGetThreadId(&tid, (Handle)c->in[2])) &&
+        share3_worker(share3_slot(tid))) {
+        c->r[2] &= APP_CORES;
+    }
 }
 
 static void svc_get_core(Call *c)
@@ -1793,6 +1815,11 @@ static void svc_get_core(Call *c)
     const int32_t core = vcore_here();
     if (core >= 0) {
         c->r[0] = (uint32_t)core;
+    } else if (share3_used() && c->r[0] > 2) {
+        /* A worker on the core the game does not know. The number has to stay below 3, the size
+           of the game's tables. Two threads that run at once can then both have number 2: right
+           only for a game that never uses it in place of a lock. */
+        c->r[0] = 2;
     }
 }
 
@@ -2048,6 +2075,7 @@ static const Handler k_handlers[TRACKED_SVCS] = {
     [0x0A] = svc_exit_thread,
     [0x0B] = svc_sleep_thread,
     [0x0D] = svc_set_priority,
+    [0x0E] = svc_get_core_mask,
     [0x0F] = svc_set_core_mask,
     [0x10] = svc_get_core,
     [0x13] = svc_map_shared,

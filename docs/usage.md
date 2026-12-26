@@ -350,7 +350,7 @@ key: **Reset to defaults** opens them again. The main ones:
 | `dynamic`, `dynamic_floor` | `off` or `on`; a size below `render` | if the game is too slow for the limit, it draws a smaller picture, but never below the second key's size |
 | `fps_limit` | `20` to `60`, `off` | no more frames per second than this. Without the key `30` |
 | `texture_size` | `full`, `2048`, `1024`, `512`, `256`, `128` | textures are no larger than this, which saves memory |
-| `fourth_core` | `off`, `service`, `on` | the console's fourth processor core works too: for our graphics thread (`service`), or also for threads of the game that ask for it (`on`) |
+| `fourth_core` | `off`, `service`, `shared`, `on` | the console's fourth processor core works too: for our graphics thread (`service`), also for the game's helper threads (`shared`), or for threads of the game that ask for it (`on`) |
 | `ram_compression` | `off`, `on` | memory that the game is not using is compressed when little is left |
 | `extra_memory` | `off`, `on` | only for a console that was fitted with more than 4 GB: the game may use all of it, until the system refuses more. Off, it keeps to about what a normal console has. Experimental |
 | `online_events` | `off`, `on` | the game believes that it is online and that its clock is right, so dated events begin. Nothing is sent, unless you set up a Cloud server of your own |

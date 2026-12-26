@@ -641,13 +641,19 @@ void boot_apply_gate(void)
         u64 cores = 0;
         svcGetInfo(&cores, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0);
         g->service3 = (cores >> 3) & 1;
-        g->core3 = g->service3 && cfg->fourth_core == 1;
+        g->core3 = g->service3 && cfg->fourth_core == O2N_CORE3_ON;
+        g_o2n_share3.used = g->service3 && cfg->fourth_core >= O2N_CORE3_SHARED;
+        g_o2n_share3.alternates = cfg->fourth_core == O2N_CORE3_SHARED_ALTERNATE;
+        g_o2n_share3.on = g_o2n_share3.used && !g_o2n_share3.alternates;
         O2N_INFO("fourth_core %s: %s",
                  o2n_setting_word(O2N_WORDS_FOURTH_CORE, (int)cfg->fourth_core),
                  !g->service3 ? "nothing moves: this title's NPDM allows cores 0 to 2 only (pack "
                                 "the game again to change that)"
                  : g->core3 ? "the graphics service thread and the threads the game pins to its "
                               "fourth core run on the console's core 3, beside the system's services"
+                 : g_o2n_share3.used
+                     ? "the graphics service thread and the game's workers may run on the "
+                       "console's core 3, beside the system's services"
                             : "the graphics service thread runs on the console's core 3, beside "
                               "the system's services");
     }

@@ -100,7 +100,7 @@ typedef enum {
     O2N_WORDS_TRACE,       /* both traces */
     O2N_WORDS_BOOT_STOP,
     O2N_WORDS_LOADING,
-    O2N_WORDS_FOURTH_CORE,
+    O2N_WORDS_FOURTH_CORE, /* O2N_CORE3_* */
     O2N_WORDS_GPU_TIMING
 } O2nWordList;
 /* The word for a value as settings.ini has it; "?" for a value without one. */
@@ -125,6 +125,7 @@ typedef enum {
 enum { O2N_BARRIER_L2_OFF, O2N_BARRIER_L2_ON, O2N_BARRIER_L2_ALTERNATE };
 enum { O2N_BIND_CACHE_OFF, O2N_BIND_CACHE_ON, O2N_BIND_CACHE_ALTERNATE };
 enum { O2N_GS_FOLD_OFF, O2N_GS_FOLD_ON, O2N_GS_FOLD_ALTERNATE };
+enum { O2N_CORE3_OFF, O2N_CORE3_ON, O2N_CORE3_SERVICE, O2N_CORE3_SHARED, O2N_CORE3_SHARED_ALTERNATE };
 enum { O2N_LOCK_SPIN_OFF, O2N_LOCK_SPIN_ON, O2N_LOCK_SPIN_ALTERNATE };
 enum { O2N_TILED_CACHE_OFF, O2N_TILED_CACHE_ON, O2N_TILED_CACHE_ALTERNATE };
 enum { O2N_SYNC_AHEAD_OFF, O2N_SYNC_AHEAD_ON, O2N_SYNC_AHEAD_ALTERNATE };
@@ -188,7 +189,7 @@ typedef struct {
     bool romfs_read_ahead;
     bool gpu_pool_premap;
     bool frame_gen;
-    uint32_t fourth_core;           /* off, on, service */
+    uint32_t fourth_core;           /* O2N_CORE3_* */
     bool online_events;
     uint32_t clock_date;            /* date told to the game, 0 = real */
     char cloud_host[64];

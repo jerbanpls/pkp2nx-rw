@@ -507,6 +507,12 @@ static void fp_alternate(uint32_t windows)
         }
         every *= 2;
     }
+    if (g_o2n_share3.alternates) {
+        if (windows % every == 0) {
+            o2n_gate_share3(!g_o2n_share3.on);
+        }
+        every *= 2;
+    }
     /* And this at a frame fence. */
     if (g_fa.mode == O2N_FRAME_AHEAD_ALTERNATE && windows % every == 0) {
         __atomic_store_n(&g_nvn_fa.on, !g_nvn_fa.on, __ATOMIC_RELAXED);

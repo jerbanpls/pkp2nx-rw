@@ -444,6 +444,8 @@ static void fp_cpu_log(uint64_t n)
             const char *const whose =
                 g_o2n_gate.core3 ? "and, in the figures above too, the graphics service thread "
                                    "and what the game pins to its core 3 (fourth_core on)"
+                : g_o2n_share3.used ? "and, in the figures above too, the graphics service thread and "
+                                      "the game's workers (fourth_core shared)"
                 : use3 ? "and, in the figures above too, the graphics service thread (fourth_core "
                          "service)"
                        : "and nothing of the game's process (fourth_core off)";
