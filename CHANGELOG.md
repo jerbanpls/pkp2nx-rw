@@ -77,8 +77,7 @@ license notice is still included with every download.
   cannot see. With shadows turned off, our Switch Lite needed about 8% less graphics time per
   frame. With shadows on, we measured no gain. It is off by default. To use it, turn on
   **Picture → Lighter shaders**. It needs a shader pack built with PKP1.4, so you can skip it
-  if you already have a pack. [More about
-  it](https://github.com/jerbanpls/pkp2nx-rw/blob/main/docs/settings.md#lighter-shaders).
+  if you already have a pack. [More about it](docs/settings.md#lighter-shaders).
 - **Faster Startup:** After the first launch, a Switch Lite reached the title screen in about
   74 seconds, down from 112.
 - **Faster Shader Builds:** Builds took about 40% less time on a small Windows laptop with four
@@ -87,10 +86,8 @@ license notice is still included with every download.
   programs, and they wait when memory runs low.
 - **Less Disk Space on exFAT Drives:** Shader work files use about 8 GB, down from as much as
   60 GB.
-- **Measured Settings:** The [settings
-  guide](https://github.com/jerbanpls/pkp2nx-rw/blob/main/docs/settings.md) now shows how each
-  major graphics setting affected the frame rate on a Switch Lite, so you can choose what
-  suits you.
+- **Measured Settings:** The [settings guide](docs/settings.md) now shows how each major
+  graphics setting affected the frame rate on a Switch Lite, so you can choose what suits you.
 
 ### Changes
 

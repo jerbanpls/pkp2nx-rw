@@ -31,8 +31,7 @@ echo
 cat <<'EOF'
 ### Which File Do I Need?
 
-You need only one file: the desktop app for your computer. It copies the Switch files to
-your console for you.
+You need only one file: the desktop app for your computer. It copies the Switch files to your console for you.
 
 | File | What It Is | Who It Is For |
 | --- | --- | --- |
