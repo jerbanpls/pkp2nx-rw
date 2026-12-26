@@ -1,4 +1,4 @@
-<!-- i18n source: 95dfcd1639c9b9e704720cd1b49a605434e124b93a2a2b81912c004c8f9e226c -->
+<!-- i18n source: 16c79682e75a0c5f3ec251e3d3124a268e8a95e92285cfab24c97296e212df6a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -78,7 +78,10 @@ Junta-te ao Discord NX2NX1 em [discord.pkp2nx.com](https://discord.pkp2nx.com): 
   retira os dois Joy-Con da consola. Ainda não o experimentámos com um rato verdadeiro.
 - **Custom continua selecionado:** a aplicação já não mostra outra opção depois de selecionares
   **Custom**.
-- **Dois erros do jogo corrigidos:** podes cozinhar logo na panela da festa dos flocos de neve, e
+- **Ventoinha (opcional):** escolhe **Quiet**, **Balanced** ou **Cool** em **Extras → Fan**. Vem
+  desativada e também funciona nos teus outros jogos.
+- **Três erros do jogo corrigidos:** podes cozinhar logo na panela da festa dos flocos de neve, podes
+  voltar a tirar os acessórios ao professor Tangrowth, e
   o desafio de fotografia de 100 000 pontos mostra o número certo em inglês.
 
 <details>

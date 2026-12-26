@@ -1,4 +1,4 @@
-<!-- i18n source: 95dfcd1639c9b9e704720cd1b49a605434e124b93a2a2b81912c004c8f9e226c -->
+<!-- i18n source: 16c79682e75a0c5f3ec251e3d3124a268e8a95e92285cfab24c97296e212df6a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -77,8 +77,10 @@ Entre no Discord NX2NX1 em [discord.pkp2nx.com](https://discord.pkp2nx.com): um 
   solte os dois Joy-Con do console. Ainda não testamos com um mouse de verdade.
 - **Custom continua selecionado:** o app não mostra mais outra opção depois que você seleciona
   **Custom**.
-- **Dois bugs do jogo corrigidos:** você já pode cozinhar de imediato na panela da festa dos
-  flocos de neve, e o desafio de fotos de 100.000 pontos mostra o número certo em inglês.
+- **Ventoinha (opcional):** escolha **Quiet**, **Balanced** ou **Cool** em **Extras → Fan**. Vem
+  desativada e também funciona nos seus outros jogos.
+- **Três bugs do jogo corrigidos:** você já pode cozinhar de imediato na panela da festa dos
+  flocos de neve, pode tirar de novo os acessórios do professor Tangrowth, e o desafio de fotos de 100.000 pontos mostra o número certo em inglês.
 
 <details>
 <summary><b>Novidades do PKP1.4</b></summary>

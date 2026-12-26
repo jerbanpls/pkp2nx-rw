@@ -78,8 +78,11 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 - **USB Mouse (Experimental):** Use a USB mouse as the game's pointer while the console is in its
   dock. Detach both Joy-Con from the console first. We have not tried it with a real mouse yet.
 - **Custom Stays Selected:** The app no longer shows another choice after you select **Custom**.
-- **Two Game Bugs Fixed:** You can cook at the snowflake party cooking pot right away, and the
-  100,000-point photo challenge shows the right number in English.
+- **Fan (Optional):** Choose **Quiet**, **Balanced**, or **Cool** in **Extras → Fan**. It is off by
+  default and also works in your other games.
+- **Three Game Bugs Fixed:** You can cook at the snowflake party cooking pot right away, you can take
+  accessories off Professor Tangrowth again, and the 100,000-point photo challenge shows the right
+  number in English.
 
 <details>
 <summary><b>New in PKP1.4</b></summary>

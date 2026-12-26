@@ -1,4 +1,4 @@
-<!-- i18n source: 95dfcd1639c9b9e704720cd1b49a605434e124b93a2a2b81912c004c8f9e226c -->
+<!-- i18n source: 16c79682e75a0c5f3ec251e3d3124a268e8a95e92285cfab24c97296e212df6a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -79,8 +79,10 @@ Tritt dem NX2NX1-Discord unter [discord.pkp2nx.com](https://discord.pkp2nx.com) 
   nicht ausprobiert.
 - **Custom bleibt ausgewählt:** Die App zeigt keine andere Option mehr an, nachdem du **Custom**
   gewählt hast.
-- **Zwei Fehler im Spiel behoben:** Am Kochtopf der Schneeflocken-Party kannst du sofort kochen, und
-  die Foto-Aufgabe mit 100.000 Punkten zeigt auf Englisch die richtige Zahl.
+- **Lüfter (optional):** Wähle unter **Extras → Fan** zwischen **Quiet**, **Balanced** und **Cool**.
+  Standardmäßig ist das aus. Es wirkt auch in deinen anderen Spielen.
+- **Drei Fehler im Spiel behoben:** Am Kochtopf der Schneeflocken-Party kannst du sofort kochen, du
+  kannst Professor Tangoloss Accessoires wieder abnehmen, und die Foto-Aufgabe mit 100.000 Punkten zeigt auf Englisch die richtige Zahl.
 
 <details>
 <summary><b>Neu in PKP1.4</b></summary>

@@ -1,4 +1,4 @@
-<!-- i18n source: 95dfcd1639c9b9e704720cd1b49a605434e124b93a2a2b81912c004c8f9e226c -->
+<!-- i18n source: 16c79682e75a0c5f3ec251e3d3124a268e8a95e92285cfab24c97296e212df6a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -75,7 +75,8 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 - **USB 마우스(실험적)**: 콘솔이 독에 있을 때 USB 마우스를 게임의 포인터로 사용할 수 있습니다. 먼저 양쪽 Joy-Con을 콘솔에서 분리하세요. 아직 실제 마우스로
   시험해 보지는 못했습니다.
 - **Custom 선택 유지**: **Custom**을 선택한 뒤 앱이 더 이상 다른 선택 항목을 표시하지 않습니다.
-- **게임 버그 두 개 수정**: 눈송이 파티의 요리 냄비에서 바로 요리할 수 있고, 100,000점 사진
+- **팬(선택 사항)**: **Extras → Fan**에서 **Quiet**, **Balanced**, **Cool** 중에서 고르세요. 기본값은 꺼짐이며 다른 게임에서도 작동합니다.
+- **게임 버그 세 개 수정**: 눈송이 파티의 요리 냄비에서 바로 요리할 수 있고, 덩쿠림보 박사의 액세서리를 다시 벗길 수 있으며, 100,000점 사진
   챌린지가 영어에서 올바른 숫자를 표시합니다.
 
 <details>

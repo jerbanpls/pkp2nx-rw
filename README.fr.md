@@ -1,4 +1,4 @@
-<!-- i18n source: 95dfcd1639c9b9e704720cd1b49a605434e124b93a2a2b81912c004c8f9e226c -->
+<!-- i18n source: 16c79682e75a0c5f3ec251e3d3124a268e8a95e92285cfab24c97296e212df6a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -80,8 +80,10 @@ Rejoignez le Discord NX2NX1 sur [discord.pkp2nx.com](https://discord.pkp2nx.com)
   pas encore essayé avec une vraie souris.
 - **Custom reste sélectionné :** l'application n'affiche plus un autre choix après la sélection
   de **Custom**.
-- **Deux bugs du jeu corrigés :** vous pouvez cuisiner tout de suite à la marmite de la fête des
-  flocons de neige, et le défi photo à 100 000 points affiche le bon nombre en anglais.
+- **Ventilateur (facultatif) :** choisissez **Quiet**, **Balanced** ou **Cool** dans
+  **Extras → Fan**. Désactivé par défaut, il agit aussi dans vos autres jeux.
+- **Trois bugs du jeu corrigés :** vous pouvez cuisiner tout de suite à la marmite de la fête des
+  flocons de neige, vous pouvez de nouveau retirer les accessoires du professeur Bouldeneu, et le défi photo à 100 000 points affiche le bon nombre en anglais.
 
 <details>
 <summary><b>Nouveautés de PKP1.4</b></summary>

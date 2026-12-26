@@ -1,4 +1,4 @@
-<!-- i18n source: 95dfcd1639c9b9e704720cd1b49a605434e124b93a2a2b81912c004c8f9e226c -->
+<!-- i18n source: 16c79682e75a0c5f3ec251e3d3124a268e8a95e92285cfab24c97296e212df6a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -78,8 +78,10 @@ Unisciti al Discord NX2NX1 su [discord.pkp2nx.com](https://discord.pkp2nx.com): 
   Prima stacca entrambi i Joy-Con dalla console. Non lo abbiamo ancora provato con un mouse vero.
 - **Custom resta selezionato:** l'app non mostra più un'altra opzione dopo che hai selezionato
   **Custom**.
-- **Corretti due bug del gioco:** puoi cucinare subito nella pentola della festa dei fiocchi di neve,
-  e la sfida fotografica da 100.000 punti mostra il numero giusto in inglese.
+- **Ventola (facoltativa):** scegli **Quiet**, **Balanced** o **Cool** in **Extras → Fan**. È
+  disattivata per impostazione predefinita e agisce anche negli altri giochi.
+- **Corretti tre bug del gioco:** puoi cucinare subito nella pentola della festa dei fiocchi di neve,
+  puoi di nuovo togliere gli accessori al professor Tangrowth e la sfida fotografica da 100.000 punti mostra il numero giusto in inglese.
 
 <details>
 <summary><b>Novità di PKP1.4</b></summary>

@@ -1,4 +1,4 @@
-<!-- i18n source: 95dfcd1639c9b9e704720cd1b49a605434e124b93a2a2b81912c004c8f9e226c -->
+<!-- i18n source: 16c79682e75a0c5f3ec251e3d3124a268e8a95e92285cfab24c97296e212df6a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -78,8 +78,10 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
   di dock. Lepaskan dulu kedua Joy-Con dari konsol. Kami belum mencobanya dengan mouse sungguhan.
 - **Custom tetap terpilih:** Aplikasi tidak lagi menampilkan pilihan lain setelah kamu memilih
   **Custom**.
-- **Dua bug game diperbaiki:** Kamu bisa langsung memasak di panci pesta kepingan salju, dan tantangan
-  foto 100.000 poin menampilkan angka yang benar dalam bahasa Inggris.
+- **Kipas (opsional):** Pilih **Quiet**, **Balanced**, atau **Cool** di **Extras → Fan**. Secara
+  bawaan nonaktif, dan juga bekerja di game lainnya.
+- **Tiga bug game diperbaiki:** Kamu bisa langsung memasak di panci pesta kepingan salju, bisa melepas
+  lagi aksesori dari Professor Tangrowth, dan tantangan foto 100.000 poin menampilkan angka yang benar dalam bahasa Inggris.
 
 <details>
 <summary><b>Yang baru di PKP1.4</b></summary>

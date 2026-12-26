@@ -1,4 +1,4 @@
-<!-- i18n source: 95dfcd1639c9b9e704720cd1b49a605434e124b93a2a2b81912c004c8f9e226c -->
+<!-- i18n source: 16c79682e75a0c5f3ec251e3d3124a268e8a95e92285cfab24c97296e212df6a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -78,8 +78,10 @@ Pokopia a encontrar PKP2NX.
   Antes, separa los dos Joy-Con de la consola. Todavía no lo hemos probado con un mouse real.
 - **Custom sigue seleccionado:** la app ya no muestra otra opción después de que seleccionas
   **Custom**.
-- **Dos errores del juego corregidos:** puedes cocinar de inmediato en la olla de la fiesta de los
-  copos de nieve, y el desafío de fotos de 100,000 puntos muestra el número correcto en inglés.
+- **Ventilador (opcional):** elige **Quiet**, **Balanced** o **Cool** en **Extras → Fan**. Viene
+  desactivado y también funciona en tus otros juegos.
+- **Tres errores del juego corregidos:** puedes cocinar de inmediato en la olla de la fiesta de los
+  copos de nieve, puedes volver a quitarle los accesorios al profesor Tangrowth, y el desafío de fotos de 100,000 puntos muestra el número correcto en inglés.
 
 <details>
 <summary><b>Novedades de PKP1.4</b></summary>
