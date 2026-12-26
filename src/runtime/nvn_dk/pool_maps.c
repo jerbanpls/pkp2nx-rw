@@ -309,6 +309,12 @@ static struct {
 /* frame_gen (o2n/lsfg.h): set at boot; cleared for the run when frame
    generation cannot work (no prepared shaders, an error). */
 static bool g_frame_gen_on;
+
+/* frame_gen_turns, and which of the three is in effect now (O2N_FG_TURNS_*). */
+static struct {
+    uint32_t mode, now;
+} g_fg_turns;
+static bool g_pic_timing; /* picture_timing */
 static uint64_t g_fg_pairs; /* game frames shown as a generated + real pair */
 
 void o2n_nvn_premap_stats(uint64_t *made, uint64_t *used, uint64_t *dropped)

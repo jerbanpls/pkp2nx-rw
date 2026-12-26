@@ -696,12 +696,18 @@ static bool present_generated(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost *
     if (!hist) {
         return false;
     }
+    o2n_fgpace_start(g_nvn.dev);
     if (gen) {
         const uint64_t t_gen = armGetSystemTick();
         dkImageViewDefaults(&v, gen);
         dkCmdBufBlitImage(q->cb, &v, &all, screen, &all, 0, 0);
+        o2n_fgpace_picture(q->cb, true);
         ring_submit(q);
+        if (g_fg_turns.now == O2N_FG_TURNS_TIMES) {
+            o2n_fgpace_time();
+        }
         image_present(q, w, *img);
+        o2n_fgpace_queued();
         g_fg_pairs++;
         g_fgd.pairs++;
         g_fgd.pres_gen_us += fgt_us(t_gen);
@@ -714,13 +720,14 @@ static bool present_generated(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost *
     const uint64_t t_real = armGetSystemTick();
     dkImageViewDefaults(&v, hist);
     dkCmdBufBlitImage(q->cb, &v, &all, screen, &all, 0, 0);
+    o2n_fgpace_picture(q->cb, false);
     g_fgd.pres_real_us += fgt_us(t_real);
     return true;
 }
 
 /* Window texture t as the game cropped it, over the whole picture. */
-static void present_picture(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost *t, bool fg, int *img,
-                            DkImageView *screen)
+static void present_picture(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost *t, bool fg,
+                            bool timed, int *img, DkImageView *screen)
 {
     /* Its bytes go to the display as they are, as on the console: read in its
        own sRGB format the 2D engine would decode them on the way and the
@@ -743,6 +750,9 @@ static void present_picture(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost *t,
     if (!(fg && present_generated(q, w, t, &sv, &sr, img, screen)) &&
         !present_upscale(q, w, t, &sr, *img)) {
         dkCmdBufBlitImage(q->cb, &sv, &sr, screen, &dr, DkBlitFlag_FilterLinear, 0);
+    }
+    if (timed) {
+        o2n_fgpace_picture(q->cb, false); /* nothing after frame generation's own */
     }
     fg_diag_log();
     mk_present(q, 2);

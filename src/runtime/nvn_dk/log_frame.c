@@ -513,6 +513,12 @@ static void fp_alternate(uint32_t windows)
         }
         every *= 2;
     }
+    if (g_fg_turns.mode == O2N_FG_TURNS_ALTERNATE) {
+        if (windows % every == 0) {
+            g_fg_turns.now = (g_fg_turns.now + 1) % O2N_FG_TURNS_ALTERNATE;
+        }
+        every *= 2;
+    }
     /* And this at a frame fence. */
     if (g_fa.mode == O2N_FRAME_AHEAD_ALTERNATE && windows % every == 0) {
         __atomic_store_n(&g_nvn_fa.on, !g_nvn_fa.on, __ATOMIC_RELAXED);
@@ -592,6 +598,10 @@ static void fp_window_log(void)
                      UL(done), UL(nocpu), UL(lost));
         }
     }
+    if (g_frame_gen_on && g_fg_turns.mode != O2N_FG_TURNS_OFF) {
+        o2n_fgpace_turns_log(g_fg_turns.now);
+    }
+    o2n_fgpace_log(g_pic_timing);
     fp_samples_log();
     fp_gate_log();
     fp_steps_log();

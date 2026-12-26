@@ -122,6 +122,10 @@ typedef enum {
 
 /* GPU and timing switches: the values of the members of the same name. A
    value named ALTERNATE takes turns between the other two, to compare them. */
+/* frame_gen_turns: how each of frame generation's two pictures gets a refresh of its own:
+   nothing done for it; the second is handed over after the first was taken; both carry the
+   time to be shown at. alternate: the three in turns, to compare. */
+enum { O2N_FG_TURNS_OFF, O2N_FG_TURNS_HOLD, O2N_FG_TURNS_TIMES, O2N_FG_TURNS_ALTERNATE };
 enum { O2N_BARRIER_L2_OFF, O2N_BARRIER_L2_ON, O2N_BARRIER_L2_ALTERNATE };
 enum { O2N_BIND_CACHE_OFF, O2N_BIND_CACHE_ON, O2N_BIND_CACHE_ALTERNATE };
 enum { O2N_GS_FOLD_OFF, O2N_GS_FOLD_ON, O2N_GS_FOLD_ALTERNATE };
@@ -276,7 +280,7 @@ typedef enum {
     O2N_BAD_FOURTH_CORE, O2N_BAD_SERIALIZE, O2N_BAD_ZCULL, O2N_BAD_TARGET_BARRIER,
     O2N_BAD_L2_WAIT, O2N_BAD_LIST_SPLIT, O2N_BAD_DRY_FENCE, O2N_BAD_REPLAY_RARE,
     O2N_BAD_KICK_SPLIT, O2N_BAD_SKIP, O2N_BAD_STALL_SAMPLES, O2N_BAD_CALLER_PRIO,
-    O2N_BAD_STALL_DUMP,
+    O2N_BAD_STALL_DUMP, O2N_BAD_FG_TURNS, O2N_BAD_PIC_TIMING,
     O2N_BAD_GONE_KEY,    /* a key that profiles no longer have */
     /* with these it starts on defaults */
     O2N_BAD_MEMORY, O2N_BAD_CLOCKS,
@@ -363,6 +367,8 @@ typedef struct {
     uint64_t skip[64];                   /* gpu_skip shader keys */
     uint32_t skip_n;                     /* how many */
     uint32_t marks;                      /* gpu_marks */
+    uint32_t fg_turns;                   /* frame_gen_turns */
+    uint32_t picture_timing;             /* picture_timing */
     uint32_t fourth_core;                /* as in settings.ini */
     uint32_t vibration_gain;             /* 10 to 1000 */
     uint64_t local_comm_id;              /* id for local play */

@@ -343,6 +343,8 @@ static uint32_t hk_vi_buffer_max(uint32_t *out, const void *display) {
     return 0;
 }
 
+bool g_o2n_gfx_vsync_game;
+
 static uint32_t hk_vi_vsync_event(void *ev, const void *display) {
     FIRST_CALL(H_VI_VSYNC_EVENT);
     if (display != &g_display)
@@ -357,6 +359,7 @@ static uint32_t hk_vi_vsync_event(void *ev, const void *display) {
         return RC_BAD_INPUT;
     }
     uint32_t handle = 0;
+    __atomic_store_n(&g_o2n_gfx_vsync_game, true, __ATOMIC_RELEASE);
     const uint32_t rc = o2n_gfx_run(o2n_gfx_vsync_handle, &handle, O2N_GFX_OPEN_TIMEOUT_MS);
     if (rc) {
         O2N_ERR("nn::vi::GetDisplayVsyncEvent: vi gave no event: 0x%x", rc);

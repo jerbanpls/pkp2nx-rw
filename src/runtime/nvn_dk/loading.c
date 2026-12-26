@@ -534,8 +534,19 @@ static Shown present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_
                            uint32_t hold)
 {
     const bool of_game = !stall_ms;
+    o2n_fgpace_asked();     /* before that wait: it is part of the delay */
+    o2n_fgpace_hand_over(); /* with the interval it was made for */
     const bool fg = present_interval(w, stall_ms, hold);
+    const bool timed = g_pic_timing && of_game;
     picture_follow(w);
+    if (timed) {
+        /* Sent before the image is taken: the queue waits for that one. */
+        o2n_fgpace_start(g_nvn.dev);
+        o2n_fgpace_images(w->nimg);
+        ring_begin(q);
+        o2n_fgpace_drawn(q->cb);
+        ring_submit(q);
+    }
     int img = present_acquire(q, w, of_game);
 
     const uint64_t waits = g_ring_use.waited;
@@ -546,7 +557,7 @@ static Shown present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_
     DkImageView screen;
     dkImageViewDefaults(&screen, &w->images[img]);
     if (image) {
-        present_picture(q, w, image, fg, &img, &screen);
+        present_picture(q, w, image, fg, timed, &img, &screen);
     } else {
         present_grey(q, &screen);
     }
@@ -561,8 +572,18 @@ static Shown present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_
     g_pres.waited.ring += g_ring_use.waited - waits; /* only what this present waited */
 
     const uint64_t start = armGetSystemTick();
+    if (fg && g_fg_turns.now == O2N_FG_TURNS_HOLD) {
+        o2n_fgpace_hold();
+    } else if (fg && g_fg_turns.now == O2N_FG_TURNS_TIMES) {
+        o2n_fgpace_time();
+    }
     image_present(q, w, img);
     g_pres.waited.show += armGetSystemTick() - start;
+    if (fg || timed) {
+        o2n_fgpace_queued();
+    } else {
+        o2n_fgpace_break();
+    }
     return (Shown){tslot, image != NULL};
 }
 

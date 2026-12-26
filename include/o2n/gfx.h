@@ -130,6 +130,7 @@ bool o2n_gfx_image_wait(uint64_t ns);
 
 /* The display's vsync event (*out: handle). */
 uint32_t o2n_gfx_vsync_handle(void *out);
+extern bool g_o2n_gfx_vsync_game; /* the game asked for it, and waits on it */
 
 /* ---- the mailbox ---- */
 

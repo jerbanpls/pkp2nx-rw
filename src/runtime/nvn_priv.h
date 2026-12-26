@@ -1126,6 +1126,22 @@ static inline DkImageFormat nvn_window_raw_format(uint32_t nvn_format) {
 #define RX_FR 16u   /* the flight recorder keeps records: the log takes info lines */
 void     o2n_nvn_rx_put(uint32_t mask, uint32_t bits);
 
+/* When pictures reach the screen (nvn_fgpace.c), service thread. Measured while
+   frame generation runs, and with picture_timing for every present of the game. */
+void           o2n_fgpace_images(uint32_t n);      /* of the swapchain */
+void           o2n_fgpace_drawn(DkCmdBuf cb);      /* behind the game's own frame */
+void           o2n_fgpace_start(DkDevice dev);
+void           o2n_fgpace_asked(void); /* a present of the game begins */
+void           o2n_fgpace_picture(DkCmdBuf cb, bool generated); /* after its copy */
+void           o2n_fgpace_hold(void);      /* the next image is the game's behind a generated one:
+                                               the display gets it a refresh after that one */
+void           o2n_fgpace_hand_over(void); /* before anything else goes to the display */
+void           o2n_fgpace_queued(void);
+void           o2n_fgpace_break(void); /* a present without frame generation */
+void           o2n_fgpace_log(bool split);
+void           o2n_fgpace_time(void);      /* the next image carries the time to show it at */
+void           o2n_fgpace_turns_log(uint32_t turns); /* O2N_FG_TURNS_* of these frames */
+
 /* The present gate, several steps a frame, the frame trace (nvn.c). */
 bool     nvn_ft_active(void);
 void     nvn_ft_service(uint32_t event, uint32_t a, uint32_t b);

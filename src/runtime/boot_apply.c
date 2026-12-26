@@ -542,6 +542,16 @@ static void apply_gpu_aids(void)
         PROFILE("gpu_bind_cache, gpu_tiled_cache, gpu_passthrough_test and zalias_probe no "
                 "longer do anything");
     }
+    if (gi->fg_turns) {
+        static const char *const k_turns[] = {"hold: the game's picture is handed over after the "
+                                              "display took the generated one",
+                                              "times: each picture carries the time to show it at",
+                                              "alternate: off, hold and times in turns"};
+        PROFILE("frame_gen_turns: %s", k_turns[gi->fg_turns - 1]);
+    }
+    if (gi->picture_timing) {
+        PROFILE("picture_timing: the log splits the time from a present to its picture");
+    }
     if (gi->marks) {
         PROFILE("gpu_marks: a GPU timestamp before each draw and dispatch");
     }

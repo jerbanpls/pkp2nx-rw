@@ -64,6 +64,9 @@ void o2n_nvn_use_profile(const O2nNvnProfile *p)
     profile_aids(gi);
     g_max_aniso = p->max_anisotropy;
     g_frame_gen_on = p->frame_gen;
+    g_fg_turns.mode = gi->fg_turns;
+    g_fg_turns.now = gi->fg_turns == O2N_FG_TURNS_ALTERNATE ? O2N_FG_TURNS_OFF : gi->fg_turns;
+    g_pic_timing = gi->picture_timing;
     /* Of these two "alternate" begins with off. */
     g_sa.mode = gi->sync_ahead;
     g_sa.on = gi->sync_ahead == O2N_SYNC_AHEAD_ON;
