@@ -25,7 +25,7 @@ The pictures below come from the app running on a computer, not from a console.
 | Setting | Does | Does not |
 |---|---|---|
 | 3D Resolution | Sets how many pixels the 3D world is drawn with, 1280x720 at most. Lower is faster and blurrier. **The biggest effect on speed.** | Blur the text: menus are always drawn in full. |
-| Upscaling | Chooses how a smaller picture is brought up to 1280x720. **SGSR 1** has the sharpest edges, **Catmull-Rom** is a little clearer than the game's own way. FSR 1, Bilinear, and Bilinear + sharpening looked the same where we tested. | Do anything at 1280x720, or raise the speed: it makes a lower 3D Resolution look better. |
+| Upscaling | Chooses how a smaller picture is brought up to 1280x720. **SGSR 1** has the sharpest edges, **Bilinear + Sharpening** (the default) and **Catmull-Rom** are a little clearer than the game's own way. FSR 1 and Bilinear leave the picture soft and are the fastest: they looked the same where we tested. | Do anything at 1280x720, or raise the speed: it makes a lower 3D Resolution look better. |
 | FPS Limit | Sets the most frames a second the game shows (default 30). | Make a slow scene faster: it is a limit, not a boost. |
 | Dynamic Resolution | Draws smaller in busy places and at full size again after, to stay near the FPS limit. | Go below **Lowest Resolution**. |
 | Lowest Resolution | Sets how far dynamic resolution may go down. | Do anything while dynamic resolution is off. |
@@ -74,6 +74,7 @@ enlarges the picture:
 |---|---|---|
 | 1280x720, nothing to enlarge | none | 42.8 ms |
 | 960x540 with SGSR 1 | 1.7 ms | 31.1 ms |
+| 960x540 with Bilinear + Sharpening | 1.5 ms | 31.5 ms |
 | 960x540 with Catmull-Rom | 1.2 ms | 30.4 ms |
 | 960x540, the game's own way | 0.4 ms | 28.8 ms |
 
