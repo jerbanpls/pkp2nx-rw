@@ -405,7 +405,7 @@ class GameTab : public Page
 
     void addGraphics()
     {
-        add({section("Graphics"),
+        add({section("Main Settings"),
              card({note("Speed notes come from our own tests on a Switch Lite, in a busy town without an FPS "
                         "limit. Yours can differ.",
                         17.0f)})});
@@ -460,7 +460,7 @@ class GameTab : public Page
             if (row.swaps)
                 continue;
             if (!std::exchange(titled, true))
-                add({section("More Picture and Speed")});
+                add({section("More Graphics and Speed")});
             addOption(row);
         }
     }

@@ -143,7 +143,7 @@ brls::View* o2n::ui::makeHome(const Game& game, const Opener& open, Place from)
         picture->addView(new ConsolePicture(350.0f, Scene::Hills));
         picture->addView(gapFiller());
     }
-    picture->addView(headline("Picture", next ? 26.0f : 42.0f, on.ink));
+    picture->addView(headline("Graphics Settings", next ? 26.0f : 42.0f, on.ink));
     picture->addView(spaced(next ? 4.0f : 8.0f, wrapped(std::string(nameOf(run.way())) + ": " +
                                           (run.way() == Way::Steady  ? "softer in busy places"
                                            : run.way() == Way::Sharp ? "highest resolution"

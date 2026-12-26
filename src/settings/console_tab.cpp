@@ -286,7 +286,7 @@ const char* titleOf(Place place)
     switch (place)
     {
         case Place::Picture:    return "How Should the Game Run?";
-        case Place::AllPicture: return "Picture";
+        case Place::AllPicture: return "Graphics Settings";
         case Place::Extras:     return "Extras";
         case Place::Saves:      return "Saves";
         case Place::Help:       return "Something Wrong?";
