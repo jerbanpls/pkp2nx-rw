@@ -488,7 +488,8 @@ int reaction_wheel_at(const Layout& l)
 
 bool CommonSave::reaction_public(int i) const
 {
-    return i >= 1 && i <= 100 && facts_->reaction_named(i);
+    // The game's list has the reactions with a name, and no others (tables_build.hpp).
+    return i >= 1 && i < layout_->reactions && facts_->reaction_named(i);
 }
 
 uint32_t CommonSave::skill_uses(int i) const

@@ -377,6 +377,15 @@ int main(int argc, char** argv)
             CHECK(c->pending()[0].what.find("not learned -> learned") != std::string::npos);
             CHECK(c->pending()[2].what == "Reactions: 0 of 5 learned -> 5 of 5 learned");
         }
+        // One reaction, and every move, each as a step of its own.
+        c->discard();
+        c->learn_reaction(3);
+        CHECK(c->pending().size() == 2 && c->pending()[0].what == "Reaction Wave: not learned -> learned");
+        CHECK(c->reactions_text() == "1 of 5 learned" && throws([&] { c->learn_reaction(6); }));
+        c->learn_all_skills();
+        CHECK(c->skills_text() == "10 of 10 learned" && c->common().skill_learned(11));
+        c->undo();
+        CHECK(c->skills_text() == "0 of 10 learned" && c->common().reaction_learned(3));
         // Wheels: swap, empty, refusals; moving back leaves no line.
         auto w = EditSession::open(src, rn);
         w->learn_skill(1);

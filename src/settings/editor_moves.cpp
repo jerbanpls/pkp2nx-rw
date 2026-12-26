@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 //
-// What the player can do, in the save editor: moves, reactions, and the two wheels.
+// What the player can do, in the save editor: moves, reactions, and what is on the wheels.
 
 #include "editor_rows.hpp"
 
@@ -42,20 +42,17 @@ void unlockRow(Editor& editor, Rows& page, const std::string& name, bool has, co
 
 } // namespace
 
-std::string o2n::ui::movesLearned(const Editor& editor)
-{
-    const std::vector<int> moves = movesThat(save::CommonSave::skill_public);
-    const auto learned           = std::count_if(moves.begin(), moves.end(), [&editor](int i) {
-        return editor.save().common().skill_learned(i);
-    });
-    return outOf(static_cast<int>(learned), static_cast<int>(moves.size())) + " learned";
-}
-
 void o2n::ui::moveRows(Editor& editor, Rows& page)
 {
     const EditSession& save        = editor.save();
     const save::CommonSave& common = save.common();
-    page.part("Moves", "A new move also goes on the first empty place of the move wheel.");
+    page.part("", "A new move also goes on the first empty place of the move wheel.");
+    page.row("Learn Every Move", save.skills_text(), [&editor](brls::DetailCell*) {
+        editor.askFirst("Learn every move?\n\nThe game gives them one by one in its story.", "Learn", [&editor] {
+            if (editor.edit([](EditSession& of) { of.learn_all_skills(); }))
+                editor.again();
+        });
+    });
     for (const int i : movesThat(save::CommonSave::skill_public))
         page.row(editor.names().skill(i), common.skill_learned(i) ? "Learned" : "Not learned",
                  [&editor, i](brls::DetailCell*) {
@@ -66,9 +63,9 @@ void o2n::ui::moveRows(Editor& editor, Rows& page)
                  });
 
     page.part("Reactions");
-    page.row("Learn Every Reaction", save.reactions_text(), [&editor](brls::DetailCell* cell) {
-        editor.edit([](EditSession& of) { of.learn_all_reactions(); });
-        cell->setDetailText(editor.save().reactions_text());
+    page.row("Learn Reactions", save.reactions_text(), [&editor](brls::DetailCell*) {
+        editor.fromTheTop(Topic::Reactions);
+        editor.open(Topic::Reactions);
     });
 
     page.part("What Moves Can Do", "Each needs its move first.");
@@ -86,6 +83,46 @@ void o2n::ui::moveRows(Editor& editor, Rows& page)
                   : common.skill_learned(i)     ? "Needs diving"
                                                 : needs(false, i),
                   [i](EditSession& of) { of.unlock_food_boost(i); });
+}
+
+// ---- Reactions ----
+
+std::vector<int> o2n::ui::reactionsFound(const Editor& editor)
+{
+    std::vector<int> found;
+    for (int i = 1; i < editor.save().common().layout().reactions; ++i)
+        if (editor.save().common().reaction_public(i) &&
+            hasWords(editor.names().reaction(i), editor.wordsOf(Topic::Reactions)))
+            found.push_back(i);
+    return found;
+}
+
+void o2n::ui::reactionRows(Editor& editor, Rows& page)
+{
+    const save::CommonSave& common = editor.save().common();
+    page.part("", "A new reaction also goes on the first empty place of the reaction wheel.");
+    if (!editor.names().loaded())
+        return page.line("The reactions need the names from your game files.");
+    searchRow(editor, page, Topic::Reactions, "All reactions");
+    page.row("Learn Every Reaction", editor.save().reactions_text(), [&editor](brls::DetailCell*) {
+        editor.askFirst("Learn every reaction?", "Learn", [&editor] {
+            if (editor.edit([](EditSession& of) { of.learn_all_reactions(); }))
+                editor.again();
+        });
+    });
+
+    const std::vector<int> found = reactionsFound(editor);
+    page.part(sheetTitle(editor, Topic::Reactions, "Reactions", found.size()));
+    for (const int i : onSheet(editor, Topic::Reactions, found))
+        page.row(editor.names().reaction(i), common.reaction_learned(i) ? "Learned" : "Not learned",
+                 [&editor, i](brls::DetailCell*) {
+                     if (editor.save().common().reaction_learned(i))
+                         return toast("Learned already");
+                     if (editor.edit([i](EditSession& of) { of.learn_reaction(i); }))
+                         editor.again();
+                 });
+    if (found.empty())
+        page.line("No reaction has this in its name");
 }
 
 // ---- Wheels ----
@@ -137,7 +174,7 @@ void o2n::ui::wheelRows(Editor& editor, Rows& page)
     page.part("Move Wheel", "What is on the wheel already changes places with what you choose.");
     for (int i = 0; i < EditSession::kSkillWheelSlots; ++i)
         wheelRow(editor, page, false, i);
-    page.part("Reaction Wheel", "Only learned reactions can be chosen. Learn them on the Moves page.");
+    page.part("Reaction Wheel", "Only learned reactions can be chosen. Learn them under Moves.");
     for (int i = 0; i < EditSession::kReactionWheelSlots; ++i)
         wheelRow(editor, page, true, i);
 }

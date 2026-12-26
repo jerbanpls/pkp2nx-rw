@@ -104,10 +104,12 @@ void oneVillagerRows(Editor& editor, Rows& page);
 std::vector<int> villagersFound(const Editor& editor);
 
 void moveRows(Editor& editor, Rows& page);
+void reactionRows(Editor& editor, Rows& page);
+std::vector<int> reactionsFound(const Editor& editor);
 void wheelRows(Editor& editor, Rows& page);
-std::string movesLearned(const Editor& editor);
 
 void catalogRows(Editor& editor, Rows& page);
 void entryRows(Editor& editor, Rows& page);
+std::vector<int> entriesFound(const Editor& editor);
 
 } // namespace o2n::ui

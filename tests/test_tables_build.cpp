@@ -379,7 +379,7 @@ int main(int argc, char** argv)
         e[5211 + 1] = text(1024, 8, {});
         e[4797 + 1] = text(501, 12, {});
         e[5220 + 1] = text(61, 8, { { 3, "Move three" } });
-        e[5373 + 1] = text(128, 8, {});
+        e[2538 + 1] = text(254, 8, { { 130, "Late" } });
         e[5337 + 1] = text(101, 8, {});
         e[5148 + 1] = text(64, 8, {});
         e[4356 + 1] = text(16, 8, {});
@@ -390,6 +390,7 @@ int main(int argc, char** argv)
         GameTables t = build_tables(src, "en");
         CHECK(t.items.size() == 6000 && t.items[8] == "tomato" && t.items[4782] == "Last");
         CHECK(t.item_paint.size() == 6000 && t.item_paint[8] == 7 && t.item_paint[4782] == 1);
+        CHECK(t.reactions.size() == 254 && t.reactions[130] == "Late");
         CHECK(t.item_paint[9] == 0 && t.skills[3] == "Move three" && t.recipes[1] == 4782);
         const uint8_t* row = t.map_parts.data() + 7 * 8;
         CHECK(row[0] == 9 && (row[2] | row[3] << 8) == 4782 && row[4] == 0 && row[7] == 0); // not movable

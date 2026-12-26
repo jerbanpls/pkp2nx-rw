@@ -90,9 +90,12 @@ class EditSession
     CatalogueCount catalogue(CatalogueType t) const;
     void unlock_all(CatalogueType t);
     static const char* catalogue_name(CatalogueType t);
-    // Abilities: one move, or every reaction the game lists (one pending line).
+    // Abilities: one move or reaction, or every one the game lists (one pending line).
     void learn_skill(int skill);
-    std::string reactions_text() const; // "28 of 100 learned"
+    std::string skills_text() const; // "7 of 10 learned"
+    void learn_all_skills();
+    void learn_reaction(int reaction);
+    std::string reactions_text() const; // "28 of 71 learned"
     void learn_all_reactions();
     // The wheels (8 move slots, 24 reaction slots; 0 / empty is allowed). A move or reaction already
     // on the wheel swaps places. One pending line per wheel.

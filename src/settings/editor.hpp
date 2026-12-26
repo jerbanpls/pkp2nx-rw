@@ -28,6 +28,7 @@ enum class Topic
     Villagers,
     Villager, // one of them
     Moves,
+    Reactions,
     Wheels,
     Catalog,
     Entries, // of one list of the catalog

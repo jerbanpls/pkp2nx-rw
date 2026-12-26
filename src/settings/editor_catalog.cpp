@@ -50,28 +50,43 @@ void o2n::ui::catalogRows(Editor& editor, Rows& page)
                      });
 }
 
+std::vector<int> o2n::ui::entriesFound(const Editor& editor)
+{
+    std::vector<int> found;
+    for (const int id : editor.save().catalogue_entries(editor.list))
+        if (hasWords(editor.save().entry_name(editor.list, id), editor.wordsOf(Topic::Entries)))
+            found.push_back(id);
+    return found;
+}
+
 void o2n::ui::entryRows(Editor& editor, Rows& page)
 {
     const CatalogueType list = editor.list;
     const std::string name   = EditSession::catalogue_name(list);
-    page.part(name);
-    page.row("Unlock Every Entry", progress(editor, list), [&editor, list](brls::DetailCell*) {
-        if (editor.edit([list](EditSession& of) { of.unlock_all(list); }))
-            editor.again();
+    page.part("");
+    searchRow(editor, page, Topic::Entries, "All entries");
+    page.row("Unlock Every Entry", progress(editor, list), [&editor, list, name](brls::DetailCell*) {
+        editor.askFirst("Unlock every entry of this list?\n\n" + name + ": " + progress(editor, list), "Unlock",
+                        [&editor, list] {
+                            if (editor.edit([list](EditSession& of) { of.unlock_all(list); }))
+                                editor.again();
+                        });
     });
     if (list == CatalogueType::Pokedex || list == CatalogueType::Habitats)
     {
         const auto says = [&editor, list] {
-            return !editor.halfway ? "Unlocks it" : list == CatalogueType::Pokedex ? "Marks it as seen" : "Marks it as found";
+            return !editor.halfway                    ? "It is unlocked"
+                   : list == CatalogueType::Pokedex ? "It is marked as seen"
+                                                    : "It is marked as found";
         };
-        page.row("Choosing an Entry", says(), [&editor, says](brls::DetailCell* cell) {
+        page.row("When You Choose an Entry", says(), [&editor, says](brls::DetailCell* cell) {
             editor.halfway = !editor.halfway;
             cell->setDetailText(says());
         });
     }
-    const std::vector<int> all = editor.save().catalogue_entries(list);
-    page.part(sheetTitle(editor, Topic::Entries, "Entries", all.size()));
-    for (const int id : onSheet(editor, Topic::Entries, all))
+    const std::vector<int> found = entriesFound(editor);
+    page.part(sheetTitle(editor, Topic::Entries, "Entries", found.size()));
+    for (const int id : onSheet(editor, Topic::Entries, found))
         page.row(editor.save().entry_name(list, id), editor.save().entry_state(list, id),
                  [&editor, list, id](brls::DetailCell*) {
                      if (!editor.save().can_unlock_entry(list, id, editor.halfway))
@@ -81,4 +96,6 @@ void o2n::ui::entryRows(Editor& editor, Rows& page)
                          }))
                          editor.again();
                  });
+    if (found.empty())
+        page.line("No entry has this in its name");
 }

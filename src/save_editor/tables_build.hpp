@@ -90,7 +90,9 @@ class GameArchive
 
 // The table numbers of one game version (PokoHex's constants for 11783 and
 // 12298; 12897 (game 3.0.0) found in a dump by table shape and
-// checked against known item, move and Pokedex names, 2026-12-18).
+// checked against known item, move and Pokedex names, 2026-12-18; its
+// reaction names 2026-12-26: the 71 named rows are exactly the ids that have a
+// place in the reaction list, u16 +14 of the 24-byte rows of table 591).
 struct ArchiveLayout {
     int entry_count;
     bool full; // false: item names only
@@ -103,6 +105,7 @@ struct ArchiveLayout {
     int dex_names, habitat_names, skill_names, reaction_names, photo_names, frame_names, filter_names;
     int villager_names; // its rows start at villager number 4
     int area_names;
+    int reactions; // rows of the reaction names
 };
 const ArchiveLayout* archive_layout(int entry_count);
 

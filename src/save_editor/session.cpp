@@ -632,6 +632,30 @@ void EditSession::learn_skill(int skill)
     });
 }
 
+std::string EditSession::skills_text() const
+{
+    int pub = 0, got = 0;
+    for (int i = 1; i < kSkillCount; i++) {
+        pub += CommonSave::skill_public(i);
+        got += common_->skill_learned(i);
+    }
+    return std::to_string(got) + " of " + std::to_string(pub) + " learned";
+}
+
+void EditSession::learn_all_skills()
+{
+    need_group("Abilities");
+    change([this] {
+        watch("skills", "Moves", [this] { return skills_text(); });
+        watch_wheels();
+        for (int i = 1; i < kSkillCount; i++) {
+            if (CommonSave::skill_public(i)) {
+                common_->learn_skill(i);
+            }
+        }
+    });
+}
+
 std::string EditSession::wheel_name(bool reactions, int id) const
 {
     if (id == 0) {
@@ -763,6 +787,17 @@ std::string EditSession::reactions_text() const
         }
     }
     return std::to_string(got) + " of " + std::to_string(pub) + " learned";
+}
+
+void EditSession::learn_reaction(int reaction)
+{
+    need_group("Abilities");
+    change([this, reaction] {
+        watch("reaction " + std::to_string(reaction), "Reaction " + names_.reaction(reaction),
+              [this, reaction] { return common_->reaction_learned(reaction) ? "learned" : "not learned"; });
+        watch_wheels();
+        common_->learn_reaction(reaction);
+    });
 }
 
 void EditSession::learn_all_reactions()
