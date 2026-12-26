@@ -60,11 +60,21 @@ license notice is still included with every download.
 - **Skip the Title:** Go straight to your save. This is off by default in the Mods tab.
 - **Version Check:** The PKP2NX app warns you when the app and the game are on different
   versions, and **Check for Update** brings them back in sync.
+- **Frame Generation (Experimental):** It now works with the current Steam version of Lossless
+  Scaling. You need your own copy and a Linux computer to prepare it.
 - **New Save Editor Layout (Experimental):** The player, bag, villagers, moves, wheels, and
   catalog each have their own page. Items and villagers are now listed by name.
 
 ### Performance
 
+- **4th CPU Core Sharing (Optional):** The game can now use the fourth processor core for its
+  background work. The frame rate rose by about 5% on our Switch Lite and Switch V1, both
+  overclocked to CPU 1224 MHz and GPU 845 MHz. It is off by default. In the PKP2NX app, go to **Picture →
+  Memory and CPU** and set **4th CPU core** to **Shared with the game**. We have not tested it
+  with Link Play yet.
+- **Lighter Fog, Menus, and Shadows Off (Optional):** With shadows turned off, our Switch Lite
+  needed about 8% less graphics time per frame. With shadows on, we measured no gain. You only
+  get this by rebuilding the shader pack, which can take hours, so most players can skip it.
 - **Faster Startup:** After the first launch, a Switch Lite reached the title screen in about
   74 seconds, down from 112.
 - **Faster Shader Builds:** Builds took about 40% less time on a small Windows laptop with four
@@ -73,7 +83,6 @@ license notice is still included with every download.
   programs, and they wait when memory runs low.
 - **Less Disk Space on exFAT Drives:** Shader work files use about 8 GB, down from as much as
   60 GB.
-
 - **Measured Settings:** The [settings guide](docs/settings.md) now shows how each major graphics
   setting affected the frame rate on a Switch Lite, so you can choose what suits you.
 
