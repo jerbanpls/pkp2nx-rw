@@ -200,7 +200,7 @@ Tile* o2n::ui::installTile(const Game& game, const Opener& open)
     auto* const tile = new Tile(color.main, [game, open] { start(game, open, Place::Home); });
     tile->addView(new ConsolePicture(230.0f, Scene::Hills));
     tile->addView(gapFiller());
-    tile->addView(headline("Finish installing " + game.displayName(), 34.0f, color.main.ink));
+    tile->addView(headline("Finish installing the game", 34.0f, color.main.ink));
     tile->addView(spaced(8.0f, wrapped("Ready to install. Your save stays as it is.", 20.0f,
                                        color.main.soft)));
     brls::Box* const sign = row({headline("Install", 22.0f, color.onAction)});

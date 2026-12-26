@@ -131,25 +131,24 @@ void o2n::ui::logLine(const std::string& name,const std::string& line)
     std::fclose(file);
 }
 
-bool o2n::ui::lastRun(std::string& summary,std::string& dir,std::string& game)
+bool o2n::ui::lastRun(std::string& summary,std::string& dir)
 {
     struct Candidate {
-        std::string path, name;
+        std::string path;
         time_t stamp{};
         bool exists=false;
     } mostRecent;
-    auto consider=[&](const std::string& folder,const std::string& name){
+    auto consider=[&](const std::string& folder){
         struct stat info{};
         std::string path=folder+"/last-summary.txt";
         if(stat(path.c_str(),&info)!=0 || !S_ISREG(info.st_mode))return;
         if(!mostRecent.exists || info.st_mtime>=mostRecent.stamp)
-            mostRecent={folder,name,info.st_mtime,true};
+            mostRecent={folder,info.st_mtime,true};
     };
-    consider(logDir(),"");
-    for(const Game& item:listed)consider(item.logDir(),item.displayName());
+    consider(logDir());
+    for(const Game& item:listed)consider(item.logDir());
     if(!mostRecent.exists)return false;
     dir=mostRecent.path;
-    game=mostRecent.name;
     // the runtime writes a line or two; more is not one of its files
     summary=readText(dir+"/last-summary.txt",600);
     return true;

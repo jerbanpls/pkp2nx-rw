@@ -363,7 +363,7 @@ class GameTab : public Page
 
     void addHead(bool runs)
     {
-        brls::Label* const name = text(game.displayName(), 28.0f);
+        brls::Label* const name = text("Dump", 28.0f);
         name->setSingleLine(true);
         name->setShrink(1.0f);
         brls::Box* const state = !info  ? pill("Not set up", color.bad)
@@ -672,7 +672,7 @@ class GameTab : public Page
     void addReset()
     {
         const auto ask = [this] {
-            confirm("Reset all settings of " + game.displayName() + " to their defaults?", "Reset",
+            confirm("Reset all settings to their defaults?", "Reset",
                     [this] { reset(); });
         };
         add({section("Reset"),

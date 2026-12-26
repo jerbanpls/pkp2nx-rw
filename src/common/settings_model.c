@@ -489,7 +489,7 @@ O2nRowState o2n_row_state(const O2nGameInfo *gi, const O2nConfig *cfg, const O2n
         st.choices = O2N_TEXTURE_CHOICES;
         st.chosen = texture_chosen(cfg);
         put(&st.note, cfg->texture_size
-                          ? "Cuts larger textures to this size. Changes little in Pokopia: use Texture detail there"
+                          ? "Cuts larger textures to this size. Changes little in this game: use Texture detail"
                           : "Textures keep the size they were loaded with");
         break;
     case O2N_ROW_FPS:

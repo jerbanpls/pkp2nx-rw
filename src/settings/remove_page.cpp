@@ -188,7 +188,7 @@ class RemovePage : public Page
         }
         if (parts == 0)
             return toast("Choose what to remove");
-        confirm("Remove from " + game.displayName() + "?\n" + names, "Remove",
+        confirm("Remove these files?\n" + names, "Remove",
                 [this, parts] { begin(parts); });
     }
 
@@ -228,7 +228,7 @@ void uninstall(const Game& game, int tab)
             alert("Couldn't uninstall everything",
                   std::string(job->problem) + "\n\nUninstall again to go on.");
     };
-    confirm("Uninstall " + game.displayName() + "?\n\nDeletes " + what + " on the SD card.",
+    confirm("Uninstall the game?\n\nDeletes " + what + " on the SD card.",
             "Uninstall", [job, after] { carryOut(job, after); });
 }
 
@@ -238,7 +238,7 @@ brls::View* o2n::ui::removeCard(const Game& game, int tab)
 {
     const auto openPage = [game, tab] {
         auto* frame = new brls::AppletFrame(new RemovePage(game, tab));
-        frame->setTitle("Remove from " + game.displayName());
+        frame->setTitle("Remove files");
         brls::Application::pushActivity(new brls::Activity(frame));
     };
     brls::Button* const all = button("Uninstall game", ButtonKind::Danger,

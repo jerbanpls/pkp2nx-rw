@@ -7,6 +7,7 @@
 #include "games.hpp"
 #include "kit.hpp"
 #include "screens.hpp"
+#include "tiles.hpp"
 
 #ifdef PKP_SWITCH_UPDATE
 #include "update_ui.hpp"
@@ -31,22 +32,6 @@ std::string hexCode(uint32_t rc)
     char buf[24];
     std::snprintf(buf, sizeof(buf), "0x%x", rc);
     return buf;
-}
-
-// A button of the console as a round sign.
-brls::Box* makeKeyBadge(const std::string& key)
-{
-    brls::Label* const sign = headline(key, 15.0f, color.background);
-    brls::Box* const badge  = row({sign});
-    badge->setJustifyContent(brls::JustifyContent::CENTER);
-    badge->setBackgroundColor(color.text);
-    badge->setHeight(30.0f);
-    badge->setMinWidth(30.0f);
-    badge->setCornerRadius(15.0f);
-    badge->setShrink(0.0f);
-    if (key.size() > 1)
-        badge->setPadding(0.0f, 12.0f, 0.0f, 12.0f);
-    return badge;
 }
 
 // ---- Something wrong? ----
@@ -75,7 +60,7 @@ void checkIcons()
     std::string list;
     for (const Game& game : games())
         if (game.info)
-            list += game.displayName() + ": " + iconVerdict(game.info->title_id) + "\n";
+            list += "Game: " + iconVerdict(game.info->title_id) + "\n";
     if (list.empty())
         list = "No installed games to check.\n";
     confirm(list + "\nEmpty the icon cache? Icons reload after a restart", "Empty cache",
@@ -139,8 +124,8 @@ class SystemPage : public Page
 
     void showLastRun()
     {
-        std::string summary, dir, game;
-        const bool any = lastRun(summary, dir, game) && !summary.empty();
+        std::string summary, dir;
+        const bool any = lastRun(summary, dir) && !summary.empty();
         // What boot.c leaves behind before the game takes over. Closing it from the HOME Menu, as
         // most players do, ends that way too.
         const std::string left = "Game entered but the runtime did not write a final report";
@@ -153,8 +138,6 @@ class SystemPage : public Page
             summary = "The game ran and was closed. If it froze or closed by itself, the log tells more." +
                       (rest == std::string::npos ? "" : summary.substr(rest));
         }
-        if (any && !game.empty())
-            summary = game + ": " + summary;
         outcome->setText(any ? summary : "No game has run yet.");
         log->setText("Log: " + dir + "/last.log");
         log->setVisibility(any ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
@@ -173,7 +156,7 @@ class SystemPage : public Page
         else if (app.self)
             say("This app", "It runs in place of a game (title ID " + hex16(app.tid) + ").");
         else if (game)
-            say(game->displayName(), "Changes to its settings apply after a restart.");
+            say("The game", "Changes to its settings apply after a restart.");
         else
             say("Another game or app",
                 "Title ID " + hex16(app.tid) + ". Not a PKP2NX game.");
@@ -315,26 +298,12 @@ const char* titleOf(Place place)
     return "PKP2NX";
 }
 
-// A header, one page, and what the buttons do. B goes back to the page before.
-class Shell : public brls::Box
+// The pages of the app. B goes back to the page before.
+class Shell : public Screen
 {
   public:
-    Shell() : brls::Box(brls::Axis::COLUMN)
+    Shell()
     {
-        setAlignItems(brls::AlignItems::STRETCH);
-
-        // Holds the focus while the page is changed. It is not seen.
-        anchor = new brls::Box();
-        anchor->setWidth(1.0f);
-        anchor->setHeight(0.0f);
-        anchor->setFocusable(true);
-        anchor->setHideHighlight(true);
-        addView(anchor);
-        inside = column();
-        inside->setGrow(1.0f);
-        inside->setHeight(0.0f);
-        addView(inside);
-
         registerAction("", brls::BUTTON_B, [this](brls::View*) { return goBack(); }, true);
         for (const int step : {-1, 1})
             registerAction(
@@ -355,9 +324,7 @@ class Shell : public brls::Box
     }
 
   private:
-    brls::Box* anchor = nullptr;
-    brls::Box* inside = nullptr;
-    int game          = 0;
+    int game = 0;
     std::vector<Place> way; // the pages that led here
     Place now = Place::Home, before = Place::Home;
 
@@ -419,80 +386,24 @@ class Shell : public brls::Box
         }
     }
 
-    brls::Box* header()
-    {
-        const bool home      = now == Place::Home;
-        const Game* const of = current();
-        auto* icon           = new brls::Image();
-        icon->setImageFromRes("img/o2n_icon.png");
-        icon->setWidth(38.0f);
-        icon->setHeight(38.0f);
-        icon->setCornerRadius(9.0f);
-        brls::Label* const title = headline(home && of ? of->displayName() : titleOf(now), 34.0f);
-        title->setMarginLeft(16.0f);
-        title->setGrow(1.0f);
-        brls::Box* const top = row({icon, title});
-        top->setHeight(76.0f);
-        top->setShrink(0.0f);
-        top->setPadding(18.0f, 44.0f, 0.0f, 44.0f);
-        if (home || now == Place::Saves)
-        {
-            brls::Label* const aside =
-                text(home ? "PKP2NX " O2N_UI_VERSION : "Your current save is backed up before a restore",
-                     18.0f, color.secondary);
-            aside->setSingleLine(true);
-            aside->setShrink(0.0f);
-            top->addView(aside);
-        }
-        return top;
-    }
-
-    brls::Box* footer()
-    {
-        std::vector<std::pair<const char*, const char*>> hints{{"A", "Choose"}, {"+", "Exit"}};
-        if (now == Place::Saves)
-            hints = {{"A", "Choose"}, {"B", "Back"}};
-        else if (now != Place::Home)
-            hints.insert(hints.begin() + 1, {"B", "Back"});
-        else if (games().size() > 1)
-            hints.insert(hints.begin(), {"L / R", "Other game"});
-        brls::Box* const line = row();
-        line->setHeight(54.0f);
-        line->setShrink(0.0f);
-        line->setPadding(0.0f, 44.0f, 10.0f, 44.0f);
-        line->setJustifyContent(brls::JustifyContent::FLEX_END);
-        for (const auto& [key, does] : hints)
-        {
-            brls::Box* const badge = makeKeyBadge(key);
-            badge->setMarginLeft(28.0f);
-            brls::Label* const words = text(does, 19.0f);
-            words->setSingleLine(true);
-            words->setMarginLeft(10.0f);
-            line->addView(badge);
-            line->addView(words);
-        }
-        return line;
-    }
-
     void show(Place place)
     {
         before = std::exchange(now, place);
-        setBackgroundColor(color.background);
-        anchor->setFocusable(true);
-        brls::Application::giveFocus(anchor);
-        inside->clearViews();
+        clear();
 
-        brls::View* const page = pageOf(place);
-        page->setGrow(1.0f);
-        page->setHeight(0.0f);
-        inside->addView(header());
-        inside->addView(page);
-        inside->addView(footer());
-        if (brls::View* const first = page->getDefaultFocus())
-        {
-            brls::Application::giveFocus(first);
-            anchor->setFocusable(false);
-        }
+        const bool home = now == Place::Home;
+        std::vector<Hint> hints{{"A", "Choose"}, {"+", "Exit"}};
+        if (now == Place::Saves)
+            hints = {{"A", "Choose"}, {"B", "Back"}};
+        else if (!home)
+            hints.insert(hints.begin() + 1, {"B", "Back"});
+        else if (games().size() > 1)
+            hints.insert(hints.begin(), {"L / R", "Other game"});
+        put(home && current() ? "Dump" : titleOf(now),
+            home                  ? "PKP2NX " O2N_UI_VERSION
+            : now == Place::Saves ? "Your current save is backed up before a restore"
+                                  : "",
+            pageOf(place), hints);
     }
 };
 
@@ -515,8 +426,7 @@ void o2n::ui::askToEndGame(const std::string& why, std::function<void()> then)
     const Game* const game = runningGame();
     if (!game)
         return;
-    confirm((why.empty() ? "" : why + "\n\n") + "End " + game->displayName() +
-                "?\n\nUnsaved progress is lost.",
+    confirm((why.empty() ? "" : why + "\n\n") + "End the game?\n\nUnsaved progress is lost.",
             "End game", [then = std::move(then)] {
                 const uint32_t refused = o2n_ui_end_app(&runningApp());
                 refreshApp(); // whatever the answer was

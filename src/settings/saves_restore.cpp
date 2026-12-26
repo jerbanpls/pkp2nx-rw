@@ -388,7 +388,7 @@ Answer restoreIt(const Place& place, const std::string& backup, const O2nUiPlaye
     catch (const NotTheGame& e)
     {
         logFailure(place, "restore", e);
-        return notRestored("This file isn't a backup of a Pokopia save.");
+        return notRestored("This file isn't a backup of this game's save.");
     }
     catch (const std::exception& e)
     {

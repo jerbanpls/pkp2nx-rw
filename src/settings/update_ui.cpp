@@ -297,7 +297,7 @@ string modsNote() {
   if (!otherGame())
     return "";
   return string("The mods of PKP2NX and its tabs in the game's own Settings need game version ") +
-         updateGame + ". Pokopia on this console is another version, so they are off. "
+         updateGame + ". The game on this console is another version, so they are off. "
          "The game runs without them.";
 }
 

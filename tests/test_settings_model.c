@@ -725,7 +725,7 @@ static void test_texture(void) {
         CHECK(C.texture_size == o2n_texture_size(i + 1) && (C.chosen & O2N_CHOSE_TEXTURE_SIZE));
         INT_IS(texture_choice(&C), i + 1);
         texture_note(&C, b, sizeof b);
-        STR_IS(b, "Cuts larger textures to this size. Changes little in Pokopia: use Texture detail there");
+        STR_IS(b, "Cuts larger textures to this size. Changes little in this game: use Texture detail");
     }
     fresh_cfg();
     texture_set(&C, 0);
