@@ -1,7 +1,8 @@
 # o2n-lsfg-prep: host tool that runs the vendored lsfg-deko3d prepare step on
 # the user's own Lossless.dll and writes the shader cache. GPL-3.0-or-later.
-# Configure through scripts/build-lsfg-prep.sh (it fetches the pinned uam and
-# SPIRV-Cross into external/ and passes UAM_ROOT and LSFG_SPIRV_CROSS_ROOT).
+# Configure through scripts/build-lsfg-prep.sh (it fetches the pinned uam,
+# SPIRV-Cross and shader translator into external/ and passes UAM_ROOT,
+# LSFG_SPIRV_CROSS_ROOT and LSFG_DXBC_ROOT).
 cmake_minimum_required(VERSION 3.22)
 project(o2n_lsfg_prep LANGUAGES C CXX)
 if(NOT CMAKE_BUILD_TYPE)

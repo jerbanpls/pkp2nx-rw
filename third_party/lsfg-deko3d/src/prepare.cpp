@@ -4,6 +4,7 @@
 #include <lsfg/common/prepare.hpp>
 
 #include <lsfg/common/dksh.hpp>
+#include <lsfg/common/dxbc_module.hpp>
 #include <lsfg/common/pe_resources.hpp>
 #include <lsfg/common/sha256.hpp>
 #include <lsfg/common/spirv_module.hpp>
@@ -175,7 +176,14 @@ ErrorCode run(
             return ErrorCode::shader_set_unknown;
         }
 
-        const std::span<const std::uint8_t> data = pe::resource_data(image, *resource);
+        std::span<const std::uint8_t> data = pe::resource_data(image, *resource);
+        std::vector<std::uint8_t> translated;
+        if (out.set.dxbc) {
+            if (const ErrorCode result = dxbc::to_spirv(data, translated); !succeeded(result)) {
+                return result;
+            }
+            data = translated;
+        }
 
         spirv::Inventory inventory;
         if (const ErrorCode result = spirv::inspect_bytes(data, inventory); !succeeded(result)) {

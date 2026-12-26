@@ -39,6 +39,16 @@ target_compile_options(lsfg_spirv_cross PRIVATE -w -fexceptions)
 set_target_properties(lsfg_spirv_cross PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
 target_compile_options(lsfg_spirv_cross PRIVATE -fno-lto)
 
+# DXVK's shader translator without DXVK (zlib license), for a Lossless.dll without SPIR-V.
+file(GLOB _dxbc_sources CONFIGURE_DEPENDS
+  "${LSFG_DXBC_ROOT}/src/dxbc/*.cpp" "${LSFG_DXBC_ROOT}/src/spirv/*.cpp" "${LSFG_DXBC_ROOT}/src/util/*.cpp")
+add_library(lsfg_dxbc STATIC ${_dxbc_sources})
+target_include_directories(lsfg_dxbc SYSTEM PUBLIC
+  "${LSFG_DXBC_ROOT}/include/dxbc" "${LSFG_DXBC_ROOT}/include/spirv"
+  "${LSFG_DXBC_ROOT}/include/util" "${LSFG_DXBC_ROOT}/include/dxvk")
+target_compile_options(lsfg_dxbc PRIVATE -w -fexceptions -fno-lto)
+set_target_properties(lsfg_dxbc PROPERTIES CXX_STANDARD 17)
+
 add_library(lsfg STATIC
   src/binding.cpp
   src/cache_format.cpp
@@ -46,6 +56,8 @@ add_library(lsfg STATIC
   src/cache_store.cpp
   src/compile_uam.cpp
   src/dksh.cpp
+  src/dxbc_container.cpp
+  src/dxbc_module.cpp
   src/error.cpp
   src/image_graph.cpp
   src/layout.cpp
@@ -66,5 +78,5 @@ PRIVATE
 )
 set_target_properties(lsfg PROPERTIES CXX_STANDARD 20 CXX_EXTENSIONS OFF)
 target_compile_options(lsfg PRIVATE -w)
-set_source_files_properties(src/translate.cpp PROPERTIES COMPILE_OPTIONS "-fexceptions;-fno-lto")
-target_link_libraries(lsfg PRIVATE lsfg_spirv_cross uam)
+set_source_files_properties(src/translate.cpp src/dxbc_module.cpp PROPERTIES COMPILE_OPTIONS "-fexceptions;-fno-lto")
+target_link_libraries(lsfg PRIVATE lsfg_spirv_cross lsfg_dxbc uam)

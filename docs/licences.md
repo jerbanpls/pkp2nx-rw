@@ -30,13 +30,14 @@ for. The others are kept in [`third_party/licenses/`](../third_party/licenses/RE
 - libvpx (BSD-3-Clause), for movies, with nxnative's decoder protocol (MIT)
 - AMD's FSR 1 shaders (MIT)
 - lsfg-deko3d (GPL-3.0-or-later; its build files GPL-2.0-or-later), for frame
-  generation. PalindromicBreadLoaf made it from Dolphin-NX's; ours is an
-  unchanged copy from NetherSX2_nx (`third_party/lsfg-deko3d/SOURCE.txt`), of
-  which the runtime has the parts that work on the console. The shaders it
+  generation. PalindromicBreadLoaf made it from Dolphin-NX's; ours is a
+  copy from NetherSX2_nx (`third_party/lsfg-deko3d/SOURCE.txt` lists our
+  changes), of which the runtime has the parts that work on the console. The shaders it
   needs are **not** in any download. You make them from your own
   `Lossless.dll` with `tools/lsfg` (parts of it GPL-2.0-or-later). For that it
-  downloads SPIRV-Cross (Apache-2.0) and PalindromicBreadLoaf's version of uam
-  (fincs' license, like zlib's, and MIT for what is from Mesa)
+  downloads SPIRV-Cross (Apache-2.0), PalindromicBreadLoaf's version of uam
+  (fincs' license, like zlib's, and MIT for what is from Mesa) and DXVK's
+  shader translator (zlib license) from Bloodframe
 
 **The settings app**:
 
