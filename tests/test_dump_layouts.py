@@ -153,6 +153,15 @@ class Folders(Case):
                 with self.assertRaises(eng.Failure):
                     self.pick(root)
 
+    def test_a_newer_update_says_what_to_do(self):
+        for number, newer in ((V300 + 65536, True), (V201 - 65536, False)):
+            with self.subTest(number):
+                root = os.path.join(self.tmp, "n%d" % number)
+                dump(os.path.join(root, "updates", str(number)), OTHER)
+                with self.assertRaises(eng.Failure) as e:
+                    self.pick(root)
+                self.assertEqual("not supported yet. Stay on version 3.0.0" in str(e.exception), newer)
+
 
 class Nups(Case):
     def check(self, packages, number, version=V300):
@@ -202,6 +211,10 @@ class Nups(Case):
         with self.assertRaises(eng.Failure) as e:
             self.nup({0: OTHER, 327680: OTHER})
         self.assertIn("3.0.0", str(e.exception))
+        self.assertNotIn("not supported yet", str(e.exception))
+        with self.assertRaises(eng.Failure) as e:
+            self.nup({0: OTHER, V300 + 65536: OTHER})
+        self.assertIn("not supported yet. Stay on version 3.0.0", str(e.exception))
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "game")))
 
 

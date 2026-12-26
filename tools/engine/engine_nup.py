@@ -223,9 +223,9 @@ def _extract_all(run, use, weights):
 
 def _nothing_fits(info, numbers):
     held = core.listing(map(profiles.version_name, numbers))
-    wanted = profiles.made_for(info)
+    wanted, newer = profiles.made_for(info), profiles.too_new(info, *numbers)
     return core.Failure("no_package", "This NUP holds %s, but not %s, the ones the profile is "
-                        "made for." % (held, wanted), "Choose a NUP of %s." % wanted)
+                        "made for.%s" % (held, wanted, newer), "Choose a NUP of %s." % wanted)
 
 
 def cmd_nup(args):

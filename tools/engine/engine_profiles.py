@@ -217,6 +217,16 @@ def made_for(info):
     return core.listing(names, "or") or "another version"
 
 
+def too_new(info, *numbers):
+    """What to do about updates later than every version of the profile, as the
+    end of a message; empty when none is."""
+    newest = max(info["versions"], default=None)
+    if newest is None or not any(n is not None and n > newest for n in numbers):
+        return ""
+    return " This newer update of the game is not supported yet. Stay on %s for now." % (
+        version_name(newest, info))
+
+
 def dump_paths(info):
     """(exefs, romfs, modules) of the chosen dump, as absolute paths. With none
     chosen they are in the current folder: ask for local.ini's exefs first."""
@@ -282,8 +292,8 @@ def exefs_check(info, exefs, version=None):
     number = int(update.group(1)) if update else None
     several = info["several_versions"]
     if update and info["versions"] and not several and number not in info["versions"]:
-        return False, "This dump is update %s; the profile is made for %s." % (
-            update.group(1), made_for(info))
+        return False, "This dump is update %s; the profile is made for %s.%s" % (
+            update.group(1), made_for(info), too_new(info, number))
     if version is None and several:
         # The code says which version it is, not the folder: a later update
         # merged into its base game sits in base/.
@@ -300,8 +310,8 @@ def exefs_check(info, exefs, version=None):
             if not other:
                 return True, exefs
             where = " (update %s)" % update.group(1) if update else ""
-            return False, "This dump%s is not %s, the ones the profile is made for." % (
-                where, made_for(info))
+            return False, "This dump%s is not %s, the ones the profile is made for.%s" % (
+                where, made_for(info), too_new(info, number))
     wrong = dump_wrong(info, exefs, version)
     return (False, wrong) if wrong else (True, exefs)
 

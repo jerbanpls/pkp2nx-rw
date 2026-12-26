@@ -70,8 +70,9 @@ def _version_in(info, root):
         if made and number not in made:
             name = profiles.version_name(number, info)
             yield {"version": number, "exefs": exefs, "ok": False,
-                   "detail": "%s; the profile is made for %s." % (
-                       name[0].upper() + name[1:], profiles.made_for(info))}
+                   "detail": "%s; the profile is made for %s.%s" % (
+                       name[0].upper() + name[1:], profiles.made_for(info),
+                       profiles.too_new(info, number))}
         else:
             yield _candidate(info, exefs, number, number if several else None)
 
@@ -154,8 +155,9 @@ def _refusal(info, root, candidates):
                c["version"] in info["versions"]]
     if fitting:
         return core.Failure("bad_dump", fitting[-1]["detail"])
-    return core.Failure("no_version", "%s holds %s; the profile is made for %s." % (
-        root, held, wanted_for), "Choose a dump of %s, or extract it from a NUP." % wanted_for)
+    newer = profiles.too_new(info, *(c["version"] for c in candidates))
+    return core.Failure("no_version", "%s holds %s; the profile is made for %s.%s" % (
+        root, held, wanted_for, newer), "Choose a dump of %s, or extract it from a NUP." % wanted_for)
 
 
 def _nups_in(folder):
