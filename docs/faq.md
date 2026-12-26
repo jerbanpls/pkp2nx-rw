@@ -185,7 +185,7 @@ If it gives you trouble, the Linux app in WSL2 is the fallback
 - **Frame Generation:** It is still experimental and off by default. Buttons react a little later
   while it is on.
 - **USB Mouse:** Not yet tested with a real mouse.
-- **Game Version 3.0.1:** Not supported yet. We are preparing PKP2NX for it. Stay on 3.0.0 for now.
+- **Game Version 3.0.1 and Newer:** Not supported yet. We are preparing PKP2NX for it. Stay on 3.0.0 for now.
 
 The full list is in the [changelog](../CHANGELOG.md#pkp141). Plans can change before release.
 

@@ -39,6 +39,9 @@ choices works without building shaders again.
   - **Undo:** Press **Y** to take back the last change, or pick one on the **Changes** page.
 - **USB Mouse (Experimental):** Connect a USB mouse to the dock and detach both Joy-Con to use it as
   the game's pointer. We have not tested this with a real mouse yet.
+- **Fan (Optional):** **Extras → Fan** offers **Quiet**, **Balanced**, and **Cool**, and shows the
+  temperature and the fan speed. It is off by default, and it also works in your other games until
+  you choose **Console Default**.
 - **Clearer Names:** **Picture** is now **Graphics Settings**, **This App** is **App Settings**,
   **Steady Speed** is **Prioritize Performance**, and **Always Sharp** is **Prioritize Graphics**.
 
@@ -46,6 +49,8 @@ choices works without building shaders again.
 
 - **Snowflake Party Cooking Pot:** You can cook at it right away. The game used to keep it closed
   until you finished the "Time to Party!" request for the other cooking pot.
+- **Professor Tangrowth's Accessories:** You can take an accessory off Professor Tangrowth again,
+  even if the game stopped offering it.
 - **Photo Challenge Text:** The English text of the 100,000-point challenge asked for 10,000 points.
   It now shows the right number.
 - **Frame Generation:** About half of the extra frames never reached the screen. In our test on a
@@ -60,7 +65,8 @@ choices works without building shaders again.
 
 - **Frame Generation:** Buttons react a little later while it is on.
 - **USB Mouse:** Not tested with a real mouse. If yours does not work, please tell us which one it is.
-- **Game Version 3.0.1:** Not supported yet. We are preparing PKP2NX for it. Stay on 3.0.0 for now.
+- **Game Version 3.0.1 and Newer:** Not supported yet. We are preparing PKP2NX for it. Stay on 3.0.0
+  for now. If you choose a newer update, the desktop app now tells you before it builds anything.
 - **Loading Pauses:** The game may pause for about 0.5 to 1.5 seconds when a new area loads.
 - **Docked Mode and OLED Models:** These have not been tested.
 - **Everything Else:** The other known issues of [PKP1.4](#pkp14) still apply.
