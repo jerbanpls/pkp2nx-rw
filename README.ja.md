@@ -1,4 +1,4 @@
-<!-- i18n source: 3ad0a0e883eeca9bff7334d652aeec227331785895409fccfb1410a126e381b8 -->
+<!-- i18n source: 63cb2d3344225a91776506a22c0a13730a573ee8a3d26761ce35db8f90b9ff99 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -12,16 +12,21 @@
 
 > これは[英語の README](README.md) のうち、プレイヤー向けの部分の翻訳です。内容が食い違う場合は英語版が正です。技術的な部分（ビルド、Mod、技術詳細、クレジット、ライセンス）は[英語の README](README.md) にだけあります。
 
-PKP2NX は、あなた自身のゲームのダンプから **Pokopia** を Switch 1 で
-ネイティブに動かします。traumzip 氏の [Ounce2NX](https://github.com/traumzip/Ounce2NX) を
-土台に始まったもので、Pokopia 専用（3.0.0 と 2.0.1a）です。Switch 1 での Link Play
-（`ldn_mitm`）、自分で立てるローカルネットワークの Cloud Islands、Mod（3.0.0）、
-セーブエディター、本体上でのアップデートを追加します。ゲーム内イベントも
-動き、ゲーム自身の Settings メニューのタイムトラベル（3.0.0）で過去のイベントに行くことも
-できます。ゲームを所有し、自分のダンプを用意する必要があります。ゲームの
-データは一切含まれていません。
+PKP2NX は、あなた自身のゲームのダンプから **Pokopia** を Switch 1 でネイティブに
+動かします。Pokopia 専用（ゲームのバージョン 3.0.0 と 2.0.1a）です。家庭内 Wi-Fi での
+Link Play、自分で立てる Cloud Islands、Mod、セーブのバックアップ、セーブエディター、
+本体上でのアップデートを追加します。ゲームを所有し、自分のダンプを用意する必要が
+あります。ゲームのデータは一切含まれていません。
 
-**最新リリース：[PKP1.3.2](../../releases/latest)** ·
+PKP2NX は traumzip 氏の [Ounce2NX](https://github.com/traumzip/Ounce2NX) を土台に始まり、
+その後、独自のコードとして書き直されました。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
+  <img alt="Switch の PKP2NX アプリ。Picture、Saves、Extras、Something wrong、This app のタイルが並んでいる" src="docs/img/switch-home.png">
+</picture>
+
+**最新リリース：[PKP1.4](../../releases/latest)** ·
 **ウェブサイト：[pkp2nx.com](https://pkp2nx.com/)** ·
 **[バグを報告](../../issues)**
 
@@ -29,21 +34,18 @@ PKP2NX が動いたら、ぜひ**このプロジェクトにスターを**付け
 右上の ☆ Star ボタン）。無料で、ほかの Pokopia プレイヤーが PKP2NX を見つける
 助けになります。
 
-
 ## ウェブサイト
 
 | ページ | 内容 |
 |---|---|
 | [インストールガイド](https://pkp2nx.com/install) | 手順と、各リリースのダウンロード一覧 |
 | [必要なもの](https://pkp2nx.com/requirements) | 本体と PC に必要なもの |
-| [機能](https://pkp2nx.com/features) | PKP2NX が追加するもの（設定アプリの画像つき） |
+| [機能](https://pkp2nx.com/features) | PKP2NX が追加するもの（両方のアプリの画像つき） |
 | [Pokopia 攻略ガイド](https://pkp2nx.com/guide) | 無料の攻略ガイド：スキル、すみか、クラフト、食べ物、イベント |
 | [ヘルプと FAQ](https://pkp2nx.com/help) | よくある質問とトラブルへの答え |
 | [パフォーマンス](https://pkp2nx.com/performance) | すべての計測結果（グラフと使った設定つき） |
 | [テスト](https://pkp2nx.com/testing) | 自分の本体で試せるテストと報告のしかた |
 
-
-<a id="whats-new-in-pkp131"></a>
 ## コミュニティ
 
 NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discord.pkp2nx.com)。NX2（Switch 2）のゲームを NX1（Switch 1）へ移植することについて学び、調べるためのサーバーで、主にこのような Ounce2NX のフォーク向けです。バグ報告、テスト結果、フォークの紹介を歓迎します。ご自身で合法的に入手したゲームのコピーが必要です。ゲームファイル、キー、ダンプ、海賊版の要求は禁止です。
@@ -56,111 +58,91 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 - **作ったものを見せる**:PKP2NX で動く島のスクリーンショットや動画を Discord に投稿してください。
 - **テスト結果やバグ報告を送る**([方法](https://pkp2nx.com/testing))。報告のたびに次のバージョンが良くなります。
 
-## PKP1.3.2 の新機能
+## PKP1.4 の新機能
 
-PKP1.3.2 は Switch 上（PKP2NX アプリの **System → Updates**）でも、デスクトップアプリでも
-インストールでき、何も作り直す必要はありません。まだ PKP1.2.3 以前を使っている場合は、
-セーブデータが大きくなれるように、先にデスクトップアプリで [PKP1.3 の手順](#updating-to-pkp13)を一度行ってください。
+- **Pokopia のために書き直し**：Ounce2NX から始まったコードは、このゲーム専用に作った
+  独自のコードになりました。その過程で、隠れていたバグも数多く修正しました。
+- **新しい見た目**：両方のアプリのデザインが新しくなり、ライトモードとダークモードに
+  対応しました。デスクトップアプリの最初のページには、いつも次にやることが表示されます。
+- **セーブのページ**：ほかのアプリを使わずに、Switch 上でセーブデータをバックアップ、
+  復元、削除できます。
+- **インストーラーを内蔵**：デスクトップアプリで作ったタイトルを PKP2NX アプリが
+  インストールするので、別のインストーラーは不要になりました。
+- **4 番目の CPU コアの共有（任意）**：手元の Switch Lite と Switch V1 では、1 秒あたりの
+  フレーム数が約 5% 増えました。どちらも CPU 1224 MHz、GPU 845 MHz にオーバークロック
+  しています。初期設定ではオフです。
+- **Lighter Shaders（軽いシェーダー、任意）**：影をオフにしているときに、グラフィックス
+  チップの負担を減らします。初期設定ではオフです。
+  [何をするのか、その理由](docs/settings.md#lighter-shaders)（英語）。
+- **起動とシェーダーのビルドを高速化**：Switch Lite でタイトル画面が出るまでの時間が、
+  112 秒から約 74 秒になりました。小型の Windows ノート PC では、シェーダーのビルド時間が
+  約 40% 短くなりました。
+- **ロード画面とタイトル画面のスキップ**：起動中に表示する画像を選んだり、セーブデータへ
+  直接進んだりできます。
 
-- **コミュニティの言語パック**：RomFS MOD として作られたファン翻訳を、ゲームの `langpack` フォルダーにコピーできます。
-  PKP2NX は翻訳を同梱しません。[docs/language-packs.md](docs/language-packs.md) を参照してください。
-- **自分のギフトファイルから Mystery Gift**（Online events がオンのとき）。PKP2NX にギフトは含まれません。
-- **Copy to the console が先にダンプを確認し**、コピーが最後まで終わらなかったダンプを断ります
-  （[#2](../../issues/2)）。
-- **Testing タブ**（[#4](../../issues/4)）：Learn all moves が Jump、Dive、食べ物のブーストも解放します。
-  新しい行 **Unlock emotes and photo styles** と **Complete the catalog**（レシピ、図鑑、生息地、料理）。
-  先にセーブデータをバックアップしてください。
-- 両方のアプリに Discord サーバーへの **コミュニティリンク**。
+すべての変更、修正、既知の問題は[変更履歴](CHANGELOG.md#pkp14)（英語）にあります。
 
-どれもまだ PKP2NX の開発者は本体で試していません。プレイヤーがテストします。問題があればログを送ってください。
+<a id="updating-to-pkp14"></a>
+## PKP1.4 へのアップデート
 
-すべての変更（英語）：[CHANGELOG.md](CHANGELOG.md#pkp132)。
-
-<a id="updating-to-pkp13"></a>
-## PKP1.3 へのアップデート
-
-PKP1.3 では、セーブデータが 64 MiB で止まらず、ゲームが必要とするだけ大きく
-なれるようになりました。いっぱいになったセーブの保存が失敗していた原因です
-（[#5](../../issues/5)）。新しいサイズはインストール済みのタイトルに含まれる
-ため、**タイトルを一度ビルドし直して、もう一度インストール**してください。
-セーブデータはそのまま残ります。念のため、先に **JKSV** でバックアップして
-ください。
+セーブデータ、設定、完成したシェーダーパックはそのまま残ります。念のため、先に **JKSV** で
+セーブデータをバックアップしてください（ホームブリューメニュー → JKSV → Pokopia → Back Up）。
 
 | 使っているもの | やること |
 |---|---|
-| **デスクトップアプリ 1.2.3 以降**（Windows、Linux、Mac） | アプリを起動してアップデートを受け入れます。**Games → Pokopia**（PKP1.4-pre2 以降は **Dump**）を開き、**title** をビルドし（未完了と表示されます）、**Copy the title only** を押してから、Switch で NSP インストーラーを使って `/switch/pkp2nx/install/Pokopia.nsp` をインストールします。 |
-| **1.2.3 より古いデスクトップアプリ** | [Releases](../../releases/latest) からアプリをダウンロードして起動し、同じ手順を行います。 |
-| **Switch だけ**（System → Updates） | このアップデートには PC が必要と表示されます。デスクトップアプリの手順を一度だけ行ってください。次回以降のアップデートはまた Switch でインストールできます。 |
-| **コマンドライン** | `git pull`、`make game PROFILE=games/pokopia`、`sdftp.py push-settings` と `push-game games/pokopia` のあと、タイトルをインストールします。 |
-| **PKP2NX を初めて使う** | 追加の作業はありません。[クイックスタート](#quick-start)で修正済みのタイトルがビルドされます。 |
+| **PKP1.3 以降** | Switch で PKP2NX アプリを開き、**System → Updates** を選びます。PC でデスクトップアプリを開き、アップデートを受け入れます。 |
+| **PKP1.3 以降で、Link Play を使う** | 上の手順を行います。次に、デスクトップアプリで **Prepare Pokopia** と **Copy and Install** を選びます。Switch で PKP2NX アプリを開き、**Install** を選びます。一緒に遊ぶすべての本体で行ってください。古いタイトルの本体からは、新しいタイトルの本体が見えません。 |
+| **PKP1.2.3 以前** | <a id="updating-to-pkp13"></a>先に [PKP1.3 の手順](https://pkp2nx.com/install#update-13)を一度行ってください。タイトルをビルドし直して、セーブデータが 64 MiB を超えられるようにします。 |
+| **ゲームのバージョン 2.0.1a** | デスクトップアプリをアップデートしてから、ゲームをもう一度本体にコピーします。本体上でのアップデートには、ゲームのバージョン 3.0.0 が必要です。 |
+| **PKP2NX を初めて使う** | [クイックスタート](#quick-start)から始めてください。 |
 
-
-## PKP1.3 の新機能
-
-- **セーブデータが大きくなれる**ようになりました（上記参照）。読み込みと保存の
-  ときに使うメモリも減りました。
-- ゲーム自身の **Settings** にある **Testing タブ**は残り、**初期設定ではオフ**
-  です。**Testing features** をオンにすると表示されます。Building time
-  skip、Finish crafting now、Auto-stack、Weather、Text
-  speed、Time of day、Faster walking、Complete item list、Learn all moves、
-  Max friendship、Unlock emotes and photo styles、Complete the catalog、Longer days、Add an item。使う前に JKSV でバックアップし、
-  報告にはログ（`/switch/pkp2nx/games/pokopia/logs/last.log`）を添えてください。
-- **セーブエディター**：わざとリアクションのホイール、Dive と食べ物のブースト、
-  カタログ項目の個別解放。
-- 修正：Text speed、Faster walking、Longer days が正しくビルドされ、オンに
-  なるようになりました。Mac での ffmpeg の検出（[#3](../../issues/3)）。FTP
-  でのコピーが "File exists" で止まらなくなりました。
-
-すべての変更（英語）：[CHANGELOG.md](CHANGELOG.md#pkp13)。
-
+PKP1.4 にしたあとは、アップデートは **This App → Updates** にあります。
 
 ### 必要なもの
 
-- Atmosphère、署名パッチ、NSP インストーラーを入れた Switch 1
-- ファームウェア：PKP2NX は 22.5.0 で動作確認しています。19.0.1 で試した 1 台では
+- Atmosphère と署名パッチを入れた Switch 1
+- ファームウェア 22.5.0（PKP2NX の動作を確認しているバージョン）。19.0.1 で試した 1 台では
   ゲームが起動しませんでした
-- 自分で用意したゲームのダンプ：`exefs` と `romfs` フォルダー、または `.nup`
-  ファイル。できればバージョン 3.0.0 を使ってください。2.0.1a では、Mod、ゲームの
-  Settings に追加されるタブ、本体上でのアップデートは使えません
-- 本体のキー（`prod.keys`）
-- PC：Windows x64（代わりの方法として WSL2 上の Linux）、Linux、または Apple シリコンの Mac
-- SD カードにファイルをコピーする方法：Switch の FTP アプリ、USB、または
+- 自分で用意したゲームのダンプ：`exefs` と `romfs` フォルダー、または `.nup` ファイル。
+  できればバージョン 3.0.0 を使ってください。2.0.1a では、Mod、追加の設定タブ、本体上での
+  アップデートは使えません
+- 本体のキー（`prod.keys`）。キーは PC の中に残ります
+- Windows（64 ビット）または Linux の PC、または Apple シリコンの Mac
+- SD カードにファイルをコピーする方法：Switch の FTP アプリ、USB ケーブル、または
   カードリーダー
-- ffmpeg：アプリが Pokopia のムービーを小さくするのに使う無料のプログラムです。
-  [ムービーガイド](docs/movies.md)を見てください（約 5 分）。Windows では
-  PKP1.2.2 以降に ffmpeg が付属しているので、この手順は不要です。
+- Linux と Mac の場合：ffmpeg。ゲームのムービーを小さくする無料のプログラムです
+  （[ムービーガイド](docs/movies.md)）。Windows アプリには付属しています
 
+別の NSP インストーラーは必要ありません。
 
 <a id="quick-start"></a>
 ### クイックスタート
 
-1. [Releases](../../releases/latest) または
-   [インストールガイド](https://pkp2nx.com/install)からデスクトップアプリを
-   ダウンロードします：`PKP2NX-windows-x86_64.zip`（Windows）、
-   `PKP2NX-x86_64.AppImage`（Linux）、`PKP2NX-macos-arm64.zip`（Apple
-   シリコンの Mac）。起動します（各システムの注意点は下にあります）。
-2. **Setup** でキーのファイルを選びます。
-3. **Console** で SD カードへのつなぎ方（FTP、USB、SD カードのフォルダー）を
-   選び、接続をテストします。
-4. **Games**（PKP1.4-pre2 以降は **Dump**）でゲームを開き、手順に従います：ダンプを選び、タイトルをビルドし、
-   シェーダーパックとムービーパックをビルドして、すべてを本体にコピーします。
-   ムービーパックには ffmpeg が必要です。入手方法は
-   **[ムービーガイド](docs/movies.md)** にあります（Windows では PKP1.2.2
-   以降に付属）。
-5. Switch で、NSP インストーラーを使って `/switch/pkp2nx/install/<Name>.nsp`
-   をインストールします（PKP1.2 より前に作った環境では、フォルダー名が変わる
-   までは `/switch/ounce2nx/install/`）。そのあと HOME メニューからゲームを
-   起動します。
+1. **デスクトップアプリを入手する**：[Releases](../../releases/latest) または
+   [インストールガイド](https://pkp2nx.com/install)からダウンロードします：
+   `PKP2NX-windows-x86_64.zip`（Windows）、`PKP2NX-x86_64.AppImage`（Linux）、
+   `PKP2NX-macos-arm64.zip`（Apple シリコンの Mac）。各システムの注意点は下にあります。
+2. **キーのファイルを選ぶ**：**Settings → Open Setup** を開きます。
+3. **Switch をつなぐ**：**Connection** を開き、Wi-Fi（FTP）、USB ケーブル、SD カードの
+   フォルダーのどれかを選んでから、**Test the Connection** を選びます。
+4. **ダンプを追加する**：最初のページで **Choose the Folder** を選びます。
+5. **ゲームを準備する**：**Prepare Pokopia** を選びます。タイトル、シェーダーパック、
+   ムービーパックが作られます。初回は何時間もかかることがあります。途中で止めて、あとで
+   続けることもできます。
+6. **コピーする**：**Copy and Install** を選びます。
+7. **インストールする**：Switch のホームブリューメニューから PKP2NX アプリを開き、
+   **Install** を選びます。そのあと HOME メニューから Pokopia を起動します。
 
-各ゲームの設定は、ホームブリューメニューの **PKP2NX** アプリにあります。
-PKP1.2 以降は、同じアプリが次回以降のアップデートもインストールします
-（**System → Updates**）。カスタムファームウェアが初めての方は、まず
-**[初心者向けセットアップガイド](docs/setup-guide.md)**（英語）を読んで
-ください。エミュレーター、PC 版、別の本体からセーブを移すには：
-**[Moving your save](docs/save-transfer.md)**。ファイルを手作業でコピーするには：
-[docs/usage.md](docs/usage.md#copying-by-hand)。
-コミュニティの言語パック（ファン翻訳。PKP2NX では未テスト、同梱なし）：
-[docs/language-packs.md](docs/language-packs.md)（英語）。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/pc-home-dark.png">
+  <img alt="デスクトップアプリの最初のページ。大きなタイルに次の手順が表示され、その下に 4 つの手順が並んでいる" src="docs/img/pc-home.png">
+</picture>
+
+カスタムファームウェアが初めての方は、まず
+**[初心者向けセットアップガイド](docs/setup-guide.md)**（英語）を読んでください。
+エミュレーター、PC 版、別の本体からセーブを移すには、
+**[セーブデータの移行](docs/save-transfer.md)**（英語）を見てください。ファイルを手作業で
+コピーするには、[docs/usage.md](docs/usage.md#copying-by-hand)（英語）を見てください。
 
 <details>
 <summary><strong>Windows の注意点</strong></summary>
@@ -170,8 +152,8 @@ PKP1.2 以降は、同じアプリが次回以降のアップデートもイン�
    スペースや日本語などの文字を入れないでください）。
 2. `bin\pkp2nx-gui.exe` を実行します。Windows Defender SmartScreen が署名の
    ないアプリだと警告したら、**詳細情報** -> **実行** をクリックします。
-3. **Console** で **FTP**、**USB (MTP)**、または **SD カードのフォルダー** を
-   使います。
+3. **Connection** で **Wi-Fi (FTP)**、**USB cable**（USB ケーブル）、または
+   **SD card folder**（SD カードのフォルダー）を使います。
 
 </details>
 
@@ -216,7 +198,7 @@ chmod +x PKP2NX-x86_64.AppImage
 > 出ることがあります。実際の Mac での報告はまだありません。報告を歓迎します。
 
 1. [Releases](../../releases) から `PKP2NX-macos-arm64.zip` をダウンロードして
-   展開します（`PKP2NX.app` が `~/Downloads` または `/Applications` に入ります）。
+   展開します（`PKP2NX.app` を `~/Downloads` または `/Applications` に置きます）。
 2. アプリはアドホック署名しかないため、初めて開く前に一度だけ、ターミナルで
    macOS の検疫属性を消します：
 
@@ -226,46 +208,41 @@ chmod +x PKP2NX-x86_64.AppImage
 
    *（`PKP2NX.app` を `/Applications` に移した場合は、代わりに
    `xattr -cr /Applications/PKP2NX.app` を実行します。）*
-3. `PKP2NX.app` を開きます。**Console** で **FTP** または **SD カードの
-   フォルダー** を使います（macOS には USB コピー用の MTP ドライバーが内蔵
+3. `PKP2NX.app` を開きます。**Connection** で **Wi-Fi (FTP)** または
+   **SD card folder**（SD カードのフォルダー）を使います（macOS には USB コピー用の MTP ドライバーが内蔵
    されていません）。
 
 </details>
 
-
 ## FAQ
 
 **PKP2NX はどうやってアップデートしますか？**
-ホームブリューメニューで PKP2NX アプリを開き、**System → Updates** を選びます。
-署名済みのアップデートを PC なしでインストールします。PKP1.1 からの場合は、先に
-デスクトップアプリで PKP1.2 を一度インストールしてください。**PKP1.3 は例外**
-です。タイトルをビルドし直すために、一度だけデスクトップアプリが必要です
-（[PKP1.3 へのアップデート](#updating-to-pkp13)）。
+ホームブリューメニューで PKP2NX アプリを開き、**This App → Updates**（PKP1.4 より前は
+**System → Updates**）を選びます。署名済みのアップデートを PC なしでインストールします。
+PKP1.2.3 以前からの場合は、デスクトップアプリが一度だけ必要です。
+[PKP1.4 へのアップデート](#updating-to-pkp14)を見てください。
 
-**PKP1.3 のために何かする必要はありますか？**
-はい、一度だけ。デスクトップアプリでタイトルをビルドし直して、もう一度
-インストールしてください。これでセーブデータが 64 MiB を超えられます。
-セーブデータは残ります。環境ごとの手順：[PKP1.3 へのアップデート](#updating-to-pkp13)。
+**PKP1.4 のためにシェーダーパックをビルドし直す必要はありますか？**
+いいえ。完成したシェーダーパックはそのまま使えます。PKP1.4 でビルドしたパックが必要なのは、
+任意の設定 **Lighter shaders** だけです。
 
 **"not enough free storage space" と出て保存に失敗しました。**
-それが PKP1.3 でなくなる 64 MiB の上限です（[#5](../../issues/5)）。JKSV で
-バックアップしてから、上のとおりアップデートしてタイトルをビルドし直して
-ください。
+それは PKP1.3 より前にあった 64 MiB の上限です（[#5](../../issues/5)）。JKSV で
+バックアップしてから、[PKP1.3 の手順](https://pkp2nx.com/install#update-13)を行ってください。
 
 **アップデートで悪くなりました。どう戻せますか？**
-**System → Updates → Undo last update** で前のファイルに戻せます（**Keep
-this update** を押すまで）。設定アプリがまったく起動しないときは、ホーム
-ブリューメニューの別アプリ **PKP2NX Rescue** を開いてください。
+**This App → Updates → Undo Last Update** で前のファイルに戻せます（**Keep This Update** を
+選ぶまで）。アプリがまったく起動しないときは、ホームブリューメニューの別アプリ
+**PKP2NX Rescue** を開いてください。
 
 **ゲームが黒い画面になって HOME メニューに戻ります。**
-PKP1.2.1 以降は、SD カードにゲームのファイルが足りないと Switch が知らせます。
-デスクトップアプリで **Copy to the console** をもう一度実行してください。
-ただ黒い画面のままなら、本体にまだシェーダーパックがありません。ビルドして
-コピーしてください。
+SD カードにゲームのファイルが足りないときは、Switch が知らせます。デスクトップアプリで
+**Copy and Install** をもう一度選んでください。ただ黒い画面のままなら、本体にまだ
+シェーダーパックがありません。**Prepare Pokopia** を選んでから、もう一度コピーしてください。
 
 **ゲームの時計やイベントが何時間もずれて始まります。**
 Mods メニューの Time タブにある **Time zone** の行を、本体のタイムゾーンに
-合わせてください（PKP1.2 以降、ゲームのバージョン 3.0.0）。
+合わせてください（ゲームのバージョン 3.0.0）。
 
 **TV モードで動きますか？ 有機 EL モデルでは？**
 どちらもテストしていません。Switch V1 と Switch Lite の携帯モードで
@@ -294,7 +271,6 @@ PKPal は同じ開発者による別のプロジェクトで、Linux、Android�
 
 ほかの答え：[ウェブサイトのヘルプと FAQ](https://pkp2nx.com/help)と
 [docs/faq.md](docs/faq.md)（英語）。
-
 
 ## 法的事項
 

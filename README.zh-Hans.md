@@ -1,4 +1,4 @@
-<!-- i18n source: 3ad0a0e883eeca9bff7334d652aeec227331785895409fccfb1410a126e381b8 -->
+<!-- i18n source: 63cb2d3344225a91776506a22c0a13730a573ee8a3d26761ce35db8f90b9ff99 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -12,20 +12,25 @@
 
 > 本文是[英文 README](README.md) 中面向玩家部分的翻译。如有出入，以英文为准。技术部分（构建、模组、技术细节、致谢、许可证）只在[英文 README](README.md) 中。
 
-PKP2NX 使用你自己的游戏 dump，让 **Pokopia** 在 Switch 1 上原生运行。
-它以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基础起步，只为 Pokopia
-（3.0.0 和 2.0.1a）制作，并加入了 Switch 1 的 Link Play（`ldn_mitm`）、
-自己搭建的局域网 Cloud Islands、模组（3.0.0）、存档编辑器，以及在主机上直接更新。
-游戏内活动也能用，用游戏自带 Settings 菜单里的时间旅行（3.0.0）甚至可以回到过去的活动。你必须拥有这款
-游戏并提供自己的 dump；本项目不包含任何游戏数据。
+PKP2NX 使用你自己的游戏 dump，让 **Pokopia** 在 Switch 1 上原生运行。它只为 Pokopia
+（游戏版本 3.0.0 和 2.0.1a）制作，并加入了家庭 Wi-Fi 上的 Link Play、自己搭建的 Cloud Islands、
+模组、存档备份、存档编辑器，以及在主机上直接更新。你必须拥有这款游戏并提供自己的 dump。
+本项目不包含任何游戏数据。
 
-**最新版本：[PKP1.3.2](../../releases/latest)** ·
+PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基础起步，
+之后已重写为自己的代码。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
+  <img alt="Switch 上的 PKP2NX 应用，有 Picture、Saves、Extras、Something wrong 和 This app 几个方块" src="docs/img/switch-home.png">
+</picture>
+
+**最新版本：[PKP1.4](../../releases/latest)** ·
 **网站：[pkp2nx.com](https://pkp2nx.com/)** ·
 **[报告问题](../../issues)**
 
 如果 PKP2NX 对你有用，请**给本项目点个星**（本页右上角的 ☆ Star 按钮）。
 这是免费的，还能帮助其他 Pokopia 玩家找到 PKP2NX。
-
 
 ## 网站
 
@@ -33,14 +38,12 @@ PKP2NX 使用你自己的游戏 dump，让 **Pokopia** 在 Switch 1 上原生运
 |---|---|
 | [安装指南](https://pkp2nx.com/install) | 分步说明，以及每个版本的下载列表 |
 | [配置要求](https://pkp2nx.com/requirements) | 主机和电脑需要什么 |
-| [功能](https://pkp2nx.com/features) | PKP2NX 增加了什么，附设置应用的截图 |
+| [功能](https://pkp2nx.com/features) | PKP2NX 增加了什么，附两个应用的截图 |
 | [Pokopia 游戏攻略](https://pkp2nx.com/guide) | 免费玩家攻略：技能、栖息地、制作、食物、活动 |
 | [帮助与常见问题](https://pkp2nx.com/help) | 常见问题和故障的解答 |
 | [性能](https://pkp2nx.com/performance) | 每次测量结果，附图表和所用设置 |
 | [测试](https://pkp2nx.com/testing) | 可在你的主机上重复的测试，以及如何报告 |
 
-
-<a id="whats-new-in-pkp131"></a>
 ## 社区
 
 欢迎加入 NX2NX1 Discord：[discord.pkp2nx.com](https://discord.pkp2nx.com)。这是一个关于把 NX2（Switch 2）游戏移植到 NX1（Switch 1）的学习与研究服务器，主要面向像本项目这样的 Ounce2NX 分支（fork）。欢迎提交错误报告、测试结果和分支展示。你需要自己合法获得的游戏副本。服务器内禁止发布游戏文件、密钥、dump 以及盗版请求。
@@ -53,97 +56,78 @@ PKP2NX 使用你自己的游戏 dump，让 **Pokopia** 在 Switch 1 上原生运
 - **分享你的成果**:在 Discord 发一张你在 PKP2NX 上运行的岛屿截图或视频。
 - **提交测试结果或错误报告**([方法](https://pkp2nx.com/testing))。每份报告都会让下一个版本更好。
 
-## PKP1.3.2 新内容
+## PKP1.4 新内容
 
-PKP1.3.2 可以在 Switch 上安装（PKP2NX 应用，**System → Updates**），也可以用桌面应用安装，
-不需要重新构建任何东西。还在用 PKP1.2.3 或更早的版本？请先用桌面应用做一次
-[PKP1.3 的步骤](#updating-to-pkp13)，这样你的存档才能变大。
+- **为 Pokopia 重写**：最初来自 Ounce2NX 的代码，现在已经是我们自己的代码，专为这一款游戏编写。
+  过程中还修复了许多隐藏的错误。
+- **全新外观**：两个应用都有了新设计，支持浅色和深色模式。桌面应用的首页始终显示你的下一步。
+- **存档页面**：在 Switch 上就能备份、恢复和删除存档，不需要其他应用。
+- **内置安装器**：PKP2NX 应用可以安装桌面应用制作的标题，不再需要单独的安装器。
+- **第 4 个 CPU 核心共享（可选）**：在我们的 Switch Lite 和 Switch V1 上，每秒帧数提高约 5%，
+  两台都超频到 CPU 1224 MHz、GPU 845 MHz。默认关闭。
+- **Lighter Shaders（更轻的着色器，可选）**：关闭阴影时，图形芯片的工作量更少。默认关闭。
+  [它的作用和原因](docs/settings.md#lighter-shaders)（英文）。
+- **启动更快，着色器构建更快**：一台 Switch Lite 进入标题画面约需 74 秒，以前是 112 秒。
+  在一台小型 Windows 笔记本电脑上，构建着色器的时间减少了约 40%。
+- **加载画面与跳过标题画面**：为启动过程选一张图片，或直接进入你的存档。
 
-- **社区语言包**：以 RomFS 模组形式制作的粉丝翻译，可以复制到游戏的 `langpack` 文件夹。
-  PKP2NX 不附带任何翻译。参见 [docs/language-packs.md](docs/language-packs.md)。
-- **用你自己的礼物文件领取 Mystery Gift**（需开启 Online events）。PKP2NX 不包含任何礼物。
-- **Copy to the console 会先检查转储**，拒绝没有复制完成的转储（[#2](../../issues/2)）。
-- **Testing 标签页**（[#4](../../issues/4)）：Learn all moves 还会解锁 Jump、Dive 和食物加成；
-  新增 **Unlock emotes and photo styles** 和 **Complete the catalog**（食谱、图鉴、栖息地、料理）。
-  请先备份存档。
-- 两个应用里都有 Discord 服务器的**社区链接**。
+所有改动、修复和已知问题都在[更新日志](CHANGELOG.md#pkp14)（英文）中。
 
-PKP2NX 开发者还没有在主机上试过其中任何一项：由玩家来测试。如果出了问题，请发送你的日志。
+<a id="updating-to-pkp14"></a>
+## 更新到 PKP1.4
 
-完整列表（英文）：[CHANGELOG.md](CHANGELOG.md#pkp132)。
-
-<a id="updating-to-pkp13"></a>
-## 更新到 PKP1.3
-
-PKP1.3 让你的存档可以按游戏需要变大，而不是停在 64 MiB——这正是存档满了之后
-保存失败的原因（[#5](../../issues/5)）。新的大小写在已安装的标题里，所以
-**请重新构建一次标题并再次安装**。你的存档会保留。但还是请先用 **JKSV** 备份。
+你的存档、设置和已完成的着色器包都会保留。但还是请先用 **JKSV** 备份存档
+（homebrew 菜单 → JKSV → Pokopia → Back Up）。
 
 | 你使用的是 | 这样做 |
 |---|---|
-| **电脑应用 1.2.3 或更新版本**（Windows、Linux、Mac） | 打开应用并接受更新。打开 **Games → Pokopia**（从 PKP1.4-pre2 起为 **Dump**），构建 **title**（它会显示为未完成），按 **Copy the title only**，然后在 Switch 上用你的 NSP 安装器安装 `/switch/pkp2nx/install/Pokopia.nsp`。 |
-| **早于 1.2.3 的电脑应用** | 从 [Releases](../../releases/latest) 下载应用，打开后按同样步骤操作。 |
-| **只用 Switch**（System → Updates） | 它会提示这次更新需要电脑：按电脑应用的步骤做一次即可。之后的更新又可以在 Switch 上安装。 |
-| **命令行** | `git pull`、`make game PROFILE=games/pokopia`、`sdftp.py push-settings` 和 `push-game games/pokopia`，然后安装标题。 |
-| **第一次使用 PKP2NX** | 无需额外操作：[快速开始](#quick-start)构建的标题已经包含这个修复。 |
+| **PKP1.3 或更新版本** | 在 Switch 上打开 PKP2NX 应用，进入 **System → Updates**。在电脑上打开桌面应用并接受更新。 |
+| **PKP1.3 或更新版本，并且使用 Link Play** | 先完成上一行的步骤。然后在桌面应用中选择 **Prepare Pokopia** 和 **Copy and Install**。在 Switch 上打开 PKP2NX 应用，选择 **Install**。一起游玩的每台主机都要这样做：装有旧标题的主机看不到装有新标题的主机。 |
+| **PKP1.2.3 或更早版本** | <a id="updating-to-pkp13"></a>请先按 [PKP1.3 的步骤](https://pkp2nx.com/install#update-13)操作一次。这些步骤会重新构建标题，让你的存档能超过 64 MiB。 |
+| **游戏版本 2.0.1a** | 更新桌面应用，然后把游戏重新复制到主机。在主机上直接更新需要游戏版本 3.0.0。 |
+| **第一次使用 PKP2NX** | 从[快速开始](#quick-start)开始。 |
 
-
-## PKP1.3 新内容
-
-- **存档可以按游戏需要变大**（见上文），加载和保存时占用的内存也更少。
-- 游戏自带 **Settings** 里的 **Testing 标签页**保留，**默认关闭**：打开
-  **Testing features** 才能看到。包括 Building time skip、Finish crafting
-  now、Auto-stack、Weather、Text speed、Time of day、
-  Faster walking、Complete item list、Learn all moves、Max friendship、Unlock emotes and photo styles、Complete the catalog、
-  Longer days 和 Add an item。使用前请用 JKSV 备份，报告问题时请附上日志
-  （`/switch/pkp2nx/games/pokopia/logs/last.log`）。
-- **存档编辑器**：招式轮盘和反应轮盘、Dive 和食物加成，以及单独解锁图鉴条目。
-- 修复：Text speed、Faster walking 和 Longer days 现在能正确构建和开启；
-  Mac 上的 ffmpeg 检测（[#3](../../issues/3)）；FTP 复制不再因
-  "File exists" 而中断。
-
-完整列表（英文）：[CHANGELOG.md](CHANGELOG.md#pkp13)。
-
+更新到 PKP1.4 之后，更新功能位于 **This App → Updates**。
 
 ### 你需要准备
 
-- 一台装有 Atmosphère、签名补丁和 NSP 安装器的 Switch 1
-- 固件：PKP2NX 在 22.5.0 上测试。我们用 19.0.1 试过的那一台主机上，
-  游戏无法启动
-- 你自己的游戏 dump：`exefs` 和 `romfs` 文件夹，或一个 `.nup` 文件。
-  尽量使用 3.0.0 版本：2.0.1a 没有模组、游戏 Settings 里的额外标签页，也不能在主机上直接更新
-- 你主机的密钥（`prod.keys`）
-- 一台电脑：Windows x64（备选方案是 WSL2 下的 Linux）、Linux，或 Apple 芯片的 Mac
-- 把文件复制到 SD 卡的方法：Switch 上的 FTP 应用、USB 或读卡器
-- ffmpeg，一个免费程序，应用用它来压缩 Pokopia 的影片：见
-  [影片指南](docs/movies.md)（大约 5 分钟）。在 Windows 上，PKP1.2.2 及以后
-  版本自带 ffmpeg：可以跳过这一步。
+- 一台装有 Atmosphère 和签名补丁的 Switch 1
+- 固件 22.5.0，这是 PKP2NX 测试所用的版本。我们用 19.0.1 试过的那一台主机上，游戏无法启动
+- 你自己的游戏 dump：`exefs` 和 `romfs` 文件夹，或一个 `.nup` 文件。尽量使用 3.0.0 版本。
+  模组、额外的设置标签页和在主机上直接更新都不能用于 2.0.1a
+- 你主机的密钥（`prod.keys`）。密钥只留在你的电脑上
+- 一台 Windows（64 位）或 Linux 电脑，或 Apple 芯片的 Mac
+- 把文件复制到 SD 卡的方法：Switch 上的 FTP 应用、USB 数据线或读卡器
+- 在 Linux 和 Mac 上：ffmpeg，一个用来压缩游戏影片的免费程序
+  （[影片指南](docs/movies.md)）。Windows 应用自带 ffmpeg
 
+你不需要单独的 NSP 安装器。
 
 <a id="quick-start"></a>
 ### 快速开始
 
-1. 从 [Releases](../../releases/latest) 或
-   [安装指南](https://pkp2nx.com/install)下载电脑应用：
-   `PKP2NX-windows-x86_64.zip`（Windows）、`PKP2NX-x86_64.AppImage`（Linux）
-   或 `PKP2NX-macos-arm64.zip`（Apple 芯片的 Mac）。打开它（各系统的说明见下文）。
-2. 在 **Setup** 中选择你的密钥文件。
-3. 在 **Console** 中选择连接 SD 卡的方式（FTP、USB 或 SD 卡文件夹），并测试连接。
-4. 在 **Games**（从 PKP1.4-pre2 起为 **Dump**）中打开你的游戏并按步骤操作：选择 dump，构建标题，构建着色器包
-   和影片包，把所有文件复制到主机。影片包需要 ffmpeg：
-   **[影片指南](docs/movies.md)** 说明了如何获取（在 Windows 上，PKP1.2.2
-   及以后版本自带）。
-5. 在 Switch 上用你的 NSP 安装器安装 `/switch/pkp2nx/install/<Name>.nsp`
-   （PKP1.2 之前的安装在文件夹改名前是 `/switch/ounce2nx/install/`）。
-   然后从主页启动游戏。
+1. **获取桌面应用**：从 [Releases](../../releases/latest) 或
+   [安装指南](https://pkp2nx.com/install)下载：`PKP2NX-windows-x86_64.zip`（Windows）、
+   `PKP2NX-x86_64.AppImage`（Linux）或 `PKP2NX-macos-arm64.zip`（Apple 芯片的 Mac）。
+   各系统的说明见下文。
+2. **选择密钥文件**：进入 **Settings → Open Setup**。
+3. **连接 Switch**：打开 **Connection**，选择 Wi-Fi（FTP）、USB 数据线或 SD 卡文件夹，
+   然后选择 **Test the Connection**。
+4. **添加 dump**：在首页选择 **Choose the Folder**。
+5. **准备游戏**：选择 **Prepare Pokopia**。这会制作标题、着色器包和影片包。第一次可能需要几个小时。
+   你可以中途停止，之后再继续。
+6. **复制**：选择 **Copy and Install**。
+7. **安装**：在 Switch 上，从 homebrew 菜单打开 PKP2NX 应用，选择 **Install**。
+   然后从 HOME 菜单启动 Pokopia。
 
-每个游戏的设置都在 homebrew 菜单里的 **PKP2NX** 应用中；从 PKP1.2 起，
-同一个应用也负责安装之后的更新（**System → Updates**）。第一次接触自制系统？
-请先阅读[**新手完整设置指南**](docs/setup-guide.md)（英文）。从模拟器、电脑版
-或另一台主机迁移存档：**[Moving your save](docs/save-transfer.md)**。
-自己手动复制文件：[docs/usage.md](docs/usage.md#copying-by-hand)。
-社区语言包（爱好者翻译，PKP2NX 未测试，不随附）：
-[docs/language-packs.md](docs/language-packs.md)（英文）。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/pc-home-dark.png">
+  <img alt="桌面应用的首页。大方块显示下一步，下方列出四个步骤" src="docs/img/pc-home.png">
+</picture>
+
+第一次接触自制系统？请先阅读[**新手设置指南**](docs/setup-guide.md)（英文）。要从模拟器、电脑版
+或另一台主机迁移存档？请看[**迁移存档**](docs/save-transfer.md)（英文）。想自己手动复制文件，请看
+[docs/usage.md](docs/usage.md#copying-by-hand)（英文）。
 
 <details>
 <summary><strong>Windows 说明</strong></summary>
@@ -153,7 +137,8 @@ PKP1.3 让你的存档可以按游戏需要变大，而不是停在 64 MiB——
    非 ASCII 字符）。
 2. 运行 `bin\pkp2nx-gui.exe`。如果 Windows Defender SmartScreen 提示这是
    未签名的应用，点击**更多信息** -> **仍要运行**。
-3. 在 **Console** 中使用 **FTP**、**USB (MTP)** 或 **SD 卡文件夹**。
+3. 在 **Connection** 中使用 **Wi-Fi (FTP)**、**USB cable**（USB 数据线）或
+   **SD card folder**（SD 卡文件夹）。
 
 </details>
 
@@ -194,7 +179,7 @@ chmod +x PKP2NX-x86_64.AppImage
 > 人在真实 Mac 上反馈过：欢迎反馈。
 
 1. 从 [Releases](../../releases) 下载 `PKP2NX-macos-arm64.zip` 并解压
-   （`PKP2NX.app` 会在 `~/Downloads` 或 `/Applications` 中）。
+   （把 `PKP2NX.app` 放到 `~/Downloads` 或 `/Applications` 中）。
 2. 因为应用只有临时（ad-hoc）签名，第一次打开前，请在终端里清除一次 macOS 的
    隔离标记：
 
@@ -204,41 +189,38 @@ chmod +x PKP2NX-x86_64.AppImage
 
    *（如果你把 `PKP2NX.app` 移到了 `/Applications`，请改为运行
    `xattr -cr /Applications/PKP2NX.app`。）*
-3. 打开 `PKP2NX.app`。在 **Console** 中使用 **FTP** 或 **SD 卡文件夹**
+3. 打开 `PKP2NX.app`。在 **Connection** 中使用 **Wi-Fi (FTP)** 或
+   **SD card folder**（SD 卡文件夹）
    （macOS 没有内置用于 USB 复制的 MTP 驱动）。
 
 </details>
 
-
 ## 常见问题
 
 **怎样更新 PKP2NX？**
-在 homebrew 菜单中打开 PKP2NX 应用，然后进入 **System → Updates**。它无需
-电脑就能安装已签名的更新。如果你是从 PKP1.1 升级，请先用电脑应用安装一次
-PKP1.2。**PKP1.3 是例外**：它需要用电脑应用重新构建一次标题
-（[更新到 PKP1.3](#updating-to-pkp13)）。
+在 homebrew 菜单中打开 PKP2NX 应用，然后进入 **This App → Updates**（PKP1.4 之前是
+**System → Updates**）。它无需电脑就能安装已签名的更新。如果你是从 PKP1.2.3 或更早版本升级，
+需要用一次桌面应用：见[更新到 PKP1.4](#updating-to-pkp14)。
 
-**PKP1.3 需要我做什么吗？**
-需要，只做一次：用电脑应用重新构建标题并再次安装，这样存档就能超过 64 MiB。
-你的存档会保留。各种情况的步骤：[更新到 PKP1.3](#updating-to-pkp13)。
+**PKP1.4 需要重新构建着色器包吗？**
+不需要。你已完成的着色器包可以继续使用。只有可选的 **Lighter shaders** 设置需要用
+PKP1.4 构建的着色器包。
 
 **保存失败，提示 "not enough free storage space"。**
-这就是 PKP1.3 取消的 64 MiB 限制（[#5](../../issues/5)）。先用 JKSV 备份，
-然后按上文更新并重新构建标题。
+这是 PKP1.3 之前的 64 MiB 限制（[#5](../../issues/5)）。先用 JKSV 备份，然后按
+[PKP1.3 的步骤](https://pkp2nx.com/install#update-13)操作。
 
 **更新后情况变差了，怎样退回？**
-**System → Updates → Undo last update** 会恢复之前的文件，直到你按下
-**Keep this update** 为止。如果设置应用完全打不开，请在 homebrew 菜单中打开
-独立的 **PKP2NX Rescue** 应用。
+**This App → Updates → Undo Last Update** 会恢复之前的文件，直到你选择
+**Keep This Update** 为止。如果应用完全打不开，请在 homebrew 菜单中打开独立的
+**PKP2NX Rescue** 应用。
 
 **游戏黑屏后回到 HOME 菜单。**
-从 PKP1.2.1 起，SD 卡上缺少游戏文件时 Switch 会提示你：在电脑应用中再运行
-一次 **Copy to the console**。如果只是一直黑屏，说明主机上还没有着色器包：
-构建并复制它。
+SD 卡上缺少游戏文件时，Switch 会提示你：在桌面应用中再次选择 **Copy and Install**。
+如果只是一直黑屏，说明主机上还没有着色器包：选择 **Prepare Pokopia**，然后再复制一次。
 
 **游戏时钟或活动差了几个小时。**
-把 Mods 菜单 Time 标签页中的 **Time zone** 一行设为你主机的时区
-（PKP1.2 及以后版本，游戏版本 3.0.0）。
+把 Mods 菜单 Time 标签页中的 **Time zone** 一行设为你主机的时区（游戏版本 3.0.0）。
 
 **能在底座模式下运行吗？OLED 版呢？**
 两者都未测试。已在 Switch V1 和 Switch Lite 的掌机模式下测试。
@@ -263,7 +245,6 @@ PKP1.4-pre1 和 PKPal 1.0.0-pre1 起，可以在家庭网络中通过 Link Play 
 
 更多解答：[网站上的帮助与常见问题](https://pkp2nx.com/help)和
 [docs/faq.md](docs/faq.md)（英文）。
-
 
 ## 法律声明
 

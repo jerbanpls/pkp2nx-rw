@@ -1,4 +1,4 @@
-<!-- i18n source: 3ad0a0e883eeca9bff7334d652aeec227331785895409fccfb1410a126e381b8 -->
+<!-- i18n source: 63cb2d3344225a91776506a22c0a13730a573ee8a3d26761ce35db8f90b9ff99 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -12,16 +12,21 @@
 
 > Questa è una traduzione delle parti del [README in inglese](README.md) pensate per i giocatori. In caso di differenze vale il testo inglese. Le parti tecniche (compilazione, mod, dettagli tecnici, riconoscimenti, licenza) sono solo nel [README in inglese](README.md).
 
-PKP2NX fa girare **Pokopia** in modo nativo su una Switch 1, partendo
-dal tuo dump del gioco. È nato da [Ounce2NX](https://github.com/traumzip/Ounce2NX)
-di traumzip, è fatto solo per Pokopia (3.0.0 e 2.0.1a) e aggiunge il Link Play su Switch 1
-(`ldn_mitm`), Cloud Islands in rete locale ospitate da te, mod (3.0.0), un editor di
-salvataggi e aggiornamenti direttamente dalla console. Anche gli eventi del
-gioco funzionano, e il viaggio nel tempo nel menu Settings del gioco (3.0.0) può persino
-riportarti a eventi passati. Devi possedere il gioco e fornire il tuo dump;
-non è incluso alcun dato del gioco.
+PKP2NX fa girare **Pokopia** in modo nativo su una Switch 1, partendo dal tuo dump del gioco. È
+fatto solo per Pokopia (versioni del gioco 3.0.0 e 2.0.1a). Aggiunge il Link Play sul Wi-Fi di casa,
+Cloud Islands ospitate da te, mod, backup dei salvataggi, un editor di salvataggi e aggiornamenti
+direttamente dalla console. Devi possedere il gioco e fornire il tuo dump. Non è incluso alcun dato
+del gioco.
 
-**Ultima versione: [PKP1.3.2](../../releases/latest)** ·
+PKP2NX è nato da [Ounce2NX](https://github.com/traumzip/Ounce2NX) di traumzip e da allora è stato
+riscritto con codice proprio.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
+  <img alt="L'app PKP2NX sulla Switch, con i riquadri Picture (immagine), Saves (salvataggi), Extras (extra), Something wrong (qualcosa non va) e This app (questa app)" src="docs/img/switch-home.png">
+</picture>
+
+**Ultima versione: [PKP1.4](../../releases/latest)** ·
 **Sito: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Segnala un bug](../../issues)**
 
@@ -29,21 +34,18 @@ Se PKP2NX ti funziona, **metti una stella al progetto** (il pulsante ☆ Star in
 alto a destra in questa pagina). È gratis e aiuta altri giocatori di Pokopia a
 trovare PKP2NX.
 
-
 ## Sito
 
 | Pagina | Cosa contiene |
 |---|---|
 | [Guida all'installazione](https://pkp2nx.com/install) | Passo per passo, e i download di ogni versione |
 | [Requisiti](https://pkp2nx.com/requirements) | Cosa serve sulla console e sul PC |
-| [Funzioni](https://pkp2nx.com/features) | Cosa aggiunge PKP2NX, con immagini dell'app delle impostazioni |
+| [Funzioni](https://pkp2nx.com/features) | Cosa aggiunge PKP2NX, con immagini di entrambe le app |
 | [Guida al gioco Pokopia](https://pkp2nx.com/guide) | Una guida gratuita: abilità, habitat, creazione, cibo, eventi |
 | [Aiuto e FAQ](https://pkp2nx.com/help) | Risposte a domande e problemi comuni |
 | [Prestazioni](https://pkp2nx.com/performance) | Tutte le misurazioni, con grafici e impostazioni usate |
 | [Test](https://pkp2nx.com/testing) | Test da ripetere sulla tua console, e come segnalarli |
 
-
-<a id="whats-new-in-pkp131"></a>
 ## Community
 
 Unisciti al Discord NX2NX1 su [discord.pkp2nx.com](https://discord.pkp2nx.com): un server di studio e ricerca sul porting di giochi NX2 (Switch 2) su NX1 (Switch 1), soprattutto per i fork di Ounce2NX come questo. Segnalazioni di bug, risultati dei test e presentazioni dei fork sono benvenuti. Ti serve la tua copia del gioco, ottenuta legalmente. Lì non sono ammessi file del gioco, chiavi, dump o richieste di pirateria.
@@ -56,116 +58,92 @@ Unisciti al Discord NX2NX1 su [discord.pkp2nx.com](https://discord.pkp2nx.com): 
 - **Mostra cosa hai fatto:** uno screenshot o una clip della tua isola con PKP2NX, nel Discord.
 - **Invia un risultato di test o una segnalazione di errore** ([come](https://pkp2nx.com/testing)). Ogni segnalazione migliora la prossima versione.
 
-## Novità di PKP1.3.2
+## Novità di PKP1.4
 
-PKP1.3.2 si installa sulla Switch (app PKP2NX, **System → Updates**) o con
-l'app desktop, senza ricostruire nulla. Sei ancora su PKP1.2.3 o precedente?
-Fai prima, una volta, i [passaggi di PKP1.3](#updating-to-pkp13) con l'app
-desktop, così il tuo salvataggio può crescere.
+- **Riscritto per Pokopia:** il codice nato come Ounce2NX ora è nostro, fatto per questo unico
+  gioco. Lungo la strada sono stati corretti molti bug nascosti.
+- **Nuovo aspetto:** entrambe le app hanno un nuovo design, con modalità chiara e scura. La prima
+  pagina dell'app desktop mostra sempre il tuo prossimo passo.
+- **Pagina Saves (salvataggi):** fai il backup dei salvataggi, ripristinali ed eliminali sulla tua
+  Switch senza un'altra app.
+- **Installer integrato:** l'app PKP2NX installa il titolo creato dalla tua app desktop, quindi non
+  ti serve più un installer separato.
+- **Condivisione del 4° core della CPU (facoltativa):** circa il 5% di fotogrammi al secondo in più
+  sulle nostre Switch Lite e Switch V1, entrambe in overclock con CPU a 1224 MHz e GPU a 845 MHz.
+  Disattivata di default.
+- **Lighter Shaders (shader più leggeri, facoltativo):** meno lavoro per il chip grafico quando le
+  ombre sono disattivate. Disattivato di default.
+  [Cosa fa e perché](docs/settings.md#lighter-shaders) (in inglese).
+- **Avvio più rapido e creazione degli shader più veloce:** una Switch Lite è arrivata alla
+  schermata del titolo in circa 74 secondi invece di 112. La creazione degli shader ha richiesto
+  circa il 40% di tempo in meno su un piccolo portatile Windows.
+- **Schermata di caricamento e salto del titolo:** scegli un'immagine per l'avvio, oppure vai
+  direttamente al tuo salvataggio.
 
-- **Pacchetti lingua della community:** una traduzione dei fan fatta come mod
-  RomFS si può copiare nella cartella `langpack` del gioco. PKP2NX non include
-  traduzioni. Vedi [docs/language-packs.md](docs/language-packs.md).
-- **Mystery Gift dai tuoi file regalo**, con Online events attivo. PKP2NX non
-  contiene regali.
-- **Copy to the console controlla prima il dump** e rifiuta quello la cui
-  copia non è mai finita ([#2](../../issues/2)).
-- **Scheda Testing** ([#4](../../issues/4)): Learn all moves sblocca anche
-  Jump, Dive e i potenziamenti del cibo; nuove righe **Unlock emotes and photo
-  styles** e **Complete the catalog** (ricette, Pokédex, habitat, cucina).
-  Fai prima un backup del salvataggio.
-- **Link alla community** del server Discord in entrambe le app.
+Tutte le modifiche, le correzioni e i problemi noti sono nel [changelog](CHANGELOG.md#pkp14) (in
+inglese).
 
-Gli sviluppatori di PKP2NX non hanno ancora provato niente di tutto questo su
-una console: lo provano i giocatori. Se qualcosa va storto, invia il tuo log.
+<a id="updating-to-pkp14"></a>
+## Aggiornare a PKP1.4
 
-Elenco completo (in inglese): [CHANGELOG.md](CHANGELOG.md#pkp132).
+Il tuo salvataggio, le impostazioni e il pacchetto shader già pronto restano. Fai comunque prima un
+backup del salvataggio con **JKSV** (menu homebrew → JKSV → Pokopia → Back Up).
 
-<a id="updating-to-pkp13"></a>
-## Aggiornare a PKP1.3
-
-PKP1.3 lascia crescere il tuo salvataggio quanto serve al gioco invece di
-fermarsi a 64 MiB, la causa dei salvataggi che fallivano una volta pieni
-([#5](../../issues/5)). Le nuove dimensioni fanno parte del titolo installato,
-quindi **ricrea il titolo una volta e reinstallalo**. Il tuo salvataggio resta.
-Fai comunque prima un backup con **JKSV**.
-
-| Usi | Fai così |
+| Hai | Fai così |
 |---|---|
-| **App desktop 1.2.3 o più recente** (Windows, Linux, Mac) | Avvia l'app e accetta l'aggiornamento. Apri **Games → Pokopia** (**Dump** da PKP1.4-pre2 in poi), crea il **title** (risulta da fare), premi **Copy the title only**, poi installa `/switch/pkp2nx/install/Pokopia.nsp` sulla Switch con il tuo installer NSP. |
-| **App desktop precedente alla 1.2.3** | Scarica l'app da [Releases](../../releases/latest), avviala, poi gli stessi passi. |
-| **Solo la Switch** (System → Updates) | Ti dice che questo aggiornamento richiede il PC: fai una volta i passi dell'app desktop. Gli aggiornamenti successivi si installano di nuovo dalla Switch. |
-| **Riga di comando** | `git pull`, `make game PROFILE=games/pokopia`, `sdftp.py push-settings` e `push-game games/pokopia`, poi installa il titolo. |
-| **Nuovo su PKP2NX** | Niente di più: l'[Avvio rapido](#quick-start) crea già il titolo con la correzione. |
+| **PKP1.3 o più recente** | Sulla Switch, apri l'app PKP2NX e vai su **System → Updates**. Sul computer, apri l'app desktop e accetta il suo aggiornamento. |
+| **PKP1.3 o più recente, e usi il Link Play** | Fai il passo qui sopra. Poi, nell'app desktop, seleziona **Prepare Pokopia** (prepara Pokopia) e **Copy and Install** (copia e installa). Sulla Switch, apri l'app PKP2NX e seleziona **Install** (installa). Fallo su ogni console con cui giochi: una console con il vecchio titolo non può vederne una con il nuovo titolo. |
+| **PKP1.2.3 o precedente** | <a id="updating-to-pkp13"></a>Segui prima, una volta, i [passaggi di PKP1.3](https://pkp2nx.com/install#update-13). Ricreano il titolo, così il tuo salvataggio può superare i 64 MiB. |
+| **Versione del gioco 2.0.1a** | Aggiorna l'app desktop, poi copia di nuovo il gioco sulla console. Gli aggiornamenti dalla console richiedono la versione 3.0.0 del gioco. |
+| **Nuovo su PKP2NX** | Inizia dall'[Avvio rapido](#quick-start). |
 
-
-## Novità di PKP1.3
-
-- **Il tuo salvataggio può crescere** quanto serve al gioco (vedi sopra), e si
-  usa meno memoria durante caricamento e salvataggio.
-- **La scheda Testing** nelle **Settings** del gioco resta, **spenta di
-  default**: attiva **Testing features** per vederla. Building time skip,
-  Finish crafting now, Auto-stack, Weather, Text speed,
-  Time of day, Faster walking, Complete item list, Learn all moves, Max
-  friendship, Unlock emotes and photo styles, Complete the catalog, Longer days e Add an item. Fai un backup con JKSV prima di
-  usarle e allega il tuo log (`/switch/pkp2nx/games/pokopia/logs/last.log`)
-  alle segnalazioni.
-- **Editor di salvataggi:** ruote delle mosse e delle reazioni, Dive e bonus
-  del cibo, e sblocco di singole voci del catalogo.
-- Correzioni: Text speed, Faster walking e Longer days ora vengono compilati e
-  attivati correttamente; rilevamento di ffmpeg su Mac ([#3](../../issues/3));
-  le copie via FTP non si fermano più su "File exists".
-
-Elenco completo (in inglese): [CHANGELOG.md](CHANGELOG.md#pkp13).
-
+Dopo PKP1.4, gli aggiornamenti si trovano in **This App → Updates**.
 
 ### Cosa ti serve
 
-- Una Switch 1 con Atmosphère, patch delle firme e un installer NSP
-- Firmware: PKP2NX è testato sulla versione 22.5.0. Sull'unica console provata
-  con la 19.0.1, il gioco non si è avviato
-- Il tuo dump del gioco: le cartelle `exefs` e `romfs`, oppure un file `.nup`.
-  Se puoi, usa la versione 3.0.0: con la 2.0.1a non ci sono mod, né schede
-  aggiuntive nel menu Settings del gioco, né aggiornamenti dalla console
-- Le chiavi della tua console (`prod.keys`)
-- Un PC con Windows x64 (Linux in WSL2 come alternativa), Linux, oppure un Mac con chip Apple
-- Un modo per copiare file sulla scheda SD: un'app FTP sulla Switch, USB o un
-  lettore di schede
-- ffmpeg, un programma gratuito che l'app usa per ridurre i video di Pokopia:
-  vedi la [guida ai video](docs/movies.md) (circa 5 minuti). Su Windows,
-  PKP1.2.2 e successivi includono il proprio ffmpeg: lì salta questo passo.
+- Una Switch 1 con Atmosphère e patch delle firme
+- Firmware 22.5.0, la versione su cui PKP2NX è testato. Sull'unica console provata con la 19.0.1, il
+  gioco non si è avviato
+- Il tuo dump del gioco: le cartelle `exefs` e `romfs`, oppure un file `.nup`. Se puoi, usa la
+  versione 3.0.0. Le mod, le schede aggiuntive delle impostazioni e gli aggiornamenti dalla console
+  non funzionano con la 2.0.1a
+- Le chiavi della tua console (`prod.keys`). Restano sul tuo computer
+- Un computer con Windows (64 bit) o Linux, oppure un Mac con chip Apple
+- Un modo per copiare file sulla scheda SD: un'app FTP sulla Switch, un cavo USB o un lettore di
+  schede
+- Su Linux e Mac: ffmpeg, un programma gratuito che riduce i video del gioco
+  ([guida ai video](docs/movies.md)). L'app per Windows lo include
 
+Non ti serve un installer NSP separato.
 
 <a id="quick-start"></a>
 ### Avvio rapido
 
-1. Scarica l'app desktop da [Releases](../../releases/latest) o dalla
-   [guida all'installazione](https://pkp2nx.com/install):
-   `PKP2NX-windows-x86_64.zip` (Windows), `PKP2NX-x86_64.AppImage` (Linux) o
-   `PKP2NX-macos-arm64.zip` (Mac con chip Apple). Avviala (note per ogni
-   sistema più sotto).
-2. In **Setup**, scegli il tuo file delle chiavi.
-3. In **Console**, scegli come raggiungere la scheda SD (FTP, USB o una
-   cartella della scheda SD) e prova la connessione.
-4. In **Games** (**Dump** da PKP1.4-pre2 in poi), apri il tuo gioco e segui i passi: scegli il dump, crea il
-   titolo, crea il pacchetto shader e il pacchetto video, copia tutto sulla
-   console. Il pacchetto video richiede ffmpeg: la
-   **[guida ai video](docs/movies.md)** spiega come ottenerlo (su Windows,
-   PKP1.2.2 e successivi includono il proprio).
-5. Sulla Switch, installa `/switch/pkp2nx/install/<Name>.nsp` con il tuo
-   installer NSP (su un'installazione precedente a PKP1.2,
-   `/switch/ounce2nx/install/` finché la cartella non viene rinominata). Poi
-   avvia il gioco dal menu HOME.
+1. **Scarica l'app desktop** da [Releases](../../releases/latest) o dalla
+   [guida all'installazione](https://pkp2nx.com/install): `PKP2NX-windows-x86_64.zip` (Windows),
+   `PKP2NX-x86_64.AppImage` (Linux) o `PKP2NX-macos-arm64.zip` (Mac con chip Apple). Le note per
+   ogni sistema sono più sotto.
+2. **Scegli il tuo file delle chiavi:** vai su **Settings → Open Setup** (impostazioni → apri la
+   configurazione).
+3. **Collega la tua Switch:** apri **Connection** (connessione), scegli Wi-Fi (FTP), un cavo USB o
+   una cartella della scheda SD, poi seleziona **Test the Connection** (prova la connessione).
+4. **Aggiungi il tuo dump:** nella prima pagina, seleziona **Choose the Folder** (scegli la
+   cartella).
+5. **Prepara il gioco:** seleziona **Prepare Pokopia**. Crea il titolo, il pacchetto shader e il
+   pacchetto video. La prima volta può richiedere ore. Puoi interrompere e continuare più tardi.
+6. **Copialo:** seleziona **Copy and Install**.
+7. **Installalo:** sulla tua Switch, apri l'app PKP2NX dal menu homebrew e seleziona **Install**.
+   Poi avvia Pokopia dal menu HOME.
 
-Le impostazioni di ogni gioco sono nell'app **PKP2NX** nel menu homebrew; da
-PKP1.2 in poi, la stessa app installa gli aggiornamenti successivi
-(**System → Updates**). Nuovo al custom firmware? Leggi prima la
-**[guida per principianti](docs/setup-guide.md)** (in inglese). Spostare un
-salvataggio da un emulatore, da una versione PC o da un'altra console:
-**[Moving your save](docs/save-transfer.md)**. Copiare i file a mano:
-[docs/usage.md](docs/usage.md#copying-by-hand).
-Pacchetti lingua della community (traduzioni dei fan, non testati da
-PKP2NX, non inclusi): [docs/language-packs.md](docs/language-packs.md) (in inglese).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/pc-home-dark.png">
+  <img alt="La prima pagina dell'app desktop. Il riquadro grande mostra il prossimo passo e sotto sono elencati i quattro passi" src="docs/img/pc-home.png">
+</picture>
+
+Nuovo al custom firmware? Leggi prima la **[guida per principianti](docs/setup-guide.md)** (in
+inglese). Vuoi spostare un salvataggio da un emulatore, da una versione PC o da un'altra console?
+Vedi **[Moving Your Save](docs/save-transfer.md)** (in inglese). Per copiare i file a mano, vedi
+[docs/usage.md](docs/usage.md#copying-by-hand) (in inglese).
 
 <details>
 <summary><strong>Note per Windows</strong></summary>
@@ -175,7 +153,8 @@ PKP2NX, non inclusi): [docs/language-packs.md](docs/language-packs.md) (in ingle
    `C:\PKP2NX`, senza spazi né lettere accentate nel percorso).
 2. Avvia `bin\pkp2nx-gui.exe`. Se Windows Defender SmartScreen avvisa di
    un'app non firmata, fai clic su **Ulteriori informazioni** -> **Esegui comunque**.
-3. Usa **FTP**, **USB (MTP)** o una **cartella della scheda SD** in **Console**.
+3. In **Connection**, usa **Wi-Fi (FTP)**, un **USB cable** (cavo USB) o una **SD card folder**
+   (cartella della scheda SD).
 
 </details>
 
@@ -231,42 +210,39 @@ chmod +x PKP2NX-x86_64.AppImage
 
    *(Se hai spostato `PKP2NX.app` in `/Applications`, esegui invece
    `xattr -cr /Applications/PKP2NX.app`.)*
-3. Apri `PKP2NX.app`. Usa **FTP** o una **cartella della scheda SD** in
-   **Console** (macOS non ha un driver MTP integrato per la copia via USB).
+3. Apri `PKP2NX.app`. In **Connection**, usa **Wi-Fi (FTP)** o una **SD card folder** (cartella
+   della scheda SD). macOS non ha un driver MTP integrato per la copia via USB.
 
 </details>
-
 
 ## FAQ
 
 **Come aggiorno PKP2NX?**
-Apri l'app PKP2NX nel menu homebrew, poi **System → Updates**. Installa
-aggiornamenti firmati senza il PC. Se arrivi da PKP1.1, installa prima una
-volta PKP1.2 con l'app desktop. **PKP1.3 è l'eccezione:** serve l'app desktop
-una volta per ricreare il titolo ([Aggiornare a PKP1.3](#updating-to-pkp13)).
+Apri l'app PKP2NX nel menu homebrew, poi vai su **This App → Updates** (**System → Updates** prima
+di PKP1.4). Installa aggiornamenti firmati senza un computer. Se arrivi da PKP1.2.3 o precedente, ti
+serve una volta l'app desktop: vedi [Aggiornare a PKP1.4](#updating-to-pkp14).
 
-**Devo fare qualcosa per PKP1.3?**
-Sì, una volta: ricrea il titolo con l'app desktop e reinstallalo, così il tuo
-salvataggio può superare i 64 MiB. Il tuo salvataggio resta. Passi per ogni
-caso: [Aggiornare a PKP1.3](#updating-to-pkp13).
+**Devo ricreare il pacchetto shader per PKP1.4?**
+No. Il tuo pacchetto shader già pronto continua a funzionare. Solo l'impostazione facoltativa
+**Lighter shaders** richiede un pacchetto creato con PKP1.4.
 
 **Il salvataggio è fallito con "not enough free storage space".**
-È il limite di 64 MiB che PKP1.3 toglie ([#5](../../issues/5)). Fai un backup
-con JKSV, poi aggiorna e ricrea il titolo come sopra.
+È il limite di 64 MiB che c'era prima di PKP1.3 ([#5](../../issues/5)). Fai un backup con JKSV, poi
+segui i [passaggi di PKP1.3](https://pkp2nx.com/install#update-13).
 
 **Un aggiornamento ha peggiorato le cose. Come torno indietro?**
-**System → Updates → Undo last update** rimette i file precedenti, finché non
-premi **Keep this update**. Se l'app delle impostazioni non parte proprio,
-apri l'app separata **PKP2NX Rescue** nel menu homebrew.
+**This App → Updates → Undo Last Update** (annulla l'ultimo aggiornamento) rimette i file
+precedenti, finché non selezioni **Keep This Update** (tieni questo aggiornamento). Se l'app non
+parte proprio, apri l'app separata **PKP2NX Rescue** nel menu homebrew.
 
 **Il gioco mostra una schermata nera e torna al menu HOME.**
-Da PKP1.2.1 la Switch ti avvisa quando mancano file del gioco sulla scheda SD:
-esegui di nuovo **Copy to the console** nell'app desktop. Se lo schermo resta
-solo nero, la console non ha ancora il pacchetto shader: crealo e copialo.
+La Switch ti avvisa quando mancano file del gioco sulla scheda SD: seleziona di nuovo **Copy and
+Install** nell'app desktop. Se lo schermo resta solo nero, la console non ha ancora il pacchetto
+shader: seleziona **Prepare Pokopia**, poi copia di nuovo.
 
 **L'orologio del gioco o un evento parte con ore di differenza.**
 Imposta la riga **Time zone** nella scheda Time del menu Mods sul fuso orario
-della tua console (PKP1.2 e successivi, versione 3.0.0 del gioco).
+della tua console (versione 3.0.0 del gioco).
 
 **Funziona in dock? Su una OLED?**
 Nessuno dei due è provato. È provato in modalità portatile su una Switch V1 e
@@ -295,7 +271,6 @@ il suo sito: [PKPal nella pagina di aiuto](https://pkp2nx.com/help#faq-14-pkpal)
 
 Altre risposte: [Aiuto e FAQ sul sito](https://pkp2nx.com/help) e
 [docs/faq.md](docs/faq.md) (in inglese).
-
 
 ## Note legali
 
