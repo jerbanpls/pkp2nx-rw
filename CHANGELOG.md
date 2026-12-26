@@ -6,6 +6,9 @@ released.
 
 ## PKP1.4
 
+**Happy holidays! This is the big one we have been wrapping.** Put the kettle on, get
+comfortable, and let your town enjoy its presents.
+
 You must own the game and supply your own dump. No game data is included.
 
 **Both apps are redesigned, your saves are managed inside them, and the Switch app
@@ -27,7 +30,7 @@ the shader pack again.
 **Coming from PKP1.2.3 or older?** Do the
 [PKP1.3 steps](https://pkp2nx.com/install#update-13) once first.
 
-### New
+### Under the tree: what's new
 
 - **New look for both apps**, light or dark. The desktop app's first page shows your next step.
 - **Saves page.** Back up, restore and delete saves on the Switch without another program.
@@ -40,17 +43,17 @@ the shader pack again.
 - **New save editor layout** (experimental). Separate pages for player, bag, villagers, moves,
   wheels and catalog, with names for items and villagers.
 
-### Faster
+### Faster than a sleigh
 
 - **Shorter start.** From the second start on, a Switch Lite reached the title in about
-  74 seconds instead of 112.
+  74 seconds instead of 112. Your cocoa stays warmer, too.
 - **Shader pack builds take less time:** about 40% less on a small Windows laptop with four
   processor threads.
 - **Your computer stays usable during a build.** It leaves memory and processor time for
   your other programs, and waits when memory runs low.
 - **Shader work files take far less space on exFAT drives:** about 8 GB instead of up to 60 GB.
 
-### Changed
+### Rewrapped: what changed
 
 - **Clearer settings.** Each one says what it does, and what it costs in speed where we measured it.
 - **Complete the catalog** is now four separate choices: recipes, Pokedex, habitats and cooking.
@@ -59,10 +62,11 @@ the shader pack again.
 - **The desktop app checks for updates only when you ask.** You can turn on **Check at start**
   in Settings.
 
-### Fixed
+### Off the naughty list: what's fixed
 
 **In the game**
 - **Crafting range** now counts items in the Portal Pod, at any distance (#19).
+  Even from the North Pole.
 - **Refill PP** fills up to your real maximum.
 - **Add item** uses only the bag slots you have unlocked, and marks recipes so you can tell them
   from the item with the same name.
@@ -78,7 +82,7 @@ the shader pack again.
 - The window fits on small laptop screens.
 - Copied activity logs no longer show the name of your home folder.
 
-### Known issues
+### Still on our wish list: known issues
 
 - **Short pauses when a new area loads**, usually about half a second to a second and a half.
 - **The save editor is experimental.** It changes a copy of your backup, never the original. Keep
@@ -99,6 +103,9 @@ the shader pack again.
 `/switch/pkp2nx/games/pokopia/logs/last.log`, or `prev.log` after a crash. **System →
 Updates → Undo last update** brings back your previous version, until you press
 **Keep this update**.
+
+Thank you to everyone who tested, reported bugs and sent logs this year. You are the reason
+this list is so long. Warm holidays, and happy building!
 
 ## PKP1.4-pre3
 
