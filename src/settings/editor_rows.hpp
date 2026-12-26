@@ -51,7 +51,9 @@ class Rows : public Page
         box->addView(line);
     }
 
-    brls::DetailCell* row(const std::string& name, const std::string& value, Press press)
+    // `about` stands under it.
+    brls::DetailCell* row(const std::string& name, const std::string& value, Press press,
+                          const std::string& about = "")
     {
         auto* const cell = new brls::DetailCell();
         const int number = static_cast<int>(rows.size());
@@ -62,7 +64,14 @@ class Rows : public Page
             press(cell);
             return true;
         });
-        box->addView(cell);
+        if (about.empty())
+            box->addView(cell);
+        else
+        {
+            auto* const whole = new Setting(cell);
+            whole->say(about);
+            box->addView(whole);
+        }
         rows.push_back(cell);
         return cell;
     }
@@ -111,6 +120,8 @@ void moveRows(Editor& editor, Rows& page);
 void reactionRows(Editor& editor, Rows& page);
 std::vector<int> reactionsFound(const Editor& editor);
 void wheelRows(Editor& editor, Rows& page);
+
+void upgradeRows(Editor& editor, Rows& page);
 
 void catalogRows(Editor& editor, Rows& page);
 void entryRows(Editor& editor, Rows& page);

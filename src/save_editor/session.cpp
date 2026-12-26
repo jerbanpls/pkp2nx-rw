@@ -831,6 +831,111 @@ void EditSession::unlock_food_boost(int skill)
     });
 }
 
+// ---- Upgrades
+
+namespace
+{
+int flag_of(Upgrade u)
+{
+    switch (u) {
+    case Upgrade::Jump:
+        return kFlagJump;
+    case Upgrade::Strength:
+        return kFlagStrength;
+    case Upgrade::Waterfall:
+        return kFlagWaterfall;
+    case Upgrade::HandyBag:
+        return kFlagHandyBag;
+    case Upgrade::Painting:
+        return kFlagPainting;
+    case Upgrade::PaintAreas:
+        return kFlagPaintAreas;
+    case Upgrade::Patterns:
+        return kFlagPatterns;
+    }
+    return 0;
+}
+}
+
+const char* EditSession::upgrade_name(Upgrade u)
+{
+    switch (u) {
+    case Upgrade::Jump:
+        return "Jump";
+    case Upgrade::Strength:
+        return "Strength";
+    case Upgrade::Waterfall:
+        return "Waterfall";
+    case Upgrade::HandyBag:
+        return "Handy Bag";
+    case Upgrade::Painting:
+        return "Painting";
+    case Upgrade::PaintAreas:
+        return "Paint Several Parts";
+    case Upgrade::Patterns:
+        return "Paint Patterns";
+    }
+    return "";
+}
+
+bool EditSession::upgrade_unlocked(Upgrade u) const
+{
+    return common_->flag(flag_of(u));
+}
+
+std::string EditSession::upgrade_needs(Upgrade u) const
+{
+    constexpr int kSurf = 10;
+    if (u == Upgrade::Waterfall && !common_->skill_learned(kSurf)) {
+        return names_.skill(kSurf);
+    }
+    if ((u == Upgrade::PaintAreas || u == Upgrade::Patterns) && !upgrade_unlocked(Upgrade::Painting)) {
+        return upgrade_name(Upgrade::Painting);
+    }
+    return "";
+}
+
+void EditSession::unlock_upgrade(Upgrade u)
+{
+    need_group("Function flags");
+    change([this, u] {
+        if (const std::string lacks = upgrade_needs(u); !lacks.empty()) {
+            throw SaveError(std::string(upgrade_name(u)) + " needs " + lacks + " first.");
+        }
+        watch("flag " + std::to_string(flag_of(u)), upgrade_name(u),
+              [this, u] { return on_off(upgrade_unlocked(u)); });
+        common_->set_flag(flag_of(u), true);
+    });
+}
+
+void EditSession::raise_step(int first_flag, int step)
+{
+    if (step < common_->upgrade_step(first_flag) || step > kUpgradeSteps) {
+        throw SaveError("An upgrade can only go up.");
+    }
+    for (int i = 0; i < step; i++) {
+        common_->set_flag(first_flag + i, true);
+    }
+}
+
+void EditSession::set_bag_step(int step)
+{
+    need_group("Function flags");
+    change([this, step] {
+        watch("bag size", "Bag Size", [this] { return std::to_string(common_->bag_open()) + " slots"; });
+        raise_step(kFlagBagSize, step);
+    });
+}
+
+void EditSession::set_pp_step(int step)
+{
+    need_group("Function flags");
+    change([this, step] {
+        watch("max pp", "Max PP", [this] { return "upgrade " + std::to_string(common_->upgrade_step(kFlagMaxPp)); });
+        raise_step(kFlagMaxPp, step);
+    });
+}
+
 std::string EditSession::reactions_text() const
 {
     int pub = 0, got = 0;

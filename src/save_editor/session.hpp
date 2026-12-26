@@ -57,6 +57,9 @@ struct PendingChange {
     std::function<std::string()> now; // its value now
 };
 
+// What the player gets in the story and keeps, apart from the moves.
+enum class Upgrade { Jump, Strength, Waterfall, HandyBag, Painting, PaintAreas, Patterns };
+
 class EditSession
 {
   public:
@@ -120,6 +123,14 @@ class EditSession
     void unlock_dive();
     void unlock_liquid_absorption();
     void unlock_food_boost(int skill);
+    // Upgrades: the steps of the bag and of the PP (0 to kUpgradeSteps, never down), and those that are
+    // there or not. upgrade_needs() is empty when it can be had now.
+    void set_bag_step(int step);
+    void set_pp_step(int step);
+    static const char* upgrade_name(Upgrade u);
+    bool upgrade_unlocked(Upgrade u) const;
+    std::string upgrade_needs(Upgrade u) const;
+    void unlock_upgrade(Upgrade u);
     // One catalogue entry (ids are the game's; names come from the tables). `partial` marks it seen /
     // found only (Pokedex and Habitats).
     std::vector<int> catalogue_entries(CatalogueType t) const; // the ids the game lists
@@ -168,6 +179,7 @@ class EditSession
     std::string slot_text(int slot) const; // "Chair x1 (Red / Blue)"
     void watch_slot(int slot);
     void need_open_slot(int slot) const;
+    void raise_step(int first_flag, int step);
     std::string catalogue_text(CatalogueType t) const;
     std::string wheel_text(bool reactions) const;
     void watch_wheels();

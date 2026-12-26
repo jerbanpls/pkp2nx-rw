@@ -470,6 +470,24 @@ int main(int argc, char** argv)
             boost_lines |= pc.what.find("Food Boost (") == 0;
         }
         CHECK(dive_line && liquid_line && boost_lines);
+        // Upgrades: a larger bag has the smaller ones, too; never down; some need another first.
+        auto u = EditSession::open(src, rn);
+        CHECK(u->common().bag_open() == 20 && !u->common().handy_bag_open());
+        CHECK(throws([&] { u->set_item(25, 5, 1); }));
+        u->set_bag_step(3);
+        CHECK(u->common().bag_open() == 90 && u->common().flag(63) && u->common().flag(64) && !u->common().flag(66));
+        CHECK(u->pending()[0].what == "Bag Size: 20 slots -> 90 slots" && throws([&] { u->set_bag_step(2); }));
+        u->set_item(25, 5, 1);
+        CHECK(throws([&] { u->unlock_upgrade(Upgrade::Patterns); }) && throws([&] { u->unlock_upgrade(Upgrade::Waterfall); }));
+        u->unlock_upgrade(Upgrade::Painting);
+        u->unlock_upgrade(Upgrade::Patterns);
+        u->unlock_upgrade(Upgrade::HandyBag);
+        u->set_item(kMainInventoryCount + 9, 5, 1);
+        u->set_pp_step(4);
+        CHECK(u->pending().size() == 7 && u->common().flag(102) && u->common().flag(105));
+        CHECK(u->goes_with("bag size").size() == 1); // the item in slot 26
+        u->drop("flag 79");
+        CHECK(!u->upgrade_unlocked(Upgrade::Patterns) && u->upgrade_unlocked(Upgrade::HandyBag) && u->pending().size() == 5);
         // Learned wheel on a save written and read back
         std::string wp = jk + "/wheel.zip";
         write_zip(wp, { { "G00/CMNDAT.BIN", make_file(full->version, raw) } });

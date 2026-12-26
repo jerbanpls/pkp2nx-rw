@@ -94,7 +94,13 @@ inline size_t abilities_size(const Layout& l)
     return size_t(kSkillCount * kSkillSize + kSkillWheel + l.reactions + kReactionWheel * 2);
 }
 constexpr int kFlagCount = 250, kFlagsSize = 32;
-constexpr int kFlagHandyBag = 107;
+// Flags of what the player gets in the story. The names are PokoHex's (FunctionFlagInfo.cs); Strength and
+// Waterfall were tried in the game (3.0.0, 2026-12-23). A larger bag or more PP has the flags of the
+// smaller steps, too.
+constexpr int kFlagWaterfall = 58, kFlagStrength = 59, kFlagBagSize = 63, kFlagPatterns = 77,
+              kFlagPaintAreas = 78, kFlagPainting = 79, kFlagJump = 82, kFlagMaxPp = 102, kFlagHandyBag = 107;
+constexpr int kBagSizes[] = { 20, 30, 60, 90, 120 }; // the slots at each step
+constexpr int kUpgradeSteps = 4;                     // of the bag and of the PP
 constexpr int kPokedexCount = 1024, kHabitatCount = 512, kHabitatSize = 12, kRecipeCount = 1500,
               kRecipeSize = 6, kCookingCount = 101;
 constexpr int kPhotoHistorySize = 128, kFrameCount = 64, kFilterCount = 16;
@@ -197,7 +203,9 @@ class CommonSave
     void set_flag(int index, bool value);
     // How many of the bag's kMainInventoryCount slots the player can use: the first ones. All where
     // the flags of the larger bags are not known.
-    int bag_open() const;
+    int bag_open() const { return has_flags() ? kBagSizes[upgrade_step(kFlagBagSize)] : kMainInventoryCount; }
+    // 0 to kUpgradeSteps, by the largest that was received: kFlagBagSize or kFlagMaxPp.
+    int upgrade_step(int first_flag) const;
     // The handy bag is the last ten slots (kMainInventoryCount and up).
     bool handy_bag_open() const { return !has_flags() || flag(kFlagHandyBag); }
     bool slot_open(int slot) const

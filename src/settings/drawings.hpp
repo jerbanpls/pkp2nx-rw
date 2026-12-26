@@ -45,6 +45,8 @@ enum class Mark
     Bolt,
     Wheel,
     Book,
+    Rise,    // an arrow up
+    Picture, // in a frame
 };
 
 // A line drawing in a square.

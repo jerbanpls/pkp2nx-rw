@@ -446,13 +446,15 @@ bool CommonSave::flag(int index) const
     return (flags_bytes()[index >> 3] & (1 << (index & 7))) != 0;
 }
 
-int CommonSave::bag_open() const
+int CommonSave::upgrade_step(int first_flag) const
 {
-    if (!has_flags()) {
-        return kMainInventoryCount;
+    // As the game counts the bag (3.0.0, main+0x317ac8) and the PP (main+0x329040).
+    for (int step = kUpgradeSteps; step > 0; step--) {
+        if (flag(first_flag + step - 1)) {
+            return step;
+        }
     }
-    // As the game counts them (3.0.0, main+0x317ac8): the largest bag received decides.
-    return flag(66) ? 120 : flag(65) ? 90 : flag(64) ? 60 : flag(63) ? 30 : 20;
+    return 0;
 }
 
 void CommonSave::set_flag(int index, bool value)

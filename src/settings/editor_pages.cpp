@@ -2,7 +2,8 @@
 // Copyright (C) 2026 PKP2NX contributors
 //
 // The save editor's start page of tiles, the player, the changes, and which page is which.
-// The other pages: editor_bag.cpp, editor_villagers.cpp, editor_moves.cpp, editor_catalog.cpp.
+// The other pages: editor_bag.cpp, editor_villagers.cpp, editor_moves.cpp,
+// editor_upgrades.cpp, editor_catalog.cpp.
 
 #include "editor_rows.hpp"
 
@@ -45,53 +46,49 @@ brls::View* startPage(Editor& editor)
                                               : "Choose what to edit",
                                       20.0f, on.soft)));
 
-    const auto both = [&editor](Topic left, Mark leftMark, const char* leftGroup, const std::string& leftSays,
-                                Topic right, Mark rightMark, const char* rightGroup,
-                                const std::string& rightSays) {
-        Tile* const one   = topicTile(editor, left, leftMark, leftGroup, leftSays);
-        Tile* const other = topicTile(editor, right, rightMark, rightGroup, rightSays);
-        other->setMarginLeft(BETWEEN);
-        brls::Box* const line = row({one, other});
-        line->setAlignItems(brls::AlignItems::STRETCH);
-        line->setGrow(1.0f);
-        line->setHeight(0.0f);
-        if (editor.place[Topic::Start] == static_cast<int>(right))
-            line->setDefaultFocusedIndex(1);
-        return line;
-    };
     // Only what this save has is asked for.
     const auto says = [&save](const char* group, const std::function<std::string()>& words) {
         return save.available(group) ? words() : std::string();
     };
-    brls::Box* const topics = column({
-        both(Topic::Player, Mark::Person, "Player Name", "Name, Life Coins", Topic::Bag, Mark::Bag, "Bag",
-             says("Bag", [&editor] { return slotsUsed(editor); })),
-        spaced(BETWEEN, both(Topic::Villagers, Mark::House, "Villagers",
-                             says("Villagers", [&save] {
-                                 return std::to_string(save.villagers().size()) + " villagers";
-                             }),
-                             Topic::Moves, Mark::Bolt, "Abilities",
-                             says("Abilities", [&save] { return save.skills_text(); }))),
-        spaced(BETWEEN, both(Topic::Wheels, Mark::Wheel, "Abilities", "What is on them", Topic::Catalog,
-                             Mark::Book, "Catalog", "Unlock entries")),
-    });
-    topics->setGrow(1.5f);
+    const auto last = static_cast<Topic>(editor.place[Topic::Start]); // the topic that was open
+    brls::Box* const topics = column();
+    const auto tiles = [&](std::vector<std::pair<Topic, Tile*>> side) {
+        brls::Box* const line = row();
+        for (size_t i = 0; i < side.size(); ++i)
+        {
+            if (i)
+                side[i].second->setMarginLeft(BETWEEN);
+            line->addView(side[i].second);
+            if (side[i].first == last)
+            {
+                line->setDefaultFocusedIndex(static_cast<int>(i));
+                topics->setDefaultFocusedIndex(static_cast<int>(topics->getChildren().size()));
+            }
+        }
+        line->setAlignItems(brls::AlignItems::STRETCH);
+        line->setGrow(1.0f);
+        line->setHeight(0.0f);
+        topics->addView(topics->getChildren().empty() ? line : spaced(BETWEEN, line));
+    };
+    const auto tile = [&editor](Topic topic, Mark mark, const char* group, const std::string& below) {
+        return std::pair{topic, topicTile(editor, topic, mark, group, below)};
+    };
+    tiles({tile(Topic::Player, Mark::Person, "Player Name", "Name, Life Coins"),
+           tile(Topic::Bag, Mark::Bag, "Bag", says("Bag", [&editor] { return slotsUsed(editor); }))});
+    tiles({tile(Topic::Villagers, Mark::House, "Villagers",
+                says("Villagers", [&save] { return std::to_string(save.villagers().size()) + " villagers"; })),
+           tile(Topic::Moves, Mark::Bolt, "Abilities", says("Abilities", [&save] { return save.skills_text(); })),
+           tile(Topic::Wheels, Mark::Wheel, "Abilities", "What is on them")});
+    tiles({tile(Topic::Upgrades, Mark::Rise, "Function flags", "Bag size, PP, painting"),
+           tile(Topic::Catalog, Mark::Book, "Catalog", "Unlock entries")});
+    topics->setGrow(2.2f);
     topics->setWidth(0.0f);
     topics->setMarginLeft(BETWEEN);
 
     brls::Box* const all = row({big, topics});
     all->setAlignItems(brls::AlignItems::STRETCH);
     all->setGrow(1.0f);
-    // On the topic that was open last.
     all->setDefaultFocusedIndex(1);
-    switch (static_cast<Topic>(editor.place[Topic::Start]))
-    {
-        case Topic::Villagers:
-        case Topic::Moves:     topics->setDefaultFocusedIndex(1); break;
-        case Topic::Wheels:
-        case Topic::Catalog:   topics->setDefaultFocusedIndex(2); break;
-        default:               break;
-    }
     brls::Box* const page = tilePage();
     page->addView(all);
     return page;
@@ -180,6 +177,7 @@ std::string o2n::ui::titleOf(const Editor& editor, Topic topic)
         case Topic::Moves:     return "Moves";
         case Topic::Reactions: return "Reactions";
         case Topic::Wheels:    return "Wheels";
+        case Topic::Upgrades:  return "Upgrades";
         case Topic::Catalog:
         case Topic::Entries:   return "Catalog";
         case Topic::Changes:   return "Changes";
@@ -232,6 +230,7 @@ brls::View* o2n::ui::makeEditorPage(Editor& editor, Topic topic)
         case Topic::Moves:     moveRows(editor, *page); break;
         case Topic::Reactions: reactionRows(editor, *page); break;
         case Topic::Wheels:    wheelRows(editor, *page); break;
+        case Topic::Upgrades:  upgradeRows(editor, *page); break;
         case Topic::Catalog:   catalogRows(editor, *page); break;
         default:               entryRows(editor, *page); break;
     }

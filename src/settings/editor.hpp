@@ -31,6 +31,7 @@ enum class Topic
     Moves,
     Reactions,
     Wheels,
+    Upgrades,
     Catalog,
     Entries, // of one list of the catalog
     Changes,
