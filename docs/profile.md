@@ -11,7 +11,7 @@ always there:
 | `profile.ini` | what the game is: names, IDs, save sizes, memory, defaults | yes |
 | `patches/*.ini` | changes to the code, and the options that switch them | yes |
 | `asm/*.s` | longer new code, as source for some of the patch files | yes |
-| `custom_shaders/` | shaders to use in place of the game's | yes |
+| `custom_shaders/` | shaders to use in place of the game's: whole ones (`.glsl`), or edits of the game's own, made on your computer (`.edit`, see `tools/shaders/o2n_shb_edit.py`) | yes |
 | `versions/<version>/` | what differs from update to update ([below](#several-updates)) | yes |
 | `local.ini` | where things are on your computer | no |
 | `copied.json` | what the desktop app has put on the SD card | no |

@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PKP2NX contributors
-"""The profile's shader_swap replacements: our own GLSL, compiled with the
-bindings of the shader it stands in for."""
+"""The profile's shader_swap replacements: our own GLSL, or an edit of the
+game's, compiled with the bindings of the shader it stands in for."""
 import json
 
 from o2n_shb_compile import compile_all
-from o2n_shb_files import die, pack_glsl, read_note, slurp
+from o2n_shb_edit import EDIT, EditError, apply_edit
+from o2n_shb_files import die, pack_glsl, read_glsl, read_note, slurp
 from o2n_shb_store import GLSL, NOTE
 
 
@@ -23,6 +24,23 @@ def swap_bindings(opts, new, olds):
         first["cbufs"] = [c for c in first["cbufs"]
                           if all(c in other.get("cbufs", []) for other in rest)]
     return first
+
+
+def swap_source(opts, new, olds, source):
+    """The GLSL of a replacement. An edit that does not fit the shader gives
+    the shader as it is: the picture stays right, only the gain is lost."""
+    text = slurp(source)
+    if not source.endswith(EDIT):
+        return text
+    if len(olds) != 1:
+        die("shader_swap replacement %s is an edit, so it can replace one shader only" % new)
+    glsl = read_glsl(opts, olds[0])
+    try:
+        return apply_edit(glsl.decode(), text.decode()).encode()
+    except EditError as error:
+        print("o2n_shbuild: shader_swap replacement %s: its edit does not fit %s, which stays "
+              "as it is (%s)" % (new, olds[0], error), flush=True)
+        return glsl
 
 
 def build_swaps(opts, jobs, comp, fails):
@@ -52,7 +70,7 @@ def build_swaps(opts, jobs, comp, fails):
         bindings = swap_bindings(opts, new, here)
         bindings["key"] = new
         opts.store.put(new, {NOTE: json.dumps(bindings, indent=2).encode(),
-                             GLSL: pack_glsl(slurp(source))})
+                             GLSL: pack_glsl(swap_source(opts, new, here, source))})
         ready.append(job)
     if absent:
         print("o2n_shbuild: %d shader_swap replacement(s) left out, as the shaders they replace "

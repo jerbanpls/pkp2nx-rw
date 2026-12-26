@@ -1,0 +1,8 @@
+# Shadow mask f2e937146230959a while the Shadow map setting is Off: no
+# shadow is drawn into the map then, so each of its 16 reads a pixel comes back
+# lit. Ours takes that result as given and leaves the reads out. Cloud shadows
+# stay. Only for @shadow:off.
+@replace if (!temp_71)
+if (false)
+@replace temp_109 = temp_79;
+temp_109 = 0.0;

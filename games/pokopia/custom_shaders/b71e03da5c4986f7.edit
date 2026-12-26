@@ -1,0 +1,65 @@
+# Height fog ecf791af5d66d04e: three layers, the edge of each made wavy by eight
+# cosines a pixel. Ours leaves the cosines of a layer out where they cannot
+# count: its strength on the pixel is zero, or the pixel is so far from the
+# layer's edge that the largest wave cannot reach it (with room for rounding).
+# The mask is read only where a layer uses it. What the shader works out
+# for them is left out as a whole (if (false)).
+
+@after layout (location = 0) out vec4 out_attr0;
+float o2n_wave(precise float at, int q)
+{
+precise float turn = fma(at, fp_c3.data[q].x, fp_c3.data[q + 1].x) * 6.28318501 * 0.159154937;
+turn = cos((turn - roundEven(turn)) * 6.28318548);
+return turn;
+}
+float o2n_layer(int waves, int edge, int colour, precise float x, precise float z, precise float height, precise float depth)
+{
+precise float strength = clamp(0.0 + fp_c3.data[colour].w, 0.0, 1.0);
+precise float near = clamp(fma((-(depth)), fp_c3.data[edge].z, fp_c3.data[edge].w), 0.0, 1.0);
+precise float fog = 0.0;
+if (strength != 0.0 && near != 0.0)
+{
+precise float reach = 2.0 * (abs(fp_c3.data[waves].x) + abs(fp_c3.data[waves + 5].x) + abs(fp_c3.data[waves + 10].x) + abs(fp_c3.data[waves + 15].x));
+precise float middle = fma(height, fp_c3.data[edge].x, fp_c3.data[edge].y);
+precise float room = abs(fp_c3.data[edge].x) * reach;
+room = room + 0.00001 * (abs(height * fp_c3.data[edge].x) + abs(fp_c3.data[edge].y) + room);
+if (middle + room > 0.0)
+{
+precise float amount = 1.0;
+if (middle - room < 1.0)
+{
+precise float top = height;
+if (reach != 0.0)
+{
+top = height + fma(o2n_wave(x, waves + 16) + o2n_wave(z, waves + 18), fp_c3.data[waves + 15].x, fma(o2n_wave(x, waves + 11) + o2n_wave(z, waves + 13), fp_c3.data[waves + 10].x, fma(o2n_wave(x, waves + 6) + o2n_wave(z, waves + 8), fp_c3.data[waves + 5].x, (o2n_wave(x, waves + 1) + o2n_wave(z, waves + 3)) * fp_c3.data[waves].x)));
+}
+amount = clamp(fma(top, fp_c3.data[edge].x, fp_c3.data[edge].y), 0.0, 1.0);
+}
+fog = ((-(exp2(amount * amount * -1.44269502))) + 1.0) * strength * near;
+}
+}
+return fog;
+}
+
+@after temp_10 = temp_7.z;
+if (false)
+{
+@replace temp_39 = temp_37;
+}
+temp_35 = fma(temp_2, fp_c3.data[71].y, fma(temp_4, fp_c3.data[69].y, temp_3 * fp_c3.data[70].y)) + fp_c3.data[72].y;
+temp_37 = o2n_layer(6, 3, 0, temp_5, temp_6, temp_35, temp_2);
+temp_38 = o2n_layer(26, 4, 1, temp_5, temp_6, temp_35, temp_2);
+precise float o2n_third = o2n_layer(46, 5, 2, temp_5, temp_6, temp_35, temp_2);
+temp_11 = 0.0;
+if ((floatBitsToInt(fp_c3.data[67].x) & 7) != 0 && (temp_37 != 0.0 || temp_38 != 0.0 || o2n_third != 0.0))
+{
+temp_11 = textureLod(fp_t_tcb_8, vec2(fma(temp_5, fp_c3.data[66].x, fp_c3.data[66].z), fma(temp_6, fp_c3.data[66].y, fp_c3.data[66].w)), 0.0).x;
+}
+temp_39 = temp_37;
+@after temp_45 = fma(temp_41, (-(temp_10)) + fp_c3.data[0].z, temp_10);
+if (false)
+{
+@replace temp_47 = temp_46;
+}
+temp_46 = o2n_third;
+temp_47 = temp_46;

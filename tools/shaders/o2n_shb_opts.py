@@ -7,6 +7,7 @@ import os
 import re
 import sys
 
+from o2n_shb_edit import EDIT
 from o2n_shb_files import die
 from o2n_shb_store import KEY
 from o2n_shb_tools import ROOT, uam_path
@@ -57,8 +58,9 @@ def read_maxregs(path):
 
 def profile_swaps(profile):
     """The profile's shader_swap lines as {new key: ([old keys], source)}.
-    The source is custom_shaders/<new key>.glsl, a version folder's copy
-    before the game's; a source that is not there ends the build."""
+    The source is custom_shaders/<new key>.glsl, or .edit for an edit of the
+    game's own shader (o2n_shb_edit.py), a version folder's copy before the
+    game's; a source that is not there ends the build."""
     sys.path.insert(0, os.path.join(ROOT, "scripts"))
     import o2n_profile
 
@@ -84,8 +86,9 @@ def profile_swaps(profile):
             if old not in swaps[new][0]:
                 swaps[new][0].append(old)
             continue
-        places = [os.path.join(f, "custom_shaders", new + ".glsl") for f in folders]
-        source = next((p for p in places if os.path.isfile(p)), places[-1])
+        places = [os.path.join(f, "custom_shaders", new + end)
+                  for f in folders for end in (".glsl", EDIT)]
+        source = next((p for p in places if os.path.isfile(p)), places[-2])
         if not os.path.isfile(source):
             absent.add(source)
         swaps[new] = ([old], source)

@@ -11,7 +11,8 @@ again to go on after a stop.
 
 options:
   --profile DIR     games/<folder>. Its shader_swap lines put our own shaders
-                    (custom_shaders/<key>.glsl, a version's own first) into the
+                    (custom_shaders/<key>.glsl, or .edit for an edit of the
+                    game's, o2n_shb_edit.py; a version's own first) into the
                     pack, with the bindings of the shaders they replace
   --no-profile      a test build without replacements
   --keys FILE       build only the keys that start the lines of FILE (a key

@@ -1,0 +1,17 @@
+# Menus and signs 1c5d9024b4551812: gamma, contrast and saturation are worked
+# out for each pixel, also when they are set to change nothing. Then the result
+# is just texture times colour, and ours stops there.
+@after temp_0 = texture(fp_t_tcb_8, vec2(in_attr1.x, in_attr1.y)).xyzw;
+if (fp_c3.data[0].y == 1.0 && fp_c3.data[0].x == 1.0 && floatBitsToInt(fp_c3.data[1].x) == 0)
+{
+temp_31 = temp_0.w * in_attr0.w;
+if (temp_31 < fp_c3.data[4].x)
+{
+discard;
+}
+out_attr0.x = temp_0.x * in_attr0.x;
+out_attr0.y = temp_0.y * in_attr0.y;
+out_attr0.z = temp_0.z * in_attr0.z;
+out_attr0.w = temp_31;
+return;
+}
