@@ -1,4 +1,4 @@
-<!-- i18n source: 0424dd4da1838a92c5fb9e03e18d781d9ac90d576525d3b38bb020370d6f0631 -->
+<!-- i18n source: 9889860494c8b554444942f35d4708bf5e3390c13befa4429a9ec1fb87c53ab4 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -81,6 +81,36 @@ Tritt dem NX2NX1-Discord unter [discord.pkp2nx.com](https://discord.pkp2nx.com) 
 
 Alle Änderungen, Fehlerbehebungen und bekannten Probleme stehen im
 [Changelog](CHANGELOG.md#pkp14) (auf Englisch).
+
+### Bekannte Probleme in PKP1.4
+
+- **Frame Generation (Zwischenbilder):** Viele der zusätzlichen Bilder erreichen den Bildschirm
+  nie. Bewegungen sind deshalb weniger flüssig, als sie sein sollten. Die Funktion ist weiterhin
+  experimentell und standardmäßig aus.
+- **Eigene Bildeinstellungen:** Nachdem du **Custom** gewählt hast, zeigt die App vielleicht
+  weiterhin **Steady Speed** als aktiv an. Deine Einstellungen sind gespeichert und funktionieren.
+  Nur die Anzeige ist falsch.
+- **Spielstand-Editor:** Er ist schwer zu finden. Öffne **Saves**, wähle eine Sicherung und dann
+  **Edit a Copy of It**. Um mit deinen Änderungen zu spielen, stelle die bearbeitete Kopie wieder
+  her.
+- **Ladebildschirm:** Die Auswahl Ditto, Light, Dark und Off steht weit unten auf der Seite
+  **Extras**, unter **Loading Screen**.
+- **Mac:** Der Mac-Download für PKP1.4 ist noch nicht fertig.
+
+### In Arbeit für PKP1.4.1
+
+- **Flüssigere Frame Generation:** Eine Verbesserung wird gerade auf unseren Konsolen getestet.
+- **Eigene Bildeinstellungen:** Behoben und funktioniert auf unserer Switch V1.
+- **Einfacherer Spielstand-Editor:** Er bekommt einen eigenen Platz unter **Extras** und braucht
+  weniger Schritte.
+- **Klarere Namen:** **Picture** wird zu **Graphics Settings**, und **This App** wird zu **App
+  Settings**.
+- **Besseres Hochskalieren:** Wir suchen eine Methode, die weniger Leistung braucht und ein
+  saubereres Bild liefert.
+- **Maus-Unterstützung:** Wir arbeiten daran, dass du im Spiel eine USB-Maus benutzen kannst,
+  während die Konsole im Dock steht.
+
+Die Pläne können sich bis zur Veröffentlichung ändern.
 
 <a id="updating-to-pkp14"></a>
 ## Update auf PKP1.4

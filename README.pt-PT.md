@@ -1,4 +1,4 @@
-<!-- i18n source: 0424dd4da1838a92c5fb9e03e18d781d9ac90d576525d3b38bb020370d6f0631 -->
+<!-- i18n source: 9889860494c8b554444942f35d4708bf5e3390c13befa4429a9ec1fb87c53ab4 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -82,6 +82,35 @@ Junta-te ao Discord NX2NX1 em [discord.pkp2nx.com](https://discord.pkp2nx.com): 
 
 Todas as alterações, correções e problemas conhecidos estão no
 [changelog](CHANGELOG.md#pkp14) (em inglês).
+
+### Problemas conhecidos no PKP1.4
+
+- **Frame Generation (geração de fotogramas):** Muitos dos fotogramas adicionais nunca chegam ao
+  ecrã, por isso o movimento é menos fluido do que deveria. A função continua a ser experimental e
+  está desligada por predefinição.
+- **Definições de imagem personalizadas:** Depois de escolheres **Custom**, a aplicação pode
+  continuar a mostrar **Steady Speed** como opção em uso. As tuas definições estão guardadas e
+  funcionam. Só a etiqueta está errada.
+- **Editor de jogos guardados:** É difícil de encontrar. Abre **Saves**, seleciona uma cópia de
+  segurança e escolhe **Edit a Copy of It**. Para jogares com as tuas alterações, restaura a cópia
+  editada.
+- **Ecrã de carregamento:** As opções Ditto, Light, Dark e Off estão muito em baixo na página
+  **Extras**, em **Loading Screen**.
+- **Mac:** A transferência do PKP1.4 para Mac ainda não está pronta.
+
+### Em curso para o PKP1.4.1
+
+- **Frame Generation mais fluida:** Uma correção está a ser testada nas nossas consolas.
+- **Definições de imagem personalizadas:** Corrigido e a funcionar na nossa Switch V1.
+- **Editor de jogos guardados mais fácil:** Passa a ter um lugar próprio em **Extras** e menos
+  passos.
+- **Nomes mais claros:** **Picture** passa a chamar-se **Graphics Settings**, e **This App** passa
+  a chamar-se **App Settings**.
+- **Melhor ampliação da imagem:** Procuramos um método mais leve, com uma imagem mais limpa.
+- **Suporte para rato:** Estamos a trabalhar para que possas usar um rato USB no jogo com a
+  consola na base.
+
+Os planos podem mudar antes do lançamento.
 
 <a id="updating-to-pkp14"></a>
 ## Atualizar para o PKP1.4

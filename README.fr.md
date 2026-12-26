@@ -1,4 +1,4 @@
-<!-- i18n source: 0424dd4da1838a92c5fb9e03e18d781d9ac90d576525d3b38bb020370d6f0631 -->
+<!-- i18n source: 9889860494c8b554444942f35d4708bf5e3390c13befa4429a9ec1fb87c53ab4 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -84,6 +84,36 @@ Rejoignez le Discord NX2NX1 sur [discord.pkp2nx.com](https://discord.pkp2nx.com)
 
 Tous les changements, corrections et problèmes connus sont dans le
 [changelog](CHANGELOG.md#pkp14) (en anglais).
+
+### Problèmes connus dans PKP1.4
+
+- **Frame Generation (génération d'images) :** Beaucoup des images supplémentaires n'arrivent
+  jamais à l'écran. Les mouvements sont donc moins fluides qu'ils ne devraient l'être. La fonction
+  reste expérimentale et désactivée par défaut.
+- **Réglages d'image personnalisés :** Après avoir choisi **Custom**, l'application peut encore
+  afficher **Steady Speed** comme réglage actif. Vos réglages sont enregistrés et fonctionnent.
+  Seul l'affichage est faux.
+- **Éditeur de sauvegarde :** Il est difficile à trouver. Ouvrez **Saves**, sélectionnez une copie
+  de sauvegarde, puis choisissez **Edit a Copy of It**. Pour jouer avec vos modifications,
+  restaurez la copie modifiée.
+- **Écran de chargement :** Les choix Ditto, Light, Dark et Off se trouvent tout en bas de la page
+  **Extras**, sous **Loading Screen**.
+- **Mac :** Le téléchargement pour Mac de PKP1.4 n'est pas encore prêt.
+
+### En cours pour PKP1.4.1
+
+- **Frame Generation plus fluide :** Une correction est en cours de test sur nos consoles.
+- **Réglages d'image personnalisés :** Corrigé et fonctionnel sur notre Switch V1.
+- **Éditeur de sauvegarde plus simple :** Il aura sa propre place dans **Extras** et demandera
+  moins d'étapes.
+- **Noms plus clairs :** **Picture** devient **Graphics Settings**, et **This App** devient **App
+  Settings**.
+- **Meilleure mise à l'échelle :** Nous cherchons une méthode plus légère qui donne une image plus
+  nette.
+- **Prise en charge de la souris :** Nous travaillons à l'utilisation d'une souris USB dans le jeu
+  lorsque la console est dans sa station d'accueil.
+
+Ces projets peuvent changer avant la sortie.
 
 <a id="updating-to-pkp14"></a>
 ## Passer à PKP1.4

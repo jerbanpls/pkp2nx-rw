@@ -1,4 +1,4 @@
-<!-- i18n source: 0424dd4da1838a92c5fb9e03e18d781d9ac90d576525d3b38bb020370d6f0631 -->
+<!-- i18n source: 9889860494c8b554444942f35d4708bf5e3390c13befa4429a9ec1fb87c53ab4 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -80,6 +80,35 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
 
 Semua perubahan, perbaikan, dan masalah yang diketahui ada di [changelog](CHANGELOG.md#pkp14)
 (bahasa Inggris).
+
+### Masalah yang Diketahui di PKP1.4
+
+- **Frame Generation (pembuatan frame tambahan):** Banyak frame tambahan tidak pernah sampai ke
+  layar, sehingga gerakan kurang mulus dari yang seharusnya. Fitur ini masih eksperimental dan
+  nonaktif secara bawaan.
+- **Pengaturan gambar kustom:** Setelah kamu memilih **Custom**, aplikasi mungkin masih
+  menampilkan **Steady Speed** sebagai pilihan yang dipakai. Pengaturanmu tersimpan dan berfungsi.
+  Hanya labelnya yang salah.
+- **Editor save:** Fitur ini sulit ditemukan. Buka **Saves**, pilih sebuah cadangan, lalu pilih
+  **Edit a Copy of It**. Untuk bermain dengan perubahanmu, pulihkan salinan yang sudah diedit.
+- **Layar pemuatan:** Pilihan Ditto, Light, Dark, dan Off ada jauh di bagian bawah halaman
+  **Extras**, di bawah **Loading Screen**.
+- **Mac:** Unduhan PKP1.4 untuk Mac belum siap.
+
+### Sedang Dikerjakan untuk PKP1.4.1
+
+- **Frame Generation yang lebih mulus:** Perbaikannya sedang diuji di konsol kami.
+- **Pengaturan gambar kustom:** Sudah diperbaiki dan berfungsi di Switch V1 kami.
+- **Editor save yang lebih mudah:** Editor ini mendapat tempat sendiri di **Extras** dengan lebih
+  sedikit langkah.
+- **Nama yang lebih jelas:** **Picture** menjadi **Graphics Settings**, dan **This App** menjadi
+  **App Settings**.
+- **Upscaling yang lebih baik:** Kami mencari metode yang lebih ringan dengan gambar yang lebih
+  bersih.
+- **Dukungan mouse:** Kami sedang mengerjakan penggunaan mouse USB di dalam game saat konsol
+  berada di dock.
+
+Rencana dapat berubah sebelum rilis.
 
 <a id="updating-to-pkp14"></a>
 ## Memperbarui ke PKP1.4

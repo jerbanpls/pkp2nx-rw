@@ -82,6 +82,31 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 
 Every change, fix, and known issue is in the [changelog](CHANGELOG.md#pkp14).
 
+### Known Issues in PKP1.4
+
+- **Frame Generation:** Many of the extra frames never reach the screen, so motion is less smooth
+  than it should be. It is still experimental and off by default.
+- **Custom Picture Settings:** After you choose **Custom**, the app may still show **Steady
+  Speed** as in use. Your settings are saved and work. Only the label is wrong.
+- **Save Editor:** It is hard to find. Go to **Saves**, select a backup, and then choose **Edit a
+  Copy of It**. To play with your changes, restore the edited copy.
+- **Loading Screen:** The Ditto, Light, Dark, and Off choices are far down the **Extras** page,
+  under **Loading Screen**.
+- **Mac:** The Mac download for PKP1.4 is not ready yet.
+
+### In Progress for PKP1.4.1
+
+- **Smoother Frame Generation:** A fix is being tested on our consoles.
+- **Custom Picture Settings:** Fixed and working on our Switch V1.
+- **Easier Save Editor:** It gets its own place in **Extras** and fewer steps.
+- **Clearer Names:** **Picture** becomes **Graphics Settings**, and **This App** becomes **App
+  Settings**.
+- **Better Upscaling:** We are looking for a lighter method with a cleaner picture.
+- **Mouse Support:** We are working on using a USB mouse in the game while the console is in its
+  dock.
+
+Plans can change before release.
+
 ## Updating to PKP1.4
 
 Your save, settings, and finished shader pack are kept. Back up your save with **JKSV** first anyway

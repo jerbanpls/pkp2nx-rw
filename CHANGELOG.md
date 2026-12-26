@@ -140,9 +140,16 @@ license notice is still included with every download.
 
 ### Known Issues
 
+- **Frame Generation:** Many of the extra frames never reach the screen, so motion is less smooth
+  than it should be. It is still experimental and off by default.
+- **Custom Picture Settings:** After you choose **Custom**, the app may still show **Steady
+  Speed** as in use. Your settings are saved and work. Only the label is wrong.
 - **Loading Pauses:** The game may pause for about 0.5 to 1.5 seconds when a new area loads.
-- **Save Editor:** The editor is experimental. It changes a copy of your backup, never the
-  original, but you should keep a JKSV backup as well.
+- **Save Editor:** It is hard to find. Go to **Saves**, select a backup, and then choose **Edit a
+  Copy of It**. To play with your changes, restore the edited copy. The editor is experimental. It
+  changes a copy of your backup, never the original, but you should keep a JKSV backup as well.
+- **Loading Screen:** The Ditto, Light, Dark, and Off choices are far down the **Extras** page,
+  under **Loading Screen**.
 - **Firmware 19.0.1:** The game may stop at startup. Updating to 22.5.0 fixed this on the console
   we tested. Before updating, make sure your version of Atmosphère supports the new firmware.
 - **Firmware 20.5.0:** Consoles on this version cannot connect to a console on 22.5.0 for Link Play
@@ -153,7 +160,21 @@ license notice is still included with every download.
   default. If you have one of these consoles, please send us your log.
 - **Game Version 2.0.1a:** Mods, extra settings tabs, and updates on the console require version
   3.0.0.
-- **Mac:** The Mac app gets little testing. The file window fix above has not been tried on a Mac yet.
+- **Mac:** The Mac download for PKP1.4 is not ready yet. The Mac app gets little testing. The file
+  window fix above has not been tried on a Mac yet.
+
+### In Progress for PKP1.4.1
+
+- **Smoother Frame Generation:** A fix is being tested on our consoles.
+- **Custom Picture Settings:** Fixed and working on our Switch V1.
+- **Easier Save Editor:** It gets its own place in **Extras** and fewer steps.
+- **Clearer Names:** **Picture** becomes **Graphics Settings**, and **This App** becomes **App
+  Settings**.
+- **Better Upscaling:** We are looking for a lighter method with a cleaner picture.
+- **Mouse Support:** We are working on using a USB mouse in the game while the console is in its
+  dock.
+
+Plans can change before release.
 
 ### Need Help?
 
