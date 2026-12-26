@@ -480,7 +480,7 @@ class GameTab : public Page
         // What the settings call them, in the order of the words.
         static constexpr uint32_t CORE[] = {O2N_CORE3_OFF, O2N_CORE3_SERVICE, O2N_CORE3_SHARED, O2N_CORE3_ON};
         addChoice(
-            "4th CPU core", {"Off", "PKP2NX only", "PKP2NX and the game's helpers", "PKP2NX and the game"},
+            "4th CPU core", {"Off", "PKP2NX only", "Shared with the game", "If the game asks"},
             [this] {
                 const auto* at = std::find(std::begin(CORE), std::end(CORE), cfg.fourth_core);
                 return at == std::end(CORE) ? 0u : static_cast<uint32_t>(at - CORE);
@@ -490,9 +490,9 @@ class GameTab : public Page
                 cfg.chosen |= O2N_CHOSE_FOURTH_CORE;
             },
             always("A Switch 1 game normally uses three of the console's four cores. PKP2NX only: our graphics "
-                   "work runs on the fourth, so the game has the others to itself. With the game's helpers: the game's background "
-                   "work may use it too, for more frames where the processor is the limit. Clock speeds stay "
-                   "the same"));
+                   "work runs on the fourth, so the game has the others to itself. Shared with the game: the "
+                   "game's background work may use it too, for more frames where the processor is the limit. "
+                   "Clock speeds stay the same"));
     }
 
     void addEvents()

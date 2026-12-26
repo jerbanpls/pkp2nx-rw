@@ -78,7 +78,7 @@ console's normal clocks the size counts for more: 16.2 frames a second at
 | Setting | Does | Does not |
 |---|---|---|
 | RAM compression | When memory runs short, packs away memory the game is not using, with short pauses. | Add memory, or change anything while memory is not short. |
-| 4th CPU core | Lets part of the work run on the console's 4th core, which a Switch 1 game normally cannot use. *PKP2NX only*: our graphics work. *PKP2NX and the game*: also threads of the game that ask for it. | Change clock speeds. |
+| 4th CPU core | Lets part of the work run on the console's 4th core, which a Switch 1 game normally cannot use. *PKP2NX only*: our graphics work. *Shared with the game*: also the game's background work, for more frames where the processor is the limit. *If the game asks*: also threads of the game that ask for it. | Change clock speeds. |
 
 ## Extras: Events and Extras
 
