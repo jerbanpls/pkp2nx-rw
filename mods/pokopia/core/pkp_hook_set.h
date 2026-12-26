@@ -14,6 +14,7 @@ public:
     uint32_t add_inline(uint64_t addr, InlineHookFn fn, void* user = nullptr) { return keep(hook_add_inline(addr, fn, user)); }
     uint32_t add_mid(uint64_t addr, SiteHookFn fn, void* user = nullptr) { return keep(hook_add_mid(addr, fn, user)); }
     uint32_t add_entry(uint64_t addr, SiteHookFn fn, void* user = nullptr) { return keep(hook_add_entry(addr, fn, user)); }
+    uint32_t add_call(uint64_t addr, SiteHookFn fn, void* user = nullptr) { return keep(hook_add_call(addr, fn, user)); }
     bool remove(uint32_t id) { return hook_remove(id); }
     void clear() {
         for (size_t i = 0; i < n_; ++i) hook_remove(ids_[i]);

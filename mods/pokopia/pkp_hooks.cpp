@@ -9,7 +9,7 @@
 namespace nxrt {
 namespace {
 
-enum class Kind : uint8_t { Entry, Mid, Inline };
+enum class Kind : uint8_t { Entry, Mid, Call, Inline };
 
 struct Slot {
     Kind kind;
@@ -33,6 +33,7 @@ int trampoline(O2nModCtx* c, uint64_t addr, void* user) {
     const int handled = s.site(c, addr, s.user);
     if (!handled) return O2N_MOD_CONTINUE;
     if (s.kind == Kind::Entry) return O2N_MOD_RETURN;   // at a function's first instruction: return to its caller with x0 / v0
+    if (s.kind == Kind::Call) return O2N_MOD_SKIP;      // on a bl: the call is left out, x0 / v0 are its answer
     // Switch port: a midhook's "handled" (upstream game-layer: the rest of the function is done) has no native equivalent: mid-function, x30 and
     // sp are not the caller's, so a return from here would jump to a stale address. Go on with the function and say so once.
     static bool said;
@@ -52,7 +53,7 @@ uint32_t add(Kind kind, uint64_t addr, SiteHookFn site, InlineHookFn inl, void* 
     const uint32_t word = g_host->main_word(static_cast<uint32_t>(addr - base));
     Slot& s = g_slots[g_n];
     s = Slot{kind, false, site, inl, user};
-    static const char* const kNames[] = {"entry hook", "mid hook", "inline hook"};
+    static const char* const kNames[] = {"entry hook", "mid hook", "call hook", "inline hook"};
     if (!g_host->hook(static_cast<uint32_t>(addr - base), word, &trampoline, &s, kNames[static_cast<int>(kind)])) return 0;
     return ++g_n;
 }
@@ -61,6 +62,7 @@ uint32_t add(Kind kind, uint64_t addr, SiteHookFn site, InlineHookFn inl, void* 
 
 uint32_t hook_add_entry(uint64_t addr, SiteHookFn fn, void* user) { return add(Kind::Entry, addr, fn, nullptr, user); }
 uint32_t hook_add_mid(uint64_t addr, SiteHookFn fn, void* user) { return add(Kind::Mid, addr, fn, nullptr, user); }
+uint32_t hook_add_call(uint64_t addr, SiteHookFn fn, void* user) { return add(Kind::Call, addr, fn, nullptr, user); }
 uint32_t hook_add_inline(uint64_t addr, InlineHookFn fn, void* user) { return add(Kind::Inline, addr, nullptr, fn, user); }
 
 bool hook_remove(uint32_t id) {

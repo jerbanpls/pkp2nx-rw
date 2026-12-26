@@ -39,6 +39,7 @@ namespace finish_craft { PKP_FEATURE(kFinishCraftFeature) }
 namespace title_continue { PKP_FEATURE(kTitleContinueFeature) }
 namespace text_speed { PKP_FEATURE(kTextSpeedFeature) }
 namespace day_length { PKP_FEATURE(kDayLengthFeature) }   // Longer days (Testing tab)
+PKP_FEATURE(kGameFixesFeature)   // bugs of game 3.0.0 itself, always on
 PKP_FEATURE(kVibTraceFeature)   // rumble check: log only, kept for later; out of the list while rumble is on hold
 #undef PKP_FEATURE
 }  // namespace nxrt::games::pkp
@@ -54,7 +55,7 @@ constexpr uint8_t kMain300[16] = {0x24, 0xb7, 0xf2, 0x79, 0x35, 0x53, 0xd9, 0xd2
 // The key guide first (sort, save and craft search are its clients), the Settings tab last.
 const Feature* const kFeatures[] = {
     &key_guide::kKeyGuideFeature, &kJumpFeature, &kAimFeature, &kSortFeature, &kSaveNowFeature, &kItemEditFeature,
-    &kCraftFeature, &kBoxTabsFeature, &kCraftRangeFeature, &kCheatsFeature, &kLinkInteractFeature, &kNetBannerFeature, &kHttpFeature, &skip_build::kSkipBuildFeature, &finish_craft::kFinishCraftFeature, &title_continue::kTitleContinueFeature, &text_speed::kTextSpeedFeature, &kWalkSpeedFeature, &day_length::kDayLengthFeature, &kOptionsFeature,
+    &kCraftFeature, &kBoxTabsFeature, &kCraftRangeFeature, &kCheatsFeature, &kLinkInteractFeature, &kNetBannerFeature, &kHttpFeature, &skip_build::kSkipBuildFeature, &finish_craft::kFinishCraftFeature, &title_continue::kTitleContinueFeature, &text_speed::kTextSpeedFeature, &kWalkSpeedFeature, &day_length::kDayLengthFeature, &kGameFixesFeature, &kOptionsFeature,
 };
 constexpr size_t kCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
 
