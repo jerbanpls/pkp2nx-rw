@@ -120,7 +120,6 @@ license notice is still included with every download.
 - Choosing **Game's Own** weather now stops rain you turned on earlier.
 - The Sound tab has its correct name and icon again, and the game's own handy bag setting has
   returned.
-- Restoring a save now stops safely if the SD card is too full to back up your current save.
 
 #### In the Desktop App
 
