@@ -114,7 +114,7 @@ class RunSettings
 
 const char* nameOf(Way way)
 {
-    return way == Way::Steady ? "Steady Speed" : way == Way::Sharp ? "Always Sharp" : "Custom";
+    return way == Way::Steady ? "Prioritize Performance" : way == Way::Sharp ? "Prioritize Graphics" : "Custom";
 }
 
 const char* aboutWay(Way way)

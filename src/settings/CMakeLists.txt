@@ -182,7 +182,7 @@ add_custom_command(OUTPUT "${O2N_RESCUE_NRO}"
 # (update.cpp, prepareMove).
 add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/PKP2NX.nro"
     COMMAND ${CMAKE_COMMAND} -E copy "${O2N_RESCUE_NRO}" "${O2N_RES}/rescue/PKP2NX-Rescue.nro"
-    COMMAND ${NX_NACPTOOL_EXE} --create "PKP2NX" "PKP2NX, based on Ounce2NX" "${O2N_VERSION}"
+    COMMAND ${NX_NACPTOOL_EXE} --create "PKP2NX" "Jerbanpls" "${O2N_VERSION}"
             o2n-settings.nacp
     COMMAND ${NX_ELF2NRO_EXE} o2n-settings.elf PKP2NX.nro --icon=${O2N_ICON} --nacp=o2n-settings.nacp
             --romfsdir=${O2N_RES}
