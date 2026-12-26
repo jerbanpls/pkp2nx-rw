@@ -20,29 +20,20 @@ awk -v heading="## $version" '
 }
 echo
 cat <<'EOF'
-### How do I update?
+### Which File Do I Need?
 
-From PKP1.2 on, the Switch side updates itself: open the PKP2NX app in the
-homebrew menu, then **System → Updates**. **Undo last update** puts the
-previous files back until you press **Keep this update**. Coming from PKP1.1,
-install PKP1.2 or newer once with the desktop app. When a release's notes
-above say it needs the PC (as PKP1.3 does), follow those steps instead. Source code and every
-release stay here on GitHub for anyone who prefers updating by hand.
-
-### Which file do I need?
-
-Only one: the desktop app for your computer. It copies the Switch files to
+You need only one file: the desktop app for your computer. It copies the Switch files to
 your console for you.
 
-| File | What it is | Who it is for |
+| File | What It Is | Who It Is For |
 | --- | --- | --- |
-| `PKP2NX-windows-x86_64.zip` | The desktop app for Windows (64-bit). Unzip it to a short path such as `C:\PKP2NX` and run `bin\pkp2nx-gui.exe`. | Windows: start here. |
-| `PKP2NX-x86_64.AppImage` | The desktop app for Linux (x86-64). It also runs in WSL2 on Windows. | Linux, and Windows users for whom the Windows app does not work. |
-| `PKP2NX-macos-arm64.zip` | The desktop app for Macs with Apple silicon. It can be added a little after the other files, when GitHub has no Mac build machine free. | Mac. |
-| `PKP2NX.nro`, `pkp2nx-game.nso` | The Switch files: the PKP2NX settings app and the game's runtime. | Nobody needs to download these: the desktop app copies them and the console's Updates page downloads them. |
-| `pkp2nx-switch-update.json`, `pkp2nx-switch-update.json.sig` | The signed list of Switch files that the console's Updates page checks. | Used by the console on its own. |
-| `pkp2nx-toolkit-linux-x86_64.zip`, `pkp2nx-toolkit-windows-x86_64.zip`, `pkp2nx-toolkit-macos-arm64.zip` | The command-line tools without the window, and their licenses. | Scripting or building the app yourself. Not needed with the desktop app. |
-| `SHA256SUMS` | The checksum of every file. | Checking a download. |
-| `SHA256SUMS.sig` | The signature of `SHA256SUMS`, made with PKP2NX's key. | Used by the desktop app when it updates itself. |
-| `hacbrewpack-source-*.zip` | The source of hacBrewPack (GPL-2.0), which the app includes. | Provided for its license. Not needed to use PKP2NX. |
+| `PKP2NX-windows-x86_64.zip` | The desktop app for Windows (64-bit). Extract it to a short path such as `C:\PKP2NX`, then run `bin\pkp2nx-gui.exe`. | Windows users |
+| `PKP2NX-x86_64.AppImage` | The desktop app for Linux (x86-64). It also runs in WSL2 on Windows. | Linux users, and Windows users who cannot run the Windows app |
+| `PKP2NX-macos-arm64.zip` | The desktop app for Macs with Apple silicon. It may be added shortly after the other files. | Mac users |
+| `PKP2NX.nro`, `pkp2nx-game.nso` | The Switch files: the PKP2NX app and the game's runtime. | No download needed. The desktop app and the console's Updates page get them for you. |
+| `pkp2nx-switch-update.json`, `pkp2nx-switch-update.json.sig` | The signed list of Switch files. | Used automatically by the console's Updates page |
+| `pkp2nx-toolkit-linux-x86_64.zip`, `pkp2nx-toolkit-windows-x86_64.zip`, `pkp2nx-toolkit-macos-arm64.zip` | The command-line tools and their licenses. | Advanced users who write scripts or build the app themselves |
+| `SHA256SUMS` | The checksum of every file. | Anyone who wants to verify a download |
+| `SHA256SUMS.sig` | The signature of `SHA256SUMS`, made with PKP2NX's key. | Used automatically by the desktop app when it updates |
+| `hacbrewpack-source-*.zip` | The source code of hacBrewPack (GPL-2.0), which is included in the app. | Provided for its license. Not needed to use PKP2NX. |
 EOF

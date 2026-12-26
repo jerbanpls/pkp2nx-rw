@@ -6,106 +6,113 @@ released.
 
 ## PKP1.4
 
-**Happy holidays! This is the big one we have been wrapping.** Put the kettle on, get
-comfortable, and let your town enjoy its presents.
+**Happy holidays from PKP2NX!** This is our biggest update yet, just in time for some cozy
+winter building.
 
 You must own the game and supply your own dump. No game data is included.
 
-**Both apps are redesigned, your saves are managed inside them, and the Switch app
-now installs the game itself.** PKP2NX has also been rewritten for Pokopia.
-This list covers everything since PKP1.3.2, including the test builds.
+Both apps have been redesigned, you can now manage your saves inside them, and the Switch
+app can install the game itself. PKP2NX has also been rewritten for Pokopia. This list
+covers everything since PKP1.3.2, including the test builds.
 
-### How to update
+### How to Update
 
-1. **Back up your save** with JKSV (homebrew menu → JKSV → Pokopia → back up).
-2. **On the Switch:** open the PKP2NX app, then **System → Updates**.
-3. **On your computer:** open the desktop app and accept its update, or download it below.
-4. **If you use Link Play:** in the desktop app, press **Prepare Pokopia**, then **Copy and
-   install**. Then open the PKP2NX app on the Switch and press **Install**. Do this for every console you play
-   with: one that still has the old title cannot see one that has the new title.
+1. **Back up your save** with JKSV (Homebrew Menu → JKSV → Pokopia → Back Up).
+2. **On your Switch:** Open the PKP2NX app, then go to **System → Updates**.
+3. **On your computer:** Open the desktop app and accept its update, or download it below.
+4. **If you use Link Play:** In the desktop app, select **Prepare Pokopia**, then **Copy and
+   Install**. Next, open the PKP2NX app on your Switch and select **Install**. Do this on every
+   console you play with. Consoles with the old title cannot see consoles with the new one.
 
-Your save, your settings and your finished shader pack stay. You do not need to build
-the shader pack again.
+Your save, settings, and finished shader pack are kept. You do not need to rebuild the
+shader pack.
 
-**Coming from PKP1.2.3 or older?** Do the
+**Updating from PKP1.2.3 or older?** Follow the
 [PKP1.3 steps](https://pkp2nx.com/install#update-13) once first.
 
-### Under the tree: what's new
+### What's New
 
-- **New look for both apps**, light or dark. The desktop app's first page shows your next step.
-- **Saves page.** Back up, restore and delete saves on the Switch without another program.
-  Your current save is backed up before every restore. The desktop app can copy backups to
+- **New Look:** Both apps have a new design with light and dark modes. The desktop app's first
+  page shows your next step.
+- **Saves Page:** Back up, restore, and delete saves on your Switch without another app. Your
+  current save is backed up before every restore. The desktop app can also copy backups to
   your computer.
-- **Install from the PKP2NX app.** You no longer need a separate installer for the title your
-  desktop app makes.
-- **Loading screen** in place of the black screen at the start: Ditto, Light, Dark or Off.
-- **Skip the title** (Mods tab, off by default) goes straight to your save.
-- **New save editor layout** (experimental). Separate pages for player, bag, villagers, moves,
-  wheels and catalog, with names for items and villagers.
+- **Built-In Installer:** The PKP2NX app installs the title made by your desktop app, so you no
+  longer need a separate installer.
+- **Loading Screen:** Choose Ditto, Light, Dark, or Off instead of a black screen at startup.
+- **Skip the Title:** Go straight to your save. This is off by default in the Mods tab.
+- **New Save Editor Layout (Experimental):** The player, bag, villagers, moves, wheels, and
+  catalog each have their own page. Items and villagers are now listed by name.
 
-### Faster than a sleigh
+### Performance
 
-- **Shorter start.** From the second start on, a Switch Lite reached the title in about
-  74 seconds instead of 112. Your cocoa stays warmer, too.
-- **Shader pack builds take less time:** about 40% less on a small Windows laptop with four
+- **Faster Startup:** After the first launch, a Switch Lite reached the title screen in about
+  74 seconds, down from 112.
+- **Faster Shader Builds:** Builds took about 40% less time on a small Windows laptop with four
   processor threads.
-- **Your computer stays usable during a build.** It leaves memory and processor time for
-  your other programs, and waits when memory runs low.
-- **Shader work files take far less space on exFAT drives:** about 8 GB instead of up to 60 GB.
+- **Lighter on Your Computer:** Shader builds leave memory and processing power for your other
+  programs, and they wait when memory runs low.
+- **Less Disk Space on exFAT Drives:** Shader work files use about 8 GB, down from as much as
+  60 GB.
 
-### Rewrapped: what changed
+### Changes
 
-- **Clearer settings.** Each one says what it does, and what it costs in speed where we measured it.
-- **Complete the catalog** is now four separate choices: recipes, Pokedex, habitats and cooking.
-- **Learn all moves** also teaches Strength, and Waterfall once you know Surf.
-- **Building time skip** moved to the Cheats tab.
-- **The desktop app checks for updates only when you ask.** You can turn on **Check at start**
-  in Settings.
+- **Clearer Settings:** Each setting explains what it does and, where we measured it, how it
+  affects performance.
+- **Complete the Catalog:** This is now four separate options: recipes, Pokédex, habitats, and
+  cooking.
+- **Learn All Moves:** This now includes Strength, as well as Waterfall once you know Surf.
+- **Building Time Skip:** This option has moved to the Cheats tab.
+- **Desktop App Updates:** The app now checks for updates only when you ask. To check
+  automatically, turn on **Check at Start** in Settings.
 
-### Off the naughty list: what's fixed
+### Fixes
 
-**In the game**
-- **Crafting range** now counts items in the Portal Pod, at any distance (#19).
-  Even from the North Pole.
-- **Refill PP** fills up to your real maximum.
-- **Add item** uses only the bag slots you have unlocked, and marks recipes so you can tell them
-  from the item with the same name.
-- "Save" no longer appears where "Search" belongs in the Pokedex and the crafting search (#18).
-- **Inventory auto-sort** stays on after you turn it on.
-- Texture detail **Full** no longer gets stuck on the loading screen.
-- The Sound tab has its right name and icon again, and the game's own handy bag setting is back.
+#### In the Game
 
-**In the desktop app**
-- A 3.0.0 update kept separately from the base game is accepted.
-- A copy that loses its connection continues where it stopped. A full SD card or a wrong
-  password is explained in plain words.
-- The window fits on small laptop screens.
-- Copied activity logs no longer show the name of your home folder.
+- **Crafting Range** now counts items in the Portal Pod at any distance (#19).
+- **Refill PP** now restores PP to your actual maximum.
+- **Add Item** now uses only unlocked bag slots. Recipes are labeled so you can tell them apart
+  from items with the same name.
+- "Save" no longer replaces "Search" in the Pokédex and crafting search (#18).
+- **Inventory Auto-Sort** now stays on after you enable it.
+- Setting **Texture Detail** to Full no longer causes the game to get stuck on the loading screen.
+- The Sound tab has its correct name and icon again, and the game's own handy bag setting has
+  returned.
 
-### Still on our wish list: known issues
+#### In the Desktop App
 
-- **Short pauses when a new area loads**, usually about half a second to a second and a half.
-- **The save editor is experimental.** It changes a copy of your backup, never the original. Keep
-  a JKSV backup as well.
-- **Firmware 19.0.1:** the game may stop at the start. It started on the same console after an
-  update to 22.5.0. Check that your Atmosphère supports a firmware before you update to it.
-- **Firmware 20.5.0** cannot connect to a console on 22.5.0 for Link Play or Cloud Islands.
-- **Link Play** is tested with two consoles on the same home Wi-Fi, using `ldn_mitm`. More
-  players are untested.
-- **Docked play and the OLED model** are untested.
-- **Consoles fitted with 8 GB of memory** are untested. **Extra memory** is off by default. If
-  you have such a console, please send us your log.
-- **Game version 2.0.1a** has no mods, no extra settings tabs and no updates on the console.
-  Those need 3.0.0.
-- **Mac:** we have no reports from a real Mac yet.
+- The app now accepts a 3.0.0 update stored separately from the base game.
+- If the connection drops while copying, the copy continues where it stopped.
+- Error messages now clearly explain a full SD card or an incorrect password.
+- The window now fits on small laptop screens.
+- Copied activity logs no longer include the name of your home folder.
 
-**Something wrong?** Open an issue here and attach
-`/switch/pkp2nx/games/pokopia/logs/last.log`, or `prev.log` after a crash. **System →
-Updates → Undo last update** brings back your previous version, until you press
-**Keep this update**.
+### Known Issues
 
-Thank you to everyone who tested, reported bugs and sent logs this year. You are the reason
-this list is so long. Warm holidays, and happy building!
+- **Loading Pauses:** The game may pause for about 0.5 to 1.5 seconds when a new area loads.
+- **Save Editor:** The editor is experimental. It changes a copy of your backup, never the
+  original, but you should keep a JKSV backup as well.
+- **Firmware 19.0.1:** The game may stop at startup. Updating to 22.5.0 fixed this on the console
+  we tested. Before updating, make sure your version of Atmosphère supports the new firmware.
+- **Firmware 20.5.0:** Consoles on this version cannot connect to a console on 22.5.0 for Link Play
+  or Cloud Islands.
+- **Link Play:** We have tested only two consoles on the same home Wi-Fi network using `ldn_mitm`.
+- **Docked Mode and OLED Models:** These have not been tested.
+- **Consoles Modified With 8 GB of Memory:** These have not been tested. **Extra Memory** is off by
+  default. If you have one of these consoles, please send us your log.
+- **Game Version 2.0.1a:** Mods, extra settings tabs, and updates on the console require version
+  3.0.0.
+- **Mac:** We have not received any reports from Mac users yet.
+
+### Need Help?
+
+Open an issue on GitHub and attach `/switch/pkp2nx/games/pokopia/logs/last.log`. If the game
+crashed, attach `prev.log` from the same folder instead. To return to your previous version,
+go to **System → Updates → Undo Last Update** before you select **Keep This Update**.
+
+Thank you to everyone who tested builds, reported bugs, and sent logs this year. Have a safe
+and happy holiday season!
 
 ## PKP1.4-pre3
 
