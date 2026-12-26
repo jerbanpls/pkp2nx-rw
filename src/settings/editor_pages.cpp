@@ -250,7 +250,7 @@ void playerRows(Editor& editor, Rows& page)
     page.part("");
     page.row("Name", editor.save().common().player_name(), [&editor](brls::DetailCell* cell) {
         const std::string now = editor.save().common().player_name();
-        editor.askText("Player Name", "Up to 24 bytes: 24 plain letters, fewer with accents", 24, now,
+        editor.askText("Player Name", "Up to 24 letters. Accented and Asian letters take the room of 2 or 3", 24, now,
                        [&editor, cell](const std::string& name) {
                            editor.edit([&name](EditSession& of) { of.set_player_name(name); });
                            cell->setDetailText(editor.save().common().player_name());
@@ -260,11 +260,10 @@ void playerRows(Editor& editor, Rows& page)
         return page.line("Life Coins: not for this save");
     page.row("Life Coins", std::to_string(editor.save().common().life_coins()),
              [&editor](brls::DetailCell* cell) {
-                 editor.askNumber("Life Coins", "0 or more", 9, [&editor, cell](long coins) {
+                 editor.askNumber("Life Coins", "0 to " + std::to_string(save::kLifeCoinsMax), 6, [&editor, cell](long coins) {
                      editor.edit([coins](EditSession& of) {
-                         if (coins < 0 || coins > 999999999)
-                             throw save::SaveError("Enter a number from 0 to 999999999.");
-                         of.set_life_coins(static_cast<int32_t>(coins));
+                         // Too much for the field is too much for the game, too.
+                         of.set_life_coins(static_cast<int32_t>(std::clamp(coins, -1L, save::kLifeCoinsMax + 1L)));
                      });
                      cell->setDetailText(std::to_string(editor.save().common().life_coins()));
                  });
@@ -275,10 +274,11 @@ void playerRows(Editor& editor, Rows& page)
 
 void askHowMany(Editor& editor, int id)
 {
-    editor.askNumber("How Many? " + editor.names().item(id), "1 to 255", 3, [&editor, id](long count) {
+    editor.askNumber("How Many? " + editor.names().item(id), "1 to " + std::to_string(save::kStackMax), 2,
+                     [&editor, id](long count) {
         const bool done = editor.edit([&editor, id, count](EditSession& of) {
-            if (count < 1 || count > 255)
-                throw save::SaveError("Enter a number from 1 to 255.");
+            if (count < 1 || count > save::kStackMax)
+                throw save::SaveError("Enter a number from 1 to " + std::to_string(save::kStackMax) + ".");
             of.set_item(editor.slot, static_cast<uint16_t>(id), static_cast<int>(count));
         });
         if (done)

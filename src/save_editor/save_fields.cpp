@@ -161,8 +161,9 @@ void ItemSlot::set_id(uint16_t id)
 
 void ItemSlot::set(uint16_t id, int count)
 {
-    if (id > kItemIdMask || count < 0 || count > 255) {
-        fail("Choose an item and a count from 0 to 255.");
+    const bool as_it_is = id == this->id() && count == this->count();
+    if (id > kItemIdMask || count < 0 || (count > kStackMax && !as_it_is)) {
+        fail("Choose an item and a count from 0 to " + std::to_string(kStackMax) + ".");
     }
     if (id == 0 || count == 0) {
         std::memset(raw_, 0, kItemSize);
@@ -333,8 +334,8 @@ int32_t CommonSave::life_coins() const
 void CommonSave::set_life_coins(int32_t coins)
 {
     need(layout_->coins, "Life Coin editing");
-    if (coins < 0) {
-        fail("Life Coins cannot be negative.");
+    if (coins < 0 || coins > kLifeCoinsMax) {
+        fail("Enter Life Coins from 0 to " + std::to_string(kLifeCoinsMax) + ".");
     }
     wr32(at(layout_->coins, 4), uint32_t(coins));
 }

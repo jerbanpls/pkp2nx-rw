@@ -98,6 +98,9 @@ constexpr int kPokedexCount = 1024, kHabitatCount = 512, kHabitatSize = 12, kRec
               kRecipeSize = 6, kCookingCount = 101;
 constexpr int kPhotoHistorySize = 128, kFrameCount = 64, kFilterCount = 16;
 constexpr int kPaintColors = 18;
+// The game's own limits: one for every item, and the one its Life Coins setter keeps to.
+constexpr int kStackMax = 99;
+constexpr int32_t kLifeCoinsMax = 999999;
 
 struct ItemPaint {
     uint16_t color1 = 0, color2 = 0, color3 = 0, pattern = 0;
@@ -125,7 +128,7 @@ class ItemSlot
     void set_count(uint8_t c) { raw_[4] = c; }
     bool empty() const { return id() == 0; }
     // An item and count; 0 for either clears the slot. Another item drops
-    // the old item's variant and placement bits.
+    // the old item's variant and placement bits. A stack above kStackMax may only stay as it is.
     void set(uint16_t id, int count);
     int paint_count() const;
     bool allows_pattern() const;

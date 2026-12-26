@@ -114,12 +114,17 @@ static void test_items()
     ItemSlot item(b, nullptr, 0, false, none);
     item.set_raw_value(0x80000194);
     item.set_count(2);
-    item.set(404, 255);
+    item.set(404, 99);
     CHECK(item.raw_value() == 0x80000194u);
-    CHECK(item.count() == 255);
+    CHECK(item.count() == 99);
+    // The game's limit is 99; a larger stack that is there already may stay, not grow or shrink above it.
+    CHECK(throws([&] { item.set(404, 100); }));
+    item.set_count(200);
+    item.set(404, 200);
+    CHECK(item.count() == 200 && throws([&] { item.set(404, 150); }) && throws([&] { item.set(405, 200); }));
     item.set(1419, 1);
     CHECK(item.raw_value() == 1419u);
-    CHECK(throws([&] { item.set(1419, 256); }));
+    CHECK(throws([&] { item.set(1419, 100); }));
     item.set(1419, 0);
     CHECK(item.raw_value() == 0u && item.count() == 0);
     CHECK(throws([&] { item.set(0x2000, 1); }));
@@ -191,7 +196,7 @@ static void test_common_201()
     // PokoHex LifeCoinTests.EditAndRoundTripLifeCoins
     CHECK(s.has_coins() && s.life_coins() == 82930);
     s.set_life_coins(999999);
-    CHECK(throws([&] { s.set_life_coins(-1); }));
+    CHECK(throws([&] { s.set_life_coins(-1); }) && throws([&] { s.set_life_coins(1000000); }));
     CHECK(s.life_coins() == 999999);
 
     // Name: every copy equal to the old one changes, the other is kept.
