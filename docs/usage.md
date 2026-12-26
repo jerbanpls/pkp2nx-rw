@@ -219,7 +219,7 @@ only know the old folder.
 ## Copying by hand
 
 If you have a card reader, the tools can copy to it and check what they copy:
-in the desktop app choose **SD card folder** on the **Console** page, in a shell
+in the desktop app choose **SD card folder** on the **Connection** page, in a shell
 use `--via <card folder>`. That is easier than what follows, which is for doing
 all of it yourself.
 

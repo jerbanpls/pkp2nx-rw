@@ -22,7 +22,7 @@ body:
     attributes:
       label: PKP2NX version
       description: Settings app, System page.
-      placeholder: PKP1.3.2
+      placeholder: PKP1.4
     validations:
       required: true
   - type: dropdown

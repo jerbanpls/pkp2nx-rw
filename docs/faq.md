@@ -113,11 +113,10 @@ with the desktop app first. PKP1.3 needs the desktop app once (next question).
 PKP1.3 lets your save grow as the game needs instead of stopping at 64 MiB,
 which made saves fail once full (issue #5). The save sizes are part of the
 installed title, so the title is rebuilt once and installed again; your save is
-kept. With the desktop app: accept the update, open **Games → Pokopia**, build
-the **title**, press **Copy the title only**, then open **PKP2NX** in the Switch's
-homebrew menu and press **Install** (or install
-`/switch/pkp2nx/install/Pokopia.nsp` with your NSP installer). The Switch's **System → Updates** says this update needs the PC. Every step for
-each setup: [Updating to PKP1.3](../README.md#updating-to-pkp13).
+kept. With the desktop app: accept the update, select **Prepare Pokopia**, then **Copy and
+install**. Then open **PKP2NX** in the Switch's homebrew menu and press **Install** (or
+install `/switch/pkp2nx/install/Pokopia.nsp` with your NSP installer). Every step:
+[PKP1.3 steps](https://pkp2nx.com/install#update-13).
 
 ### My save failed with "not enough free storage space"
 
@@ -183,10 +182,10 @@ If it gives you trouble, the Linux app in WSL2 is the fallback
 
 ### The game crashed or looks wrong. How do I report it?
 
-1. In the PKP2NX app, open the game's **Troubleshooting** settings and turn on
-   **Log detail**.
+1. In the PKP2NX app, open **Something wrong?**, then **Troubleshooting**, and turn
+   on **Log detail**.
 2. Play until it happens again.
-3. Fetch the logs: in the desktop app on the **Console** page, or with
+3. Fetch the logs: in the desktop app under **Something wrong?**, or with
    `sdftp.py pull-logs`.
 4. Send `last.log` with your report. Never send game files.
 

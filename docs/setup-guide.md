@@ -139,7 +139,7 @@ and can cause boot crashes if they are outdated.
 ## Quick Troubleshooting
 
 - **Black screen on game launch:** The shader pack was not built or copied yet.
-  Run **Build the pack** -> **Copy what changed** in the desktop app.
+  Select **Prepare**, then **Copy and install** in the desktop app.
 - **Black screen or a stop at the start, with the shader pack copied:** Try these
   one at a time, and start the game again after each:
   1. **Start without background programs.** Turn off the ones you added
@@ -159,7 +159,7 @@ and can cause boot crashes if they are outdated.
      tested on 22.5.0. Before you update, make sure your Atmosphère and signature
      patches support the new version.
 - **Wrong icon or title name on HOME menu:** Open **PKP2NX** in Homebrew Menu ->
-  `System` -> **Check icons** -> clear the cache and reboot your Switch.
+  **Something wrong?** -> **Check icons** -> clear the cache and reboot your Switch.
 - **Atmosphère fatal crash in `boot2` right after updating:** Remove old
   `.kip` modules or mismatched `fusee.bin` / `hoc.kip` files so every CFW
   component comes from the same Atmosphère release.
@@ -167,5 +167,5 @@ and can cause boot crashes if they are outdated.
   `sdmc:/switch/pkp2nx/cloud_ca.der` and your NPLN host lines in
   `/atmosphere/hosts/emummc.txt` sit **above** `127.0.0.1 *nintendo*`.
 - **Something crashes or won't connect:** Open **PKP2NX** in Homebrew Menu ->
-  set **Log detail** to **Normal** -> trigger the issue -> use **Console -> Fetch logs**
+  **Something wrong?** -> **Troubleshooting** -> set **Log detail** to **Normal** -> trigger the issue -> use **Something wrong? -> Fetch logs**
   in the desktop app and inspect `last.log`.

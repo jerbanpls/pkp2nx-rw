@@ -14,12 +14,11 @@ file keys).
 | **Something wrong?** | The last run, logs, the HOME menu icons, repair of the title, recommended clocks; and on a page of their own **Reset**, **Troubleshooting**, **Details**, **Remove** |
 | **This app** | Colors, updates, about |
 
-Screenshots below are of the app's desktop build, not photos of a console. Some
-still show the app before its new look: the rows are the same.
+The pictures below come from the app running on a computer, not from a console.
 
-![The first page (placeholder title ID)](img/settings-top.png)
+![The first page](img/switch-home.png)
 
-![Graphics rows](img/settings-graphics.png)
+![Graphics settings](img/switch-picture.png)
 
 ## Picture: Graphics
 
@@ -73,6 +72,8 @@ limit in this town, which is why a smaller picture gains so little here. At the
 console's normal clocks the size counts for more: 16.2 frames a second at
 1280x720, 23.8 at 960x540 and 24.8 at 704x396, on the same Switch Lite.
 
+![Lighter shaders, texture detail and shadows](img/switch-more.png)
+
 ### Lighter shaders
 
 Under **Picture**, at the end of **Graphics**. Off by default. A shader is a
@@ -102,6 +103,8 @@ only the short list of changes.
 
 ## Extras: Memory and CPU
 
+![Memory and CPU settings](img/switch-cpu.png)
+
 | Setting | Does | Does not |
 |---|---|---|
 | RAM compression | When memory runs short, packs away memory the game is not using, with short pauses. | Add memory, or change anything while memory is not short. |
@@ -129,6 +132,8 @@ only the short list of changes.
   **Settings**, **Open Setup**.
 
 ## Saves
+
+![The Saves page](img/switch-saves.png)
 
 Back up your save, put a backup back, or edit a copy, without another app. Close the game first.
 
@@ -160,6 +165,8 @@ size.
 Turn these off if loading, the picture or stability gets worse. **Read ahead** and
 **Prepare graphics memory early** come from P4rfa1t/Ounce2NX (MIT); neither has a
 measured speed gain.
+
+![Experimental settings](img/switch-exp.png)
 
 | Setting | Does | Does not |
 |---|---|---|
@@ -198,10 +205,6 @@ or **Something wrong? → Fetch logs → Send logs** in the desktop app. Check t
 in your private `logs.ini` before confirming. Text logs can contain addresses and serial numbers.
 The receiver returns a report ID. Keep the configuration and reports private.
 
-![Memory and CPU rows](img/settings-memory-cpu.png)
-
-![Experimental section](img/settings-experimental.png)
-
 ## Updates (This app → Updates)
 
 Off until you turn it on; then it connects only when you press **Check for update**, and only to this
@@ -233,8 +236,6 @@ installed. You still press Install; settings closes, swaps the files and keeps t
 
 ## Troubleshooting (for bug reports; slows the game)
 
-![Troubleshooting rows](img/settings-troubleshooting.png)
-
 Leave these off to play. They exist so a log can show what went wrong:
 **Diagnostics**, **Per-draw GPU timing**, **Glitch capture**, **Log detail**,
 **System call log**, **Service call log**, **Start mode** and **Stop on
@@ -263,5 +264,3 @@ other clock settings. Stock clocks work. Overclocking is at your own risk, and
 how far memory goes varies by console. If the game crashes or the picture
 glitches, go back to stock. The same card is in the app, under
 **Something wrong?**.
-
-![The Recommended clocks card, in the app before its new look](img/settings-system-clocks.png)

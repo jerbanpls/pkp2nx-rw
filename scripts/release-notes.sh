@@ -8,13 +8,22 @@ set -euo pipefail
 version="${1:?usage: scripts/release-notes.sh <version>}"
 version="${version#v}"
 # The lines between "## <version>" and the next "## ", without empty ones at
-# either end. Nothing there: no release.
+# either end. Nothing there: no release. A wrapped line goes back to the one
+# before: GitHub shows a new line in a release as a new line.
 awk -v heading="## $version" '
     /^## / { inside = ($0 == heading && !seen); seen = seen || inside; next }
     !inside { next }
-    /[^ \t\r]/ { printf "%s%s\n", (any ? gap : ""), $0; any = 1; gap = ""; next }
+    /^ *```/ { code = !code; fence = 1 }
+    /[^ \t\r]/ {
+        text = $0
+        if (any && gap == "\n" && !code && !fence && !held && text !~ /^ *([-*+] |[0-9]+[.)] |[>|#])/) {
+            sub(/^ +/, "", text); gap = " "
+        }
+        printf "%s%s", (any ? gap : ""), text
+        any = 1; gap = "\n"; held = code || fence || text ~ /^ *[#|]/; fence = 0; next
+    }
     { gap = gap $0 "\n" }
-    END { exit !any }' "$(dirname "$0")/../CHANGELOG.md" || {
+    END { if (any) print ""; exit !any }' "$(dirname "$0")/../CHANGELOG.md" || {
     echo "release-notes: CHANGELOG.md has no list for $version" >&2
     exit 1
 }
