@@ -29,6 +29,7 @@ for. The others are kept in [`third_party/licenses/`](../third_party/licenses/RE
 - deko3d (zlib), for the graphics
 - libvpx (BSD-3-Clause), for movies, with nxnative's decoder protocol (MIT)
 - AMD's FSR 1 shaders (MIT)
+- Qualcomm's Snapdragon Game Super Resolution 1 shader (BSD-3-Clause)
 - lsfg-deko3d (GPL-3.0-or-later; its build files GPL-2.0-or-later), for frame
   generation. PalindromicBreadLoaf made it from Dolphin-NX's; ours is a
   copy from NetherSX2_nx (`third_party/lsfg-deko3d/SOURCE.txt` lists our

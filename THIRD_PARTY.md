@@ -11,6 +11,11 @@ optional Ed25519 C sources and headers. The upstream license is included.
 Upstream archive SHA-512
 `40904ada5c7ee4f7741733e38b69a30a4b0561cbffba5ffe7c2dce16136d540251ec0d9056ff606510d3b5b708fb8a40db7e0870d4a0b2dc17ba2bfb880f8965`.
 
+[Snapdragon Game Super Resolution 1](https://github.com/SnapdragonStudios/snapdragon-gsr)
+(BSD-3-Clause, commit d926f074bcb9d714e179f1ce0fcb9ee2eeb5074e) is ported to
+desktop GLSL in `games/pokopia/custom_shaders/6d2f81c04be7a935.glsl`. Its
+license is in `third_party/sgsr/LICENSE`.
+
 The Windows toolkit carries an unmodified prebuilt FFmpeg (LGPL-3.0, from
 [BtbN's FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45),
 `ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip`, SHA-256
