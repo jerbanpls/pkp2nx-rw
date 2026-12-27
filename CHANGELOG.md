@@ -103,7 +103,8 @@ there is nothing to set up.
 - **Game Version 3.0.1 and Newer:** Not supported yet. We are preparing PKP2NX for it. Stay on 3.0.0
   for now; its three fixes are already in PKP1.4.1. If you choose a newer update, the desktop app now tells you before it builds anything.
 - **Loading Pauses:** The game may pause for about 0.5 to 1.5 seconds when a new area loads.
-- **Docked Mode and OLED Models:** These have not been tested.
+- **Docked Mode:** We have not tested it ourselves, but a Discord member plays docked for many hours and reports no errors.
+- **OLED Models:** Not tried yet. They have the same chip and memory as the Switch V2, so PKP2NX should run the same.
 - **Everything Else:** The other known issues of [PKP1.4](../../releases/tag/vPKP1.4) still apply.
 
 ### Need Help?

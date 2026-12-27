@@ -1,4 +1,4 @@
-<!-- i18n source: bb6293dea49e2747eea5b5cdf789cf8977f591b6b3f556173f6bf4c1bc6ddef5 -->
+<!-- i18n source: bc748fcea132f0d76475e351da2f539cdbbb65af5775183f20edc635f1bf7b1b -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -300,8 +300,10 @@ Define a linha **Time zone** no separador Time do menu Mods para o fuso
 horário da tua consola (versão 3.0.0 do jogo).
 
 **Funciona na base? Numa OLED?**
-Nenhum dos dois foi testado. Foi testado em modo portátil numa Switch V1 e
-numa Switch Lite.
+Na base: sim, segundo um membro do Discord que joga assim durante muitas horas sem
+erros. Nós próprios não testámos. OLED: tem o mesmo chip e a mesma memória da Switch
+V2, por isso deve funcionar da mesma forma, mas ainda não experimentámos. Testamos em
+modo portátil numa Switch V1, numa V2 e numa Lite.
 
 **Funciona no firmware original?**
 Não. O jogo é instalado como um NSP não assinado, que precisa do Atmosphère

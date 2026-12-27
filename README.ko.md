@@ -1,4 +1,4 @@
-<!-- i18n source: bb6293dea49e2747eea5b5cdf789cf8977f591b6b3f556173f6bf4c1bc6ddef5 -->
+<!-- i18n source: bc748fcea132f0d76475e351da2f539cdbbb65af5775183f20edc635f1bf7b1b -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -278,8 +278,10 @@ SD 카드에 게임 파일이 빠져 있으면 Switch가 알려 줍니다. 데�
 Mods 메뉴 Time 탭의 **Time zone** 줄을 본체의 시간대로 맞추세요(게임 버전 3.0.0).
 
 **독 모드에서 되나요? OLED 모델에서는요?**
-둘 다 테스트하지 않았습니다. Switch V1과 Switch Lite의 휴대 모드에서
-테스트했습니다.
+독 모드: 됩니다. 한 Discord 멤버가 독 모드로 오랜 시간 오류 없이 플레이한다고
+알려 주었습니다. 저희가 직접 테스트하지는 않았습니다. OLED: Switch V2와 칩과 메모리가
+같아서 똑같이 실행될 것으로 보지만, 아직 시험해 보지 않았습니다. 저희는 Switch V1, V2,
+Lite의 휴대 모드에서 테스트합니다.
 
 **정품 펌웨어에서도 되나요?**
 아니요. 게임이 서명되지 않은 NSP로 설치되므로 서명 패치가 있는 Atmosphère가

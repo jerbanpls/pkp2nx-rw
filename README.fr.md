@@ -1,4 +1,4 @@
-<!-- i18n source: bb6293dea49e2747eea5b5cdf789cf8977f591b6b3f556173f6bf4c1bc6ddef5 -->
+<!-- i18n source: bc748fcea132f0d76475e351da2f539cdbbb65af5775183f20edc635f1bf7b1b -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -303,8 +303,10 @@ Réglez la ligne **Time zone** de l'onglet Time du menu Mods sur le fuseau
 horaire de votre console (version 3.0.0 du jeu).
 
 **Ça marche sur la station d'accueil ? Sur une OLED ?**
-Ni l'un ni l'autre n'est testé. C'est testé en mode portable sur une Switch V1
-et une Switch Lite.
+Sur la station d'accueil : oui, selon un membre du Discord qui y joue de longues
+heures sans erreur. Nous ne l'avons pas testé nous-mêmes. OLED : elle a la même puce
+et la même mémoire que la Switch V2 et devrait donc fonctionner pareil, mais nous ne
+l'avons pas essayée. Nous testons en mode portable sur Switch V1, V2 et Lite.
 
 **Ça marche sur le firmware d'origine ?**
 Non. Le jeu s'installe comme un NSP non signé, ce qui demande Atmosphère avec

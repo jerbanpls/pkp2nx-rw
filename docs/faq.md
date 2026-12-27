@@ -193,7 +193,9 @@ The full list is in the [changelog](../CHANGELOG.md#pkp141). Plans can change be
 ### Which consoles is PKP2NX tested on?
 
 A Switch V1, a Switch V2, and a Switch Lite, in handheld mode, on firmware 22.5.0 with game version
-3.0.0. Docked mode and OLED models have not been tested. [How we test](testing.md#how-we-test-a-release)
+3.0.0. A Discord member plays docked for many hours and reports no errors; we have not tested docked
+mode ourselves. OLED models have the same chip and memory as the Switch V2, so PKP2NX should run the
+same there, but we have not tried one. [How we test](testing.md#how-we-test-a-release)
 lists our rules, and what we did and did not test for PKP1.4.1. You can help: pick a test there and
 send a report, also when everything worked.
 

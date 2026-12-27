@@ -1,4 +1,4 @@
-<!-- i18n source: bb6293dea49e2747eea5b5cdf789cf8977f591b6b3f556173f6bf4c1bc6ddef5 -->
+<!-- i18n source: bc748fcea132f0d76475e351da2f539cdbbb65af5775183f20edc635f1bf7b1b -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -291,8 +291,10 @@ Mods メニューの Time タブにある **Time zone** の行を、本体のタ
 合わせてください（ゲームのバージョン 3.0.0）。
 
 **TV モードで動きますか？ 有機 EL モデルでは？**
-どちらもテストしていません。Switch V1 と Switch Lite の携帯モードで
-テストしています。
+TV モード：はい。長時間 TV モードで遊んでいる Discord メンバーから、エラーは出ていないと
+報告がありました。私たち自身ではテストしていません。有機 EL モデル：Switch V2 とチップと
+メモリが同じなので同じように動くはずですが、まだ試していません。私たちは Switch V1、V2、
+Lite の携帯モードでテストしています。
 
 **改造していない純正ファームウェアで動きますか？**
 いいえ。ゲームは署名のない NSP としてインストールされるため、署名パッチ入りの

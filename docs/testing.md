@@ -47,7 +47,9 @@ comparisons, too.
 | Frame generation | Switch V1 and V2, late test build: camera turns in a busy town | Worked, still experimental |
 | Fan | Switch V2, late test build, handheld: every choice, and 15 minutes of play | Worked. Restart, sleep, and docked mode are not tested |
 | USB mouse | No real mouse yet | Not tested |
-| Docked mode, OLED models, and Link Play in this version | | Not tested |
+| Docked mode | A Discord member's report: many hours of play, before PKP1.4.1 | No errors reported. Not tested by us |
+| OLED models | Same chip and memory as the Switch V2 | Should run the same. Not tried by us |
+| Link Play in this version | | Not tested |
 
 You can help most with the rows that say "not tested": see tests T8 and T16 to T20.
 
@@ -279,7 +281,7 @@ test also needs the log steps above.
 
 ### T14. Everyday Play with the Rewritten Version (PKP1.4)
 
-- **Setup:** save backed up. Docked mode is not tested at all, so it helps most.
+- **Setup:** save backed up. We have only one report for docked mode, so it helps most.
 - **Steps:** play as usual for an hour or more: new areas, a movie from start to end and one you
   skip, sleep and wake, and docked if you can.
 - **Should happen:** it plays as PKP1.3.2 did. Anything that does not is a bug.

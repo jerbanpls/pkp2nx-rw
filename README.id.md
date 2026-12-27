@@ -1,4 +1,4 @@
-<!-- i18n source: bb6293dea49e2747eea5b5cdf789cf8977f591b6b3f556173f6bf4c1bc6ddef5 -->
+<!-- i18n source: bc748fcea132f0d76475e351da2f539cdbbb65af5775183f20edc635f1bf7b1b -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -291,8 +291,10 @@ Atur baris **Time zone** di tab Time pada menu Mods ke zona waktu konsolmu
 (versi game 3.0.0).
 
 **Apakah jalan saat di-dock? Di OLED?**
-Keduanya belum diuji. Sudah diuji dalam mode genggam di Switch V1 dan Switch
-Lite.
+Di dock: ya, menurut seorang anggota Discord yang bermain berjam-jam di dock tanpa
+error. Kami sendiri belum mengujinya. OLED: chip dan memorinya sama dengan Switch V2,
+jadi seharusnya berjalan sama, tetapi kami belum mencobanya. Kami menguji dalam mode
+genggam di Switch V1, V2, dan Lite.
 
 **Apakah jalan di firmware bawaan?**
 Tidak. Game dipasang sebagai NSP tanpa tanda tangan, yang memerlukan

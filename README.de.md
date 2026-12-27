@@ -1,4 +1,4 @@
-<!-- i18n source: bb6293dea49e2747eea5b5cdf789cf8977f591b6b3f556173f6bf4c1bc6ddef5 -->
+<!-- i18n source: bc748fcea132f0d76475e351da2f539cdbbb65af5775183f20edc635f1bf7b1b -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -297,8 +297,10 @@ Stelle die Zeile **Time zone** im Time-Tab des Mods-Menüs auf die Zeitzone
 deiner Konsole (Spielversion 3.0.0).
 
 **Läuft es im Dock? Auf einer OLED?**
-Beides ist ungetestet. Getestet ist der Handheld-Modus auf einer Switch V1 und
-einer Switch Lite.
+Im Dock: ja, laut einem Discord-Mitglied, das viele Stunden ohne Fehler im Dock
+spielt. Selbst getestet haben wir das nicht. OLED: Sie hat denselben Chip und
+Speicher wie die Switch V2 und sollte gleich laufen; ausprobiert haben wir es noch
+nicht. Wir testen im Handheld-Modus auf Switch V1, V2 und Lite.
 
 **Läuft es auf der Original-Firmware?**
 Nein. Das Spiel wird als nicht signiertes NSP installiert, und das braucht
