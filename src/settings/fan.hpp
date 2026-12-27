@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 //
-// The Fan row of Extras: puts our small fan program (src/fan) on the SD card, starts it, and takes it away again.
+// PKP1.4.1 could put a small fan program on the SD card, which ran all the time, also in other games. It is gone since PKP1.4.2.
 #pragma once
-
-#include <borealis.hpp>
 
 namespace o2n::ui
 {
-brls::View* makeFanSetting();
+enum class OldFanProgram { NotThere, Removed, StillThere };
+
+// Ends that program and takes it off the SD card. The console then has its own fan again.
+OldFanProgram removeOldFanProgram();
 } // namespace o2n::ui

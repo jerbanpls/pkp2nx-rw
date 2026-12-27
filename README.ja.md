@@ -1,4 +1,4 @@
-<!-- i18n source: e92da08bf83784d588b7ef4d94b50005712408c374b813623183157c689e763d -->
+<!-- i18n source: 612cf325b1fee82fa4e47670fa1baf1cb1e5577bb2883d285ef61b7f1531faf9 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -26,7 +26,7 @@ PKP2NX は traumzip 氏の [Ounce2NX](https://github.com/traumzip/Ounce2NX) を�
   <img alt="Switch の PKP2NX アプリ。Graphics Settings、Saves、Extras、Something Wrong、App Settings のタイルが並んでいる" src="docs/img/switch-home.png">
 </picture>
 
-**最新リリース：[PKP1.4.1](../../releases/latest)** ·
+**最新リリース：[PKP1.4.2](../../releases/latest)** ·
 **ウェブサイト：[pkp2nx.com](https://pkp2nx.com/)** ·
 **[バグを報告](../../issues)**
 
@@ -76,7 +76,7 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 - **USB マウス（試験的）**：本体をドックに置いた状態で、USB マウスをゲームのポインターとして使えます。先に両方の Joy-Con を本体から取り外してください。実物のマウスではまだ試していません。
 - **Custom の選択がそのまま残る**：**Custom** を選んだ後に、アプリが別の選択肢を表示することは
   なくなりました。
-- **ファン（任意）**：**Extras → Fan** で **Quiet**、**Balanced**、**Cool** から選べます。初期設定ではオフです。PKP1.4.2 以降は、Pokopia の実行中だけ働きます。
+- **PKP1.4.2 でファンの設定を削除しました**：**Extras → Fan** でファンの速さを選んだ場合は、アップデートしてから PKP2NX アプリを一度開いてください。[理由（英語）](CHANGELOG.md#pkp142)。
 - **ゲームのバグを 3 つ修正**：雪の結晶パーティーの料理用の鍋ですぐに料理できます。モジャンボはかせのアクセサリーも、また外せるようになりました。また、100,000 点の
   写真チャレンジが、英語表示で正しい数字を示すようになりました。
 
@@ -128,6 +128,7 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 
 | 使っているもの | やること |
 |---|---|
+| **PKP1.4.1** | Switch で PKP2NX アプリを開き、**App Settings → Updates** を選びます。アップデートがオフの場合は、先に **Turn Updates On / Off** を選びます。次に **Check for Update** を選びます。アップデート後に、アプリを一度開きます。 |
 | **PKP1.4** | Switch で PKP2NX アプリを開き、**This App → Updates** を選びます。アップデートがオフの場合は、先に **Turn Updates On / Off** を選びます。次に **Check for Update** を選びます。PC では、デスクトップアプリを開いてアップデートを受け入れます。 |
 | **PKP1.3 から PKP1.3.2** | Switch で PKP2NX アプリを開き、**System → Updates** を選びます。アップデートがオフの場合は、先に **Turn Updates On / Off** を選びます。次に **Check for Update** を選びます。Mac と Linux では、デスクトップアプリを開いてアップデートを受け入れます。**Windows では今回だけ、新しいデスクトップアプリを**[リリースページ](../../releases)からダウンロードしてください。以前のバージョンの更新ボタンは Windows では動作しません。 |
 | **PKP1.3 から PKP1.3.2 で、Link Play を使う** | 上の手順を行います。次に、デスクトップアプリで **Prepare Pokopia** と **Copy and Install** を選びます。Switch で PKP2NX アプリを開き、**Install** を選びます。一緒に遊ぶすべての本体で行ってください。古いタイトルの本体からは、新しいタイトルの本体が見えません。 |

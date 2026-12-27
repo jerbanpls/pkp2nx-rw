@@ -190,6 +190,13 @@ If it gives you trouble, the Linux app in WSL2 is the fallback
 
 The full list is in the [changelog](../CHANGELOG.md#pkp141). Plans can change before release.
 
+### Where did the Fan option go?
+
+PKP1.4.2 removed it. Two of our own consoles had trouble with sleep while its small fan program was on
+them. Everything we found points to the program, although we have not fully proven it. If you chose **Quiet**, **Balanced**, or **Cool**, update PKP2NX and open its app
+once: it removes the program and tells you. Without an update, choose **Console Default** in
+**Extras → Fan**. If you never chose a fan speed, there is nothing to do.
+
 ### Which consoles is PKP2NX tested on?
 
 A Switch V1, a Switch V2, and a Switch Lite, in handheld mode, on firmware 22.5.0 with game version

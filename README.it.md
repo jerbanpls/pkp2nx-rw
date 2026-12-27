@@ -1,4 +1,4 @@
-<!-- i18n source: e92da08bf83784d588b7ef4d94b50005712408c374b813623183157c689e763d -->
+<!-- i18n source: 612cf325b1fee82fa4e47670fa1baf1cb1e5577bb2883d285ef61b7f1531faf9 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -26,7 +26,7 @@ riscritto con codice proprio.
   <img alt="L'app PKP2NX sulla Switch, con i riquadri Graphics Settings (impostazioni grafiche), Saves (salvataggi), Extras (extra), Something Wrong (qualcosa non va) e App Settings (impostazioni dell'app)" src="docs/img/switch-home.png">
 </picture>
 
-**Ultima versione: [PKP1.4.1](../../releases/latest)** ·
+**Ultima versione: [PKP1.4.2](../../releases/latest)** ·
 **Sito: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Segnala un bug](../../issues)**
 
@@ -78,8 +78,8 @@ Unisciti al Discord NX2NX1 su [discord.pkp2nx.com](https://discord.pkp2nx.com): 
   Prima stacca entrambi i Joy-Con dalla console. Non lo abbiamo ancora provato con un mouse vero.
 - **Custom resta selezionato:** l'app non mostra più un'altra opzione dopo che hai selezionato
   **Custom**.
-- **Ventola (facoltativa):** scegli **Quiet**, **Balanced** o **Cool** in **Extras → Fan**. È
-  disattivata per impostazione predefinita. Da PKP1.4.2 agisce solo mentre Pokopia è in esecuzione.
+- **Opzione ventola rimossa in PKP1.4.2:** se hai scelto una velocità in **Extras → Fan**,
+  aggiorna e poi apri l'app PKP2NX una volta. [Perché (in inglese)](CHANGELOG.md#pkp142).
 - **Corretti tre bug del gioco:** puoi cucinare subito nella pentola della festa dei fiocchi di neve,
   puoi di nuovo togliere gli accessori al professor Tangrowth e la sfida fotografica da 100.000 punti mostra il numero giusto in inglese.
 
@@ -134,6 +134,7 @@ backup del salvataggio con **JKSV** (menu homebrew → JKSV → Pokopia → Back
 
 | Hai | Fai così |
 |---|---|
+| **PKP1.4.1** | Sulla Switch, apri l'app PKP2NX e vai su **App Settings → Updates**. Se gli aggiornamenti sono disattivati, scegli prima **Turn Updates On / Off**. Poi scegli **Check for Update**. Dopo l'aggiornamento, apri l'app una volta. |
 | **PKP1.4** | Sulla Switch, apri l'app PKP2NX e vai su **This App → Updates**. Se gli aggiornamenti sono disattivati, scegli prima **Turn Updates On / Off**. Poi scegli **Check for Update**. Sul computer, apri l'app desktop e accetta il suo aggiornamento. |
 | **Da PKP1.3 a PKP1.3.2** | Sulla Switch, apri l'app PKP2NX e vai su **System → Updates**. Se gli aggiornamenti sono disattivati, scegli prima **Turn Updates On / Off**. Poi scegli **Check for Update**. Su Mac e Linux, apri l'app desktop e accetta il suo aggiornamento. **Su Windows, scarica la nuova app desktop** dalla [pagina delle versioni](../../releases) solo per questa volta: lì il pulsante di aggiornamento delle versioni precedenti non funziona. |
 | **Da PKP1.3 a PKP1.3.2, e usi il Link Play** | Fai il passo qui sopra. Poi, nell'app desktop, seleziona **Prepare Pokopia** (prepara Pokopia) e **Copy and Install** (copia e installa). Sulla Switch, apri l'app PKP2NX e seleziona **Install** (installa). Fallo su ogni console con cui giochi: una console con il vecchio titolo non può vederne una con il nuovo titolo. |

@@ -45,7 +45,7 @@ comparisons, too.
 | 100,000-point photo challenge text | Switch V2, release files, in a save where we unlocked the challenge on purpose. English title and description | Worked |
 | Upscaling choices | Switch V2, late test build: five runs in a busy town | Worked |
 | Frame generation | Switch V1 and V2, late test build: camera turns in a busy town | Worked, still experimental |
-| Fan (the PKP1.4.1 program; PKP1.4.2 works differently) | Switch V2, late test build, handheld: every choice, and 15 minutes of play | Worked. Restart, sleep, and docked mode are not tested |
+| Fan | Switch V2, late test build, handheld: every choice, and 15 minutes of play. Sleep and restart were not tested | Removed in PKP1.4.2 after two of our consoles recorded forced shutdowns. The cause is not proven |
 | USB mouse | No real mouse yet | Not tested |
 | Docked mode | A Discord member's report: many hours of play, before PKP1.4.1 | No errors reported. Not tested by us |
 | OLED models | Same chip and memory as the Switch V2 | Should run the same. Not tried by us |
@@ -331,18 +331,6 @@ test also needs the log steps above.
 - **Should happen:** the mouse works as the game's pointer, also after you plug it in again.
 - **Send:** the brand and model of the mouse, what worked, and the logs. A "worked" report helps a
   lot here.
-
-### T19. Fan (PKP1.4.2)
-
-- **Setup:** in the PKP2NX app, open **Extras → Fan**. Remove NX-FanControl if you have it.
-- **Steps:** try **Quiet**, **Balanced**, and **Cool**, each for a few minutes of play. Close the game
-  before each change, and start it again after. Press HOME and wait a minute, then go back to the
-  game. Put the console to sleep and wake it. If you can, repeat in the dock. Last, choose **Console
-  Default**.
-- **Should happen:** your choice works while Pokopia runs, also after sleep. In the HOME menu, in
-  other games, and with **Console Default**, the console controls the fan.
-- **Send:** your console model, handheld or docked, what did not work, and the logs. They hold the
-  temperature and the fan speed.
 
 ### T20. The Three Game Bug Fixes (PKP1.4.1)
 

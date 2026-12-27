@@ -147,38 +147,6 @@ only the short list of changes.
   tabs are hidden. The desktop app has the same choice under **Settings**, **Open
   Setup**. Pokopia 3.0.0 only: 2.0.1a has no such tabs.
 
-### Fan (Optional)
-
-**Extras → Fan** sets how fast the console's fan turns **while Pokopia runs**. Other
-games and the HOME menu keep the console's own fan speed. Your choice applies the
-next time the game starts.
-
-| Choice | What it does |
-|---|---|
-| Console Default | Leaves the fan to the console. |
-| Quiet, Balanced, Cool | Follow the temperature of the chip. *Cool* is the loudest. All three run the fan at full speed when the chip gets hot. |
-
-- **Protection from heat:** the console's own protection stays on. If PKP2NX gets no
-  temperature for 3 seconds, the fan goes to full speed.
-- **NX-FanControl:** use it or this setting, not both. They work against each other.
-- **Coming from PKP1.4.1:** there, the fan was a small program that ran all the time,
-  also in other games. Open the PKP2NX app once after the update: it removes that
-  program and keeps your choice.
-
-## In the Game: Save Now
-
-In the game, open **Settings**, then the **Mods** tab. **Save now** adds a Save prompt to
-the pause menu that keeps you in the world. Pokopia 3.0.0 only.
-
-| Choice | What it does |
-|---|---|
-| Off | No Save prompt in the pause menu. |
-| Asks first (the default) | Asks "Save and continue playing?" and starts on **Yes**. |
-| Saves at once | Saves as soon as you press it, with no question. |
-
-If you do not see the **Mods** tab, turn on **Extras → Mods and Cheats Tabs** in the
-PKP2NX app and start the game again.
-
 ## Saves
 
 ![The Saves page](img/switch-saves.png)
