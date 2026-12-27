@@ -1,4 +1,4 @@
-<!-- i18n source: c7c9a9bf2b76112d08ad6d21d9b3a5d4200b96e0b1b882fd41c74e4a436bcc08 -->
+<!-- i18n source: 612cf325b1fee82fa4e47670fa1baf1cb1e5577bb2883d285ef61b7f1531faf9 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -26,7 +26,7 @@ entstanden und wurde seitdem als eigener Code neu geschrieben.
   <img alt="Die PKP2NX-App auf der Switch, mit Kacheln für Graphics Settings (Grafikeinstellungen), Saves (Spielstände), Extras, Something Wrong (Probleme) und App Settings (App-Einstellungen)" src="docs/img/switch-home.png">
 </picture>
 
-**Neueste Version: [PKP1.4.1.1](../../releases/latest)** ·
+**Neueste Version: [PKP1.4.2](../../releases/latest)** ·
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Fehler melden](../../issues)**
 
@@ -79,9 +79,9 @@ Tritt dem NX2NX1-Discord unter [discord.pkp2nx.com](https://discord.pkp2nx.com) 
   nicht ausprobiert.
 - **Custom bleibt ausgewählt:** Die App zeigt keine andere Option mehr an, nachdem du **Custom**
   gewählt hast.
-- **Lüfter-Option in PKP1.4.1.1 entfernt:** Wenn du unter **Extras → Fan** eine Stufe gewählt hast,
+- **Lüfter-Option in PKP1.4.2 entfernt:** Wenn du unter **Extras → Fan** eine Stufe gewählt hast,
   mach bitte das Update und öffne danach die PKP2NX-App einmal.
-  [Warum (auf Englisch)](CHANGELOG.md#pkp1411).
+  [Warum (auf Englisch)](CHANGELOG.md#pkp142).
 - **Drei Fehler im Spiel behoben:** Am Kochtopf der Schneeflocken-Party kannst du sofort kochen, du
   kannst Professor Tangoloss Accessoires wieder abnehmen, und die Foto-Aufgabe mit 100.000 Punkten zeigt auf Englisch die richtige Zahl.
 

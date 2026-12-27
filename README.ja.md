@@ -1,4 +1,4 @@
-<!-- i18n source: c7c9a9bf2b76112d08ad6d21d9b3a5d4200b96e0b1b882fd41c74e4a436bcc08 -->
+<!-- i18n source: 612cf325b1fee82fa4e47670fa1baf1cb1e5577bb2883d285ef61b7f1531faf9 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -26,7 +26,7 @@ PKP2NX は traumzip 氏の [Ounce2NX](https://github.com/traumzip/Ounce2NX) を�
   <img alt="Switch の PKP2NX アプリ。Graphics Settings、Saves、Extras、Something Wrong、App Settings のタイルが並んでいる" src="docs/img/switch-home.png">
 </picture>
 
-**最新リリース：[PKP1.4.1.1](../../releases/latest)** ·
+**最新リリース：[PKP1.4.2](../../releases/latest)** ·
 **ウェブサイト：[pkp2nx.com](https://pkp2nx.com/)** ·
 **[バグを報告](../../issues)**
 
@@ -76,7 +76,7 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 - **USB マウス（試験的）**：本体をドックに置いた状態で、USB マウスをゲームのポインターとして使えます。先に両方の Joy-Con を本体から取り外してください。実物のマウスではまだ試していません。
 - **Custom の選択がそのまま残る**：**Custom** を選んだ後に、アプリが別の選択肢を表示することは
   なくなりました。
-- **PKP1.4.1.1 でファンの設定を削除しました**：**Extras → Fan** でファンの速さを選んだ場合は、アップデートしてから PKP2NX アプリを一度開いてください。[理由（英語）](CHANGELOG.md#pkp1411)。
+- **PKP1.4.2 でファンの設定を削除しました**：**Extras → Fan** でファンの速さを選んだ場合は、アップデートしてから PKP2NX アプリを一度開いてください。[理由（英語）](CHANGELOG.md#pkp142)。
 - **ゲームのバグを 3 つ修正**：雪の結晶パーティーの料理用の鍋ですぐに料理できます。モジャンボはかせのアクセサリーも、また外せるようになりました。また、100,000 点の
   写真チャレンジが、英語表示で正しい数字を示すようになりました。
 

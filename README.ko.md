@@ -1,4 +1,4 @@
-<!-- i18n source: c7c9a9bf2b76112d08ad6d21d9b3a5d4200b96e0b1b882fd41c74e4a436bcc08 -->
+<!-- i18n source: 612cf325b1fee82fa4e47670fa1baf1cb1e5577bb2883d285ef61b7f1531faf9 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -26,7 +26,7 @@ PKP2NX는 traumzip의 [Ounce2NX](https://github.com/traumzip/Ounce2NX)에서 시
   <img alt="Switch의 PKP2NX 앱. Graphics Settings, Saves, Extras, Something Wrong, App Settings 타일이 있음" src="docs/img/switch-home.png">
 </picture>
 
-**최신 릴리스: [PKP1.4.1.1](../../releases/latest)** ·
+**최신 릴리스: [PKP1.4.2](../../releases/latest)** ·
 **웹사이트: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[버그 신고](../../issues)**
 
@@ -75,7 +75,7 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 - **USB 마우스(실험적)**: 콘솔이 독에 있을 때 USB 마우스를 게임의 포인터로 사용할 수 있습니다. 먼저 양쪽 Joy-Con을 콘솔에서 분리하세요. 아직 실제 마우스로
   시험해 보지는 못했습니다.
 - **Custom 선택 유지**: **Custom**을 선택한 뒤 앱이 더 이상 다른 선택 항목을 표시하지 않습니다.
-- **PKP1.4.1.1에서 팬 옵션 제거**: **Extras → Fan**에서 팬 속도를 골랐다면 업데이트한 뒤 PKP2NX 앱을 한 번 여세요. [이유(영어)](CHANGELOG.md#pkp1411).
+- **PKP1.4.2에서 팬 옵션 제거**: **Extras → Fan**에서 팬 속도를 골랐다면 업데이트한 뒤 PKP2NX 앱을 한 번 여세요. [이유(영어)](CHANGELOG.md#pkp142).
 - **게임 버그 세 개 수정**: 눈송이 파티의 요리 냄비에서 바로 요리할 수 있고, 덩쿠림보 박사의 액세서리를 다시 벗길 수 있으며, 100,000점 사진
   챌린지가 영어에서 올바른 숫자를 표시합니다.
 

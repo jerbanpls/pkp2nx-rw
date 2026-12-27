@@ -1,4 +1,4 @@
-<!-- i18n source: c7c9a9bf2b76112d08ad6d21d9b3a5d4200b96e0b1b882fd41c74e4a436bcc08 -->
+<!-- i18n source: 612cf325b1fee82fa4e47670fa1baf1cb1e5577bb2883d285ef61b7f1531faf9 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -27,7 +27,7 @@ a depuis été réécrit avec son propre code.
   <img alt="L'application PKP2NX sur la Switch, avec des tuiles pour Graphics Settings, Saves, Extras, Something Wrong et App Settings" src="docs/img/switch-home.png">
 </picture>
 
-**Dernière version : [PKP1.4.1.1](../../releases/latest)** ·
+**Dernière version : [PKP1.4.2](../../releases/latest)** ·
 **Site : [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Signaler un bug](../../issues)**
 
@@ -80,9 +80,9 @@ Rejoignez le Discord NX2NX1 sur [discord.pkp2nx.com](https://discord.pkp2nx.com)
   pas encore essayé avec une vraie souris.
 - **Custom reste sélectionné :** l'application n'affiche plus un autre choix après la sélection
   de **Custom**.
-- **Option Ventilateur retirée dans PKP1.4.1.1 :** si vous aviez choisi une vitesse dans
+- **Option Ventilateur retirée dans PKP1.4.2 :** si vous aviez choisi une vitesse dans
   **Extras → Fan**, faites la mise à jour, puis ouvrez l'application PKP2NX une fois.
-  [Pourquoi (en anglais)](CHANGELOG.md#pkp1411).
+  [Pourquoi (en anglais)](CHANGELOG.md#pkp142).
 - **Trois bugs du jeu corrigés :** vous pouvez cuisiner tout de suite à la marmite de la fête des
   flocons de neige, vous pouvez de nouveau retirer les accessoires du professeur Bouldeneu, et le défi photo à 100 000 points affiche le bon nombre en anglais.
 

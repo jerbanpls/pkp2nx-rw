@@ -22,7 +22,7 @@ rewritten as its own code.
   <img alt="The PKP2NX app on the Switch, with tiles for Graphics Settings, Saves, Extras, Something Wrong, and App Settings" src="docs/img/switch-home.png">
 </picture>
 
-**Latest release: [PKP1.4.1.1](../../releases/latest)** ·
+**Latest release: [PKP1.4.2](../../releases/latest)** ·
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Report a bug](../../issues)**
 
@@ -78,8 +78,8 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 - **USB Mouse (Experimental):** Use a USB mouse as the game's pointer while the console is in its
   dock. Detach both Joy-Con from the console first. We have not tried it with a real mouse yet.
 - **Custom Stays Selected:** The app no longer shows another choice after you select **Custom**.
-- **Fan Option Removed in PKP1.4.1.1:** If you chose a fan speed in **Extras → Fan**, please update,
-  then open the PKP2NX app once. [Why](CHANGELOG.md#pkp1411).
+- **Fan Option Removed in PKP1.4.2:** If you chose a fan speed in **Extras → Fan**, please update,
+  then open the PKP2NX app once. [Why](CHANGELOG.md#pkp142).
 - **Three Game Bugs Fixed:** You can cook at the snowflake party cooking pot right away, you can take
   accessories off Professor Tangrowth again, and the 100,000-point photo challenge shows the right
   number in English.

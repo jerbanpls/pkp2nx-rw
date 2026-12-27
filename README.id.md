@@ -1,4 +1,4 @@
-<!-- i18n source: c7c9a9bf2b76112d08ad6d21d9b3a5d4200b96e0b1b882fd41c74e4a436bcc08 -->
+<!-- i18n source: 612cf325b1fee82fa4e47670fa1baf1cb1e5577bb2883d285ef61b7f1531faf9 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -26,7 +26,7 @@ sudah ditulis ulang menjadi kodenya sendiri.
   <img alt="Aplikasi PKP2NX di Switch, dengan kotak Graphics Settings (pengaturan grafis), Saves (save), Extras (ekstra), Something Wrong (ada masalah), dan App Settings (pengaturan aplikasi)" src="docs/img/switch-home.png">
 </picture>
 
-**Rilis terbaru: [PKP1.4.1.1](../../releases/latest)** ·
+**Rilis terbaru: [PKP1.4.2](../../releases/latest)** ·
 **Situs: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Laporkan bug](../../issues)**
 
@@ -78,8 +78,8 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
   di dock. Lepaskan dulu kedua Joy-Con dari konsol. Kami belum mencobanya dengan mouse sungguhan.
 - **Custom tetap terpilih:** Aplikasi tidak lagi menampilkan pilihan lain setelah kamu memilih
   **Custom**.
-- **Opsi kipas dihapus di PKP1.4.1.1:** Jika kamu memilih kecepatan kipas di **Extras → Fan**, perbarui
-  lalu buka aplikasi PKP2NX sekali. [Alasannya (bahasa Inggris)](CHANGELOG.md#pkp1411).
+- **Opsi kipas dihapus di PKP1.4.2:** Jika kamu memilih kecepatan kipas di **Extras → Fan**, perbarui
+  lalu buka aplikasi PKP2NX sekali. [Alasannya (bahasa Inggris)](CHANGELOG.md#pkp142).
 - **Tiga bug game diperbaiki:** Kamu bisa langsung memasak di panci pesta kepingan salju, bisa melepas
   lagi aksesori dari Professor Tangrowth, dan tantangan foto 100.000 poin menampilkan angka yang benar dalam bahasa Inggris.
 

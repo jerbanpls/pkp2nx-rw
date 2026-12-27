@@ -1,4 +1,4 @@
-<!-- i18n source: c7c9a9bf2b76112d08ad6d21d9b3a5d4200b96e0b1b882fd41c74e4a436bcc08 -->
+<!-- i18n source: 612cf325b1fee82fa4e47670fa1baf1cb1e5577bb2883d285ef61b7f1531faf9 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -25,7 +25,7 @@ PKP2NX की शुरुआत traumzip के [Ounce2NX](https://github.com/t
   <img alt="Switch पर PKP2NX ऐप, जिसमें Graphics Settings (ग्राफ़िक्स सेटिंग्स), Saves (सेव), Extras (अतिरिक्त), Something Wrong (कुछ गड़बड़ है) और App Settings (ऐप सेटिंग्स) की टाइलें हैं" src="docs/img/switch-home.png">
 </picture>
 
-**नई रिलीज़: [PKP1.4.1.1](../../releases/latest)** ·
+**नई रिलीज़: [PKP1.4.2](../../releases/latest)** ·
 **वेबसाइट: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[बग रिपोर्ट करें](../../issues)**
 
@@ -75,8 +75,8 @@ NX2NX1 Discord से जुड़ें: [discord.pkp2nx.com](https://discord.p
 - **USB माउस (प्रायोगिक):** कंसोल डॉक में होने पर USB माउस को गेम के पॉइंटर की तरह इस्तेमाल करें।
   पहले दोनों Joy-Con को कंसोल से अलग करें। हमने इसे अभी तक असली माउस के साथ नहीं आज़माया है।
 - **Custom चुना हुआ रहता है:** **Custom** चुनने के बाद ऐप अब कोई दूसरा विकल्प नहीं दिखाता।
-- **PKP1.4.1.1 में पंखे का विकल्प हटाया गया:** अगर आपने **Extras → Fan** में पंखे की गति चुनी थी, तो अपडेट करें
-  और फिर PKP2NX ऐप एक बार खोलें। [कारण (अंग्रेज़ी में)](CHANGELOG.md#pkp1411)।
+- **PKP1.4.2 में पंखे का विकल्प हटाया गया:** अगर आपने **Extras → Fan** में पंखे की गति चुनी थी, तो अपडेट करें
+  और फिर PKP2NX ऐप एक बार खोलें। [कारण (अंग्रेज़ी में)](CHANGELOG.md#pkp142)।
 - **गेम के तीन बग ठीक हुए:** स्नोफ़्लेक पार्टी वाले खाना पकाने के बर्तन पर अब आप तुरंत खाना बना सकते
   हैं, Professor Tangrowth की एक्सेसरी फिर से उतार सकते हैं, और 1,00,000 पॉइंट वाला फ़ोटो चैलेंज अंग्रेज़ी में सही संख्या दिखाता है।
 

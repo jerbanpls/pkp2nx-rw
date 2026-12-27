@@ -1,4 +1,4 @@
-<!-- i18n source: c7c9a9bf2b76112d08ad6d21d9b3a5d4200b96e0b1b882fd41c74e4a436bcc08 -->
+<!-- i18n source: 612cf325b1fee82fa4e47670fa1baf1cb1e5577bb2883d285ef61b7f1531faf9 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -26,7 +26,7 @@ y desde entonces se reescribió con código propio.
   <img alt="La app PKP2NX en la Switch, con mosaicos para Graphics Settings, Saves, Extras, Something Wrong y App Settings" src="docs/img/switch-home.png">
 </picture>
 
-**Versión más reciente: [PKP1.4.1.1](../../releases/latest)** ·
+**Versión más reciente: [PKP1.4.2](../../releases/latest)** ·
 **Sitio web: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Reportar un error](../../issues)**
 
@@ -78,8 +78,8 @@ Pokopia a encontrar PKP2NX.
   Antes, separa los dos Joy-Con de la consola. Todavía no lo hemos probado con un mouse real.
 - **Custom sigue seleccionado:** la app ya no muestra otra opción después de que seleccionas
   **Custom**.
-- **Opción de ventilador eliminada en PKP1.4.1.1:** si elegiste una velocidad en **Extras → Fan**,
-  actualiza y luego abre la app PKP2NX una vez. [Motivo (en inglés)](CHANGELOG.md#pkp1411).
+- **Opción de ventilador eliminada en PKP1.4.2:** si elegiste una velocidad en **Extras → Fan**,
+  actualiza y luego abre la app PKP2NX una vez. [Motivo (en inglés)](CHANGELOG.md#pkp142).
 - **Tres errores del juego corregidos:** puedes cocinar de inmediato en la olla de la fiesta de los
   copos de nieve, puedes volver a quitarle los accesorios al profesor Tangrowth, y el desafío de fotos de 100,000 puntos muestra el número correcto en inglés.
 

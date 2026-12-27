@@ -1,4 +1,4 @@
-<!-- i18n source: c7c9a9bf2b76112d08ad6d21d9b3a5d4200b96e0b1b882fd41c74e4a436bcc08 -->
+<!-- i18n source: 612cf325b1fee82fa4e47670fa1baf1cb1e5577bb2883d285ef61b7f1531faf9 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -25,7 +25,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
   <img alt="Switch 上的 PKP2NX 应用，有 Graphics Settings、Saves、Extras、Something Wrong 和 App Settings 几个方块" src="docs/img/switch-home.png">
 </picture>
 
-**最新版本：[PKP1.4.1.1](../../releases/latest)** ·
+**最新版本：[PKP1.4.2](../../releases/latest)** ·
 **网站：[pkp2nx.com](https://pkp2nx.com/)** ·
 **[报告问题](../../issues)**
 
@@ -69,7 +69,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
   **Steady Speed** 叫 **Prioritize Performance**，**Always Sharp** 叫 **Prioritize Graphics**。
 - **USB 鼠标（实验性）**：主机插入底座时，可以用 USB 鼠标作为游戏中的指针。请先把两个 Joy-Con 从主机上取下。我们还没有用真正的鼠标试过。
 - **Custom 保持选中**：选择 **Custom** 后，应用不再显示成其他选项。
-- **PKP1.4.1.1 移除了风扇选项**：如果您在 **Extras → Fan** 中选择过风扇速度，请更新，然后打开一次 PKP2NX 应用。[原因（英文）](CHANGELOG.md#pkp1411)。
+- **PKP1.4.2 移除了风扇选项**：如果您在 **Extras → Fan** 中选择过风扇速度，请更新，然后打开一次 PKP2NX 应用。[原因（英文）](CHANGELOG.md#pkp142)。
 - **修复三个游戏错误**：雪花派对的烹饪锅现在可以马上使用，巨蔓藤博士的饰品可以再次取下，100,000 分的拍照挑战在英文版中会显示正确的数字。
 
 <details>
