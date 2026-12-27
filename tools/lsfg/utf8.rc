@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+// Windows gives the programs of this folder their paths as UTF-8: a player's name can be in them.
+1 24 "utf8.manifest"

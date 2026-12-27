@@ -1,7 +1,7 @@
 # Copyright 2026 Dolphin Emulator Project
 # Copyright 2026 PalindromicBreadLoaf (palindromicbreadloaf@tuta.com)
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Modified for pkp2nx: fetch step and Switch symbol isolation removed (host build).
+# Modified for pkp2nx: fetch step and Switch symbol isolation removed (host build); also for Windows.
 
 # UAM_ROOT is given by the caller (scripts/build-lsfg-prep.sh clones the pinned commit).
 if(NOT EXISTS "${UAM_ROOT}/source/compiler_iface.cpp")
@@ -283,10 +283,14 @@ target_compile_definitions(uam_objects PRIVATE
   PACKAGE_STRING="uam"
   DESKTOP
   _USE_MATH_DEFINES
-  _GNU_SOURCE
-  HAVE_POSIX_MEMALIGN
   NDEBUG
 )
+if(NOT WIN32)
+  target_compile_definitions(uam_objects PRIVATE HAVE_POSIX_MEMALIGN)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux") # Mesa then takes glibc's strchrnul, which the others lack
+  target_compile_definitions(uam_objects PRIVATE _GNU_SOURCE)
+endif()
 
 set_target_properties(uam_objects PROPERTIES
   C_STANDARD 99

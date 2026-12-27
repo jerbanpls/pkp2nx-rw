@@ -13,22 +13,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <system_error>
 #include <vector>
-
-#include <sys/stat.h>
-
-static bool make_dirs(const std::string& path) {
-    for (std::size_t i = 1; i <= path.size(); ++i) {
-        if (i == path.size() || path[i] == '/') {
-            const std::string part = path.substr(0, i);
-            if (mkdir(part.c_str(), 0777) != 0 && errno != EEXIST) return false;
-        }
-    }
-    return true;
-}
 
 int main(int argc, char** argv) {
     std::string dll_path, out_dir;
@@ -71,7 +61,9 @@ int main(int argc, char** argv) {
 
     // The library's own layout: DIR/<key>/ holds manifest and modules.
     const std::string cache_dir = lsfg::prepare::directory_for(out_dir, prepared);
-    if (!make_dirs(cache_dir)) { std::fprintf(stderr, "cannot create output folder\n"); return 1; }
+    std::error_code problem;
+    std::filesystem::create_directories(cache_dir, problem);
+    if (problem) { std::fprintf(stderr, "cannot create output folder\n"); return 1; }
     status = lsfg::cache::write(cache_dir, prepared.contents);
     if (!lsfg::succeeded(status)) {
         std::fprintf(stderr, "cache write failed (error %d)\n", int(status));

@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Build the host tool external/bin/o2n-lsfg-prep (never part of the repository).
-# It runs the vendored lsfg-deko3d prepare step on the user's own Lossless.dll.
+# Build the host tool external/bin/o2n-lsfg-prep for Linux, Windows (MSYS2 UCRT64)
+# or macOS. It runs the vendored lsfg-deko3d prepare step on the user's own
+# Lossless.dll. The desktop app has it.
 # Fetches, at pinned commits, into external/:
-#   uam (PalindromicBreadLoaf fork, MIT)   external/lsfg-uam-src, with
+#   uam (PalindromicBreadLoaf fork; fincs' zlib-style license, Mesa parts MIT)
+#                                          external/lsfg-uam-src, with
 #                                          tools/lsfg/uam.patch
 #   SPIRV-Cross (Apache-2.0)               external/lsfg-spirv-cross-src
 #   DXVK's shader translator (zlib), of which Bloodframe keeps a copy without
 #   the rest of DXVK                       external/lsfg-dxbc-src
-# Needs git, cmake, ninja, bison, flex, a C++20 compiler, Python 3 with mako and
-# the Vulkan headers.
+#   the Vulkan headers (Apache-2.0 or MIT), for the translator
+#                                          external/lsfg-vulkan-src
+# Needs git, cmake, ninja, bison, flex, a C++20 compiler and Python 3 with mako.
 # Pass --force to reconfigure from scratch.
 set -euo pipefail
 
@@ -21,10 +24,18 @@ SPIRV_URL=https://github.com/KhronosGroup/SPIRV-Cross.git
 SPIRV_COMMIT=ebe2aa0cd80f5eb5cd8a605da604cacf72205f3b
 DXBC_URL=https://github.com/ducvd89/bloodframe.git
 DXBC_COMMIT=2eff8c871a7dadc59dc42afd2ebaac9b6c4def79
+VULKAN_URL=https://github.com/KhronosGroup/Vulkan-Headers.git
+VULKAN_COMMIT=577baa05033cf1d9236b3d078ca4b3269ed87a2b
 UAM_SRC="$ROOT/external/lsfg-uam-src"
 SPIRV_SRC="$ROOT/external/lsfg-spirv-cross-src"
 DXBC_SRC="$ROOT/external/lsfg-dxbc-src"
+VULKAN_SRC="$ROOT/external/lsfg-vulkan-src"
 BUILD="$ROOT/external/lsfg-prep-build"
+EXE=""
+case "$(uname -s)" in
+    MINGW*|MSYS*) EXE=.exe BUILD="$BUILD-windows" ;;
+    Darwin) export MACOSX_DEPLOYMENT_TARGET=13.0 ;;
+esac
 FORCE=0
 for a in "$@"; do
     case "$a" in
@@ -42,8 +53,6 @@ for program in bison flex python3; do
     need "$program" "to build uam"
 done
 python3 -c 'import mako' 2>/dev/null || fail "Python's mako is required (to build uam)"
-echo '#include <vulkan/vulkan.h>' | "${CXX:-c++}" -E -x c++ - >/dev/null 2>&1 ||
-    fail "the Vulkan headers are required (to build the shader translator)"
 
 fetch() { # <url> <commit> <dir>
     if [ ! -d "$3/.git" ]; then
@@ -65,13 +74,15 @@ fetch "$UAM_URL" "$UAM_COMMIT" "$UAM_SRC"
 patch_uam
 fetch "$SPIRV_URL" "$SPIRV_COMMIT" "$SPIRV_SRC"
 fetch "$DXBC_URL" "$DXBC_COMMIT" "$DXBC_SRC"
+fetch "$VULKAN_URL" "$VULKAN_COMMIT" "$VULKAN_SRC"
 
 [ "$FORCE" = 1 ] && rm -rf "$BUILD"
 cmake -S "$ROOT/tools/lsfg" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DUAM_ROOT="$UAM_SRC" -DLSFG_SPIRV_CROSS_ROOT="$SPIRV_SRC" \
-    -DLSFG_DXBC_ROOT="$DXBC_SRC/thirdparty/dxbc"
+    -DLSFG_DXBC_ROOT="$DXBC_SRC/thirdparty/dxbc" -DLSFG_VULKAN_ROOT="$VULKAN_SRC"
 cmake --build "$BUILD"
 mkdir -p "$ROOT/external/bin"
-cp "$BUILD/o2n-lsfg-prep" "$ROOT/external/bin/o2n-lsfg-prep.tmp"
-mv -f "$ROOT/external/bin/o2n-lsfg-prep.tmp" "$ROOT/external/bin/o2n-lsfg-prep"
-echo "lsfg-prep: built $ROOT/external/bin/o2n-lsfg-prep"
+MADE="$ROOT/external/bin/o2n-lsfg-prep$EXE"
+cp "$BUILD/o2n-lsfg-prep$EXE" "$MADE.tmp"
+mv -f "$MADE.tmp" "$MADE"
+echo "lsfg-prep: built $MADE"

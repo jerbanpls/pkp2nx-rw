@@ -1,6 +1,7 @@
 // Copyright 2026 Dolphin Emulator Project
 // Copyright 2026 PalindromicBreadLoaf (palindromicbreadloaf@tuta.com)
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Modified for pkp2nx: the log on Windows.
 
 #include <cstdio>
 #include <cstdlib>
@@ -66,6 +67,40 @@ void* BuildDksh(const DekoCompiler& compiler, size_t* out_size)
   return blob;
 }
 
+// What the compiler says, as a file that ends up in memory.
+class Log
+{
+public:
+#ifdef _WIN32 // has no open_memstream
+  Log() : m_file(std::tmpfile()) {}
+  char* Finish()
+  {
+    const long length = std::ftell(m_file);
+    char* const text = static_cast<char*>(std::calloc(1, length > 0 ? length + 1 : 1));
+    std::rewind(m_file);
+    if (text && length > 0)
+      std::fread(text, 1, length, m_file);
+    std::fclose(m_file);
+    return text;
+  }
+#else
+  Log() : m_file(open_memstream(&m_text, &m_length)) {}
+  char* Finish()
+  {
+    std::fclose(m_file);
+    return m_text;
+  }
+#endif
+  FILE* File() const { return m_file; }
+
+private:
+#ifndef _WIN32
+  char* m_text = nullptr;
+  size_t m_length = 0;
+#endif
+  FILE* m_file;
+};
+
 void ReleaseCompilerOutput(DekoCompiler& compiler)
 {
   std::free(compiler.m_info.bin.code);
@@ -107,14 +142,12 @@ void* UamCompileGlsl(const char* glsl, int stage, size_t* out_size, char** out_l
   *out_size = 0;
   *out_log = nullptr;
 
-  char* log_buffer = nullptr;
-  size_t log_length = 0;
-  FILE* log = open_memstream(&log_buffer, &log_length);
-  if (!log)
+  Log log;
+  if (!log.File())
     return nullptr;
 
   void* dksh = nullptr;
-  s_uam_stderr = log;
+  s_uam_stderr = log.File();
   {
     DekoCompiler compiler{static_cast<pipeline_stage>(stage)};
     if (compiler.CompileGlsl(glsl))
@@ -123,8 +156,7 @@ void* UamCompileGlsl(const char* glsl, int stage, size_t* out_size, char** out_l
   }
   s_uam_stderr = nullptr;
 
-  std::fclose(log);
-  *out_log = log_buffer;
+  *out_log = log.Finish();
 
   return dksh;
 }
