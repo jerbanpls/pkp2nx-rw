@@ -104,7 +104,7 @@ there is nothing to set up.
   for now; its three fixes are already in PKP1.4.1. If you choose a newer update, the desktop app now tells you before it builds anything.
 - **Loading Pauses:** The game may pause for about 0.5 to 1.5 seconds when a new area loads.
 - **Docked Mode and OLED Models:** These have not been tested.
-- **Everything Else:** The other known issues of [PKP1.4](https://github.com/jerbanpls/pkp2nx-rw/releases/tag/vPKP1.4) still apply.
+- **Everything Else:** The other known issues of [PKP1.4](../../releases/tag/vPKP1.4) still apply.
 
 ### Need Help?
 
