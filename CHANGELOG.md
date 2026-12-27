@@ -6,25 +6,50 @@ released.
 
 ## PKP1.4.1
 
-The three game bugs that Pokopia's own 3.0.1 update fixes are now fixed in PKP2NX for game version
+**The three game bugs that Pokopia's own 3.0.1 update fixes are now fixed in PKP2NX for game version
 3.0.0. This version also brings smoother frame generation, clearer pictures at a lower resolution,
-and an easier save editor.
+and an easier save editor.**
 
 You must own the game and supply your own dump. No game data is included.
 
 ### How to Update
 
-1. **Back up your save** with JKSV (Homebrew Menu → JKSV → Pokopia → Back Up).
-2. **On your Switch:** Open the PKP2NX app, then go to **This App → Updates** (**System → Updates**
-   before PKP1.4).
-3. **On your computer:** Open the desktop app and accept its update. **On Windows with PKP1.3.2 or
-   older:** Download the new desktop app below and extract it to a new folder.
-4. **For the new Upscaling choices:** In the desktop app, go to the shader pack step and select
-   **Build Again**, then copy the game to your Switch. Only three small shaders are new. If the
-   desktop app no longer has its shader work folder, everything is built again, which can take hours.
+Back up your save with JKSV first (Homebrew Menu → JKSV → Pokopia → Back Up). Then find your case:
 
-Your save, settings, and finished shader pack are kept. Everything except the new **Upscaling**
-choices works without building shaders again.
+| You Have | What to Do | Computer Needed? |
+| --- | --- | --- |
+| **PKP1.4** | On your Switch, open the PKP2NX app and go to **This App → Updates**. | No |
+| **PKP1.3 to PKP1.3.2** | On your Switch, open the PKP2NX app and go to **System → Updates**. | No |
+| **PKP1.3 to PKP1.3.2, and you use Link Play** | Update on your Switch as above. Then update the desktop app and select **Prepare Pokopia**, then **Copy and Install**. On the Switch, open the PKP2NX app and select **Install**. Do this for every console you play with. | Yes, once |
+| **PKP1.2.3 or older** | Follow the [steps for PKP1.2.3 or older](https://pkp2nx.com/install#update-13). | Yes, once |
+| **Game version 2.0.1a** | Update the desktop app and select **Prepare Pokopia**, then **Copy and Install**. On the Switch, open the PKP2NX app and select **Install**. | Yes |
+| **New to PKP2NX** | Follow [Getting Started](https://pkp2nx.com/install). | Yes |
+
+**To update the desktop app,** open it and accept its update. **On Windows with PKP1.3.2 or older,**
+download the new desktop app below and extract it to a new folder instead.
+
+Your save, settings, and finished shader pack are kept.
+
+### Do I Need to Build the Shader Pack Again?
+
+**It is not required, but we recommend it for most players.** It adds **SGSR 1** and
+**Catmull-Rom**, and it makes **Bilinear + Sharpening**, the default, really sharpen the picture.
+Everything else in this version works without it.
+
+| Your Case | Build Again? |
+| --- | --- |
+| You use **Prioritize Performance** (the default), or a **3D Resolution** below 1280x720 | **Recommended.** The picture gets clearer. |
+| You use **Prioritize Graphics** | **Not needed.** The picture is already 1280x720, so nothing changes. |
+| You deleted the shader work folder, or you use another computer now | **Only if you have the time.** Everything is built again, which can take hours. |
+| You are new to PKP2NX | **Nothing extra to do.** Your first build includes it. |
+
+1. Update the desktop app. Then open **See Every Step → Shader Pack** and select **Build Again**
+   there. The **Title (NSP)** step has a button with the same name; you do not need that one. If your
+   pack was built with PKP1.4 and its work folder is still there, only three small shaders are new.
+   An older pack takes longer.
+2. When it is finished, go back to the first page and select **Copy and Install**.
+3. On your Switch, go to **Graphics Settings → Custom → Graphics → Upscaling** and choose the one
+   you like best.
 
 ### What's New
 

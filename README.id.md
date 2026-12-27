@@ -1,4 +1,4 @@
-<!-- i18n source: ddebbeeb299e5af7eab630e164c78eb8536e794858d393485300c304dae5f238 -->
+<!-- i18n source: bb6293dea49e2747eea5b5cdf789cf8977f591b6b3f556173f6bf4c1bc6ddef5 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -132,11 +132,12 @@ Save, pengaturan, dan paket shader yang sudah jadi tetap aman. Tetap cadangkan s
 
 | Kamu punya | Lakukan ini |
 |---|---|
-| **PKP1.4** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **This App → Updates**. Di komputer, buka aplikasi desktop dan terima pembaruannya. Untuk pilihan **Upscaling** yang baru, setelah itu pilih **Build Again** (build lagi) di langkah paket shader dan salin game ke Switch-mu satu kali. |
-| **PKP1.3 sampai PKP1.3.2** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **System → Updates**. Di Mac dan Linux, buka aplikasi desktop dan terima pembaruannya. **Di Windows, unduh aplikasi desktop yang baru** dari [halaman rilis](../../releases) sekali ini saja: tombol pembaruan di versi lama tidak berfungsi di sana. Untuk pilihan **Upscaling** yang baru, setelah itu pilih **Build Again** (build lagi) di langkah paket shader dan salin game ke Switch-mu satu kali. |
+| **PKP1.4** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **This App → Updates**. Di komputer, buka aplikasi desktop dan terima pembaruannya. |
+| **PKP1.3 sampai PKP1.3.2** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **System → Updates**. Di Mac dan Linux, buka aplikasi desktop dan terima pembaruannya. **Di Windows, unduh aplikasi desktop yang baru** dari [halaman rilis](../../releases) sekali ini saja: tombol pembaruan di versi lama tidak berfungsi di sana. |
 | **PKP1.3 sampai PKP1.3.2, dan kamu memakai Link Play** | Lakukan langkah di atas. Lalu, di aplikasi desktop, pilih **Prepare Pokopia** (siapkan Pokopia) dan **Copy and Install** (salin dan pasang). Di Switch, buka aplikasi PKP2NX dan pilih **Install** (pasang). Lakukan ini di setiap konsol yang kamu pakai bermain bersama: konsol dengan title lama tidak bisa melihat konsol dengan title baru. |
 | **PKP1.2.3 atau lebih lama** | <a id="updating-to-pkp13"></a>Ikuti dulu [langkah PKP1.3](https://pkp2nx.com/install#update-13) sekali. Langkah itu mem-build ulang title agar save-mu bisa melewati 64 MiB. |
 | **Versi game 2.0.1a** | Perbarui aplikasi desktop, lalu salin lagi game ke konsol. Pembaruan langsung dari konsol memerlukan versi game 3.0.0. |
+| **Versi mana pun di atas, setelah memperbarui** | **Disarankan, tidak wajib:** [build ulang paket shader](#rebuild-141) agar gambar di bawah 1280x720 lebih jernih. |
 | **Baru memakai PKP2NX** | Mulai dari [Mulai cepat](#quick-start). |
 
 Aplikasi menamai halaman ini **App Settings** mulai PKP1.4.1, **This App** di PKP1.4, dan **System**
@@ -262,11 +263,13 @@ PKP1.4, **System** di versi sebelumnya). Aplikasi ini memasang pembaruan bertand
 komputer. Jika kamu datang dari PKP1.2.3 atau lebih lama, kamu perlu aplikasi desktop sekali: lihat
 [Memperbarui ke PKP1.4.1](#updating-to-pkp141).
 
-**Apakah saya harus mem-build ulang paket shader untuk PKP1.4.1?**
-Tidak. Paket shader yang sudah jadi tetap berfungsi. Hanya pilihan **Upscaling** yang baru yang
-memerlukan tiga shader kecil: pilih **Build Again** di aplikasi desktop, lalu salin game ke
-Switch-mu. Prosesnya cepat jika aplikasi desktop masih punya folder kerja shader. Tanpa folder itu,
-semuanya di-build ulang, dan itu bisa memakan waktu berjam-jam.
+<a id="rebuild-141"></a>**Apakah saya harus mem-build ulang paket shader untuk PKP1.4.1?**
+Tidak, tetapi kami menyarankannya jika kamu memakai **Prioritize Performance** (bawaan) atau **3D Resolution** di
+bawah 1280x720. Ini menambahkan **SGSR 1** dan **Catmull-Rom**, dan membuat **Bilinear + Sharpening**, pilihan
+bawaan, benar-benar mempertajam gambar. Di aplikasi desktop, buka **See Every Step → Shader Pack**, pilih **Build
+Again** (build lagi), lalu kembali ke halaman pertama dan pilih **Copy and Install**. Jika paketmu dibuat dengan PKP1.4, hanya tiga shader kecil
+yang baru; paket yang lebih lama butuh waktu lebih banyak. Dengan **Prioritize Graphics**, ini tidak diperlukan. Jika kamu sudah menghapus folder kerja shader, semuanya
+di-build ulang, dan itu bisa memakan waktu berjam-jam.
 
 **Penyimpanan gagal dengan pesan "not enough free storage space".**
 Itu batas 64 MiB dari sebelum PKP1.3 ([#5](../../issues/5)). Buat cadangan dengan JKSV, lalu ikuti

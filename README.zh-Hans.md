@@ -1,4 +1,4 @@
-<!-- i18n source: ddebbeeb299e5af7eab630e164c78eb8536e794858d393485300c304dae5f238 -->
+<!-- i18n source: bb6293dea49e2747eea5b5cdf789cf8977f591b6b3f556173f6bf4c1bc6ddef5 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -113,11 +113,12 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
 
 | 你使用的是 | 这样做 |
 |---|---|
-| **PKP1.4** | 在 Switch 上打开 PKP2NX 应用，进入 **This App → Updates**。在电脑上打开桌面应用并接受更新。如果想使用新的 **Upscaling** 选项，接着在着色器包步骤选择 **Build Again**，再把游戏复制到 Switch 一次。 |
-| **PKP1.3 到 PKP1.3.2** | 在 Switch 上打开 PKP2NX 应用，进入 **System → Updates**。在 Mac 和 Linux 上打开桌面应用并接受更新。**在 Windows 上，这一次请从**[发布页面](../../releases)**下载新的桌面应用**：旧版本的更新按钮在 Windows 上无法使用。如果想使用新的 **Upscaling** 选项，接着在着色器包步骤选择 **Build Again**，再把游戏复制到 Switch 一次。 |
+| **PKP1.4** | 在 Switch 上打开 PKP2NX 应用，进入 **This App → Updates**。在电脑上打开桌面应用并接受更新。 |
+| **PKP1.3 到 PKP1.3.2** | 在 Switch 上打开 PKP2NX 应用，进入 **System → Updates**。在 Mac 和 Linux 上打开桌面应用并接受更新。**在 Windows 上，这一次请从**[发布页面](../../releases)**下载新的桌面应用**：旧版本的更新按钮在 Windows 上无法使用。 |
 | **PKP1.3 到 PKP1.3.2，并且使用 Link Play** | 先完成上一行的步骤。然后在桌面应用中选择 **Prepare Pokopia** 和 **Copy and Install**。在 Switch 上打开 PKP2NX 应用，选择 **Install**。一起游玩的每台主机都要这样做：装有旧标题的主机看不到装有新标题的主机。 |
 | **PKP1.2.3 或更早版本** | <a id="updating-to-pkp13"></a>请先按 [PKP1.3 的步骤](https://pkp2nx.com/install#update-13)操作一次。这些步骤会重新构建标题，让你的存档能超过 64 MiB。 |
 | **游戏版本 2.0.1a** | 更新桌面应用，然后把游戏重新复制到主机。在主机上直接更新需要游戏版本 3.0.0。 |
+| **以上任何版本，更新之后** | **推荐，但不是必需：** [重新构建着色器包](#rebuild-141)，低于 1280x720 时画面更清晰。 |
 | **第一次使用 PKP2NX** | 从[快速开始](#quick-start)开始。 |
 
 这个页面在 PKP1.4.1 及之后的应用中叫 **App Settings**，在 PKP1.4 中叫 **This App**，更早的版本中叫 **System**。
@@ -235,10 +236,13 @@ chmod +x PKP2NX-x86_64.AppImage
 更早的版本中是 **System**）。它无需电脑就能安装已签名的更新。如果你是从 PKP1.2.3 或更早版本升级，
 需要用一次桌面应用：见[更新到 PKP1.4.1](#updating-to-pkp141)。
 
-**PKP1.4.1 需要重新构建着色器包吗？**
-不需要。你已完成的着色器包可以继续使用。只有新的 **Upscaling** 选项需要三个小着色器：在桌面应用中选择
-**Build Again**，然后把游戏复制到 Switch。如果桌面应用还保留着着色器工作文件夹，这会很快。
-没有这个文件夹时，所有内容都要重新构建，可能需要几个小时。
+<a id="rebuild-141"></a>**PKP1.4.1 需要重新构建着色器包吗？**
+不需要，但如果你使用 **Prioritize Performance**（默认）或低于 1280x720 的 **3D Resolution**，我们推荐这样做。
+这会加入 **SGSR 1** 和 **Catmull-Rom**，并让默认的 **Bilinear + Sharpening** 真正锐化画面。
+在桌面应用中打开 **See Every Step → Shader Pack**，选择 **Build Again**（重新构建），然后回到第一页并选择
+**Copy and Install**。如果你的着色器包是用 PKP1.4 构建的，
+只有三个小着色器是新的；更旧的包需要更长时间。使用 **Prioritize Graphics** 时不需要。
+如果你删除了着色器工作文件夹，所有内容都要重新构建，可能需要几个小时。
 
 **保存失败，提示 "not enough free storage space"。**
 这是 PKP1.3 之前的 64 MiB 限制（[#5](../../issues/5)）。先用 JKSV 备份，然后按

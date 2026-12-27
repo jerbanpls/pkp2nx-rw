@@ -1,4 +1,4 @@
-<!-- i18n source: ddebbeeb299e5af7eab630e164c78eb8536e794858d393485300c304dae5f238 -->
+<!-- i18n source: bb6293dea49e2747eea5b5cdf789cf8977f591b6b3f556173f6bf4c1bc6ddef5 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -133,11 +133,12 @@ assim, faça antes um backup do save com o **JKSV**
 
 | Você tem | Faça isto |
 |---|---|
-| **PKP1.4** | No Switch, abra o app PKP2NX e vá em **This App → Updates**. No computador, abra o app de desktop e aceite a atualização dele. Para as novas opções de **Upscaling**, selecione depois **Build Again** na etapa do pacote de shaders e copie o jogo para o seu Switch uma vez. |
-| **PKP1.3 a PKP1.3.2** | No Switch, abra o app PKP2NX e vá em **System → Updates**. No Mac e no Linux, abra o app de desktop e aceite a atualização dele. **No Windows, baixe o novo app de desktop** na [página de versões](../../releases) só desta vez: o botão de atualização das versões anteriores não funciona lá. Para as novas opções de **Upscaling**, selecione depois **Build Again** na etapa do pacote de shaders e copie o jogo para o seu Switch uma vez. |
+| **PKP1.4** | No Switch, abra o app PKP2NX e vá em **This App → Updates**. No computador, abra o app de desktop e aceite a atualização dele. |
+| **PKP1.3 a PKP1.3.2** | No Switch, abra o app PKP2NX e vá em **System → Updates**. No Mac e no Linux, abra o app de desktop e aceite a atualização dele. **No Windows, baixe o novo app de desktop** na [página de versões](../../releases) só desta vez: o botão de atualização das versões anteriores não funciona lá. |
 | **PKP1.3 a PKP1.3.2, e você usa Link Play** | Faça o passo acima. Depois, no app de desktop, selecione **Prepare Pokopia** e **Copy and Install**. No Switch, abra o app PKP2NX e selecione **Install**. Faça isso em todos os consoles com que você joga: um console com o título antigo não enxerga um com o título novo. |
 | **PKP1.2.3 ou anterior** | <a id="updating-to-pkp13"></a>Siga antes, uma vez, os [passos do PKP1.3](https://pkp2nx.com/install#update-13). Eles geram o título de novo para que seu save possa passar de 64 MiB. |
 | **Versão 2.0.1a do jogo** | Atualize o app de desktop e copie o jogo para o console de novo. As atualizações pelo console precisam da versão 3.0.0 do jogo. |
+| **Qualquer uma destas, depois de atualizar** | **Recomendado, não obrigatório:** [gere o pacote de shaders de novo](#rebuild-141) para ter uma imagem mais nítida abaixo de 1280x720. |
 | **Novo no PKP2NX** | Comece pelo [Início rápido](#quick-start). |
 
 O app chama essa página de **App Settings** a partir do PKP1.4.1, de **This App** no PKP1.4 e de
@@ -266,12 +267,13 @@ Abra o app PKP2NX no menu de homebrew e vá em **App Settings → Updates**
 um computador. Vindo do PKP1.2.3 ou anterior, você precisa do app de desktop uma vez:
 veja [Atualizar para o PKP1.4.1](#updating-to-pkp141).
 
-**Preciso gerar o pacote de shaders de novo para o PKP1.4.1?**
-Não. Seu pacote de shaders já pronto continua funcionando. Só as novas opções de
-**Upscaling** precisam de três shaders pequenos: selecione **Build Again** no app de
-desktop e copie o jogo para o seu Switch. É rápido se o app de desktop ainda tiver a
-pasta de trabalho dos shaders. Sem essa pasta, tudo é gerado de novo, o que pode levar
-horas.
+<a id="rebuild-141"></a>**Preciso gerar o pacote de shaders de novo para o PKP1.4.1?**
+Não, mas recomendamos se você usa **Prioritize Performance** (a opção padrão) ou uma **3D Resolution** abaixo de
+1280x720. Isso adiciona **SGSR 1** e **Catmull-Rom**, e faz com que **Bilinear + Sharpening**, a opção padrão,
+realmente deixe a imagem mais nítida. No app de desktop, abra **See Every Step → Shader Pack**, selecione **Build
+Again** (gerar de novo), volte à primeira página e selecione **Copy and Install**. Se o seu pacote foi gerado com o PKP1.4, só três
+shaders pequenos são novos; com um mais antigo, demora mais. Com **Prioritize Graphics**, não é necessário. Se você apagou a pasta de trabalho dos shaders, tudo é gerado
+de novo, o que pode levar horas.
 
 **Meu save falhou com "not enough free storage space".**
 É o limite de 64 MiB de antes do PKP1.3 ([#5](../../issues/5)). Faça backup com o

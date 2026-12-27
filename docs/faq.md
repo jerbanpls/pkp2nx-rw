@@ -192,10 +192,11 @@ The full list is in the [changelog](../CHANGELOG.md#pkp141). Plans can change be
 
 ### Which upscaling should I choose?
 
-It only matters when **3D Resolution** is below 1280x720. **SGSR 1** has the sharpest edges.
-**Bilinear + Sharpening** is the default, and **Catmull-Rom** is the lightest of the three. Try
-them and keep the one you like best. If the picture does not change, your shader pack does not have
-the new shaders yet: select **Build Again** in the desktop app, then copy the game to your Switch.
+It only matters when **3D Resolution** is below 1280x720, or when **Dynamic Resolution** lowers it.
+**SGSR 1** has the sharpest edges. **Bilinear + Sharpening** is the default, and **Catmull-Rom** is
+the lightest of the three. Try them and keep the one you like best. All three need a shader pack
+built with PKP1.4.1. If the picture does not change, open **See Every Step → Shader Pack** in the
+desktop app, select **Build Again**, then **Copy and Install** on the first page.
 [What each one costs](settings.md#upscaling).
 
 ### Can I use a mouse?

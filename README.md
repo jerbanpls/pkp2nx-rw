@@ -127,11 +127,12 @@ Your save, settings, and finished shader pack are kept. Back up your save with *
 
 | You Have | Do This |
 |---|---|
-| **PKP1.4** | On the Switch, open the PKP2NX app and go to **This App → Updates**. On your computer, open the desktop app and accept its update. For the new **Upscaling** choices, then select **Build Again** at the shader pack step and copy the game to your Switch once. |
-| **PKP1.3 to PKP1.3.2** | On the Switch, open the PKP2NX app and go to **System → Updates**. On Mac and Linux, open the desktop app and accept its update. **On Windows, download the new desktop app** from the [release page](../../releases) this one time: the update button in older versions does not work there. For the new **Upscaling** choices, then select **Build Again** at the shader pack step and copy the game to your Switch once. |
+| **PKP1.4** | On the Switch, open the PKP2NX app and go to **This App → Updates**. On your computer, open the desktop app and accept its update. |
+| **PKP1.3 to PKP1.3.2** | On the Switch, open the PKP2NX app and go to **System → Updates**. On Mac and Linux, open the desktop app and accept its update. **On Windows, download the new desktop app** from the [release page](../../releases) this one time: the update button in older versions does not work there. |
 | **PKP1.3 to PKP1.3.2, and you use Link Play** | Do the step above. Then, in the desktop app, select **Prepare Pokopia** and **Copy and Install**. On the Switch, open the PKP2NX app and select **Install**. Do this on every console you play with: a console with the old title cannot see one with the new title. |
 | **PKP1.2.3 or older** | <a id="updating-to-pkp13"></a>Follow the [PKP1.3 steps](https://pkp2nx.com/install#update-13) once first. They rebuild the title so that your save can grow past 64 MiB. |
 | **Game version 2.0.1a** | Update the desktop app, then copy the game to the console again. Updates on the console need game version 3.0.0. |
+| **Any of these, after updating** | **Recommended, not required:** [build the shader pack again](#rebuild-141) for a clearer picture below 1280x720. |
 | **New to PKP2NX** | Start with the [Quick Start](#quick-start). |
 
 The app calls this page **App Settings** from PKP1.4.1 on, **This App** in PKP1.4, and **System**
@@ -430,11 +431,13 @@ Open the PKP2NX app in the Homebrew Menu, then go to **App Settings → Updates*
 PKP1.4, **System** before that). It installs signed updates without a computer. Coming from PKP1.2.3 or older, you
 need the desktop app once: see [Updating to PKP1.4.1](#updating-to-pkp141).
 
-**Do I have to rebuild the shader pack for PKP1.4.1?**
-No. Your finished shader pack keeps working. Only the new **Upscaling** choices need three small
-shaders: select **Build Again** in the desktop app, then copy the game to your Switch. This is quick
-if the desktop app still has its shader work folder. Without that folder, everything is built again,
-which can take hours.
+<a id="rebuild-141"></a>**Do I have to rebuild the shader pack for PKP1.4.1?**
+No, but we recommend it if you use **Prioritize Performance** (the default) or a **3D Resolution**
+below 1280x720. It adds **SGSR 1** and **Catmull-Rom**, and it makes **Bilinear + Sharpening**, the
+default, really sharpen the picture. In the desktop app, open **See Every Step → Shader Pack**,
+select **Build Again**, then go back to the first page and select **Copy and Install**. If your
+pack was built with PKP1.4, only three small shaders are new; an older pack takes longer. With **Prioritize Graphics**, you do not need it. If you deleted the shader
+work folder, everything is built again, which can take hours.
 
 **My save failed with "not enough free storage space".**
 That is the 64 MiB limit from before PKP1.3 ([#5](../../issues/5)). Back up with JKSV, then follow

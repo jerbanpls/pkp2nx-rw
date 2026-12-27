@@ -42,7 +42,7 @@ def build(name, body, url, role_id, meta=None):
     needs_pc = isinstance(meta, dict) and bool(meta.get("pc_required"))
     where = ("- Start the desktop app and accept its update, then follow the steps in the release notes. "
              "The Switch's own Updates page will say it needs the PC.\n") if needs_pc else \
-            "- On the Switch, open the PKP2NX app, then go to **System > Updates**.\n"
+            "- On the Switch, open the PKP2NX app, then go to **App Settings > Updates** (**This App** in PKP1.4, **System** before that).\n"
     steps = (
         "### 📦 How to update\n"
         + (line + "\n" if line else "")

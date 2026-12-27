@@ -1,4 +1,4 @@
-<!-- i18n source: ddebbeeb299e5af7eab630e164c78eb8536e794858d393485300c304dae5f238 -->
+<!-- i18n source: bb6293dea49e2747eea5b5cdf789cf8977f591b6b3f556173f6bf4c1bc6ddef5 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -139,11 +139,12 @@ quand même d'abord une copie de votre sauvegarde avec **JKSV**
 
 | Vous avez | Faites ceci |
 |---|---|
-| **PKP1.4** | Sur la Switch, ouvrez l'application PKP2NX et allez dans **This App → Updates**. Sur votre ordinateur, ouvrez l'application de bureau et acceptez sa mise à jour. Pour les nouveaux choix d'**Upscaling**, sélectionnez ensuite **Build Again** à l'étape du pack de shaders et copiez le jeu une fois sur votre Switch. |
-| **PKP1.3 à PKP1.3.2** | Sur la Switch, ouvrez l'application PKP2NX et allez dans **System → Updates**. Sur Mac et Linux, ouvrez l'application de bureau et acceptez sa mise à jour. **Sous Windows, téléchargez la nouvelle application de bureau** depuis la [page des versions](../../releases), cette fois seulement : le bouton de mise à jour des anciennes versions n'y fonctionne pas. Pour les nouveaux choix d'**Upscaling**, sélectionnez ensuite **Build Again** à l'étape du pack de shaders et copiez le jeu une fois sur votre Switch. |
+| **PKP1.4** | Sur la Switch, ouvrez l'application PKP2NX et allez dans **This App → Updates**. Sur votre ordinateur, ouvrez l'application de bureau et acceptez sa mise à jour. |
+| **PKP1.3 à PKP1.3.2** | Sur la Switch, ouvrez l'application PKP2NX et allez dans **System → Updates**. Sur Mac et Linux, ouvrez l'application de bureau et acceptez sa mise à jour. **Sous Windows, téléchargez la nouvelle application de bureau** depuis la [page des versions](../../releases), cette fois seulement : le bouton de mise à jour des anciennes versions n'y fonctionne pas. |
 | **PKP1.3 à PKP1.3.2, et vous utilisez le Link Play** | Faites l'étape ci-dessus. Ensuite, dans l'application de bureau, sélectionnez **Prepare Pokopia** et **Copy and Install**. Sur la Switch, ouvrez l'application PKP2NX et sélectionnez **Install**. Faites-le sur chaque console avec laquelle vous jouez : une console avec l'ancien titre ne peut pas voir une console avec le nouveau. |
 | **PKP1.2.3 ou plus ancien** | <a id="updating-to-pkp13"></a>Suivez d'abord une fois les [étapes de PKP1.3](https://pkp2nx.com/install#update-13). Elles reconstruisent le titre pour que votre sauvegarde puisse dépasser 64 Mio. |
 | **Version 2.0.1a du jeu** | Mettez à jour l'application de bureau, puis copiez de nouveau le jeu sur la console. Les mises à jour depuis la console demandent la version 3.0.0 du jeu. |
+| **N'importe laquelle, après la mise à jour** | **Recommandé, mais pas obligatoire :** [reconstruisez le pack de shaders](#rebuild-141) pour une image plus nette en dessous de 1280x720. |
 | **Nouveau sur PKP2NX** | Commencez par le [Démarrage rapide](#quick-start). |
 
 L'application appelle cette page **App Settings** à partir de PKP1.4.1, **This App** dans PKP1.4,
@@ -273,12 +274,14 @@ Ouvrez l'application PKP2NX dans le menu homebrew, puis allez dans **App Setting
 ordinateur. Si vous venez de PKP1.2.3 ou plus ancien, il vous faut l'application de bureau
 une fois : voir [Passer à PKP1.4.1](#updating-to-pkp141).
 
-**Dois-je reconstruire le pack de shaders pour PKP1.4.1 ?**
-Non. Votre pack de shaders terminé continue de fonctionner. Seuls les nouveaux choix
-d'**Upscaling** demandent trois petits shaders : sélectionnez **Build Again** dans
-l'application de bureau, puis copiez le jeu sur votre Switch. C'est rapide si l'application de
-bureau a encore son dossier de travail des shaders. Sans ce dossier, tout est reconstruit, ce
-qui peut prendre des heures.
+<a id="rebuild-141"></a>**Dois-je reconstruire le pack de shaders pour PKP1.4.1 ?**
+Non, mais nous le recommandons si vous utilisez **Prioritize Performance** (le choix par défaut) ou une **3D
+Resolution** inférieure à 1280x720. Cela ajoute **SGSR 1** et **Catmull-Rom**, et **Bilinear + Sharpening**, le
+choix par défaut, rend alors vraiment l'image plus nette. Dans l'application de bureau, ouvrez **See Every Step →
+Shader Pack**, sélectionnez **Build Again** (reconstruire), revenez à la première page et sélectionnez **Copy and
+Install**. Si votre pack a été construit avec PKP1.4, seuls trois petits shaders sont
+nouveaux ; avec un pack plus ancien, c'est plus long. Avec **Prioritize Graphics**, ce n'est pas nécessaire. Si vous
+avez supprimé le dossier de travail des shaders, tout est reconstruit, ce qui peut prendre des heures.
 
 **Ma sauvegarde a échoué avec "not enough free storage space".**
 C'est la limite de 64 Mio d'avant PKP1.3 ([#5](../../issues/5)). Faites une copie avec

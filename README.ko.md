@@ -1,4 +1,4 @@
-<!-- i18n source: ddebbeeb299e5af7eab630e164c78eb8536e794858d393485300c304dae5f238 -->
+<!-- i18n source: bb6293dea49e2747eea5b5cdf789cf8977f591b6b3f556173f6bf4c1bc6ddef5 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -124,11 +124,12 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 
 | 사용 중인 것 | 할 일 |
 |---|---|
-| **PKP1.4** | Switch에서 PKP2NX 앱을 열고 **This App → Updates**로 갑니다. 컴퓨터에서는 데스크톱 앱을 열고 업데이트를 수락합니다. 새로운 **Upscaling** 선택 항목을 쓰려면 이어서 셰이더 팩 단계에서 **Build Again**을 선택하고 게임을 Switch에 한 번 복사하세요. |
-| **PKP1.3~PKP1.3.2** | Switch에서 PKP2NX 앱을 열고 **System → Updates**로 갑니다. Mac과 Linux에서는 데스크톱 앱을 열고 업데이트를 수락합니다. **Windows에서는 이번 한 번만 새 데스크톱 앱을** [릴리스 페이지](../../releases)에서 내려받으세요. 이전 버전의 업데이트 버튼은 Windows에서 작동하지 않습니다. 새로운 **Upscaling** 선택 항목을 쓰려면 이어서 셰이더 팩 단계에서 **Build Again**을 선택하고 게임을 Switch에 한 번 복사하세요. |
+| **PKP1.4** | Switch에서 PKP2NX 앱을 열고 **This App → Updates**로 갑니다. 컴퓨터에서는 데스크톱 앱을 열고 업데이트를 수락합니다. |
+| **PKP1.3~PKP1.3.2** | Switch에서 PKP2NX 앱을 열고 **System → Updates**로 갑니다. Mac과 Linux에서는 데스크톱 앱을 열고 업데이트를 수락합니다. **Windows에서는 이번 한 번만 새 데스크톱 앱을** [릴리스 페이지](../../releases)에서 내려받으세요. 이전 버전의 업데이트 버튼은 Windows에서 작동하지 않습니다. |
 | **PKP1.3~PKP1.3.2이고 Link Play를 사용** | 위 단계를 먼저 하세요. 그런 다음 데스크톱 앱에서 **Prepare Pokopia**와 **Copy and Install**을 선택합니다. Switch에서 PKP2NX 앱을 열고 **Install**을 선택합니다. 함께 플레이하는 모든 본체에서 하세요. 이전 타이틀이 설치된 본체에서는 새 타이틀이 설치된 본체가 보이지 않습니다. |
 | **PKP1.2.3 이하** | <a id="updating-to-pkp13"></a>먼저 [PKP1.3 단계](https://pkp2nx.com/install#update-13)를 한 번 진행하세요. 세이브가 64 MiB를 넘을 수 있도록 타이틀을 다시 빌드하는 단계입니다. |
 | **게임 버전 2.0.1a** | 데스크톱 앱을 업데이트한 다음 게임을 본체에 다시 복사합니다. 본체에서 하는 업데이트에는 게임 버전 3.0.0이 필요합니다. |
+| **위의 어떤 버전이든, 업데이트한 뒤** | **권장하지만 필수는 아님:** [셰이더 팩을 다시 빌드](#rebuild-141)하면 1280x720보다 낮은 화면이 더 선명해집니다. |
 | **PKP2NX가 처음인 경우** | [빠른 시작](#quick-start)부터 시작하세요. |
 
 앱에서 이 페이지의 이름은 PKP1.4.1부터 **App Settings**이고, PKP1.4에서는 **This App**, 그
@@ -251,11 +252,13 @@ chmod +x PKP2NX-x86_64.AppImage
 올라오는 경우 데스크톱 앱이 한 번 필요합니다.
 [PKP1.4.1로 업데이트](#updating-to-pkp141)를 보세요.
 
-**PKP1.4.1을 쓰려면 셰이더 팩을 다시 빌드해야 하나요?**
-아니요. 완성된 셰이더 팩은 계속 작동합니다. 새로운 **Upscaling** 선택 항목에만 작은 셰이더 세
-개가 필요합니다. 데스크톱 앱에서 **Build Again**을 선택한 다음 게임을 Switch에 복사하세요.
-데스크톱 앱에 셰이더 작업 폴더가 남아 있으면 금방 끝납니다. 그 폴더가 없으면 모든 것을 다시
-빌드하며, 몇 시간이 걸릴 수 있습니다.
+<a id="rebuild-141"></a>**PKP1.4.1을 쓰려면 셰이더 팩을 다시 빌드해야 하나요?**
+아니요. 하지만 **Prioritize Performance**(기본값)나 1280x720보다 낮은 **3D Resolution**을 쓴다면 권장합니다.
+**SGSR 1**과 **Catmull-Rom**이 추가되고, 기본값인 **Bilinear + Sharpening**이 실제로 화면을 선명하게 만듭니다.
+데스크톱 앱에서 **See Every Step → Shader Pack**을 열고 **Build Again**(다시 빌드)을 선택한 다음, 첫 페이지로
+돌아가 **Copy and Install**을 선택하세요. PKP1.4로 빌드한 팩이라면 새로운 것은 작은 셰이더 세
+개뿐이고, 더 오래된 팩은 시간이 더 걸립니다. **Prioritize Graphics**를 쓴다면
+필요 없습니다. 셰이더 작업 폴더를 삭제했다면 모든 것을 다시 빌드하며, 몇 시간이 걸릴 수 있습니다.
 
 **"not enough free storage space"라며 저장에 실패했어요.**
 PKP1.3 이전에 있던 64 MiB 제한 때문입니다([#5](../../issues/5)). JKSV로 백업한 뒤

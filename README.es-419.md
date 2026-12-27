@@ -1,4 +1,4 @@
-<!-- i18n source: ddebbeeb299e5af7eab630e164c78eb8536e794858d393485300c304dae5f238 -->
+<!-- i18n source: bb6293dea49e2747eea5b5cdf789cf8977f591b6b3f556173f6bf4c1bc6ddef5 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -136,11 +136,12 @@ primero una copia de seguridad de tu partida con **JKSV**
 
 | Tienes | Haz esto |
 |---|---|
-| **PKP1.4** | En la Switch, abre la app PKP2NX y entra a **This App → Updates**. En tu computadora, abre la app de escritorio y acepta su actualización. Para las nuevas opciones de **Upscaling**, selecciona después **Build Again** en el paso del paquete de shaders y copia el juego a tu Switch una vez. |
-| **PKP1.3 a PKP1.3.2** | En la Switch, abre la app PKP2NX y entra a **System → Updates**. En Mac y Linux, abre la app de escritorio y acepta su actualización. **En Windows, descarga la nueva app de escritorio** desde la [página de versiones](../../releases) solo esta vez: el botón de actualización de las versiones anteriores no funciona ahí. Para las nuevas opciones de **Upscaling**, selecciona después **Build Again** en el paso del paquete de shaders y copia el juego a tu Switch una vez. |
+| **PKP1.4** | En la Switch, abre la app PKP2NX y entra a **This App → Updates**. En tu computadora, abre la app de escritorio y acepta su actualización. |
+| **PKP1.3 a PKP1.3.2** | En la Switch, abre la app PKP2NX y entra a **System → Updates**. En Mac y Linux, abre la app de escritorio y acepta su actualización. **En Windows, descarga la nueva app de escritorio** desde la [página de versiones](../../releases) solo esta vez: el botón de actualización de las versiones anteriores no funciona ahí. |
 | **PKP1.3 a PKP1.3.2, y usas Link Play** | Haz el paso de arriba. Luego, en la app de escritorio, selecciona **Prepare Pokopia** y **Copy and Install**. En la Switch, abre la app PKP2NX y selecciona **Install**. Haz esto en cada consola con la que juegues: una consola con el título viejo no puede ver a una con el título nuevo. |
 | **PKP1.2.3 o anterior** | <a id="updating-to-pkp13"></a>Sigue primero, una vez, los [pasos de PKP1.3](https://pkp2nx.com/install#update-13). Vuelven a generar el título para que tu partida pueda pasar de 64 MiB. |
 | **Versión 2.0.1a del juego** | Actualiza la app de escritorio y luego copia el juego a la consola de nuevo. Las actualizaciones desde la consola necesitan la versión 3.0.0 del juego. |
+| **Cualquiera de estas, después de actualizar** | **Recomendado, no obligatorio:** [vuelve a generar el paquete de shaders](#rebuild-141) para ver una imagen más nítida por debajo de 1280x720. |
 | **Nuevo en PKP2NX** | Empieza con el [Inicio rápido](#quick-start). |
 
 La app llama a esta página **App Settings** a partir de PKP1.4.1, **This App** en PKP1.4 y
@@ -270,12 +271,14 @@ Abre la app PKP2NX en el menú homebrew y entra a **App Settings → Updates**
 una computadora. Si vienes de PKP1.2.3 o anterior, necesitas la app de escritorio una vez:
 consulta [Actualizar a PKP1.4.1](#updating-to-pkp141).
 
-**¿Tengo que volver a generar el paquete de shaders para PKP1.4.1?**
-No. Tu paquete de shaders ya terminado sigue funcionando. Solo las nuevas opciones de
-**Upscaling** necesitan tres shaders pequeños: selecciona **Build Again** en la app de
-escritorio y luego copia el juego a tu Switch. Es rápido si la app de escritorio todavía
-tiene su carpeta de trabajo de shaders. Sin esa carpeta, todo se genera de nuevo, lo que
-puede tardar horas.
+<a id="rebuild-141"></a>**¿Tengo que volver a generar el paquete de shaders para PKP1.4.1?**
+No, pero lo recomendamos si usas **Prioritize Performance** (la opción predeterminada) o una **3D Resolution**
+menor que 1280x720. Agrega **SGSR 1** y **Catmull-Rom**, y hace que **Bilinear + Sharpening**, la opción
+predeterminada, realmente dé más nitidez a la imagen. En la app de escritorio, abre **See Every Step → Shader
+Pack**, selecciona **Build Again** (volver a generar), regresa a la primera página y selecciona **Copy and
+Install**. Si tu paquete se generó con
+PKP1.4, solo hay tres shaders pequeños nuevos; con uno más antiguo tarda más. Con **Prioritize Graphics** no lo necesitas. Si borraste la
+carpeta de trabajo de shaders, todo se genera de nuevo, lo que puede tardar horas.
 
 **Mi partida falló con "not enough free storage space".**
 Es el límite de 64 MiB de antes de PKP1.3 ([#5](../../issues/5)). Haz una copia de
