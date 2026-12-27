@@ -172,7 +172,8 @@ typedef struct {
     u64 cpu;           /* the supervisor's CPU time at the last look */
     uint32_t starved;  /* looks in a row */
     uint64_t rounds;   /* the supervisor's, at the last tick */
-    uint32_t still;    /* ticks in a row without a round */
+    uint64_t work;     /* rounds, and the steps of the memory passes */
+    uint32_t still;    /* ticks in a row without either */
     bool told, probed; /* this stop was reported; the GPU probe ran */
     uint32_t frame;    /* the frame count when it was */
 } Watch;
@@ -329,7 +330,10 @@ static void run_watch_main(void *arg)
             continue;
         }
         const uint64_t rounds = g_boot_rounds;
-        w.still = rounds == w.rounds ? w.still + 1 : 0;
+        /* A long memory pass is one round; its steps show that it goes on. */
+        const uint64_t work = rounds + o2n_reclaim_count(O2N_RECLAIM_STEPS);
+        w.still = work == w.work ? w.still + 1 : 0;
+        w.work = work;
         w.rounds = rounds;
         const uint32_t gpu = o2n_nvn_gpu_stall_ticks();
         heartbeat(&w);

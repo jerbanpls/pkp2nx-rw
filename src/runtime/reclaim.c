@@ -901,6 +901,7 @@ static void give_copies(Job *j)
 static bool pause_and_give(Job *j)
 {
     Threads t;
+    count(O2N_RECLAIM_STEPS, 1);
     g_o2n_reclaim_step = "waiting for another pause to end";
     o2n_pause_lock();
     g_o2n_reclaim_step = "pausing the game";
@@ -1172,6 +1173,7 @@ static void compress(Job *j, bool background, bool waiting)
          (!background || g_pace.ignore_hold || !o2n_zram_on_hold());
          r++) {
         g_stat.squeeze_rounds += paced;
+        count(O2N_RECLAIM_STEPS, 1);
         if (!alias) {
             if (!paused_round(j, background, need)) {
                 return;

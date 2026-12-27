@@ -24,6 +24,7 @@ typedef enum {
     O2N_RECLAIM_PAUSE_NS,            /* and how long they were in all */
     O2N_RECLAIM_URGENT,              /* passes that could not wait, */
     O2N_RECLAIM_WAITED,              /* and those of them for a failed map */
+    O2N_RECLAIM_STEPS,               /* of any pass: it goes on while this grows */
     O2N_RECLAIM_COUNTS
 } O2nReclaimCount;
 uint64_t o2n_reclaim_count(O2nReclaimCount which); /* since the start; any thread */
