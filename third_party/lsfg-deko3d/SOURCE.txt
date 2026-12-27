@@ -11,7 +11,8 @@ Licence:       GPL-3.0-or-later (LICENSE.md). CMakeLists.txt and version.hpp.in
 Changes:       PKP2NX added src/dxbc_container.cpp, src/dxbc_module.cpp and
                include/lsfg/common/dxbc_module.hpp, and their use in
                shader_set, prepare.cpp and CMakeLists.txt, for a Lossless.dll
-               with DXBC shaders only. The rest is unchanged. Only the library folder was taken (src/,
+               with DXBC shaders only, and named the last four bytes of
+               PassEntry in cache_format.hpp. The rest is unchanged. Only the library folder was taken (src/,
                include/, LICENSE.md, README.md, CMakeLists.txt, version.hpp.in).
                No NetherSX2_nx host code, no lsfg-vk, no Lossless.dll, no shaders.
 

@@ -105,6 +105,7 @@ struct alignas(8) PassEntry {
 
     std::uint32_t register_count{};
     std::uint32_t shared_memory_bytes{};
+    std::uint32_t reserved1_{};  // named, so that a manifest has no bytes that were never set
 };
 
 enum class SlotKind : std::uint8_t {
