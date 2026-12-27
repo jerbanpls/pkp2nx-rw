@@ -1,4 +1,4 @@
-<!-- i18n source: 2e1477c73070b6b74625f4647c1f2cc608177313efe15aa169a65da888d6e81f -->
+<!-- i18n source: c7c9a9bf2b76112d08ad6d21d9b3a5d4200b96e0b1b882fd41c74e4a436bcc08 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -26,7 +26,7 @@ sudah ditulis ulang menjadi kodenya sendiri.
   <img alt="Aplikasi PKP2NX di Switch, dengan kotak Graphics Settings (pengaturan grafis), Saves (save), Extras (ekstra), Something Wrong (ada masalah), dan App Settings (pengaturan aplikasi)" src="docs/img/switch-home.png">
 </picture>
 
-**Rilis terbaru: [PKP1.4.1](../../releases/latest)** ·
+**Rilis terbaru: [PKP1.4.1.1](../../releases/latest)** ·
 **Situs: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Laporkan bug](../../issues)**
 
@@ -78,8 +78,8 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
   di dock. Lepaskan dulu kedua Joy-Con dari konsol. Kami belum mencobanya dengan mouse sungguhan.
 - **Custom tetap terpilih:** Aplikasi tidak lagi menampilkan pilihan lain setelah kamu memilih
   **Custom**.
-- **Kipas (opsional):** Pilih **Quiet**, **Balanced**, atau **Cool** di **Extras → Fan**. Secara
-  bawaan nonaktif, dan juga bekerja di game lainnya.
+- **Opsi kipas dihapus di PKP1.4.1.1:** Jika kamu memilih kecepatan kipas di **Extras → Fan**, perbarui
+  lalu buka aplikasi PKP2NX sekali. [Alasannya (bahasa Inggris)](CHANGELOG.md#pkp1411).
 - **Tiga bug game diperbaiki:** Kamu bisa langsung memasak di panci pesta kepingan salju, bisa melepas
   lagi aksesori dari Professor Tangrowth, dan tantangan foto 100.000 poin menampilkan angka yang benar dalam bahasa Inggris.
 
@@ -132,6 +132,7 @@ Save, pengaturan, dan paket shader yang sudah jadi tetap aman. Tetap cadangkan s
 
 | Kamu punya | Lakukan ini |
 |---|---|
+| **PKP1.4.1** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **App Settings → Updates**. Jika pembaruan nonaktif, pilih **Turn Updates On / Off** dulu. Lalu pilih **Check for Update**. Setelah pembaruan, buka aplikasi sekali. |
 | **PKP1.4** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **This App → Updates**. Jika pembaruan nonaktif, pilih **Turn Updates On / Off** dulu. Lalu pilih **Check for Update**. Di komputer, buka aplikasi desktop dan terima pembaruannya. |
 | **PKP1.3 sampai PKP1.3.2** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **System → Updates**. Jika pembaruan nonaktif, pilih **Turn Updates On / Off** dulu. Lalu pilih **Check for Update**. Di Mac dan Linux, buka aplikasi desktop dan terima pembaruannya. **Di Windows, unduh aplikasi desktop yang baru** dari [halaman rilis](../../releases) sekali ini saja: tombol pembaruan di versi lama tidak berfungsi di sana. |
 | **PKP1.3 sampai PKP1.3.2, dan kamu memakai Link Play** | Lakukan langkah di atas. Lalu, di aplikasi desktop, pilih **Prepare Pokopia** (siapkan Pokopia) dan **Copy and Install** (salin dan pasang). Di Switch, buka aplikasi PKP2NX dan pilih **Install** (pasang). Lakukan ini di setiap konsol yang kamu pakai bermain bersama: konsol dengan title lama tidak bisa melihat konsol dengan title baru. |

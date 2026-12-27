@@ -22,7 +22,7 @@ rewritten as its own code.
   <img alt="The PKP2NX app on the Switch, with tiles for Graphics Settings, Saves, Extras, Something Wrong, and App Settings" src="docs/img/switch-home.png">
 </picture>
 
-**Latest release: [PKP1.4.1](../../releases/latest)** ·
+**Latest release: [PKP1.4.1.1](../../releases/latest)** ·
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Report a bug](../../issues)**
 
@@ -78,8 +78,8 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 - **USB Mouse (Experimental):** Use a USB mouse as the game's pointer while the console is in its
   dock. Detach both Joy-Con from the console first. We have not tried it with a real mouse yet.
 - **Custom Stays Selected:** The app no longer shows another choice after you select **Custom**.
-- **Fan (Optional):** Choose **Quiet**, **Balanced**, or **Cool** in **Extras → Fan**. It is off by
-  default and also works in your other games.
+- **Fan Option Removed in PKP1.4.1.1:** If you chose a fan speed in **Extras → Fan**, please update,
+  then open the PKP2NX app once. [Why](CHANGELOG.md#pkp1411).
 - **Three Game Bugs Fixed:** You can cook at the snowflake party cooking pot right away, you can take
   accessories off Professor Tangrowth again, and the 100,000-point photo challenge shows the right
   number in English.
@@ -127,6 +127,7 @@ Your save, settings, and finished shader pack are kept. Back up your save with *
 
 | You Have | Do This |
 |---|---|
+| **PKP1.4.1** | On the Switch, open the PKP2NX app and go to **App Settings → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. Open the app once after the update. |
 | **PKP1.4** | On the Switch, open the PKP2NX app and go to **This App → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. On your computer, open the desktop app and accept its update. |
 | **PKP1.3 to PKP1.3.2** | On the Switch, open the PKP2NX app and go to **System → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. On Mac and Linux, open the desktop app and accept its update. **On Windows, download the new desktop app** from the [release page](../../releases) this one time: the update button in older versions does not work there. |
 | **PKP1.3 to PKP1.3.2, and you use Link Play** | Do the step above. Then, in the desktop app, select **Prepare Pokopia** and **Copy and Install**. On the Switch, open the PKP2NX app and select **Install**. Do this on every console you play with: a console with the old title cannot see one with the new title. |

@@ -1,4 +1,4 @@
-<!-- i18n source: 2e1477c73070b6b74625f4647c1f2cc608177313efe15aa169a65da888d6e81f -->
+<!-- i18n source: c7c9a9bf2b76112d08ad6d21d9b3a5d4200b96e0b1b882fd41c74e4a436bcc08 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -25,7 +25,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
   <img alt="Switch 上的 PKP2NX 應用程式，有 Graphics Settings、Saves、Extras、Something Wrong 和 App Settings 幾個方塊" src="docs/img/switch-home.png">
 </picture>
 
-**最新版本：[PKP1.4.1](../../releases/latest)** ·
+**最新版本：[PKP1.4.1.1](../../releases/latest)** ·
 **網站：[pkp2nx.com](https://pkp2nx.com/)** ·
 **[回報問題](../../issues)**
 
@@ -69,7 +69,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
   **Steady Speed** 叫 **Prioritize Performance**，**Always Sharp** 叫 **Prioritize Graphics**。
 - **USB 滑鼠（實驗性）**：主機插入底座時，可以用 USB 滑鼠作為遊戲中的指標。請先把兩個 Joy-Con 從主機上取下。我們還沒有用真正的滑鼠試過。
 - **Custom 保持選取**：選擇 **Custom** 後，應用程式不再顯示成其他選項。
-- **風扇（可選）**：在 **Extras → Fan** 中選擇 **Quiet**、**Balanced** 或 **Cool**。預設關閉，在其他遊戲中也有效。
+- **PKP1.4.1.1 移除了風扇選項**：如果您在 **Extras → Fan** 中選擇過風扇速度，請更新，然後開啟一次 PKP2NX 應用程式。[原因（英文）](CHANGELOG.md#pkp1411)。
 - **修正三個遊戲錯誤**：雪花派對的烹飪鍋現在可以馬上使用，巨蔓藤博士的飾品可以再次取下，100,000 分的拍照挑戰在英文版中會顯示正確的數字。
 
 <details>
@@ -113,6 +113,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
 
 | 你使用的是 | 這樣做 |
 |---|---|
+| **PKP1.4.1** | 在 Switch 上開啟 PKP2NX 應用程式，進入 **App Settings → Updates**。如果更新已關閉，請先選擇 **Turn Updates On / Off**，再選擇 **Check for Update**。更新後請開啟一次應用程式。 |
 | **PKP1.4** | 在 Switch 上開啟 PKP2NX 應用程式，進入 **This App → Updates**。如果更新已關閉，請先選擇 **Turn Updates On / Off**，再選擇 **Check for Update**。在電腦上開啟桌面應用程式並接受更新。 |
 | **PKP1.3 到 PKP1.3.2** | 在 Switch 上開啟 PKP2NX 應用程式，進入 **System → Updates**。如果更新已關閉，請先選擇 **Turn Updates On / Off**，再選擇 **Check for Update**。在 Mac 和 Linux 上開啟桌面應用程式並接受更新。**在 Windows 上，這一次請從**[發布頁面](../../releases)**下載新的桌面應用程式**：舊版本的更新按鈕在 Windows 上無法使用。 |
 | **PKP1.3 到 PKP1.3.2，並且使用 Link Play** | 先完成上一列的步驟。然後在桌面應用程式中選擇 **Prepare Pokopia** 和 **Copy and Install**。在 Switch 上開啟 PKP2NX 應用程式，選擇 **Install**。一起遊玩的每台主機都要這樣做：裝有舊標題的主機看不到裝有新標題的主機。 |

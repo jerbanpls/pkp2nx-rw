@@ -5,6 +5,7 @@
 // sdmc:/switch/pkp2nx/games and edits each one's settings.ini. It does not
 // launch games; each game is its own installed HOME menu title.
 
+#include "fan.hpp"
 #include "games.hpp"
 #include "kit.hpp"
 #include "screens.hpp"
@@ -71,6 +72,7 @@ int main(int argc, char* argv[])
     o2n::ui::readArguments(argc, argv);
     updater::init(argc > 0 ? argv[0] : nullptr);
     o2n::ui::loadGames();
+    const o2n::ui::OldFanProgram oldFan = o2n::ui::removeOldFanProgram();
 
     if (!o2n::ui::openWindow(brls::LOCALE_AUTO))
         return 1;
@@ -87,6 +89,11 @@ int main(int argc, char* argv[])
     if (std::none_of(games.begin(), games.end(), o2n::ui::titleWaits))
         swupd::warnVersions();
 #endif
+    if (oldFan == o2n::ui::OldFanProgram::Removed)
+        o2n::ui::alert("Fan Option Removed", "The fan program from PKP1.4.1 is off this console. Your console controls its own fan again.");
+    else if (oldFan == o2n::ui::OldFanProgram::StillThere)
+        o2n::ui::alert("Fan Option Not Removed", "Turn the console off, put the SD card in a computer, and delete the folder "
+                                                 "atmosphere/contents/00FF0000504B4650.");
     o2n::ui::script::start();
 
     while (brls::Application::mainLoop())

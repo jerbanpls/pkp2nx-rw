@@ -142,14 +142,6 @@ only the short list of changes.
   delete it to have it saved again. *Off* leaves the game's own black screen. It
   does not make the start shorter. The desktop app has the same choice under
   **Settings**, **Open Setup**.
-- **Fan** sets how fast the console's fan turns. *Console Default* leaves the
-  fan to the console. *Quiet*, *Balanced*, and *Cool* start a small program by
-  PKP2NX that follows the temperature of the chip; *Cool* is the loudest, and
-  all three run the fan at full speed when the chip gets hot. The program starts
-  with the console and works in every game until you choose *Console Default*,
-  which removes it. If it gets no temperature for 3 seconds, the fan goes to
-  full speed. The console's own protection from heat stays on. PKP2NX does not
-  start it if NX-FanControl is installed.
 
 ## Saves
 

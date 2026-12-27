@@ -1,4 +1,4 @@
-<!-- i18n source: 2e1477c73070b6b74625f4647c1f2cc608177313efe15aa169a65da888d6e81f -->
+<!-- i18n source: c7c9a9bf2b76112d08ad6d21d9b3a5d4200b96e0b1b882fd41c74e4a436bcc08 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -25,7 +25,7 @@ PKP2NX की शुरुआत traumzip के [Ounce2NX](https://github.com/t
   <img alt="Switch पर PKP2NX ऐप, जिसमें Graphics Settings (ग्राफ़िक्स सेटिंग्स), Saves (सेव), Extras (अतिरिक्त), Something Wrong (कुछ गड़बड़ है) और App Settings (ऐप सेटिंग्स) की टाइलें हैं" src="docs/img/switch-home.png">
 </picture>
 
-**नई रिलीज़: [PKP1.4.1](../../releases/latest)** ·
+**नई रिलीज़: [PKP1.4.1.1](../../releases/latest)** ·
 **वेबसाइट: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[बग रिपोर्ट करें](../../issues)**
 
@@ -75,8 +75,8 @@ NX2NX1 Discord से जुड़ें: [discord.pkp2nx.com](https://discord.p
 - **USB माउस (प्रायोगिक):** कंसोल डॉक में होने पर USB माउस को गेम के पॉइंटर की तरह इस्तेमाल करें।
   पहले दोनों Joy-Con को कंसोल से अलग करें। हमने इसे अभी तक असली माउस के साथ नहीं आज़माया है।
 - **Custom चुना हुआ रहता है:** **Custom** चुनने के बाद ऐप अब कोई दूसरा विकल्प नहीं दिखाता।
-- **पंखा (वैकल्पिक):** **Extras → Fan** में **Quiet**, **Balanced** या **Cool** चुनें। यह डिफ़ॉल्ट रूप से बंद है
-  और आपके दूसरे गेम में भी काम करता है।
+- **PKP1.4.1.1 में पंखे का विकल्प हटाया गया:** अगर आपने **Extras → Fan** में पंखे की गति चुनी थी, तो अपडेट करें
+  और फिर PKP2NX ऐप एक बार खोलें। [कारण (अंग्रेज़ी में)](CHANGELOG.md#pkp1411)।
 - **गेम के तीन बग ठीक हुए:** स्नोफ़्लेक पार्टी वाले खाना पकाने के बर्तन पर अब आप तुरंत खाना बना सकते
   हैं, Professor Tangrowth की एक्सेसरी फिर से उतार सकते हैं, और 1,00,000 पॉइंट वाला फ़ोटो चैलेंज अंग्रेज़ी में सही संख्या दिखाता है।
 
@@ -127,6 +127,7 @@ NX2NX1 Discord से जुड़ें: [discord.pkp2nx.com](https://discord.p
 
 | आपके पास है | यह करें |
 |---|---|
+| **PKP1.4.1** | Switch पर PKP2NX ऐप खोलें और **App Settings → Updates** पर जाएँ। अगर अपडेट बंद हैं, तो पहले **Turn Updates On / Off** चुनें। फिर **Check for Update** चुनें। अपडेट के बाद ऐप एक बार खोलें। |
 | **PKP1.4** | Switch पर PKP2NX ऐप खोलें और **This App → Updates** पर जाएँ। अगर अपडेट बंद हैं, तो पहले **Turn Updates On / Off** चुनें। फिर **Check for Update** चुनें। अपने कंप्यूटर पर डेस्कटॉप ऐप खोलें और उसका अपडेट स्वीकार करें। |
 | **PKP1.3 से PKP1.3.2** | Switch पर PKP2NX ऐप खोलें और **System → Updates** पर जाएँ। अगर अपडेट बंद हैं, तो पहले **Turn Updates On / Off** चुनें। फिर **Check for Update** चुनें। Mac और Linux पर डेस्कटॉप ऐप खोलें और उसका अपडेट स्वीकार करें। **Windows पर नया डेस्कटॉप ऐप** इस एक बार [रिलीज़ पेज](../../releases) से डाउनलोड करें: पुराने संस्करणों का अपडेट बटन वहाँ काम नहीं करता। |
 | **PKP1.3 से PKP1.3.2, और आप Link Play इस्तेमाल करते हैं** | ऊपर वाला क़दम करें। फिर डेस्कटॉप ऐप में **Prepare Pokopia** (Pokopia तैयार करें) और **Copy and Install** (कॉपी और इंस्टॉल करें) चुनें। Switch पर PKP2NX ऐप खोलें और **Install** (इंस्टॉल करें) चुनें। यह हर उस कंसोल पर करें जिसके साथ आप खेलते हैं: पुराने टाइटल वाला कंसोल नए टाइटल वाले कंसोल को नहीं देख सकता। |
