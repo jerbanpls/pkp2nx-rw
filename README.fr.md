@@ -1,4 +1,4 @@
-<!-- i18n source: 2e1477c73070b6b74625f4647c1f2cc608177313efe15aa169a65da888d6e81f -->
+<!-- i18n source: e92da08bf83784d588b7ef4d94b50005712408c374b813623183157c689e763d -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -81,7 +81,7 @@ Rejoignez le Discord NX2NX1 sur [discord.pkp2nx.com](https://discord.pkp2nx.com)
 - **Custom reste sélectionné :** l'application n'affiche plus un autre choix après la sélection
   de **Custom**.
 - **Ventilateur (facultatif) :** choisissez **Quiet**, **Balanced** ou **Cool** dans
-  **Extras → Fan**. Désactivé par défaut, il agit aussi dans vos autres jeux.
+  **Extras → Fan**. Désactivé par défaut. À partir de PKP1.4.2, il n'agit que pendant que Pokopia est lancé.
 - **Trois bugs du jeu corrigés :** vous pouvez cuisiner tout de suite à la marmite de la fête des
   flocons de neige, vous pouvez de nouveau retirer les accessoires du professeur Bouldeneu, et le défi photo à 100 000 points affiche le bon nombre en anglais.
 

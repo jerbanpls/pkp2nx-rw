@@ -1,4 +1,4 @@
-<!-- i18n source: 2e1477c73070b6b74625f4647c1f2cc608177313efe15aa169a65da888d6e81f -->
+<!-- i18n source: e92da08bf83784d588b7ef4d94b50005712408c374b813623183157c689e763d -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -79,7 +79,7 @@ Pokopia a encontrar PKP2NX.
 - **Custom sigue seleccionado:** la app ya no muestra otra opción después de que seleccionas
   **Custom**.
 - **Ventilador (opcional):** elige **Quiet**, **Balanced** o **Cool** en **Extras → Fan**. Viene
-  desactivado y también funciona en tus otros juegos.
+  desactivado. Desde PKP1.4.2, solo funciona mientras Pokopia está abierto.
 - **Tres errores del juego corregidos:** puedes cocinar de inmediato en la olla de la fiesta de los
   copos de nieve, puedes volver a quitarle los accesorios al profesor Tangrowth, y el desafío de fotos de 100,000 puntos muestra el número correcto en inglés.
 

@@ -1,4 +1,4 @@
-<!-- i18n source: 2e1477c73070b6b74625f4647c1f2cc608177313efe15aa169a65da888d6e81f -->
+<!-- i18n source: e92da08bf83784d588b7ef4d94b50005712408c374b813623183157c689e763d -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -80,7 +80,7 @@ Tritt dem NX2NX1-Discord unter [discord.pkp2nx.com](https://discord.pkp2nx.com) 
 - **Custom bleibt ausgewählt:** Die App zeigt keine andere Option mehr an, nachdem du **Custom**
   gewählt hast.
 - **Lüfter (optional):** Wähle unter **Extras → Fan** zwischen **Quiet**, **Balanced** und **Cool**.
-  Standardmäßig ist das aus. Es wirkt auch in deinen anderen Spielen.
+  Standardmäßig ist das aus. Ab PKP1.4.2 wirkt es nur, während Pokopia läuft.
 - **Drei Fehler im Spiel behoben:** Am Kochtopf der Schneeflocken-Party kannst du sofort kochen, du
   kannst Professor Tangoloss Accessoires wieder abnehmen, und die Foto-Aufgabe mit 100.000 Punkten zeigt auf Englisch die richtige Zahl.
 

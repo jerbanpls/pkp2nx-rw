@@ -82,6 +82,10 @@ where finished titles and packs go, and where there is room for the work on a
 shader pack. **Build PKP2NX Itself** is there only when the app works from your own
 copy of the source, on Linux and Mac; you do not need that to play.
 
+**Mods and Cheats Tabs** shows or hides the Mods, Cheats, and Testing tabs in the
+game's own Settings. The app must reach your Switch for this. Close the game first;
+the next start uses your choice.
+
 ### Every Step
 
 Opens from the first page and from **Settings**. It lists every game that has a

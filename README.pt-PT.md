@@ -1,4 +1,4 @@
-<!-- i18n source: 2e1477c73070b6b74625f4647c1f2cc608177313efe15aa169a65da888d6e81f -->
+<!-- i18n source: e92da08bf83784d588b7ef4d94b50005712408c374b813623183157c689e763d -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -79,7 +79,7 @@ Junta-te ao Discord NX2NX1 em [discord.pkp2nx.com](https://discord.pkp2nx.com): 
 - **Custom continua selecionado:** a aplicação já não mostra outra opção depois de selecionares
   **Custom**.
 - **Ventoinha (opcional):** escolhe **Quiet**, **Balanced** ou **Cool** em **Extras → Fan**. Vem
-  desativada e também funciona nos teus outros jogos.
+  desativada. A partir do PKP1.4.2, só funciona enquanto o Pokopia está aberto.
 - **Três erros do jogo corrigidos:** podes cozinhar logo na panela da festa dos flocos de neve, podes
   voltar a tirar os acessórios ao professor Tangrowth, e
   o desafio de fotografia de 100 000 pontos mostra o número certo em inglês.

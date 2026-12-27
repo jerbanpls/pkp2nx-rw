@@ -45,7 +45,7 @@ comparisons, too.
 | 100,000-point photo challenge text | Switch V1, test build only | Worked |
 | Upscaling choices | Switch V2, late test build: five runs in a busy town | Worked |
 | Frame generation | Switch V1 and V2, late test build: camera turns in a busy town | Worked, still experimental |
-| Fan | Switch V2, late test build, handheld: every choice, and 15 minutes of play | Worked. Restart, sleep, and docked mode are not tested |
+| Fan (the PKP1.4.1 program; PKP1.4.2 works differently) | Switch V2, late test build, handheld: every choice, and 15 minutes of play | Worked. Restart, sleep, and docked mode are not tested |
 | USB mouse | No real mouse yet | Not tested |
 | Docked mode | A Discord member's report: many hours of play, before PKP1.4.1 | No errors reported. Not tested by us |
 | OLED models | Same chip and memory as the Switch V2 | Should run the same. Not tried by us |
@@ -161,6 +161,8 @@ test also needs the log steps above.
 
 ### T5. Mods Menu
 
+- **Setup:** if the tabs are missing, turn on **Extras → Mods and Cheats Tabs** in the PKP2NX app and
+  start the game again.
 - **Steps:** in the Mods tab, turn each switch on and off and leave Settings,
   then check that the feature changes in play. Jump momentum and Camera aim are
   sliders: the far left is Off. In the **Cheats** tab, turn on **Cheats**; its
@@ -218,7 +220,8 @@ test also needs the log steps above.
   open Settings → the **Testing** tab (the last one) and set **Testing
   features** to On. The tab has three pages (the **Page** row at the top). Use
   single player for the cheats: they do nothing in Link Play or at the title
-  screen.
+  screen. If the tab is missing, turn on **Extras → Mods and Cheats Tabs** in the
+  PKP2NX app and start the game again.
 - **Steps:** try one row at a time and leave Settings after each:
   - **Finish crafting now:** start an item, then move the row to **Use now**.
     (**Building time skip** is in the **Cheats** tab since PKP1.4.)
@@ -324,16 +327,17 @@ test also needs the log steps above.
 - **Send:** the brand and model of the mouse, what worked, and the logs. A "worked" report helps a
   lot here.
 
-### T19. Fan (PKP1.4.1)
+### T19. Fan (PKP1.4.2)
 
-- **Setup:** in the PKP2NX app, open **Extras → Fan**.
-- **Steps:** try **Quiet**, **Balanced**, and **Cool**, each for a few minutes of play. Put the
-  console to sleep and wake it. Restart it. If you can, repeat in the dock. Last, choose **Console
+- **Setup:** in the PKP2NX app, open **Extras → Fan**. Remove NX-FanControl if you have it.
+- **Steps:** try **Quiet**, **Balanced**, and **Cool**, each for a few minutes of play. Close the game
+  before each change, and start it again after. Press HOME and wait a minute, then go back to the
+  game. Put the console to sleep and wake it. If you can, repeat in the dock. Last, choose **Console
   Default**.
-- **Should happen:** the page shows the temperature and the fan speed. Your choice still works after
-  sleep and after a restart. With **Console Default**, the console controls the fan again.
-- **Send:** your console model, handheld or docked, the highest temperature you saw, and what did
-  not work.
+- **Should happen:** your choice works while Pokopia runs, also after sleep. In the HOME menu, in
+  other games, and with **Console Default**, the console controls the fan.
+- **Send:** your console model, handheld or docked, what did not work, and the logs. They hold the
+  temperature and the fan speed.
 
 ### T20. The Three Game Bug Fixes (PKP1.4.1)
 

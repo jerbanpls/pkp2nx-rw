@@ -4,6 +4,47 @@ What is new in each version. The text of a release on GitHub is made from the
 list here (`scripts/release-notes.sh`), so a version without one cannot be
 released.
 
+## PKP1.4.2
+
+**You can now hide the Mods and Cheats tabs, save with fewer presses, and use the fan setting for
+Pokopia only.**
+
+You must own the game and supply your own dump. No game data is included.
+
+### How to Update
+
+Back up your save with JKSV first (Homebrew Menu → JKSV → Pokopia → Back Up).
+
+1. On your Switch, open the PKP2NX app and go to **App Settings → Updates**. In PKP1.4, it is
+   **This App → Updates**.
+2. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**.
+3. On your computer, open the desktop app and accept its update.
+
+For an older version or game version 2.0.1a, follow the steps for
+[PKP1.4.1](../../releases/tag/vPKP1.4.1). This version does not need a new shader pack.
+
+### What's New
+
+- **Hide the Mods and Cheats Tabs:** Turn off **Extras → Mods and Cheats Tabs** in the PKP2NX app to
+  hide the **Mods**, **Cheats**, and **Testing** tabs in the game's Settings. Mods that are on stay
+  on. The tabs are shown by default. The desktop app has the same choice under **Settings → Open
+  Setup**. It applies the next time the game starts.
+- **Quicker Saving:** "Save and continue playing?" now starts on **Yes**. In the game, **Settings →
+  Mods → Save now** has three choices: **Off**, **Asks first** (the default), and **Saves at once**.
+
+### What Changed
+
+- **Fan:** Your choice in **Extras → Fan** now works only while Pokopia runs. Other games and the
+  HOME menu keep the console's own fan speed. It applies the next time the game starts.
+- **If You Used the Fan Setting in PKP1.4.1:** It was a small program that ran all the time. Open the
+  PKP2NX app once after you update: it removes that program and keeps your choice.
+- **If You Use NX-FanControl:** Use it or our fan setting, not both.
+
+### Fixed
+
+- **Prepare Graphics Memory Early:** With this setting on, a check at the start of the game failed
+  for no reason.
+
 ## PKP1.4.1
 
 **The three game bugs that Pokopia's own 3.0.1 update fixes are now fixed in PKP2NX for game version
