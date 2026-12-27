@@ -190,6 +190,13 @@ If it gives you trouble, the Linux app in WSL2 is the fallback
 
 The full list is in the [changelog](../CHANGELOG.md#pkp141). Plans can change before release.
 
+### Which consoles is PKP2NX tested on?
+
+A Switch V1, a Switch V2, and a Switch Lite, in handheld mode, on firmware 22.5.0 with game version
+3.0.0. Docked mode and OLED models have not been tested. [How we test](testing.md#how-we-test-a-release)
+lists our rules, and what we did and did not test for PKP1.4.1. You can help: pick a test there and
+send a report, also when everything worked.
+
 ### Which upscaling should I choose?
 
 It only matters when **3D Resolution** is below 1280x720, or when **Dynamic Resolution** lowers it.

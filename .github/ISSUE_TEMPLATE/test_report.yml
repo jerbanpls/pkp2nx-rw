@@ -7,7 +7,7 @@ body:
         Thank you for testing. **Never attach game files, keys, saves, NSPs, title keys or dumps**: such issues are closed.
         Steps for every test: [testing guide](https://pkp2nx.com/testing). For a bug outside a test, use **Bug report** instead.
 
-        **Logs are off by default.** Before the test, set **Log Detail** to **Normal** in the game's **Troubleshooting** settings.
+        **Logs are off by default.** Before the test, set **Log Detail** to **Normal** in the PKP2NX app under **Something Wrong? > Troubleshooting**.
         Fetch the logs before you start the game again, or they are replaced.
   - type: input
     id: test
@@ -21,8 +21,8 @@ body:
     id: version
     attributes:
       label: PKP2NX version
-      description: Settings app, System page.
-      placeholder: PKP1.4
+      description: Top right in the PKP2NX app.
+      placeholder: PKP1.4.1
     validations:
       required: true
   - type: dropdown

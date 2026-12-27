@@ -1,10 +1,55 @@
 # Testing PKP2NX
 
+This page has two parts: [how we test a release](#how-we-test-a-release), and how you can test one
+yourself.
+
 How to test a PKP2NX build so that your report is useful. Pick the test that
 matches what you want to check, follow its steps, and send what it asks for.
 
 You must own the game and use your own dump. Never send game files, saves,
 keys or dumps.
+
+## How We Test a Release
+
+These are the rules we follow before we call something tested. You can use them for your own
+comparisons, too.
+
+- **Real consoles:** We use a Switch V1, a Switch V2, and a Switch Lite, in handheld mode, on
+  firmware 22.5.0 with game version 3.0.0. The last checks before a release
+  use the same Switch files that you download.
+- **A large save:** We play on a copy of a save with many built-up areas, never on the save itself.
+  For PKP1.4.1, we also made a heavier copy with about 45% more objects and 118 more residents in
+  the three towns below. It shows how the game holds up far into a playthrough.
+- **Three busy towns:** We go to Bleak Beach, Withered Wasteland, and the main town of Bubbly Basin,
+  always outside. In each, we stand still and turn the camera all the way around for about two
+  minutes. Then we run, and open the bag and the menu. Traveling between the towns shows whether
+  memory is given back.
+- **The same spot:** We compare each arrival with a reference picture. If the spot is wrong, we
+  repeat the run or mark it as not valid.
+- **Fair speed comparisons:** Both versions run on the same console, with the same clock speeds and
+  no FPS limit, and take turns. In longer runs, the first round only warms up. Work on speed needs
+  at least three pairs of runs. If the difference is smaller than the normal spread between runs, we
+  call it equal.
+- **What we always check:** Start time, average frame rate, the slowest 1% of frames, memory, errors
+  in the log, and crash files. We also check that a change in the game is still there after saving
+  and restarting.
+- **Honest words:** "Tested" means on a real console with the release files. Anything else is called
+  "test build only" or "not tested".
+
+### What We Tested for PKP1.4.1
+
+| What | How | Result |
+| --- | --- | --- |
+| Snowflake party cooking pot | Switch V2, release files: from placing it to the finished cake, then a restart | Worked |
+| Professor's headpiece | Switch V1 and V2, release files, in a save where we got it stuck on purpose | Worked |
+| 100,000-point photo challenge text | Switch V1, test build only | Worked |
+| Upscaling choices | Switch V2, late test build: five runs in a busy town | Worked |
+| Frame generation | Switch V1 and V2, late test build: camera turns in a busy town | Worked, still experimental |
+| Fan | Switch V2, late test build, handheld: every choice, and 15 minutes of play | Worked. Restart, sleep, and docked mode are not tested |
+| USB mouse | No real mouse yet | Not tested |
+| Docked mode, OLED models, and Link Play in this version | | Not tested |
+
+You can help most with the rows that say "not tested": see tests T8 and T16 to T20.
 
 ## The Rule That Matters Most: No Log, No Useful Report
 
@@ -15,7 +60,7 @@ log of a run you did not record cannot be made afterward. Before every test:
 Normal log by itself (PKP1.3.2 and newer). For every other test, turn the log
 on yourself:
 
-1. In the PKP2NX Settings app, open the game, then **Troubleshooting**.
+1. In the PKP2NX app, open **Something Wrong?**, then **Troubleshooting**.
 2. Set **Log Detail** to **Normal**. (Not **Off**; it is slightly slower than
    Off, so switch it back when you are done testing.)
 3. Start the game and run the test.
@@ -27,13 +72,13 @@ your test is lost.
 ## Before Any Test
 
 - **Back up your save** with JKSV (Pokopia, then a new backup).
-- **Write down your setup:** PKP2NX version (PKP2NX app on the Switch, **App Settings**),
+- **Write down your setup:** PKP2NX version (top right in the PKP2NX app),
   console model, firmware and Atmosphère version, handheld or docked, and any
   overclock tool with its clocks.
 
 ## After Any Test: Get the Logs
 
-1. Use the desktop app (**Console → Fetch Logs**), or copy the files from the
+1. Use the desktop app (**Something Wrong? → Fetch Logs**), or copy the files from the
    SD card: `/switch/pkp2nx/games/pokopia/logs/`
    (`/switch/ounce2nx/...` on setups from before the rename).
 2. Send `last.log` and `last-summary.txt`. After a crash, also send
@@ -77,7 +122,7 @@ test also needs the log steps above.
 ### T2. Update on the Console (from a Test Build)
 
 - **Setup:** a console on the previous test build. In the PKP2NX app, go to
-  This app → Updates and turn **Test Builds** on.
+  **App Settings → Updates** and turn **Test Builds** on.
 - **Steps:** check for updates, install, and start the game. Then try **Undo**,
   start the game again, and install once more. Last, press **Keep this
   update**.
@@ -90,7 +135,7 @@ test also needs the log steps above.
 
 - **Setup:** right after an update from T2.
 - **Steps:** open the PKP2NX Rescue app from the Homebrew Menu, confirm, then
-  open the Settings app's Updates page.
+  open the PKP2NX app's **Updates** page.
 - **Should happen:** Rescue puts the previous version back. Updates says
   "Previous installation restored." and can update again.
 - **Send:** photos of both screens if anything differs.
@@ -125,7 +170,7 @@ test also needs the log steps above.
 
 ### T6. Saves and the Save Editor
 
-- **Setup:** back up your save with JKSV as well, once. Close the game. Settings app → **Saves**.
+- **Setup:** back up your save with JKSV as well, once. Close the game. In the PKP2NX app, open **Saves**.
 - **Steps:**
   1. Choose **Back Up Now**. The backup appears in the list with today's date.
   2. Press A on it, then **Edit a Copy of It**. Change one thing, press X, then **Save**.
@@ -203,3 +248,98 @@ test also needs the log steps above.
   and the list does not flicker much.
 - **Send:** the row's name, what happened, a photo if the screen looked odd, and
   **always the logs**: every Testing row writes what it did there.
+
+### T11. Language Pack (PKP1.3.2 and Newer)
+
+- **Setup:** a community fan translation made as a RomFS mod, for the game version you play. PKP2NX
+  ships no translations.
+- **Steps:** copy its files to `/switch/pkp2nx/games/pokopia/langpack/`, start the game, and read a
+  few menus and talks. Then remove the folder and start again.
+- **Should happen:** the pack's text shows. Without the folder, the game's own text is back. A pack
+  for another game version is refused, and the game's settings (**Details**) say why.
+- **Send:** which pack, a photo of a screen, and the logs.
+
+### T12. Mystery Gift from Your Own Gift Files (PKP1.3.2 and Newer)
+
+- **Setup:** gift files you obtained yourself. PKP2NX contains no gifts. Turn on **Online Events**
+  in the PKP2NX app.
+- **Steps:** with the game closed, copy the files to `/switch/pkp2nx/games/pokopia/gifts/normal/`.
+  Start the game and open its Mystery Gift screen.
+- **Should happen:** the game lists the gifts, and you can receive them.
+- **Send:** what the screen showed, and the logs.
+
+### T13. Loading Screen and Shorter Start (PKP1.4)
+
+- **Setup:** PKP1.4 or newer, save backed up.
+- **Steps:** start the game three times, closing it fully in between. Then try **Dark** and **Off**
+  under **Extras → Loading Screen**.
+- **Should happen:** the picture shows from the start to the title. From the second start on,
+  loading is clearly shorter.
+- **Send:** your console model, the seconds of each start, and the logs.
+
+### T14. Everyday Play with the Rewritten Version (PKP1.4)
+
+- **Setup:** save backed up. Docked mode is not tested at all, so it helps most.
+- **Steps:** play as usual for an hour or more: new areas, a movie from start to end and one you
+  skip, sleep and wake, and docked if you can.
+- **Should happen:** it plays as PKP1.3.2 did. Anything that does not is a bug.
+- **Send:** what you did just before, and the logs.
+
+### T15. Link Play with PKPal (PKP1.4 and Newer)
+
+- **Setup:** a Switch 1 and a PC or phone on the same home network, each with its own save, both
+  backed up. Build the title again once with the PKP1.4 desktop app or newer.
+- **Steps:** host on one side and visit from the other, then the other way around. Walk about, pick
+  something up, and leave.
+- **Should happen:** both find each other, and both saves are fine afterward.
+- **Send:** which side hosted, what the screens said, and the logs of **both** sides.
+
+### T16. Upscaling (PKP1.4.1)
+
+- **Setup:** a shader pack built again with PKP1.4.1 and copied to the Switch. In the PKP2NX app,
+  open **Graphics Settings → Custom → Graphics**. Set **3D Resolution** to 960x540.
+- **Steps:** stand in one spot. Take a screenshot with **FSR 1**, **Bilinear + Sharpening**,
+  **Catmull-Rom**, and **SGSR 1**. Close the game before each change.
+- **Should happen:** the edges get clearer, most of all with **SGSR 1**. If all pictures look the
+  same, the new shaders are not on the console.
+- **Send:** the screenshots, which one you like best, and the logs.
+
+### T17. Frame Generation (PKP1.4.1)
+
+- **Setup:** frame generation set up and turned on in the PKP2NX app. Write down your clock speeds.
+- **Steps:** walk through a busy town and turn the camera for 5 minutes. Turn frame generation off
+  and repeat the same route.
+- **Should happen:** movement looks smoother with it on. Buttons react a little later. The picture
+  does not flicker or tear.
+- **Send:** what looked better or worse, a short video if you can, and the logs of both runs.
+
+### T18. USB Mouse (PKP1.4.1)
+
+- **Setup:** the console in its dock, a USB mouse in the dock, and both Joy-Con detached.
+- **Steps:** move the pointer, click on things, place an item, and open the menus. Unplug the mouse
+  and plug it in again.
+- **Should happen:** the mouse works as the game's pointer, also after you plug it in again.
+- **Send:** the brand and model of the mouse, what worked, and the logs. A "worked" report helps a
+  lot here.
+
+### T19. Fan (PKP1.4.1)
+
+- **Setup:** in the PKP2NX app, open **Extras → Fan**.
+- **Steps:** try **Quiet**, **Balanced**, and **Cool**, each for a few minutes of play. Put the
+  console to sleep and wake it. Restart it. If you can, repeat in the dock. Last, choose **Console
+  Default**.
+- **Should happen:** the page shows the temperature and the fan speed. Your choice still works after
+  sleep and after a restart. With **Console Default**, the console controls the fan again.
+- **Send:** your console model, handheld or docked, the highest temperature you saw, and what did
+  not work.
+
+### T20. The Three Game Bug Fixes (PKP1.4.1)
+
+- **Setup:** save backed up, game version 3.0.0. Any one of these helps.
+- **Steps:**
+  1. Place the snowflake party cooking pot before you finish "Time to Party!" and cook at it.
+  2. If Professor Tangrowth is stuck with his headpiece in your save, stand next to him and press
+     **Y**.
+  3. With the game in English, open the 100,000-point photo challenge and read its text.
+- **Should happen:** the pot opens, the headpiece comes off, and the text says 100,000.
+- **Send:** which one you tried, a photo, and the logs.
