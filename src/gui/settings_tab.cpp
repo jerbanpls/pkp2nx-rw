@@ -262,12 +262,6 @@ class SettingsTab : public brls::Box
                               "made from Lossless.dll, a part of the program Lossless Scaling, which you must "
                               "own. Checking changes nothing on your Switch, and nothing is sent to anyone else. "
                               "Turn the feature on in the PKP2NX app on the Switch: Extras, Experimental."));
-#ifndef __linux__
-        desk::add(p, desk::body("Making the files works on Linux only. Here you can check and copy finished ones."),
-                  desk::gap::s);
-#endif
-
-#ifdef __linux__
         auto* dllBtn = desk::button("Choose Lossless.dll", desk::Kind::Secondary, []() {
             const auto check = [](const std::string& path) {
                 if (!path.empty())
@@ -278,7 +272,6 @@ class SettingsTab : public brls::Box
         });
         dllBtn->setMarginTop(desk::gap::s);
         p->addView(dllBtn);
-#endif
 
         auto* impBtn = desk::button("Choose Finished Files", desk::Kind::Secondary, []() {
             pick(Pick::Folder, "Choose the Folder with manifest.bin", "",

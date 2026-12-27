@@ -137,7 +137,6 @@ def test(archive, folder):
 
     helper = installed.program("o2n-mtp")
     o2n_pe.validate([(helper.name, helper)])  # alone: not even one beside it
-    installed.program("o2n-lsfg-verify")
     checks = installed.checks("usb", "ffmpeg")
     room.run(helper, "storages")
     say("the USB helper reaches Windows' device service")
@@ -145,6 +144,7 @@ def test(archive, folder):
     try_ffmpeg(room, installed, checks)
     installed.try_shader_tools()
     installed.try_title_tools()
+    installed.try_lsfg_tools()
     try_update(room, archive, root)
 
 

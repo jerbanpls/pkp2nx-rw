@@ -23,7 +23,7 @@ APP_LICENCES = """README PKP2NX-GPLv3 Ounce2NX borealis-NOTICE SDL2 IBM-Plex stb
     python/LICENSE.openssl-3""".split()
 TOOLKIT_LICENCES = """README PKP2NX-GPLv3 Ounce2NX libnx newlib libvpx-PATENTS hacBrewPack mbedtls
     switch-tools cJSON uam Ryujinx dotnet dotnet-ThirdPartyNotices Monocypher
-    lsfg-deko3d-GPLv3""".split()
+    lsfg-deko3d-GPLv3 lsfg-uam SPIRV-Cross DXVK-dxbc Vulkan-Headers""".split()
 READY = """python runtime settings_app hacbrewpack switch_tools shader_tools shader_python
     dotnet""".split()
 SHADER = """#version 460
@@ -160,6 +160,15 @@ class Installed:
         begins(title, b"Bundle test\0")
         if title.stat().st_size != 0x4000:
             raise Wrong("nacptool made %d bytes" % title.stat().st_size)
+
+    def try_lsfg_tools(self):
+        """The programs for frame generation, without a DLL: they start and say what is wrong."""
+        nothing = self.room.folder / "nothing"
+        self.room.run(self.program("o2n-lsfg-verify"), nothing, status=1)
+        said = self.room.run(self.program("o2n-lsfg-prep"), "--dll", nothing, "--out",
+                             self.room.folder / "made", status=1)
+        if "cannot read the DLL" not in said:
+            raise Wrong("o2n-lsfg-prep does not say that it cannot read the DLL: " + said)
 
 
 def begins(path, start):

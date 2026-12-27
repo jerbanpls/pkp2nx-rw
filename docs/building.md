@@ -91,6 +91,7 @@ computer what it does for Linux:
 make app
 ./scripts/build-hacbrewpack.sh
 ./scripts/build-lsfg-verify.sh
+./scripts/build-lsfg-prep.sh
 O2N_XLATE_SELF_CONTAINED=1 ./scripts/build-shader-tools.sh
 python3 -I scripts/build-toolkit.py --out dist
 ./scripts/build-appimage.sh --toolkit dist --out out

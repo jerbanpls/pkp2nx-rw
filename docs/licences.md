@@ -35,10 +35,7 @@ for. The others are kept in [`third_party/licenses/`](../third_party/licenses/RE
   copy from NetherSX2_nx (`third_party/lsfg-deko3d/SOURCE.txt` lists our
   changes), of which the runtime has the parts that work on the console. The shaders it
   needs are **not** in any download. You make them from your own
-  `Lossless.dll` with `tools/lsfg` (parts of it GPL-2.0-or-later). For that it
-  downloads SPIRV-Cross (Apache-2.0), PalindromicBreadLoaf's version of uam
-  (fincs' license, like zlib's, and MIT for what is from Mesa) and DXVK's
-  shader translator (zlib license) from Bloodframe
+  `Lossless.dll` with the desktop app
 
 **The settings app**:
 
@@ -61,6 +58,12 @@ also has
 - hacBrewPack (GPL-2.0) with Mbed TLS 2.16.12
 - npdmtool and nacptool (ISC)
 - uam (zlib) with code from Mesa (MIT)
+- o2n-lsfg-prep, which makes the frame generation files from your own
+  `Lossless.dll`: lsfg-deko3d (GPL-3.0-or-later) and `tools/lsfg` (parts of it
+  GPL-2.0-or-later), with SPIRV-Cross (Apache-2.0), PalindromicBreadLoaf's
+  version of uam (fincs' license, like zlib's, and MIT for what is from Mesa),
+  DXVK's shader translator (zlib) as Bloodframe has it, and the Vulkan headers
+  (Apache-2.0 or MIT)
 - the shader translator, made of Ryujinx's shader library and additions from
   nxnative (both MIT), with the .NET runtime (MIT)
 - on Windows FFmpeg (LGPL-3.0), as others built it. `FFmpeg-LGPL-3.0.txt` has
@@ -76,6 +79,8 @@ made from `Raikaru/pokopia-cloud-server`, has a repository of its own
 - of PKP2NX: here, and complete as `source.zip` in the AppImage
 - of hacBrewPack: `hacbrewpack-source-<commit>.zip`, a file of each release that
   the AppImage has as well. Mbed TLS and the script that builds it are in it
+- of o2n-lsfg-prep: here, and for the parts of others at the addresses and
+  commits in `scripts/build-lsfg-prep.sh`, which fetches them
 - of the AppImage runtime and libfuse: `usr/share/ounce2nx/source/` in the
   AppImage
 

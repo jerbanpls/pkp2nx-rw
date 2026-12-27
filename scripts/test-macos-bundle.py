@@ -44,6 +44,7 @@ def test(archive, folder):
     installed.checks()
     installed.try_shader_tools()
     installed.try_title_tools()
+    installed.try_lsfg_tools()
 
 
 if __name__ == "__main__":

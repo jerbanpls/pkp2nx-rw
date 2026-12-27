@@ -39,8 +39,16 @@ system trust store and refuses any whose pinned SHA-256 differs.
 [lsfg-deko3d](third_party/lsfg-deko3d/SOURCE.txt) is from NetherSX2_nx
 at commit 7538df52. Its [GPL-3.0-or-later license](third_party/lsfg-deko3d/LICENSE.md)
 and individual file notices apply. The build scripts and UAM integration
-carry their own notices. Users prepare shaders locally from their own
-licensed copy of Lossless Scaling. No DLL or generated shaders ship here.
+carry their own notices. The desktop app's program for it, `o2n-lsfg-prep`,
+also contains [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross)
+(Apache-2.0), PalindromicBreadLoaf's version of
+[uam](https://github.com/PalindromicBreadLoaf/uam) (fincs' zlib-style license;
+Mesa parts MIT), the shader translator of
+[DXVK](https://github.com/doitsujin/dxvk) (zlib) as Bloodframe has it, and the
+[Vulkan headers](https://github.com/KhronosGroup/Vulkan-Headers) (Apache-2.0 or
+MIT). Their license texts are in each download. Users prepare shaders locally
+from their own licensed copy of Lossless Scaling. No DLL or generated shaders
+ship here.
 
 ## Save editor (PokoHexNX)
 

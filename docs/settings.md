@@ -200,15 +200,14 @@ visual glitches or instability. You need your own licensed copy of Lossless
 Scaling; the version Steam installs today works. No DLL or generated shaders
 are included.
 
-1. On a Linux PC, run `bash scripts/build-lsfg-prep.sh` from the checkout.
-   The script lists the build dependencies at the top.
-2. Run `external/bin/o2n-lsfg-prep` with `--dll` followed by the path to
-   your own `Lossless.dll` and `--out private/lsfg-cache`.
-3. Open the exact directory printed after `cache:`. Back up any existing
-   SD card cache first. Copy **the contents** (all numbered `.dksh` files
-   and `manifest.bin`) directly into `/switch/pkp2nx/lsfg/cache/`.
-   Check that `/switch/pkp2nx/lsfg/cache/manifest.bin` exists.
-   An extra folder level or a lone `key.txt` prevents loading.
+1. In the desktop app (Windows, macOS, or Linux), open **Settings → Frame
+   Generation Files** and select **Choose Lossless.dll**. It is in the folder
+   of Lossless Scaling. In Steam, right-click the program, then select
+   **Manage → Browse Local Files**. On a Mac, copy that file over from the
+   computer where Lossless Scaling is installed.
+2. The app makes the files in a few seconds and checks them. Nothing is sent
+   to anyone.
+3. Connect your Switch, then select **Copy the Files to the Switch**.
 4. In the PKP2NX app on the Switch, set **FPS Limit** to 30 under **Graphics Settings**,
    then turn on **Extras → Experimental → Frame Generation (LSFG)** and restart
    the game.

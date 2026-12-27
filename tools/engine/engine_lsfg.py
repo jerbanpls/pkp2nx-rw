@@ -6,7 +6,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
@@ -19,7 +18,7 @@ _SHOWN_TARGET = "/switch/pkp2nx/lsfg/cache/"
 
 
 def _tool(name):
-    end = ".exe" if os.name == "nt" and name == "o2n-lsfg-verify" else ""
+    end = ".exe" if os.name == "nt" else ""
     return Path(core.REPO) / "external/bin" / (name + end)
 
 
@@ -71,9 +70,10 @@ def _prepare(dll):
     if not _is_the_dll(dll):
         raise core.Failure("lsfg_dll", "Select Lossless.dll from your licensed installation.")
     prep = _tool("o2n-lsfg-prep")
-    if not (sys.platform.startswith("linux") and prep.is_file()):
-        raise core.Failure("lsfg_prep", "Generation needs the Linux preparation tool.",
-                           "Build scripts/build-lsfg-prep.sh on Linux or import a prepared cache.")
+    if not prep.is_file():
+        raise core.Failure("lsfg_prep", "The program that makes the files is missing.",
+                           "Fetch the latest toolkit or build it with "
+                           "scripts/build-lsfg-prep.sh.")
     private = Path(core.REPO) / "private"
     if private.is_symlink():
         raise core.Failure("lsfg_folder", "Choose a checkout with a local private folder.")

@@ -78,7 +78,8 @@ jobs:
       - name: Install what the build needs
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends meson ninja-build python3-mako python3-venv
+          sudo apt-get install -y --no-install-recommends \
+            meson ninja-build cmake bison flex python3-mako python3-venv
           # uam links jemalloc where it finds it, and then needs it everywhere.
           ! pkg-config --exists jemalloc || { echo "jemalloc is installed; uam would link it" >&2; exit 1; }
       - { uses: actions/download-artifact@v8, with: { name: switch, path: . } }
@@ -88,6 +89,7 @@ jobs:
           chmod +x external/bin/npdmtool external/bin/nacptool
           ./scripts/build-hacbrewpack.sh
           bash scripts/build-lsfg-verify.sh
+          bash scripts/build-lsfg-prep.sh
           ./scripts/build-shader-tools.sh
           # For the licence texts in it.
           ./scripts/fetch-borealis.sh
@@ -120,6 +122,7 @@ jobs:
           ./scripts/build-switch-tools.sh
           ./scripts/build-hacbrewpack.sh
           bash scripts/build-lsfg-verify.sh
+          bash scripts/build-lsfg-prep.sh
           ./scripts/build-shader-tools.sh
           external/xlate/o2n_xlate selftest
           O2N_UI_TOURS=OFF O2N_GUI_SYSTEM_SDL2=OFF ./scripts/build-gui.sh
@@ -164,6 +167,7 @@ jobs:
           ./scripts/build-mtp.sh
           ./scripts/build-hacbrewpack.sh
           bash scripts/build-lsfg-verify.sh
+          bash scripts/build-lsfg-prep.sh
           ./scripts/build-shader-tools.sh
           external/xlate/o2n_xlate.exe selftest
           O2N_UI_TOURS=OFF O2N_GUI_SYSTEM_SDL2=OFF ./scripts/build-gui.sh

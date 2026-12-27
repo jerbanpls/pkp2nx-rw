@@ -17,8 +17,8 @@ commit into it (tools/engine/o2n_fetch.py). In it:
                         together
   build/licenses/       the licence of all that is in the toolkit
   external/bin/         hacbrewpack, npdmtool and nacptool, which make a
-                        title; o2n-uam, the shader compiler; o2n-lsfg-verify;
-                        on Windows also o2n-mtp.exe for USB, and ffmpeg/ for
+                        title; o2n-uam, the shader compiler; o2n-lsfg-prep and
+                        o2n-lsfg-verify, for frame generation; on Windows also o2n-mtp.exe for USB, and ffmpeg/ for
                         the movies (scripts/o2n_ffmpeg_win.py)
   external/xlate/       the shader translator with its own .NET runtime
   manifest.json         commit, system, the SHA-256 of each file, and where
@@ -174,6 +174,7 @@ def collect(system, switch_build):
     contents = Contents(system)
     add_switch_files(contents, switch_build)
     contents.program("o2n-lsfg-verify", "scripts/build-lsfg-verify.sh")
+    contents.program("o2n-lsfg-prep", "scripts/build-lsfg-prep.sh")
     add_title_tools(contents, system)
     if system == "windows":
         add_windows_programs(contents)

@@ -87,9 +87,11 @@ esac
 # --- what was installed ---
 
 all_there "$checkout" "missing after the install: " scripts/o2n_payload.py tools/logdrop/logdrop.py \
-    external/bin/o2n-lsfg-verify build/PKP2NX-Rescue.nro build/switch-files.json
+    external/bin/o2n-lsfg-prep external/bin/o2n-lsfg-verify \
+    build/PKP2NX-Rescue.nro build/switch-files.json
 all_there "$checkout/build/licenses" "the toolkit lacks build/licenses/" README.txt \
-    libnx.txt newlib.txt libvpx-PATENTS.txt Monocypher.txt lsfg-deko3d-GPLv3.txt \
+    libnx.txt newlib.txt libvpx-PATENTS.txt Monocypher.txt lsfg-deko3d-GPLv3.txt lsfg-uam.txt \
+    SPIRV-Cross.txt DXVK-dxbc.txt Vulkan-Headers.txt \
     hacBrewPack.txt mbedtls.txt switch-tools.txt uam.txt Ryujinx.txt MsgPack-Cli.txt dotnet.txt
 
 # Without a console and a game some checks fail; so its exit status says nothing.

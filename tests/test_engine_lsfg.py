@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -21,7 +22,7 @@ echo "cache: $4/%s"
 """ % (KEY, KEY, KEY)
 
 
-@unittest.skipUnless(sys.platform.startswith("linux"), "the preparation tool is for Linux")
+@unittest.skipIf(os.name == "nt", "the made-up tools are shell scripts")
 class Lsfg(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -50,6 +51,16 @@ class Lsfg(unittest.TestCase):
         with self.assertRaises(core.Failure) as caught:
             lsfg.cmd_lsfg_preview(list(args))
         return caught.exception
+
+    def test_the_programs_end_in_exe_on_windows_only(self):
+        for system, end in ("posix", ""), ("nt", ".exe"):
+            with self.subTest(system=system), mock.patch.object(lsfg, "os", SimpleNamespace(name=system)):
+                program = lsfg._tool("o2n-lsfg-prep")
+            self.assertEqual(program.name, "o2n-lsfg-prep" + end)
+
+    def test_a_missing_program_is_said(self):
+        (self.dir / "external/bin/o2n-lsfg-prep").unlink()
+        self.assertEqual(self.fails("dll", str(self.dll)).code, "lsfg_prep")
 
     def test_only_the_last_cache_stays(self):
         own = self.private / "lsfg-12345678"  # named alike, but not ours
