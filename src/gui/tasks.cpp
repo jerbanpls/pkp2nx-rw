@@ -190,6 +190,7 @@ constexpr Work WORK[] = {
     {"send-logs", "Sending the logs", true},
     {"push-settings", "Copying the settings app", true},
     {"loading-screen", "Setting the loading screen", true},
+    {"mod-tabs", "Setting the in-game tabs", true},
     {"card", "The connection test", true},
     {"setup-python", "Setting up the extractor's Python", false},
     {"bundled", "Setting up this app's version", false},

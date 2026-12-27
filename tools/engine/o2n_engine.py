@@ -57,6 +57,8 @@ The card:
   pull-logs                   logs and crash reports into private/logs/
   push-settings               build/PKP2NX.nro
   loading-screen <folder> <light|dark|ditto|off>
+  mod-tabs <folder> <shown|hidden>
+                              the Mods, Cheats and Testing tabs in the game
   saves <dir>                 save backups on the card, and copies in <dir>
                               ("local": the name of a backup's copy there, ""
                               without one)
@@ -176,6 +178,7 @@ CARD_COMMANDS = {
     "pull-logs": engine_card.cmd_pull_logs,
     "push-settings": engine_card.cmd_push_settings,
     "loading-screen": engine_card.cmd_loading_screen,
+    "mod-tabs": engine_card.cmd_mod_tabs,
     "remove": engine_remove.cmd_remove,
     "saves": engine_saves.cmd_saves,
     "save-get": engine_saves.cmd_save_get,

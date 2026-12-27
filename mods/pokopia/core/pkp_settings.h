@@ -32,6 +32,8 @@ enum class Key : uint8_t {
     WalkSpeed,           // Faster walking (Testing tab): the player's ground speed in percent, 100 = the game's own
     DayLength,           // Longer days (Testing tab): the in-game day's length in percent of a normal one, 100 = the game's own
     TitleSkip,           // the first title screen after the start continues the save with no press
+    SaveNowAtOnce,       // the Save prompt saves with no question first
+    HideModTabs,         // no Mods, Cheats and Testing tabs in the game's Settings; set outside the game (no row), read at the start
     Count,
 };
 

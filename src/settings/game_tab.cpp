@@ -7,6 +7,7 @@
 #include "fan.hpp"
 #include "kit.hpp"
 #include "langpack.hpp"
+#include "mods_file.hpp"
 #include "save_steps.hpp"
 #include "screens.hpp"
 #include "update.hpp"
@@ -97,8 +98,7 @@ std::vector<uint8_t> readBinaryPrefix(const std::string& path, size_t maxBytes)
 
 // The game's mods.ini has "testing = on" (Pokopia's Testing features
 // switch; other games have no such line), and the mods work with the version
-// of the game that is here. Same reading as the mod's settings::file_bool: on,
-// true or 1; the last line wins.
+// of the game that is here.
 bool testingOn(const std::string& dir)
 {
     const o2n::save::Layout* const version =
@@ -106,25 +106,7 @@ bool testingOn(const std::string& dir)
     if (version && std::string(version->label) != "3.0.0") {
         return false;
     }
-    FILE* f = fopen((dir + "/mods.ini").c_str(), "r");
-    if (!f) {
-        return false;
-    }
-    bool on = false;
-    char line[256];
-    while (fgets(line, sizeof(line), f)) {
-        const char* p = line;
-        while (*p == ' ' || *p == '\t') p++;
-        if (strncmp(p, "testing", 7) != 0) continue;
-        p += 7;
-        while (*p == ' ' || *p == '\t') p++;
-        if (*p != '=') continue;
-        p++;
-        while (*p == ' ' || *p == '\t') p++;
-        on = !strncmp(p, "on", 2) || !strncmp(p, "true", 4) || *p == '1';
-    }
-    fclose(f);
-    return on;
+    return modSwitch(dir, "testing");
 }
 
 std::string buildDetailsText(const Game& game)
@@ -566,6 +548,21 @@ class GameTab : public Page
                          "the game the whole time, so leave it off if memory is short"));
         addSwitch("Console Language", &O2nConfig::system_language,
                   always("Starts the game in the language your console is set to, if the game has it"));
+        addModTabs();
+    }
+
+    // In mods.ini: the mods read it, not the runtime.
+    void addModTabs()
+    {
+        static const char* const HIDE = "hide_mod_tabs";
+        addSwitch(
+            "Mods and Cheats Tabs", [this] { return !modSwitch(game.dir, HIDE); },
+            [this](bool shown) {
+                if (!setModSwitch(game.dir, HIDE, !shown))
+                    alert("Couldn't Save", "Could not write " + game.dir + "/mods.ini.");
+            },
+            always("Off hides the Mods, Cheats, and Testing tabs in the game's Settings. Mods that are on "
+                   "stay on. The next start of the game uses it"));
     }
 
     void addSaveEditor()

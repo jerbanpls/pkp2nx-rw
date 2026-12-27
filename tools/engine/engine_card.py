@@ -25,6 +25,7 @@ _CHANGED_ORDER = (("code", "code"), ("title", "nsp"), ("ini", "ini"), ("pack", "
                   ("movies", "movies"), ("romfs", "romfs"))
 PULL = ("modules",)  # what the console gives back for a game
 LOADING_SCREENS = ("light", "dark", "ditto", "off")
+MOD_TABS = {"shown": "off", "hidden": "on"}  # to hide_mod_tabs in mods.ini
 _MODULES_FIX = ("Install the title on the console, start the game and let it run for a minute "
                 "(without a shader pack it draws nothing), then fetch again. If it ran and none "
                 "appear: turn on the log in the settings app (Troubleshooting), start the game "
@@ -316,6 +317,19 @@ def cmd_loading_screen(args, via):
     def change(sd, card):
         sd.cmd_set(card, [place, "loading_screen=" + screen])
         return {"loading_screen": screen, "game": folder}
+
+    return with_card(via, change)
+
+
+def cmd_mod_tabs(args, via):
+    if len(args) != 2 or args[1] not in MOD_TABS:
+        raise core.Failure("usage", "usage: mod-tabs <folder> <%s>" % "|".join(MOD_TABS))
+    folder, tabs = args
+    place = profiles.profile_dir(folder)
+
+    def change(sd, card):
+        sd.cmd_set_mod(card, place, "hide_mod_tabs=" + MOD_TABS[tabs])
+        return {"mod_tabs": tabs, "game": folder}
 
     return with_card(via, change)
 

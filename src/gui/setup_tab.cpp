@@ -116,10 +116,12 @@ class SetupTab : public brls::Box
         page.column->addView(checksArea);
 
         buildLoadingScreen(page.column);
+        buildModTabs(page.column);
 
         refreshCheckout();
         refreshChecks();
         refreshLoadingScreen();
+        refreshModTabs();
 
         listener = tasksChanged().listen([this](const std::string& key) { taskChanged(key); });
     }
@@ -135,7 +137,10 @@ class SetupTab : public brls::Box
         if (all || key == "games" || key == "bundled")
             refreshCheckout();
         if (all || isCardTask(key))
+        {
             refreshLoadingScreen();
+            refreshModTabs();
+        }
     }
 
     desk::Life life;
@@ -163,6 +168,10 @@ class SetupTab : public brls::Box
     std::vector<desk::Button*> loadingBtns;
     desk::StatusLine* loadingSt = nullptr;
     Problem* loadingProb        = nullptr;
+
+    std::vector<desk::Button*> modTabBtns;
+    desk::StatusLine* modTabSt = nullptr;
+    Problem* modTabProb        = nullptr;
 
     static constexpr float PICTURE_WIDTH = 180.0f;
 
@@ -234,18 +243,71 @@ class SetupTab : public brls::Box
         col->addView(p);
     }
 
+    // The buttons and the status line of a choice that a task writes to the card.
+    static void refreshCardChoice(const std::vector<desk::Button*>& buttons, const Task& t,
+                                  desk::StatusLine* status, Problem* problem,
+                                  const std::string& done)
+    {
+        const bool ready = consoleReason().empty();
+        for (auto* b : buttons)
+            b->setEnabled(!cardBusy() && ready);
+        updateTaskNote(t, status, problem, done);
+        if (!ready && !t.running)
+            status->setText("Connect your Switch on the Connection page first.",
+                            desk::color::text2());
+    }
+
     void refreshLoadingScreen()
     {
-        const std::string reason = consoleReason();
-        const bool ready         = reason.empty();
-        for (auto* b : loadingBtns)
-            b->setEnabled(!cardBusy() && ready);
         const Task& t = task("loading-screen");
-        updateTaskNote(t, loadingSt, loadingProb,
-                       "On the card: " + t.result["loading_screen"].str() + ".");
-        if (!ready && !t.running)
-            loadingSt->setText("Connect your Switch on the Connection page first.",
-                               desk::color::text2());
+        refreshCardChoice(loadingBtns, t, loadingSt, loadingProb,
+                          "On the card: " + t.result["loading_screen"].str() + ".");
+    }
+
+    // The same switch as in the console's settings app. It needs the card.
+    void buildModTabs(brls::Box* col)
+    {
+        auto* h = desk::heading("Mods and Cheats Tabs");
+        h->setMarginTop(desk::gap::xxl);
+        h->setMarginBottom(desk::gap::m);
+        col->addView(h);
+
+        auto* p = desk::panel();
+        p->addView(desk::body("Pokopia's Settings screen has tabs for mods and cheats. Hide them if you "
+                              "would rather not see them. Mods that are on stay on, and you can show the "
+                              "tabs again here or in the PKP2NX app on your Switch. The next start of the "
+                              "game uses your choice. Close the game first."));
+        auto* r = desk::hbox();
+        r->setMarginTop(desk::gap::m);
+        static const char* const choices[][2] = {{"Show the Tabs", "shown"}, {"Hide the Tabs", "hidden"}};
+        for (const auto& choice : choices)
+        {
+            const std::string value = choice[1];
+            auto* b = desk::button(choice[0], desk::Kind::Secondary, [value]() {
+                startTask("mod-tabs", {"mod-tabs", "pokopia", value});
+            });
+            b->setWidth(PICTURE_WIDTH);
+            b->setMarginRight(desk::gap::m);
+            modTabBtns.push_back(b);
+            r->addView(b);
+        }
+        p->addView(r);
+        modTabSt = new desk::StatusLine();
+        modTabSt->setMarginTop(desk::gap::s);
+        p->addView(modTabSt);
+        modTabProb = new Problem();
+        modTabProb->setMarginTop(desk::gap::s);
+        p->addView(modTabProb);
+        col->addView(p);
+    }
+
+    void refreshModTabs()
+    {
+        const Task& t = task("mod-tabs");
+        refreshCardChoice(modTabBtns, t, modTabSt, modTabProb,
+                          t.result["mod_tabs"].str() == "hidden"
+                              ? "The Mods, Cheats, and Testing tabs are hidden."
+                              : "The Mods, Cheats, and Testing tabs are shown.");
     }
 
     void buildCheckoutSection(brls::Box* column)

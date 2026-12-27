@@ -62,7 +62,7 @@ constexpr uint64_t kActionAllowed = 0x10d2df8;   // (menu, action): the game's o
 constexpr uint64_t kPopupHandle = 0xb52398;   // (menu + 0x30)
 constexpr uint64_t kPopupClose = 0xb876e8;    // (handle)
 // The popup's question: step 2's start builds a message {u32 file 0x43, u16 text 158, args (data, count, capacity 6), 0x88 each} at
-// sp + 0x10 and opens it with 0xb86460 (handle, message, 0, 1). For a Save the message becomes file 0, text layout::kStringText
+// sp + 0x10 and opens it with 0xb86460 (handle, message, starts on Yes, 1). For a Save the message becomes file 0, text layout::kStringText
 // ("<string;0(lstr1)>", the text our key guide labels use) with one inline string argument (type 7: up to 0x80 bytes at +8), the way
 // layout::kTextString (0x10349c0) builds it.
 constexpr uint64_t kAskOpen = 0x10d2738;      // bl 0xb86460 in step 2's start (x1 the message, x19 the menu)
@@ -318,6 +318,12 @@ void menu_run(::Ctx* c, uint64_t, void*) {
         set_phase(kFailed, kResultFrames);
         return;
     }
+    if (settings::get_bool(settings::Key::SaveNowAtOnce)) {   // no question: the frame step asks the autosave to save (step_save)
+        g.save.store(true, std::memory_order_release);
+        set_phase(kSaving, 0);
+        NXLOG_I(kTag, "save now: saving without the question (Save now: Saves at once)");
+        return;
+    }
     g.armed.store(m, std::memory_order_release);
     NXLOG_I(kTag, "save now: opening the game's save popup (menu 0x%llx)", static_cast<unsigned long long>(m));
     guest::call(c, g.base + kSetStepFn, m, kStepAsk, 1);
@@ -364,6 +370,7 @@ void ask_open(::Ctx* c, uint64_t, void*) {
     // Switch port fix (2026-12-17): by this call the game has reused x19 (ldrh w19 at 0x10d26a4), so the menu cannot be compared here;
     // `armed` is set only when our Save prompt opened this popup and cleared when the popup ends, which is enough.
     if (!armed) return;
+    c->x[2] = 1;   // a Save starts on Yes; the game's Save and Quit passes 0, which starts on No
     const uint64_t msg = c->x[1];
     if (!guest::ok(msg, kMsgArgCap + 8)) return;
     const uint64_t data = rd<uint64_t>(msg + kMsgArgs), n = rd<uint64_t>(msg + kMsgArgCount), cap = rd<uint64_t>(msg + kMsgArgCap);

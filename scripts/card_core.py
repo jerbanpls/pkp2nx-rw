@@ -36,7 +36,7 @@ BROKE = ("the connection to the console broke. Check that it is awake and has a 
 FULL = "the SD card is full. Make room on it, then copy again: what is done already stays done"
 # Files that the console saves by way of <name>.new and finishes after a cut
 # (include/o2n/wholefile.h).
-SWAPPED = ("settings.ini",)
+SWAPPED = ("settings.ini", "mods.ini")
 SAMPLES = 8  # a quick check reads this many ranges of 1 MiB
 
 

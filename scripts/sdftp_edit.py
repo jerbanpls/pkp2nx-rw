@@ -13,6 +13,15 @@ SETTINGS_KEYS = """log_level svc_trace ipc_trace boot_stop retry_stop overlay vi
     ram_compression extra_memory romfs_read_ahead gpu_pool_premap frame_gen fourth_core
     online_events cloud_host cloud_time_port clock_date docked_output fps_limit diagnostics draw_timing gpu_timing draw_dump_sticks""".split()
 
+# What the apps set in mods.ini (mods/pokopia/pkp_settings.cpp); the rest of that file is the game's.
+MODS_LINES = ("hide_mod_tabs=on", "hide_mod_tabs=off")
+
+
+def mods_edits(word):
+    """As edits_from, for a line of MODS_LINES."""
+    key, _, value = word.partition("=")
+    return [(r"\s*%s\s*=" % key, "%s = %s" % (key, value))]
+
 
 def edits_from(words, options):
     """[(the start of the line to replace, the new line)] for key=value words.

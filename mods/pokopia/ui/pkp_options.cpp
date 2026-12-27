@@ -564,16 +564,19 @@ int hook_text_by_id(::Ctx* c, uint64_t, void*) {
 void install(const FeatureInstall& in) {
     const uint64_t base = in.base;
     g.base = base;
-    g_tab_list[0] = {nullptr, 1, nullptr};   // Game
-    g_tab_list[1] = {nullptr, 2, nullptr};   // Camera
-    g_tab_list[2] = {nullptr, 3, nullptr};   // Sound
-    g_tab_list[3] = {"Mods", 14, &mods_tab()};
-    g_tab_list[4] = {"Cheats", 15, &cheats_tab()};   // the cheats and the item editor (was the Items tab's group)
-    g_tab_list[5] = {"Time", 16, &time_tab()};
+    // The player may hide the tabs with mods and cheats (Key::HideModTabs). The mods themselves run on as they are set.
+    const bool all = !settings::get_bool(settings::Key::HideModTabs);
+    g_tabs = 0;
+    const auto tab = [](const Tab& t) { g_tab_list[g_tabs++] = t; };
+    tab({nullptr, 1, nullptr});   // Game
+    tab({nullptr, 2, nullptr});   // Camera
+    tab({nullptr, 3, nullptr});   // Sound
+    if (all) tab({"Mods", 14, &mods_tab()});
+    if (all) tab({"Cheats", 15, &cheats_tab()});   // the cheats and the item editor (was the Items tab's group)
+    tab({"Time", 16, &time_tab()});
     // new mods and cheats sit in a Testing tab, behind its own switch, until reports show them bug free.
-    g_tab_list[6] = {"Testing", 17, &testing_tab()};
+    if (all) tab({"Testing", 17, &testing_tab()});
     time_tab_base(base);
-    g_tabs = 7;
     in.hooks.add_entry(base + kOpen, &hook_open);
     in.hooks.add_entry(base + kOption, &hook_option);
     in.hooks.add_entry(base + kValueNames, &hook_value_names);
@@ -590,7 +593,7 @@ void install(const FeatureInstall& in) {
     in.hooks.add_inline(base + kBarState, &hook_bar_state);
     in.hooks.add_inline(base + kBarIcons, &hook_bar_icons);
     in.hooks.add_entry(base + kBarTitle, &hook_bar_title);
-    NXLOG_I(kTag, "the mods' tabs in the game's Settings screen (%d tabs)", g_tabs);
+    NXLOG_I(kTag, "the mods' tabs in the game's Settings screen (%d tabs%s)", g_tabs, all ? "" : ", Mods, Cheats and Testing hidden");
 }
 
 }  // namespace

@@ -327,6 +327,15 @@ def cmd_set(card, *words):
     card.put_bytes(sdftp_edit.edited(card.read(card.whole(path)), edits), path)
 
 
+@command("set-mod")
+def cmd_set_mod(card, *words):
+    if len(words) != 2 or words[1] not in sdftp_edit.MODS_LINES:
+        die("usage: set-mod <profile> <%s>" % "|".join(sdftp_edit.MODS_LINES))
+    path = game_folder(card, read_profile(words[0])) + "/mods.ini"
+    edits = sdftp_edit.mods_edits(words[1])
+    card.put_bytes(sdftp_edit.edited(card.read(card.whole(path)), edits), path)
+
+
 @command("draw-dump")
 def cmd_draw_dump(card, *words):
     text = sdftp_edit.draw_dump_text(words[1:])

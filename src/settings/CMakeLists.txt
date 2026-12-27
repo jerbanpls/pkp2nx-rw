@@ -110,7 +110,7 @@ set(O2N_SAVE_EDITOR container jksv_zip save_fields stage tables_build tables ses
 list(TRANSFORM O2N_SAVE_EDITOR REPLACE "^(.+)$" "${O2N_ROOT}/src/save_editor/\\1.cpp")
 add_executable(o2n-settings
     main.cpp kit.cpp drawings.cpp tiles.cpp
-    fan.cpp games.cpp home.cpp install.cpp install_page.cpp game_tab.cpp langpack.cpp console_tab.cpp remove_page.cpp # the pages
+    fan.cpp games.cpp home.cpp install.cpp install_page.cpp game_tab.cpp langpack.cpp mods_file.cpp console_tab.cpp remove_page.cpp # the pages
     saves_page.cpp saves.cpp saves_restore.cpp save_steps.cpp save_tab.cpp installed_game.cpp
     editor_pages.cpp editor_rows.cpp editor_bag.cpp editor_villagers.cpp editor_moves.cpp editor_upgrades.cpp
     editor_catalog.cpp

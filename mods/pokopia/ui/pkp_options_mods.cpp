@@ -122,7 +122,9 @@ constexpr Def kDefs[] = {
     {"Box tab pages", Kind::Int, Key::BoxTabPages, Key::BoxTabs, nullptr, nullptr},
     {"Big box tabs", Kind::Int, Key::BigBoxTabs, Key::BoxTabs, nullptr, nullptr},
     {"Crafting search", Kind::Bool, Key::CraftSearch, kAlways, nullptr, nullptr},
-    {"Save now", Kind::Bool, Key::SaveNow, kAlways, nullptr, nullptr},
+    {"Save now", Kind::Gated, Key::SaveNow, kAlways, nullptr,
+     "A Save prompt in the pause menu that keeps you in the world. Move left or right: Off, asks first, or saves as soon as you press it.",
+     Kind::Int, Key::SaveNowAtOnce, 0},
     {"Crafting range", Kind::Bool, Key::CraftRange, kAlways, nullptr, nullptr},
     {"Skip the title", Kind::Bool, Key::TitleSkip, kAlways, nullptr, nullptr},
     // Link Play: interact everywhere is locked on (2026-12-17); no row, so it cannot be turned off.
@@ -289,6 +291,7 @@ public:
                 const int sp = pos - 1 + d.first;
                 if (s.kind == Kind::Percent) { char* e = put_int(out, n, sp * 25); put_str(e, out + n, "%"); return out; }
                 const int v = ilo(s) + sp;
+                if (s.key == Key::SaveNowAtOnce) return v ? "Saves at once" : "Asks first";
                 if (!v) return "Game's own reach";
                 char* e = put_str(out, out + n, "+");
                 e = put_int(e, static_cast<size_t>(out + n - e), v);

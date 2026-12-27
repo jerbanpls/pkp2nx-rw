@@ -789,6 +789,29 @@ int main(int argc, char** argv) {
         assert(wanted(false, 200, true, false) == 100 && wanted(true, 200, false, false) == 100 && wanted(true, 200, true, true) == 100);
         assert(wanted(true, 100, true, false) == 100 && wanted(true, 50, true, false) == 100);
     }
+    // Save now: Off, asks first (the default, also for a mods.ini from before), saves at once.
+    {
+        const std::filesystem::path f = std::filesystem::path(argv[1]) / "mods.ini";
+        auto from = [&](const char* text) { std::ofstream(f) << text; settings::load(argv[1]); tab.open(nullptr); return tab.cur[find_in(tab, "Save now")]; };
+        assert(from("save_now = on\n") == 1 && from("save_now = off\n") == 0 && from("save_now = off\nsave_now_at_once = on\n") == 0);
+        assert(from("save_now_at_once = on\n") == 2 && from("cheats = off\n") == 1);
+        const int row = find_in(tab, "Save now");
+        char b[32];
+        assert(tab.shape(row).hi == 2 && tab.def(row) == 1 && !std::strcmp(tab.value_text(row, 0, b, sizeof b), "Off"));
+        assert(!std::strcmp(tab.value_text(row, 1, b, sizeof b), "Asks first") && !std::strcmp(tab.value_text(row, 2, b, sizeof b), "Saves at once"));
+        tab.cur[row] = 2;
+        tab.commit(nullptr);
+        tab.accept();
+        assert(settings::get_bool(Key::SaveNow) && settings::get_bool(Key::SaveNowAtOnce));
+        // Hide the tabs: set by the apps, no row here; the game's own save keeps the line.
+        assert(!settings::get_bool(Key::HideModTabs) && from("hide_mod_tabs = on\n") == 1);
+        assert(settings::save());
+        settings::load(argv[1]);
+        assert(settings::get_bool(Key::HideModTabs));
+        std::filesystem::remove(f);
+        settings::load(argv[1]);
+        tab.open(nullptr);
+    }
     // Descriptions (not the earlier bug where rows showed other rows' texts): every row of every one of our tabs, in
     // every switch state, has a description of its own: present, not empty, under 160 chars, and no two rows of a tab share one. The
     // screen side (pkp_options.cpp) maps a tab's rows to slots that skip the game's fixed-text ids, the same for every tab.
