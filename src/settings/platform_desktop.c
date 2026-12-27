@@ -56,9 +56,19 @@ uint32_t o2n_ui_icon_cache_clear(void)
     return 0;
 }
 
+O2nUiFan o2n_ui_fan_now(void)
+{
+    return (O2nUiFan){ .celsius = 52.0f, .level = 0.45f };
+}
+
 const char *o2n_ui_fan_programs(void)
 {
     return told("O2N_UI_PROGRAMS", "./sd/atmosphere/contents");
+}
+
+uint32_t o2n_ui_fan_start(void)
+{
+    return 0;
 }
 
 void o2n_ui_fan_stop(void)

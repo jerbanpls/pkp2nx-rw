@@ -101,8 +101,7 @@ typedef enum {
     O2N_WORDS_BOOT_STOP,
     O2N_WORDS_LOADING,
     O2N_WORDS_FOURTH_CORE, /* O2N_CORE3_* */
-    O2N_WORDS_GPU_TIMING,
-    O2N_WORDS_FAN          /* O2N_FAN_*, see o2n/fan.h */
+    O2N_WORDS_GPU_TIMING
 } O2nWordList;
 /* The word for a value as settings.ini has it; "?" for a value without one. */
 const char *o2n_setting_word(O2nWordList list, int value);
@@ -197,7 +196,6 @@ typedef struct {
     bool gpu_pool_premap;
     bool frame_gen;
     uint32_t fourth_core;           /* O2N_CORE3_* */
-    uint32_t fan;                   /* O2N_FAN_* */
     bool online_events;
     uint32_t clock_date;            /* date told to the game, 0 = real */
     char cloud_host[64];

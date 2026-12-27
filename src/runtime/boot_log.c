@@ -45,7 +45,7 @@ static void log_settings(const O2nConfig *cfg)
     O2N_INFO_LONG("settings: log_level %s, svc_trace %s, ipc_trace %s, boot_stop %s, "
                   "retry_stop %u, overlay %s, video_capture %s, render %ux%u, upscaling %s, "
                   "dynamic %s, dynamic_floor %ux%u, texture_size %u, docked_output %u, fps_limit %u, "
-                  "fourth_core %s, fan %s, loading_screen %s, diagnostics %s, draw_timing %s, "
+                  "fourth_core %s, loading_screen %s, diagnostics %s, draw_timing %s, "
                   "draw_dump_sticks %s",
                   o2n_setting_word(O2N_WORDS_LOG_LEVEL, cfg->log_level),
                   o2n_setting_word(O2N_WORDS_TRACE, cfg->svc_trace),
@@ -56,7 +56,6 @@ static void log_settings(const O2nConfig *cfg)
                   cfg->floor.h, cfg->texture_size, cfg->docked_output, cfg->fps_limit,
                   o2n_setting_word(O2N_WORDS_FOURTH_CORE,
                                    (int)cfg->fourth_core),
-                  o2n_setting_word(O2N_WORDS_FAN, (int)cfg->fan),
                   o2n_setting_word(O2N_WORDS_LOADING, cfg->loading_screen < O2N_LOADING_CHOICES
                                                           ? (int)cfg->loading_screen : 0),
                   on_off(cfg->diagnostics),
