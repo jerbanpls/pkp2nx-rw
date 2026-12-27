@@ -7,7 +7,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* The values of the setting. The console: we read the temperature for the log and leave the fan alone. */
+/* The values of the setting. The console: we ask for nothing and leave the fan alone. */
 enum { O2N_FAN_CONSOLE, O2N_FAN_BALANCED, O2N_FAN_COOL, O2N_FAN_CHOICES };
 
 #define O2N_FAN_TICK_MS 500u
