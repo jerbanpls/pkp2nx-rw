@@ -98,6 +98,8 @@ int sheetsFor(size_t rows);
 std::vector<int> onSheet(const Editor& editor, Topic topic, const std::vector<int>& all);
 // The title of its part: which sheet it is, when there are more.
 std::string sheetTitle(const Editor& editor, Topic topic, const std::string& name, size_t rows);
+// The row at the end of a sheet that goes on to the next one, when there are more.
+void nextRow(Editor& editor, Rows& page, Topic topic);
 // The row that asks for the words to look for among the names on this page.
 void searchRow(Editor& editor, Rows& page, Topic topic, const std::string& all);
 

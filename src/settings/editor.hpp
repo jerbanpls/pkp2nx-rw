@@ -59,6 +59,8 @@ class Editor : public Screen
     // From inside a row or a button: the page is changed on the next frame.
     void open(Topic topic);
     void again() { open(now); }
+    // Goes on or back by a sheet of the list on this page; from the last one to the first.
+    bool turn(int step);
     // Makes a change; a refused one is explained. False then.
     bool edit(const std::function<void(save::EditSession&)>& change);
     // Questions with a list or the keyboard. Closed without an answer, nothing follows.
@@ -116,7 +118,6 @@ class Editor : public Screen
     bool goBack();
     void undo();
     void leaveApp();
-    bool turn(int step);
     void guardTop();
 };
 

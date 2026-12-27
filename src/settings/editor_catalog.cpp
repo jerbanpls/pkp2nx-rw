@@ -125,6 +125,7 @@ void o2n::ui::entryRows(Editor& editor, Rows& page)
                          }))
                          editor.again();
                  });
+    nextRow(editor, page, Topic::Entries);
     if (found.empty())
         page.line("No entry has this in its name");
 }

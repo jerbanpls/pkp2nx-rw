@@ -121,6 +121,7 @@ void o2n::ui::reactionRows(Editor& editor, Rows& page)
                      if (editor.edit([i](EditSession& of) { of.learn_reaction(i); }))
                          editor.again();
                  });
+    nextRow(editor, page, Topic::Reactions);
     if (found.empty())
         page.line("No reaction has this in its name");
 }

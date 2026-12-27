@@ -171,6 +171,7 @@ void o2n::ui::bagRows(Editor& editor, Rows& page)
         part("Bag", 0, save::kMainInventoryCount);
     else
         part("Handy Bag", save::kMainInventoryCount, save::kInventoryCount);
+    nextRow(editor, page, Topic::Bag);
 }
 
 bool o2n::ui::slotIsEmpty(const Editor& editor) { return itemAt(editor, editor.slot).empty(); }
@@ -215,6 +216,7 @@ void o2n::ui::itemRows(Editor& editor, Rows& page)
     for (const int id : onSheet(editor, Topic::Items, found))
         page.row(editor.names().item(id), "No. " + std::to_string(id),
                  [&editor, id](brls::DetailCell*) { askHowMany(editor, id); });
+    nextRow(editor, page, Topic::Items);
     if (found.empty())
         page.line("No item has this in its name");
 }

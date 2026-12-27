@@ -90,6 +90,7 @@ void o2n::ui::villagerRows(Editor& editor, Rows& page)
                      editor.place.erase(Topic::Villager);
                      editor.open(Topic::Villager);
                  });
+    nextRow(editor, page, Topic::Villagers);
     if (found.empty())
         page.line("No villager fits the search and the area");
 }

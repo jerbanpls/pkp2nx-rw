@@ -411,7 +411,7 @@ Setting::Setting(brls::DetailCell* cell) : brls::Box(brls::Axis::COLUMN), remark
     addView(cell);
 
     remark->setLineHeight(1.35f);
-    remark->setMargins(8.0f, INSET, 16.0f, INSET);
+    remark->setMargins(12.0f, INSET, 16.0f, INSET); // the frame of a chosen cell needs room
     addView(remark);
 }
 

@@ -44,6 +44,17 @@ std::string o2n::ui::sheetTitle(const Editor& editor, Topic topic, const std::st
     return sheets > 1 ? name + ", Page " + outOf(editor.sheetOf(topic) + 1, sheets) : name;
 }
 
+void o2n::ui::nextRow(Editor& editor, Rows& page, Topic topic)
+{
+    const int sheets = sheetsOf(editor, topic);
+    if (sheets < 2)
+        return;
+    const int next = editor.sheetOf(topic) + 1; // counted from 0
+    page.row(next < sheets ? "Next Page" : "Back to the First Page",
+             "Page " + outOf(next < sheets ? next + 1 : 1, sheets),
+             [&editor](brls::DetailCell*) { editor.turn(1); });
+}
+
 void o2n::ui::searchRow(Editor& editor, Rows& page, Topic topic, const std::string& all)
 {
     const std::string now = editor.wordsOf(topic);
