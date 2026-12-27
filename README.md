@@ -78,7 +78,7 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 - **USB Mouse (Experimental):** Use a USB mouse as the game's pointer while the console is in its
   dock. Detach both Joy-Con from the console first. We have not tried it with a real mouse yet.
 - **Custom Stays Selected:** The app no longer shows another choice after you select **Custom**.
-- **Fan (Optional):** Choose **Quiet**, **Balanced**, or **Cool** in **Extras → Fan**. It is off by
+- **Fan (Optional):** Choose **Balanced** or **Cool** in **Extras → Fan**. It is off by
   default. From PKP1.4.2 on, it works only while Pokopia runs.
 - **Three Game Bugs Fixed:** You can cook at the snowflake party cooking pot right away, you can take
   accessories off Professor Tangrowth again, and the 100,000-point photo challenge shows the right

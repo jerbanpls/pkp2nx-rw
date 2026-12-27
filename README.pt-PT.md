@@ -1,4 +1,4 @@
-<!-- i18n source: e92da08bf83784d588b7ef4d94b50005712408c374b813623183157c689e763d -->
+<!-- i18n source: 7de4770f1394b8bb81cb8faa7d3046ed117e3e78d0be0e3b44d11d6bad29a78e -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -78,7 +78,7 @@ Junta-te ao Discord NX2NX1 em [discord.pkp2nx.com](https://discord.pkp2nx.com): 
   retira os dois Joy-Con da consola. Ainda não o experimentámos com um rato verdadeiro.
 - **Custom continua selecionado:** a aplicação já não mostra outra opção depois de selecionares
   **Custom**.
-- **Ventoinha (opcional):** escolhe **Quiet**, **Balanced** ou **Cool** em **Extras → Fan**. Vem
+- **Ventoinha (opcional):** escolhe **Balanced** ou **Cool** em **Extras → Fan**. Vem
   desativada. A partir do PKP1.4.2, só funciona enquanto o Pokopia está aberto.
 - **Três erros do jogo corrigidos:** podes cozinhar logo na panela da festa dos flocos de neve, podes
   voltar a tirar os acessórios ao professor Tangrowth, e

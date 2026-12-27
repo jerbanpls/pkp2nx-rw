@@ -1,4 +1,4 @@
-<!-- i18n source: e92da08bf83784d588b7ef4d94b50005712408c374b813623183157c689e763d -->
+<!-- i18n source: 7de4770f1394b8bb81cb8faa7d3046ed117e3e78d0be0e3b44d11d6bad29a78e -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -76,7 +76,7 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 - **USB マウス（試験的）**：本体をドックに置いた状態で、USB マウスをゲームのポインターとして使えます。先に両方の Joy-Con を本体から取り外してください。実物のマウスではまだ試していません。
 - **Custom の選択がそのまま残る**：**Custom** を選んだ後に、アプリが別の選択肢を表示することは
   なくなりました。
-- **ファン（任意）**：**Extras → Fan** で **Quiet**、**Balanced**、**Cool** から選べます。初期設定ではオフです。PKP1.4.2 以降は、Pokopia の実行中だけ働きます。
+- **ファン（任意）**：**Extras → Fan** で **Balanced** か **Cool** を選べます。初期設定ではオフです。PKP1.4.2 以降は、Pokopia の実行中だけ働きます。
 - **ゲームのバグを 3 つ修正**：雪の結晶パーティーの料理用の鍋ですぐに料理できます。モジャンボはかせのアクセサリーも、また外せるようになりました。また、100,000 点の
   写真チャレンジが、英語表示で正しい数字を示すようになりました。
 
