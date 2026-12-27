@@ -1,4 +1,4 @@
-<!-- i18n source: bc748fcea132f0d76475e351da2f539cdbbb65af5775183f20edc635f1bf7b1b -->
+<!-- i18n source: 2e1477c73070b6b74625f4647c1f2cc608177313efe15aa169a65da888d6e81f -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -136,8 +136,8 @@ assim, faz primeiro uma cópia de segurança do save com o **JKSV**
 
 | Tens | Faz isto |
 |---|---|
-| **PKP1.4** | Na Switch, abre a aplicação PKP2NX e vai a **This App → Updates**. No computador, abre a aplicação de computador e aceita a atualização. |
-| **PKP1.3 a PKP1.3.2** | Na Switch, abre a aplicação PKP2NX e vai a **System → Updates**. No Mac e no Linux, abre a aplicação de computador e aceita a atualização. **No Windows, transfere a nova aplicação de computador** a partir da [página de versões](../../releases) só desta vez: o botão de atualização das versões anteriores não funciona aí. |
+| **PKP1.4** | Na Switch, abre a aplicação PKP2NX e vai a **This App → Updates**. Se as atualizações estiverem desligadas, escolhe primeiro **Turn Updates On / Off**. Depois escolhe **Check for Update**. No computador, abre a aplicação de computador e aceita a atualização. |
+| **PKP1.3 a PKP1.3.2** | Na Switch, abre a aplicação PKP2NX e vai a **System → Updates**. Se as atualizações estiverem desligadas, escolhe primeiro **Turn Updates On / Off**. Depois escolhe **Check for Update**. No Mac e no Linux, abre a aplicação de computador e aceita a atualização. **No Windows, transfere a nova aplicação de computador** a partir da [página de versões](../../releases) só desta vez: o botão de atualização das versões anteriores não funciona aí. |
 | **PKP1.3 a PKP1.3.2, e usas Link Play** | Faz o passo acima. Depois, na aplicação de computador, seleciona **Prepare Pokopia** e **Copy and Install**. Na Switch, abre a aplicação PKP2NX e seleciona **Install**. Faz isto em todas as consolas com que jogas: uma consola com o título antigo não consegue ver uma com o título novo. |
 | **PKP1.2.3 ou anterior** | <a id="updating-to-pkp13"></a>Segue primeiro, uma vez, os [passos do PKP1.3](https://pkp2nx.com/install#update-13). Geram o título outra vez para que o teu save possa passar dos 64 MiB. |
 | **Versão 2.0.1a do jogo** | Atualiza a aplicação de computador e copia o jogo outra vez para a consola. As atualizações na consola precisam da versão 3.0.0 do jogo. |

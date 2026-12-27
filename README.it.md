@@ -1,4 +1,4 @@
-<!-- i18n source: bc748fcea132f0d76475e351da2f539cdbbb65af5775183f20edc635f1bf7b1b -->
+<!-- i18n source: 2e1477c73070b6b74625f4647c1f2cc608177313efe15aa169a65da888d6e81f -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -134,8 +134,8 @@ backup del salvataggio con **JKSV** (menu homebrew → JKSV → Pokopia → Back
 
 | Hai | Fai così |
 |---|---|
-| **PKP1.4** | Sulla Switch, apri l'app PKP2NX e vai su **This App → Updates**. Sul computer, apri l'app desktop e accetta il suo aggiornamento. |
-| **Da PKP1.3 a PKP1.3.2** | Sulla Switch, apri l'app PKP2NX e vai su **System → Updates**. Su Mac e Linux, apri l'app desktop e accetta il suo aggiornamento. **Su Windows, scarica la nuova app desktop** dalla [pagina delle versioni](../../releases) solo per questa volta: lì il pulsante di aggiornamento delle versioni precedenti non funziona. |
+| **PKP1.4** | Sulla Switch, apri l'app PKP2NX e vai su **This App → Updates**. Se gli aggiornamenti sono disattivati, scegli prima **Turn Updates On / Off**. Poi scegli **Check for Update**. Sul computer, apri l'app desktop e accetta il suo aggiornamento. |
+| **Da PKP1.3 a PKP1.3.2** | Sulla Switch, apri l'app PKP2NX e vai su **System → Updates**. Se gli aggiornamenti sono disattivati, scegli prima **Turn Updates On / Off**. Poi scegli **Check for Update**. Su Mac e Linux, apri l'app desktop e accetta il suo aggiornamento. **Su Windows, scarica la nuova app desktop** dalla [pagina delle versioni](../../releases) solo per questa volta: lì il pulsante di aggiornamento delle versioni precedenti non funziona. |
 | **Da PKP1.3 a PKP1.3.2, e usi il Link Play** | Fai il passo qui sopra. Poi, nell'app desktop, seleziona **Prepare Pokopia** (prepara Pokopia) e **Copy and Install** (copia e installa). Sulla Switch, apri l'app PKP2NX e seleziona **Install** (installa). Fallo su ogni console con cui giochi: una console con il vecchio titolo non può vederne una con il nuovo titolo. |
 | **PKP1.2.3 o precedente** | <a id="updating-to-pkp13"></a>Segui prima, una volta, i [passaggi di PKP1.3](https://pkp2nx.com/install#update-13). Ricreano il titolo, così il tuo salvataggio può superare i 64 MiB. |
 | **Versione del gioco 2.0.1a** | Aggiorna l'app desktop, poi copia di nuovo il gioco sulla console. Gli aggiornamenti dalla console richiedono la versione 3.0.0 del gioco. |

@@ -18,8 +18,8 @@ Back up your save with JKSV first (Homebrew Menu → JKSV → Pokopia → Back U
 
 | You Have | What to Do | Computer Needed? |
 | --- | --- | --- |
-| **PKP1.4** | On your Switch, open the PKP2NX app and go to **This App → Updates**. | No |
-| **PKP1.3 to PKP1.3.2** | On your Switch, open the PKP2NX app and go to **System → Updates**. | No |
+| **PKP1.4** | On your Switch, open the PKP2NX app and go to **This App → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. | No |
+| **PKP1.3 to PKP1.3.2** | On your Switch, open the PKP2NX app and go to **System → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. | No |
 | **PKP1.3 to PKP1.3.2, and you use Link Play** | Update on your Switch as above. Then update the desktop app and select **Prepare Pokopia**, then **Copy and Install**. On the Switch, open the PKP2NX app and select **Install**. Do this for every console you play with. | Yes, once |
 | **PKP1.2.3 or older** | Follow the [steps for PKP1.2.3 or older](https://pkp2nx.com/install#update-13). | Yes, once |
 | **Game version 2.0.1a** | Update the desktop app and select **Prepare Pokopia**, then **Copy and Install**. On the Switch, open the PKP2NX app and select **Install**. | Yes |

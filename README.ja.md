@@ -1,4 +1,4 @@
-<!-- i18n source: bc748fcea132f0d76475e351da2f539cdbbb65af5775183f20edc635f1bf7b1b -->
+<!-- i18n source: 2e1477c73070b6b74625f4647c1f2cc608177313efe15aa169a65da888d6e81f -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -128,8 +128,8 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 
 | 使っているもの | やること |
 |---|---|
-| **PKP1.4** | Switch で PKP2NX アプリを開き、**This App → Updates** を選びます。PC では、デスクトップアプリを開いてアップデートを受け入れます。 |
-| **PKP1.3 から PKP1.3.2** | Switch で PKP2NX アプリを開き、**System → Updates** を選びます。Mac と Linux では、デスクトップアプリを開いてアップデートを受け入れます。**Windows では今回だけ、新しいデスクトップアプリを**[リリースページ](../../releases)からダウンロードしてください。以前のバージョンの更新ボタンは Windows では動作しません。 |
+| **PKP1.4** | Switch で PKP2NX アプリを開き、**This App → Updates** を選びます。アップデートがオフの場合は、先に **Turn Updates On / Off** を選びます。次に **Check for Update** を選びます。PC では、デスクトップアプリを開いてアップデートを受け入れます。 |
+| **PKP1.3 から PKP1.3.2** | Switch で PKP2NX アプリを開き、**System → Updates** を選びます。アップデートがオフの場合は、先に **Turn Updates On / Off** を選びます。次に **Check for Update** を選びます。Mac と Linux では、デスクトップアプリを開いてアップデートを受け入れます。**Windows では今回だけ、新しいデスクトップアプリを**[リリースページ](../../releases)からダウンロードしてください。以前のバージョンの更新ボタンは Windows では動作しません。 |
 | **PKP1.3 から PKP1.3.2 で、Link Play を使う** | 上の手順を行います。次に、デスクトップアプリで **Prepare Pokopia** と **Copy and Install** を選びます。Switch で PKP2NX アプリを開き、**Install** を選びます。一緒に遊ぶすべての本体で行ってください。古いタイトルの本体からは、新しいタイトルの本体が見えません。 |
 | **PKP1.2.3 以前** | <a id="updating-to-pkp13"></a>先に [PKP1.3 の手順](https://pkp2nx.com/install#update-13)を一度行ってください。タイトルをビルドし直して、セーブデータが 64 MiB を超えられるようにします。 |
 | **ゲームのバージョン 2.0.1a** | デスクトップアプリをアップデートしてから、ゲームをもう一度本体にコピーします。本体上でのアップデートには、ゲームのバージョン 3.0.0 が必要です。 |

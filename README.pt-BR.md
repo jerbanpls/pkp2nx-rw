@@ -1,4 +1,4 @@
-<!-- i18n source: bc748fcea132f0d76475e351da2f539cdbbb65af5775183f20edc635f1bf7b1b -->
+<!-- i18n source: 2e1477c73070b6b74625f4647c1f2cc608177313efe15aa169a65da888d6e81f -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -133,8 +133,8 @@ assim, faça antes um backup do save com o **JKSV**
 
 | Você tem | Faça isto |
 |---|---|
-| **PKP1.4** | No Switch, abra o app PKP2NX e vá em **This App → Updates**. No computador, abra o app de desktop e aceite a atualização dele. |
-| **PKP1.3 a PKP1.3.2** | No Switch, abra o app PKP2NX e vá em **System → Updates**. No Mac e no Linux, abra o app de desktop e aceite a atualização dele. **No Windows, baixe o novo app de desktop** na [página de versões](../../releases) só desta vez: o botão de atualização das versões anteriores não funciona lá. |
+| **PKP1.4** | No Switch, abra o app PKP2NX e vá em **This App → Updates**. Se as atualizações estiverem desligadas, escolha primeiro **Turn Updates On / Off**. Depois escolha **Check for Update**. No computador, abra o app de desktop e aceite a atualização dele. |
+| **PKP1.3 a PKP1.3.2** | No Switch, abra o app PKP2NX e vá em **System → Updates**. Se as atualizações estiverem desligadas, escolha primeiro **Turn Updates On / Off**. Depois escolha **Check for Update**. No Mac e no Linux, abra o app de desktop e aceite a atualização dele. **No Windows, baixe o novo app de desktop** na [página de versões](../../releases) só desta vez: o botão de atualização das versões anteriores não funciona lá. |
 | **PKP1.3 a PKP1.3.2, e você usa Link Play** | Faça o passo acima. Depois, no app de desktop, selecione **Prepare Pokopia** e **Copy and Install**. No Switch, abra o app PKP2NX e selecione **Install**. Faça isso em todos os consoles com que você joga: um console com o título antigo não enxerga um com o título novo. |
 | **PKP1.2.3 ou anterior** | <a id="updating-to-pkp13"></a>Siga antes, uma vez, os [passos do PKP1.3](https://pkp2nx.com/install#update-13). Eles geram o título de novo para que seu save possa passar de 64 MiB. |
 | **Versão 2.0.1a do jogo** | Atualize o app de desktop e copie o jogo para o console de novo. As atualizações pelo console precisam da versão 3.0.0 do jogo. |
