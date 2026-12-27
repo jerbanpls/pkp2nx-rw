@@ -690,6 +690,15 @@ static Blob *texture_new_unmapped(Blob *builder, const Blob *pool, int64_t off)
     return tex;
 }
 
+/* A pool of two pages whose block will be made like that. */
+static Blob *pool_new_unmapped(void)
+{
+    __atomic_store_n(&g_nvn_tested.force_noimage, 1, __ATOMIC_RELEASE);
+    Blob *pool = pool_new(NVN_POOL_CPU_CACHED | NVN_POOL_GPU_CACHED, test.mem, 2 * PAGE);
+    __atomic_store_n(&g_nvn_tested.force_noimage, 0, __ATOMIC_RELEASE);
+    return pool;
+}
+
 static bool has_own_mapping(const NvnPoolHost *h)
 {
     return h->ximg || (h->part.list && h->part.list->ximg);
@@ -706,7 +715,7 @@ static bool ximg_test(void *arg)
     memcpy(test.mem, shared.mem + AT_REF, 2 * PAGE);
     armDCacheFlush(test.mem, 2 * PAGE);
     STEP("pool");
-    Blob *pool = pool_new(NVN_POOL_CPU_CACHED | NVN_POOL_GPU_CACHED, test.mem, 2 * PAGE);
+    Blob *pool = pool_new_unmapped();
     if (!pool) {
         return false;
     }
@@ -771,7 +780,7 @@ static bool ximg_offpage_test(void *arg)
     memcpy(test.mem + OFFPAGE_LAST, shared.mem + AT_REF, SMALL_BYTES);
     armDCacheFlush(test.mem, 2 * PAGE);
     STEP("pool");
-    Blob *pool = pool_new(NVN_POOL_CPU_CACHED | NVN_POOL_GPU_CACHED, test.mem, 2 * PAGE);
+    Blob *pool = pool_new_unmapped();
     if (!pool) {
         return false;
     }

@@ -60,12 +60,13 @@ static bool pool_gives_back(const NvnPoolBuilder *b)
     return use && kind == NVN_POOL_CPU_NO_ACCESS && b->mem && b->size >= 4u << 20;
 }
 
-/* Whether the service thread maps it ahead (only with gpu_pool_premap). */
+/* Whether the service thread maps it ahead (only with gpu_pool_premap). Not for the self-test's
+   pools without image mappings: a block made ahead has them. */
 static bool pool_premaps(const NvnPoolBuilder *b)
 {
     const uintptr_t at = (uintptr_t)b->mem;
     return o2n_premap_fits(b->flags, at, b->size) && !o2n_nvn_may_drop(at) &&
-           o2n_nvn_premap_offer();
+           !__atomic_load_n(&g_nvn_tested.force_noimage, __ATOMIC_ACQUIRE) && o2n_nvn_premap_offer();
 }
 
 /* A pool gets its number here. Its deko3d memory block comes at the first use
