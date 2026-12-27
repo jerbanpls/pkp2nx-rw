@@ -1,4 +1,4 @@
-<!-- i18n source: 7de4770f1394b8bb81cb8faa7d3046ed117e3e78d0be0e3b44d11d6bad29a78e -->
+<!-- i18n source: e92da08bf83784d588b7ef4d94b50005712408c374b813623183157c689e763d -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -69,7 +69,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
   **Steady Speed** 叫 **Prioritize Performance**，**Always Sharp** 叫 **Prioritize Graphics**。
 - **USB 鼠标（实验性）**：主机插入底座时，可以用 USB 鼠标作为游戏中的指针。请先把两个 Joy-Con 从主机上取下。我们还没有用真正的鼠标试过。
 - **Custom 保持选中**：选择 **Custom** 后，应用不再显示成其他选项。
-- **风扇（可选）**：在 **Extras → Fan** 中选择 **Balanced** 或 **Cool**。默认关闭。从 PKP1.4.2 起，仅在 Pokopia 运行时有效。
+- **风扇（可选）**：在 **Extras → Fan** 中选择 **Quiet**、**Balanced** 或 **Cool**。默认关闭。从 PKP1.4.2 起，仅在 Pokopia 运行时有效。
 - **修复三个游戏错误**：雪花派对的烹饪锅现在可以马上使用，巨蔓藤博士的饰品可以再次取下，100,000 分的拍照挑战在英文版中会显示正确的数字。
 
 <details>

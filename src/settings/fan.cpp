@@ -36,10 +36,8 @@ void o2n::ui::retireFanProgram()
     std::ifstream in(ours / "fan.ini", std::ios::binary);
     const std::string text{std::istreambuf_iterator<char>(in), {}};
     in.close();
-    // "Quiet" let the chip get warmer than the console does by itself: it is the console's own now. A file that program could not
-    // read meant Balanced.
-    uint32_t choice = text.find("quiet") != std::string::npos ? O2N_FAN_CONSOLE : O2N_FAN_BALANCED;
-    for (uint32_t i = O2N_FAN_BALANCED; i < O2N_FAN_CHOICES; ++i)
+    uint32_t choice = O2N_FAN_BALANCED; // what that program did with a file it could not read
+    for (uint32_t i = O2N_FAN_QUIET; i < O2N_FAN_CHOICES; ++i)
         if (text.find(o2n_setting_word(O2N_WORDS_FAN, static_cast<int>(i))) != std::string::npos)
             choice = i;
     if (fs::exists(ours / "exefs.nsp", e))

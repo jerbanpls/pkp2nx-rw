@@ -7,32 +7,27 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* The values of the setting. The console: we ask for nothing and leave the fan alone. */
-enum { O2N_FAN_CONSOLE, O2N_FAN_BALANCED, O2N_FAN_COOL, O2N_FAN_CHOICES };
-
-#define O2N_FAN_TICK_MS 500u
+/* The values of the setting. The console: we read the temperature for the log and leave the fan alone. */
+enum { O2N_FAN_CONSOLE, O2N_FAN_QUIET, O2N_FAN_BALANCED, O2N_FAN_COOL, O2N_FAN_CHOICES };
 
 typedef struct {
     float celsius, level; /* level: 0 to 1 */
 } O2nFanPoint;
 enum { O2N_FAN_POINTS = 5 };
 
-/* The slowest the fan ever turns. It is also what the console gives it by itself in play (Switch V2, chip at 35 to 41 degrees);
-   slower, it could stall. */
-#define O2N_FAN_SLOWEST 0.20f
-
-/* A straight line from point to point, never below what the console does by itself: tests/test_fan.c has that line. */
+/* A straight line from point to point. Every choice is at full speed from 75 degrees on. */
 static const O2nFanPoint o2n_fan_points[O2N_FAN_CHOICES][O2N_FAN_POINTS] = {
     {{0, 0.00f}}, /* the console's own */
-    {{30, O2N_FAN_SLOWEST}, {40, 0.30f}, {50, 0.52f}, {54, 0.70f}, {58, 1.00f}},
-    {{30, O2N_FAN_SLOWEST}, {35, 0.35f}, {45, 0.55f}, {52, 0.75f}, {58, 1.00f}},
+    {{44, 0.00f}, {48, 0.20f}, {58, 0.40f}, {66, 0.65f}, {75, 1.00f}},
+    {{38, 0.00f}, {42, 0.25f}, {52, 0.45f}, {60, 0.70f}, {70, 1.00f}},
+    {{32, 0.00f}, {36, 0.35f}, {46, 0.60f}, {54, 0.80f}, {62, 1.00f}},
 };
 
-/* How fast the fan turns when the chip has this temperature. Without one: as fast as it can. */
+/* How fast the fan turns when the chip has this temperature. */
 static inline float o2n_fan_level(uint32_t choice, float celsius)
 {
     const O2nFanPoint *const p = o2n_fan_points[choice];
-    if (celsius <= p[0].celsius) return p[0].level;
+    if (!(celsius > p[0].celsius)) return p[0].level;
     for (int i = 1; i < O2N_FAN_POINTS; ++i)
         if (celsius < p[i].celsius)
             return p[i - 1].level + (p[i].level - p[i - 1].level) * (celsius - p[i - 1].celsius) /
@@ -40,45 +35,18 @@ static inline float o2n_fan_level(uint32_t choice, float celsius)
     return p[O2N_FAN_POINTS - 1].level;
 }
 
-/* It starts at one temperature and stops at a lower one, and keeps to either for a while: starting is what wears a fan. */
-#define O2N_FAN_START 33.0f
-#define O2N_FAN_STOP 28.0f
-#define O2N_FAN_WARM 45.0f /* from here on it starts without waiting */
-#define O2N_FAN_HOT 70.0f  /* from here on it goes up at once */
-#define O2N_FAN_KEEP (30000u / O2N_FAN_TICK_MS)
-
-typedef struct {
-    float level;   /* 0, or O2N_FAN_SLOWEST to 1 */
-    uint32_t kept; /* ticks since it started or stopped */
-} O2nFan;
-
-/* One tick. Up in small steps, down in smaller ones, so that it does not follow every short load. */
-static inline void o2n_fan_step(O2nFan *f, uint32_t choice, float celsius)
+/* From what the fan does now to what it should do: faster at once, slower a little at a time, so
+   that it does not go up and down with every short load. */
+static inline float o2n_fan_next(float now, float wanted)
 {
-    const float up = 0.05f, down = 0.01f;
-    if (f->kept < O2N_FAN_KEEP) f->kept++;
-    if (f->level < O2N_FAN_SLOWEST) {
-        if (celsius < O2N_FAN_START || (f->kept < O2N_FAN_KEEP && celsius < O2N_FAN_WARM)) {
-            f->level = 0.0f;
-            return;
-        }
-        *f = (O2nFan){.level = O2N_FAN_SLOWEST};
-        return;
-    }
-    if (celsius < O2N_FAN_STOP && f->level <= O2N_FAN_SLOWEST && f->kept >= O2N_FAN_KEEP) {
-        *f = (O2nFan){0};
-        return;
-    }
-    const float wanted = o2n_fan_level(choice, celsius);
-    if (wanted > f->level)
-        f->level = celsius >= O2N_FAN_HOT || wanted < f->level + up ? wanted : f->level + up;
-    else
-        f->level = wanted > f->level - down ? wanted : f->level - down;
+    const float step = 0.01f;
+    return wanted >= now - step ? wanted : now - step;
 }
 
 /* runtime/fan.c. Opens the services, while sm still answers the launcher. */
 void o2n_fan_open(uint32_t choice);
 /* Every O2N_FAN_TICK_MS from one thread. */
+#define O2N_FAN_TICK_MS 500u
 void o2n_fan_tick(void);
 /* One line about the time since the last call, for the frame pacing summary. */
 void o2n_fan_log(void);

@@ -34,12 +34,8 @@ For an older version or game version 2.0.1a, follow the steps for
 
 ### What Changed
 
-- **Fan:** Your choice in **Extras → Fan** now works only while Pokopia runs in handheld mode. Other
-  games, the HOME menu, and the dock keep the console's own fan speed. It applies the next time the
-  game starts.
-- **Easier on the Fan:** It speeds up in small steps, never turns slower than the console lets it
-  turn in play, and does not keep switching on and off. **Quiet** is gone, because it could cool less
-  than the console's own setting. If you used it, you now have **Console Default**.
+- **Fan:** Your choice in **Extras → Fan** now works only while Pokopia runs. Other games and the
+  HOME menu keep the console's own fan speed. It applies the next time the game starts.
 - **If You Used the Fan Setting in PKP1.4.1:** It was a small program that ran all the time. Open the
   PKP2NX app once after you update: it removes that program and keeps your choice.
 - **If You Use NX-FanControl:** Use it or our fan setting, not both.

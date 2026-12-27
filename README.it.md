@@ -1,4 +1,4 @@
-<!-- i18n source: 7de4770f1394b8bb81cb8faa7d3046ed117e3e78d0be0e3b44d11d6bad29a78e -->
+<!-- i18n source: e92da08bf83784d588b7ef4d94b50005712408c374b813623183157c689e763d -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -78,7 +78,7 @@ Unisciti al Discord NX2NX1 su [discord.pkp2nx.com](https://discord.pkp2nx.com): 
   Prima stacca entrambi i Joy-Con dalla console. Non lo abbiamo ancora provato con un mouse vero.
 - **Custom resta selezionato:** l'app non mostra più un'altra opzione dopo che hai selezionato
   **Custom**.
-- **Ventola (facoltativa):** scegli **Balanced** o **Cool** in **Extras → Fan**. È
+- **Ventola (facoltativa):** scegli **Quiet**, **Balanced** o **Cool** in **Extras → Fan**. È
   disattivata per impostazione predefinita. Da PKP1.4.2 agisce solo mentre Pokopia è in esecuzione.
 - **Corretti tre bug del gioco:** puoi cucinare subito nella pentola della festa dei fiocchi di neve,
   puoi di nuovo togliere gli accessori al professor Tangrowth e la sfida fotografica da 100.000 punti mostra il numero giusto in inglese.

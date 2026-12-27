@@ -335,11 +335,11 @@ test also needs the log steps above.
 ### T19. Fan (PKP1.4.2)
 
 - **Setup:** in the PKP2NX app, open **Extras → Fan**. Remove NX-FanControl if you have it.
-- **Steps:** try **Balanced** and **Cool**, each for a few minutes of play. Close the game
+- **Steps:** try **Quiet**, **Balanced**, and **Cool**, each for a few minutes of play. Close the game
   before each change, and start it again after. Press HOME and wait a minute, then go back to the
-  game. Put the console to sleep and wake it. If you can, put it in the dock too. Last, choose **Console
+  game. Put the console to sleep and wake it. If you can, repeat in the dock. Last, choose **Console
   Default**.
-- **Should happen:** your choice works while Pokopia runs, also after sleep. In the HOME menu, in the dock, in
+- **Should happen:** your choice works while Pokopia runs, also after sleep. In the HOME menu, in
   other games, and with **Console Default**, the console controls the fan.
 - **Send:** your console model, handheld or docked, what did not work, and the logs. They hold the
   temperature and the fan speed.

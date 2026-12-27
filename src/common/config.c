@@ -54,7 +54,7 @@ static const Words k_words[] = {
     [O2N_WORDS_LOADING] = {0, O2N_LOADING_CHOICES, {"light", "dark", "ditto", "off"}},
     [O2N_WORDS_FOURTH_CORE] = {0, 5, {"off", "on", "service", "shared", "shared_alternate"}},
     [O2N_WORDS_GPU_TIMING] = {0, 3, {"auto", "on", "off"}},
-    [O2N_WORDS_FAN] = {0, O2N_FAN_CHOICES, {"console", "balanced", "cool"}},
+    [O2N_WORDS_FAN] = {0, O2N_FAN_CHOICES, {"console", "quiet", "balanced", "cool"}},
 };
 
 const char *o2n_setting_word(O2nWordList list, int value)

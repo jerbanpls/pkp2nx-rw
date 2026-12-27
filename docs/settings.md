@@ -149,28 +149,21 @@ only the short list of changes.
 
 ### Fan (Optional)
 
-**Extras → Fan** sets how fast the console's fan turns **while Pokopia runs in handheld
-mode**. Other games, the HOME menu, and the dock keep the console's own fan speed. Your
-choice applies the next time the game starts. **Console Default** is the safe standard.
+**Extras → Fan** sets how fast the console's fan turns **while Pokopia runs**. Other
+games and the HOME menu keep the console's own fan speed. Your choice applies the
+next time the game starts.
 
 | Choice | What it does |
 |---|---|
 | Console Default | Leaves the fan to the console. |
-| Balanced | Turns a little faster than the console's own setting as the chip gets warmer. |
-| Cool | Turns faster and is the loudest. Useful with faster clock speeds. |
+| Quiet, Balanced, Cool | Follow the temperature of the chip. *Cool* is the loudest. All three run the fan at full speed when the chip gets hot. |
 
-- **Made to go easy on the fan:** it speeds up in small steps, never turns slower than
-  the console lets it turn in play, and does not keep switching on and off. Both choices
-  are at full speed from 58 °C on. A fan is still a moving part that wears out over time,
-  and more speed means more wear.
 - **Protection from heat:** the console's own protection stays on. If PKP2NX gets no
-  temperature for 3 seconds, the fan goes to full speed. If the fan does not take our
-  speeds, PKP2NX leaves it to the console.
+  temperature for 3 seconds, the fan goes to full speed.
 - **NX-FanControl:** use it or this setting, not both. They work against each other.
 - **Coming from PKP1.4.1:** there, the fan was a small program that ran all the time,
   also in other games. Open the PKP2NX app once after the update: it removes that
-  program and keeps your choice. **Quiet** is gone: it could turn slower than the
-  console's own setting, so it becomes **Console Default**.
+  program and keeps your choice.
 
 ## In the Game: Save Now
 
