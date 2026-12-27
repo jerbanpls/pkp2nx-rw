@@ -41,6 +41,7 @@
 #include "o2n/budget.h"
 #include "o2n/commit.h"
 #include "o2n/commit_boot.h"
+#include "o2n/fan.h"
 #include "o2n/gate.h"
 #include "o2n/giveback.h"
 #include "o2n/gpumap.h"

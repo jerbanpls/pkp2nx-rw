@@ -13,6 +13,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "o2n/fan.h"
 #include "o2n/gate.h"
 #include "o2n/gfx.h"
 #include "o2n/reclaim.h"
@@ -151,7 +152,7 @@ static void hb_open(void)
 /* --- while the game runs --------------------------------------------------- */
 
 /* Every 100 ms this thread sees to it that a background reclaim pass does not
-   starve the supervisor. With Diagnostics it also writes a heartbeat line
+   starve the supervisor, and every 500 ms it sets the fan. With Diagnostics it also writes a heartbeat line
    every 500 ms and watches the supervisor's rounds and the GPU: 5 s without
    progress are reported with both threads' call chains and the GPU's state,
    and 15 s end the game process, so that its GPU channels close and the
@@ -159,6 +160,7 @@ static void hb_open(void)
 #define LOOK_NS 100000000
 #define LOOKS_A_TICK 5u
 #define TICK_MS 500u
+_Static_assert(TICK_MS == O2N_FAN_TICK_MS, "the fan goes by this tick");
 #define STUCK_TICKS 10u /* 5 s */
 #define GONE_TICKS 30u  /* 15 s */
 
@@ -319,7 +321,11 @@ static void run_watch_main(void *arg)
             return; /* the supervisor is ending the run */
         }
         feed_supervisor(&w);
-        if (!diagnostics || look % LOOKS_A_TICK) {
+        if (look % LOOKS_A_TICK) {
+            continue;
+        }
+        o2n_fan_tick();
+        if (!diagnostics) {
             continue;
         }
         const uint64_t rounds = g_boot_rounds;
@@ -356,5 +362,5 @@ void boot_run_watch_start(void)
     o2n_gate_note_own_thread("watchdog", watch.handle);
     O2N_INFO("watchdog: started at priority %d, core mask 0x7 (0x%x); %s", prio, mask,
              g_o2n_gfx.diagnostics ? "looks after the supervisor and the GPU, with heartbeat.txt"
-                                                : "looks after the supervisor's CPU time only");
+                                                : "looks after the supervisor's CPU time and the fan");
 }

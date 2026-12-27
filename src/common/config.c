@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "o2n/fan.h"
 #include "o2n/bisect.h"
 #include "o2n/upscale.h"
 #include "o2n/util.h"
@@ -53,6 +54,7 @@ static const Words k_words[] = {
     [O2N_WORDS_LOADING] = {0, O2N_LOADING_CHOICES, {"light", "dark", "ditto", "off"}},
     [O2N_WORDS_FOURTH_CORE] = {0, 5, {"off", "on", "service", "shared", "shared_alternate"}},
     [O2N_WORDS_GPU_TIMING] = {0, 3, {"auto", "on", "off"}},
+    [O2N_WORDS_FAN] = {0, O2N_FAN_CHOICES, {"console", "quiet", "balanced", "cool"}},
 };
 
 const char *o2n_setting_word(O2nWordList list, int value)
@@ -448,6 +450,7 @@ static const Setting k_settings[] = {
     SETTING("frame_gen", SET_ONOFF, frame_gen),
     SETTING("fourth_core", SET_WORDS, fourth_core, .chose = O2N_CHOSE_FOURTH_CORE,
             .words = O2N_WORDS_FOURTH_CORE),
+    SETTING("fan", SET_WORDS, fan, .words = O2N_WORDS_FAN),
     SETTING("online_events", SET_ONOFF, online_events, .chose = O2N_CHOSE_ONLINE_EVENTS),
     SETTING("cloud_host", SET_HOST, cloud_host),
     SETTING("cloud_time_port", SET_PORT, cloud_time_port),

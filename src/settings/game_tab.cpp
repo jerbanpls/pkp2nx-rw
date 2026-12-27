@@ -26,6 +26,7 @@
 extern "C" {
 #include "o2n/config.h"
 #include "o2n/dump.h"
+#include "o2n/fan.h"
 #include "o2n/log.h"
 #include "o2n/lsfg_status.h"
 #include "o2n/npdm.h"
@@ -216,7 +217,7 @@ class GameTab : public Page
             case GamePart::Extras:
                 addSaveEditor();
                 addLoadingScreen();
-                add({section("Fan (Optional)"), makeFanSetting()});
+                addFan();
                 addEvents();
                 addExtras();
                 addMemoryAndCpu();
@@ -596,6 +597,24 @@ class GameTab : public Page
                                   "on. Until then: Light"};
                 return Remark{"A picture while the game starts, in place of the black screen. The start "
                               "takes as long as before"};
+            });
+    }
+
+    void addFan()
+    {
+        add({section("Fan (Optional)")});
+        // in the order of O2N_FAN_*
+        addChoice(
+            "Fan", {"Console Default", "Quiet", "Balanced", "Cool"}, [this] { return cfg.fan; },
+            [this](uint32_t chosen) { cfg.fan = chosen; },
+            [this] {
+                if (cfg.fan != O2N_FAN_CONSOLE && otherFanTool())
+                    return Remark{"NX-FanControl is installed on this console. Remove it or choose Console "
+                                  "Default: two fan controls work against each other",
+                                  true};
+                return Remark{"How fast the fan turns while Pokopia runs; Cool is the loudest. Other games and "
+                              "the HOME menu keep the console's own fan speed. Applies the next time the game "
+                              "starts"};
             });
     }
 

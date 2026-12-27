@@ -619,6 +619,7 @@ static void fp_window_log(void)
                  "(chosen by the system or a clock tool; two runs compare only if these agree)",
                  mhz[0], mhz[1], mhz[2]);
     }
+    o2n_fan_log();
     fp_loads_log(n);
     o2n_up_window_log(n);
     fp_pass_log(n);

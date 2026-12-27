@@ -174,22 +174,6 @@ target_compile_options(pkp-rescue PRIVATE -ffunction-sections -fdata-sections -W
 target_link_options(pkp-rescue PRIVATE -Wl,--gc-sections,-Map=pkp-rescue.map)
 target_link_libraries(pkp-rescue PRIVATE o2n_common nx)
 
-# The fan program that Extras can put on the SD card (fan.cpp); it is in the app's romfs until then.
-add_executable(pkp-fan "${O2N_ROOT}/src/fan/main.c")
-target_compile_options(pkp-fan PRIVATE -Os -ffunction-sections -fdata-sections -Wall -Wextra)
-target_link_options(pkp-fan PRIVATE -Wl,--gc-sections)
-target_link_libraries(pkp-fan PRIVATE nx)
-set(O2N_FAN_NSP "${CMAKE_BINARY_DIR}/pkp-fan.nsp")
-set(O2N_FAN_JSON "${O2N_ROOT}/src/fan/fan.json")
-add_custom_command(OUTPUT "${O2N_FAN_NSP}"
-    COMMAND ${CMAKE_COMMAND} -E make_directory pkp-fan-exefs
-    COMMAND "${DEVKITPRO}/tools/bin/elf2nso" pkp-fan.elf pkp-fan-exefs/main
-    COMMAND "${DEVKITPRO}/tools/bin/npdmtool" "${O2N_FAN_JSON}" pkp-fan-exefs/main.npdm
-    COMMAND "${DEVKITPRO}/tools/bin/build_pfs0" pkp-fan-exefs "${O2N_FAN_NSP}"
-    DEPENDS pkp-fan "${O2N_FAN_JSON}"
-    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-    VERBATIM)
-
 set(O2N_ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg")
 set(O2N_RESCUE_NRO "${CMAKE_BINARY_DIR}/PKP2NX-Rescue.nro")
 add_custom_command(OUTPUT "${O2N_RESCUE_NRO}"
@@ -201,12 +185,11 @@ add_custom_command(OUTPUT "${O2N_RESCUE_NRO}"
 # (update.cpp, prepareMove).
 add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/PKP2NX.nro"
     COMMAND ${CMAKE_COMMAND} -E copy "${O2N_RESCUE_NRO}" "${O2N_RES}/rescue/PKP2NX-Rescue.nro"
-    COMMAND ${CMAKE_COMMAND} -E copy "${O2N_FAN_NSP}" "${O2N_RES}/fan/exefs.nsp"
     COMMAND ${NX_NACPTOOL_EXE} --create "PKP2NX" "Jerbanpls" "${O2N_VERSION}"
             o2n-settings.nacp
     COMMAND ${NX_ELF2NRO_EXE} o2n-settings.elf PKP2NX.nro --icon=${O2N_ICON} --nacp=o2n-settings.nacp
             --romfsdir=${O2N_RES}
-    DEPENDS o2n-settings "${O2N_RES_DONE}" "${O2N_ICON}" "${O2N_RESCUE_NRO}" "${O2N_FAN_NSP}"
+    DEPENDS o2n-settings "${O2N_RES_DONE}" "${O2N_ICON}" "${O2N_RESCUE_NRO}"
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     COMMENT "Building PKP2NX.nro")
 add_custom_target(o2n_settings_nro ALL DEPENDS "${CMAKE_BINARY_DIR}/PKP2NX.nro" "${O2N_RESCUE_NRO}")

@@ -16,6 +16,7 @@
 #include "o2n/commit.h"
 #include "o2n/commit_boot.h"
 #include "o2n/crash.h"
+#include "o2n/fan.h"
 #include "o2n/fpsblock.h"
 #include "o2n/gate.h"
 #include "o2n/gfx.h"
@@ -375,6 +376,7 @@ static void last_calls(void)
     g_o2n_fps.block = o2n_saltynx_find();
     boot_handheld_clocks();
     o2n_nvn_clocks_open(); /* for the frame pacing summaries */
+    o2n_fan_open(g_boot.cfg->fan);
     o2n_logfile_pump(); /* a step from here on may not come back */
 }
 
