@@ -40,9 +40,9 @@ comparisons, too.
 
 | What | How | Result |
 | --- | --- | --- |
-| Snowflake party cooking pot | Switch V2, release files: from placing it to the finished cake, then a restart | Worked |
-| Professor's headpiece | Switch V1 and V2, release files, in a save where we got it stuck on purpose | Worked |
-| 100,000-point photo challenge text | Switch V1, test build only | Worked |
+| Snowflake party cooking pot | Switch V2, release files: from placing it to the finished cake in Withered Wasteland, then a restart. A finished cake in Bleak Beach also loaded, and we could take a slice | Worked |
+| Professor's headpiece | Switch V1 and V2, release files, in saves where we got him stuck on purpose. His accessory came off and went back in the bag. On the V2, it stayed off after saving and restarting | Worked |
+| 100,000-point photo challenge text | Switch V2, release files, in a save where we unlocked the challenge on purpose. English title and description | Worked |
 | Upscaling choices | Switch V2, late test build: five runs in a busy town | Worked |
 | Frame generation | Switch V1 and V2, late test build: camera turns in a busy town | Worked, still experimental |
 | Fan | Switch V2, late test build, handheld: every choice, and 15 minutes of play | Worked. Restart, sleep, and docked mode are not tested |
@@ -50,6 +50,11 @@ comparisons, too.
 | Docked mode | A Discord member's report: many hours of play, before PKP1.4.1 | No errors reported. Not tested by us |
 | OLED models | Same chip and memory as the Switch V2 | Should run the same. Not tried by us |
 | Link Play in this version | | Not tested |
+
+**About the three game fixes:** We checked all three on a real Switch V2 with the PKP1.4.1 files you
+download, on game version 3.0.0. They are our own fixes, not Nintendo's 3.0.1 update. Not tested yet:
+Link Play with these fixes, and playing "Time to Party!" to the end after cooking early. If something
+still goes wrong, please send a report with your log.
 
 You can help most with the rows that say "not tested": see tests T8 and T16 to T20.
 
