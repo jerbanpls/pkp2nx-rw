@@ -605,15 +605,15 @@ class GameTab : public Page
         add({section("Fan (Optional)")});
         // in the order of O2N_FAN_*
         addChoice(
-            "Fan", {"Console Default", "Quiet", "Balanced", "Cool"}, [this] { return cfg.fan; },
+            "Fan", {"Console Default", "Balanced", "Cool"}, [this] { return cfg.fan; },
             [this](uint32_t chosen) { cfg.fan = chosen; },
             [this] {
                 if (cfg.fan != O2N_FAN_CONSOLE && otherFanTool())
                     return Remark{"NX-FanControl is installed on this console. Remove it or choose Console "
                                   "Default: two fan controls work against each other",
                                   true};
-                return Remark{"How fast the fan turns while Pokopia runs; Cool is the loudest. Other games and "
-                              "the HOME menu keep the console's own fan speed. Applies the next time the game "
+                return Remark{"How fast the fan turns while Pokopia runs in handheld mode; Cool is the loudest. "
+                              "Other games, the HOME menu and the dock keep the console's own fan speed. Applies the next time the game "
                               "starts"};
             });
     }
