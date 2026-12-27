@@ -181,10 +181,10 @@ static bool under_range(const NvnPoolHost *h, uint64_t lo, uint64_t hi)
    (a pool made again on the same memory) by CPU address, and is not hashed
    from the zeros there now.
 
-   NvnPoolHost.seen has a bit for each 256 bytes of code that has a key.
-   Sizes are rounded up, which is only right if code starts at multiples of
-   256: the first that does not ends this for the run. */
-#define SEEN_UNIT 256u
+   NvnPoolHost.seen marks each 256 bytes of code that has a key, and knows
+   when the game has put other code there since (o2n/codemark.h). Sizes are
+   rounded up, which is only right if code starts at multiples of 256: the
+   first that does not ends this for the run. */
 static bool g_seen_off;
 
 /* The shader code pool that holds [addr, addr + size), NULL if none. */
@@ -193,30 +193,12 @@ static NvnPoolHost *code_pool(uint64_t addr, uint64_t size)
     const uint32_t top = nvn_pools_top();
     for (NvnPoolHost *h = g_nvn.pools; h < g_nvn.pools + top; h++) {
         const uint64_t cpu = (uint64_t)(uintptr_t)h->cpu;
-        if (h->used && cpu && !(cpu % SEEN_UNIT) && (h->flags & NVN_POOL_SHADER_CODE) &&
+        if (h->used && cpu && !(cpu % O2N_CODE_UNIT) && (h->flags & NVN_POOL_SHADER_CODE) &&
             addr >= cpu && addr + size <= cpu + h->size) {
             return h;
         }
     }
     return NULL;
-}
-
-/* Whether all bits of [u, end) are set. */
-static bool seen_all(const uint64_t *seen, uint64_t u, uint64_t end)
-{
-    while (u < end && (seen[u / 64] >> (u % 64) & 1)) {
-        u++;
-    }
-    return u >= end;
-}
-
-/* Sets the bits of [u, end), or clears them. */
-static void seen_put(uint64_t *seen, uint64_t u, uint64_t end, bool on)
-{
-    for (; u < end; u++) {
-        const uint64_t bit = 1ull << (u % 64);
-        seen[u / 64] = on ? seen[u / 64] | bit : seen[u / 64] & ~bit;
-    }
 }
 
 /* Gives back the chunk of pool h's code at c, if all its code has a key and
@@ -227,16 +209,40 @@ static void code_chunk_drop(NvnPoolHost *h, uint64_t c, uint64_t chunk, bool laz
     if (c < cpu || c + chunk > cpu + h->size) {
         return; /* the pool has only a part of it */
     }
-    const uint64_t u = (c - cpu) / SEEN_UNIT, end = u + chunk / SEEN_UNIT;
-    if (chunk_away(c, lazy) || under_range(h, c, c + chunk) || !seen_all(h->seen, u, end) ||
-        chunks_drop(c, chunk, lazy) != chunk) {
+    if (chunk_away(c, lazy) || under_range(h, c, c + chunk)) {
+        return;
+    }
+    const uint64_t stale = h->seen.stale;
+    if (!o2n_code_all_marked(&h->seen, h->cpu, c - cpu, chunk)) {
+        static uint32_t told;
+        const uint64_t more = h->seen.stale - stale;
+        if (more && told < 8) {
+            told++;
+            O2N_INFO("NVN: the game put other shaders over %lu KiB of code that had its key, at "
+                     "0x%lx: that chunk stays until they have theirs",
+                     LU(more * O2N_CODE_UNIT >> 10), LU(c));
+        }
+        return;
+    }
+    if (chunks_drop(c, chunk, lazy) != chunk) {
         return;
     }
     if (!lazy) {
         __atomic_add_fetch(&g_ended.code, chunk, __ATOMIC_RELAXED);
     }
     h->back.dropped += chunk;
-    seen_put(h->seen, u, end, false); /* new code there needs a key again */
+    o2n_code_given(&h->seen, c - cpu, chunk);
+}
+
+/* For the line about a shader whose key is lost (programs.c, game threads): how
+   often the memory at addr went back, and how many marks of its pool were of
+   code that was not there any more. A shader set before its code was loaded
+   shows as never given back. */
+void o2n_nvn_code_told(uint64_t addr, uint32_t *given, uint64_t *stale)
+{
+    const NvnPoolHost *const h = code_pool(addr, 1);
+    *given = h ? o2n_code_times_given(&h->seen, addr - (uint64_t)(uintptr_t)h->cpu) : 0;
+    *stale = h ? __atomic_load_n(&h->seen.stale, __ATOMIC_RELAXED) : 0;
 }
 
 /* The shader code at [addr, addr + size) has its key. */
@@ -246,7 +252,7 @@ static void shader_seen(uint64_t addr, uint64_t size)
     if (g_seen_off || !size || !can_drop(addr, &lazy)) {
         return;
     }
-    if (addr % SEEN_UNIT) {
+    if (addr % O2N_CODE_UNIT) {
         O2N_ERR("NVN: no more shader code memory is given back: the code at 0x%lx does not start "
                 "at a multiple of 256 bytes",
                 LU(addr));
@@ -257,15 +263,10 @@ static void shader_seen(uint64_t addr, uint64_t size)
     if (!h) {
         return;
     }
-    if (!h->seen) {
-        const uint64_t units = (h->size + SEEN_UNIT - 1) / SEEN_UNIT;
-        h->seen = calloc((units + 63) / 64, sizeof(*h->seen));
-    }
-    if (!h->seen) {
+    if (!h->seen.group && !o2n_code_marks_make(&h->seen, h->size)) {
         return;
     }
-    const uint64_t off = addr - (uint64_t)(uintptr_t)h->cpu;
-    seen_put(h->seen, off / SEEN_UNIT, (off + size + SEEN_UNIT - 1) / SEEN_UNIT, true);
+    o2n_code_mark(&h->seen, h->cpu, addr - (uint64_t)(uintptr_t)h->cpu, size);
     const uint64_t chunk = chunk_size(lazy);
     for (uint64_t c = addr & ~(chunk - 1); c < addr + size; c += chunk) {
         code_chunk_drop(h, c, chunk, lazy);
@@ -333,8 +334,7 @@ static void pool_close_parts(uint32_t slot, NvnPoolHost *h)
 /* What is known of its shader code. */
 static void pool_close_code(NvnPoolHost *h)
 {
-    free(h->seen);
-    h->seen = NULL;
+    o2n_code_marks_end(&h->seen);
     /* Last: a game thread may name the shaders of a pool here from now on. */
     __atomic_store_n(&h->prekeyed, 0, __ATOMIC_RELEASE);
 }

@@ -12,6 +12,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "o2n/codemark.h"
 #include "o2n/gfx.h"
 #include "o2n/held.h"
 #include "o2n/nvn_abi.h"
@@ -394,7 +395,7 @@ typedef struct NvnPoolHost {
     bool warned;
     bool cmdmem;       /* has command memory */
     uint32_t prekeyed; /* nvn.c code_pool_prekey was here */
-    uint64_t *seen;    /* shader code: a bit for each 256 bytes with a key */
+    O2nCodeMarks seen; /* shader code: what of it has a key */
     struct {           /* blocks over parts of it, where there is no mb */
         NvnRange *list; /* all of them */
         NvnRange **win; /* the largest one over each window, or NULL */
@@ -1222,6 +1223,7 @@ void o2n_up_window_log(uint64_t frames);
 /* Pool memory that goes back to the system, or already did. */
 bool     o2n_nvn_may_drop(uint64_t addr);
 bool     o2n_nvn_code_gone(uint64_t addr, uint64_t bytes);
+void     o2n_nvn_code_told(uint64_t addr, uint32_t *given, uint64_t *stale);
 bool     o2n_nvn_gb_out(uint64_t at);
 uint64_t o2n_nvn_lost_zero(const uint8_t *mem, uint64_t bytes);
 void     o2n_nvn_drop_check(uint32_t slot, uint32_t flags, const void *mem, uint64_t bytes);

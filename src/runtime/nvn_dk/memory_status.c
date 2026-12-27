@@ -656,7 +656,7 @@ static uint64_t ms_all_pools_log(void)
         uint32_t slot;
     } most[MOST];
     uint32_t nmost = 0, pools = 0, code = 0, s = 0;
-    uint64_t mapped = 0, code_size = 0, code_mapped = 0, code_dropped = 0;
+    uint64_t mapped = 0, code_size = 0, code_mapped = 0, code_dropped = 0, code_stale = 0;
     for (const NvnPoolHost *h; (h = next_pool(&s)) != NULL;) {
         if (!ms_lazy_pool(h)) {
             continue;
@@ -667,6 +667,7 @@ static uint64_t ms_all_pools_log(void)
         const bool shaders = h->flags & NVN_POOL_SHADER_CODE;
         if (shaders) {
             code_dropped += h->back.dropped;
+            code_stale += h->seen.stale * O2N_CODE_UNIT;
             code_mapped += m;
             code_size += h->size;
             code++;
@@ -683,9 +684,10 @@ static uint64_t ms_all_pools_log(void)
         }
     }
     O2N_INFO("memory: the %u pools together have %lu MiB mapped; %u are for shader code, %lu MiB "
-             "in size, with %lu MiB mapped and %lu MiB given back",
+             "in size, with %lu MiB mapped and %lu MiB given back (%lu KiB had other code by then "
+             "and stayed)",
              pools, IN_MIB(mapped), code, IN_MIB(code_size), IN_MIB(code_mapped),
-             IN_MIB(code_dropped));
+             IN_MIB(code_dropped), UL(code_stale >> 10));
     /* What a virtual pool's textures and buffers reach is what its physical
        pool has to have mapped. */
     s = 0;

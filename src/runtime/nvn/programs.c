@@ -42,10 +42,14 @@ static bool shader_key_gone(const NvnShaderData *sd, const ShaderCode *s, const 
         key_put(sd->data, s->bytes, &h->id, *key, cpu, KEY_SET);
         return true;
     }
+    uint32_t given;
+    uint64_t stale;
+    o2n_nvn_code_told(cpu, &given, &stale);
     LOG_SOME(8, O2N_ERR,
-             "NVN: a shader is set whose code (0x%lx, 0x%x bytes) the runtime gave back, "
-             "and its key is lost: what it draws is missing",
-             (unsigned long)cpu, s->bytes);
+             "NVN: a shader is set whose code (0x%lx, 0x%x bytes) has no memory now, "
+             "and its key is lost: what it draws is missing (given back there %u times; %lu "
+             "marks of the pool were out of date)",
+             (unsigned long)cpu, s->bytes, given, (unsigned long)stale);
     return false;
 }
 

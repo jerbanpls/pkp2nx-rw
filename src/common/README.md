@@ -16,6 +16,7 @@ settings app all build from it, and so do the tests on the PC.
 | | `peek.c` | the expressions of `stall_dump` and probes |
 | Graphics | `nvn_cmd.c` | command buffer records: written by game threads, walked at submit |
 | | `nvn_fmt.c` | what each NVN format is in deko3d |
+| | `codemark.c` | which shader code has its key and is still the same, so that its memory can go back |
 | | `donespans.c` | which parts of a texture's data are converted, so that none is twice |
 | | `nvn_vmap.c` | rules of NVN virtual pools: checking requests, mapped runs, storage classes |
 | | `slab.c` | a small allocator over one fixed block, for deko3d |
