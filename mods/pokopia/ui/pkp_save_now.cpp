@@ -409,7 +409,7 @@ void install(const FeatureInstall& in) {
 // Switch port: the prompt's button (any pad) is checked on the game thread together with the autosave step; remove() is never called.
 void check_button() {
     const bool up = pause_shown();
-    const uint64_t buttons = pkp_pad_buttons ? pkp_pad_buttons() : 0;
+    const uint64_t buttons = up && pkp_pad_buttons ? pkp_pad_buttons() : 0;
     const int b = g.button.load(std::memory_order_acquire);
     const uint64_t mask = b >= 0 ? 1ull << b : 0;
     const bool prompt = up && mask && (buttons & mask) && !(g.prev_buttons & mask);
