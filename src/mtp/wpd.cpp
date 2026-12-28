@@ -6,7 +6,6 @@
 #include <atomic>
 #include <cstdio>
 #include <memory>
-#include <mutex>
 
 namespace {
 
@@ -162,42 +161,11 @@ std::vector<BYTE> bufferFor(DWORD liked)
     return std::vector<BYTE>(liked ? std::min(liked, 4096 * KiB) : 64 * KiB);
 }
 
-// The transfer that runs, for stopTransfer() on another thread.
 std::atomic<bool> g_stopping{false};
-std::mutex g_streamLock;
-IPortableDeviceDataStream *g_stream = nullptr;
-
-struct Cancellable {
-    explicit Cancellable(const ComPtr<IStream> &stream)
-    {
-        // Not every driver has it. The loop over the data stops all the same.
-        if (FAILED(stream.Get()->QueryInterface(__uuidof(IPortableDeviceDataStream),
-                                                reinterpret_cast<void **>(m_stream.GetAddressOf()))))
-            return;
-        const std::lock_guard<std::mutex> lock(g_streamLock);
-        g_stream = m_stream.Get();
-    }
-    ~Cancellable()
-    {
-        const std::lock_guard<std::mutex> lock(g_streamLock);
-        g_stream = nullptr;
-    }
-    Cancellable(const Cancellable &) = delete;
-    Cancellable &operator=(const Cancellable &) = delete;
-
-private:
-    ComPtr<IPortableDeviceDataStream> m_stream;
-};
 
 } // namespace
 
-void stopTransfer()
-{
-    g_stopping = true;
-    const std::lock_guard<std::mutex> lock(g_streamLock);
-    if (g_stream)
-        g_stream->Cancel();
-}
+void stopTransfer() { g_stopping = true; }
 
 std::string utf8(const std::wstring &text)
 {
@@ -495,7 +463,6 @@ void Device::upload(const std::wstring &local, ULONGLONG offset, std::optional<U
          "make a file on the device");
     std::vector<BYTE> buffer = bufferFor(liked);
     const ULONGLONG whole = left;
-    const Cancellable now(stream);
     try {
         while (left) {
             if (g_stopping)

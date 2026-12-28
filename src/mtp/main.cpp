@@ -288,11 +288,10 @@ DWORD WINAPI watchCaller(void *)
     DWORD got = 0;
     while (ReadFile(GetStdHandle(STD_INPUT_HANDLE), &byte, 1, &got, nullptr) && got) {
     }
-    // A driver that hangs must not hold the call that calls it off, nor this program.
-    if (const HANDLE stop = CreateThread(nullptr, 0, [](void *) -> DWORD { stopTransfer(); return 0; },
-                                         nullptr, 0, nullptr))
-        CloseHandle(stop);
-    Sleep(10000);
+    stopTransfer();
+    // Windows takes about 30 seconds to end a transfer with the console. Only a
+    // driver that hangs needs longer.
+    Sleep(90000);
     TerminateProcess(GetCurrentProcess(), static_cast<UINT>(Exit::Failed));
     return 0;
 }
@@ -310,7 +309,7 @@ void run(const std::vector<std::wstring> &args)
 {
     const std::wstring name = args.empty() ? L"" : args[0];
     if (args.size() == 1 && name == L"--version") {
-        std::cout << "o2n-mtp 3\n";
+        std::cout << "o2n-mtp 4\n";
         return;
     }
     if (args.size() == 1 && name == L"storages") {

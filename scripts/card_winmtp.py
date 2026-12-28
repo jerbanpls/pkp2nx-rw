@@ -7,7 +7,7 @@ The helper does one operation per start: `o2n-mtp.exe <operation> <device>
 0, with 3 when the thing asked for is not there, or with another number and a
 sentence on stderr. `put` tells on the way how much went: {"sent": bytes}.
 
-The helper outlives a stopped copy for some seconds: it sees its stdin close
+The helper outlives a stopped copy for about half a minute: it sees its stdin close
 and ends the transfer. Cut off in the middle of one, a console's USB app keeps
 the half file's name taken until it is opened again."""
 import contextlib
