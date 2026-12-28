@@ -14,7 +14,10 @@ o2n::ui::OldFanProgram o2n::ui::removeOldFanProgram()
     // The console starts what stands here (Atmosphere): a folder for each program, named by its ID.
     const fs::path ours = fs::path(o2n_ui_programs()) / "00FF0000504B4650";
     std::error_code e;
-    if (!fs::exists(ours, e))
+    bool left = false; // a file of somebody else's may keep the folder
+    for (const char* name : {"flags/boot2.flag", "exefs.nsp", "fan.ini"})
+        left = left || fs::exists(ours / name, e);
+    if (!left)
         return OldFanProgram::NotThere;
     o2n_ui_fan_stop();
     fs::remove(ours / "flags" / "boot2.flag", e); // first: without it nothing starts any more

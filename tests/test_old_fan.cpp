@@ -22,6 +22,7 @@ int main(int,char**v){ root=v[1]; fs::path r=root, us=r/"00FF0000504B4650", othe
  assert(removeOldFanProgram()==OldFanProgram::NotThere && stops==1);
  for(auto f:{"exefs.nsp","fan.ini","flags/boot2.flag","mine.txt"}) w(us/f); // a file that is not ours stays
  assert(removeOldFanProgram()==OldFanProgram::Removed && fs::exists(us/"mine.txt") && !fs::exists(us/"flags") && !fs::exists(us/"exefs.nsp"));
+ assert(removeOldFanProgram()==OldFanProgram::NotThere && stops==2); // and is no reason to tell it again
  fs::remove_all(us); w(us/"flags/boot2.flag"); w(us/"exefs.nsp/x"); // the program cannot be deleted: it must not start any more
  assert(removeOldFanProgram()==OldFanProgram::StillThere && !fs::exists(us/"flags/boot2.flag"));
  assert(fs::exists(other/"exefs.nsp") && fs::exists(other/"flags/boot2.flag")); puts("OLD_FAN_PASS"); }
