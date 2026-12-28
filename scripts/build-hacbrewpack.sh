@@ -37,7 +37,10 @@ make_options=("INCLUDE=-I $mbed/include" "LIBDIR=$mbed/library")
 case "$system" in
     MINGW*|MSYS*|CYGWIN*)
         exe=.exe
-        make_options+=("LDFLAGS=-static -lmbedtls -lmbedx509 -lmbedcrypto")
+        # Paths as UTF-8: the player's name can be in them.
+        mkdir -p build
+        windres tools/lsfg/utf8.rc -o build/hacbrewpack-utf8.o
+        make_options+=("LDFLAGS=$top/build/hacbrewpack-utf8.o -static -lmbedtls -lmbedx509 -lmbedcrypto")
         ;;
     Darwin) export MACOSX_DEPLOYMENT_TARGET=13.0 ;;
 esac

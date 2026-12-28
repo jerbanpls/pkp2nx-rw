@@ -23,6 +23,7 @@ EXTERNAL = ROOT / "external"
 CHECKOUT = EXTERNAL / "hacBrewPack-src"
 BUILDER = ROOT / "scripts" / "build-hacbrewpack.sh"
 PATCH = ROOT / "scripts" / "hacbrewpack-local-comm-id.patch"
+UTF8 = [ROOT / "tools" / "lsfg" / name for name in ("utf8.rc", "utf8.manifest")]
 
 README = """\
 What the hacBrewPack in the PKP2NX toolkit is built from (GPL-2.0).
@@ -40,6 +41,8 @@ hacbrewpack-local-comm-id.patch
 build-hacbrewpack.sh
     How to build it from the above: applies the patch, turns on what is needed
     in Mbed TLS's config.h, and calls make.
+utf8.rc, utf8.manifest
+    Only for Windows (tools/lsfg/ for the script): file names are UTF-8.
 """
 
 
@@ -115,7 +118,8 @@ def write_source(out):
 
     when = time.gmtime(int(_git("log", "-1", "--format=%ct", commit)))[:6]
     beside = {"README.txt": README.format(short=short, **source).encode("utf-8"),
-              PATCH.name: patch, BUILDER.name: BUILDER.read_bytes(), mbedtls.name: mbedtls.read_bytes()}
+              PATCH.name: patch, BUILDER.name: BUILDER.read_bytes(), mbedtls.name: mbedtls.read_bytes(),
+              **{file.name: file.read_bytes() for file in UTF8}}
     name = "hacbrewpack-source-%s.zip" % short
     part = Path(out, name + ".tmp")
     with zipfile.ZipFile(part, "w") as packed:

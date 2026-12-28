@@ -10,6 +10,7 @@ COMMIT=22756068dd0ed6ff9734c59cb4f99ebd3f62555b
 SRC="$ROOT/external/switch-tools-src"
 BIN="$ROOT/external/bin"
 EXE=""
+extra=()
 flags=(-std=gnu11 -O2)
 
 case "$(uname -s)" in
@@ -21,6 +22,10 @@ case "$(uname -s)" in
         EXE=.exe
         cc=gcc
         flags+=(-static -s -Wl,--no-insert-timestamp)
+        # Paths as UTF-8: the player's name can be in them.
+        mkdir -p build
+        windres tools/lsfg/utf8.rc -o build/tools-utf8.o
+        extra=(build/tools-utf8.o)
         ;;
     Darwin)
         cc=cc
@@ -44,8 +49,8 @@ export SOURCE_DATE_EPOCH="$(git -C "$SRC" show -s --format=%ct "$COMMIT")"
 
 work="$(mktemp -d "$BIN/.switch-tools.XXXXXX")"
 trap 'rm -f "$work/npdmtool$EXE" "$work/nacptool$EXE"; rmdir "$work"' EXIT
-"$cc" "${flags[@]}" "$SRC/src/npdmtool.c" "$SRC/src/cJSON.c" -o "$work/npdmtool$EXE"
-"$cc" "${flags[@]}" "$SRC/src/nacptool.c" -o "$work/nacptool$EXE"
+"$cc" "${flags[@]}" "$SRC/src/npdmtool.c" "$SRC/src/cJSON.c" ${extra[@]+"${extra[@]}"} -o "$work/npdmtool$EXE"
+"$cc" "${flags[@]}" "$SRC/src/nacptool.c" ${extra[@]+"${extra[@]}"} -o "$work/nacptool$EXE"
 for tool in npdmtool nacptool; do
     mv -f "$work/$tool$EXE" "$BIN/$tool$EXE"
     chmod +x "$BIN/$tool$EXE"
