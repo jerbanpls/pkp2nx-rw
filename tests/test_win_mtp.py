@@ -318,6 +318,12 @@ class Reading(WindowsUsb):
             with self.subTest(text), self.refuses(words):
                 card.exists(ROOT_NEW)
 
+    def test_a_usb_app_that_answers_no_more(self):
+        card, _ = self.ready()
+        self.helper.instead["get"] = FAILED, "", "cannot open the file on the device (0x80070079)"
+        with self.refuses("stopped answering. Close the USB file transfer app .* open it again"):
+            card.get(ROOT_NEW + "/a", self.tmp / "x")
+
     def test_failures_are_told(self):
         card, _ = self.ready()
         for status, said, words in ((NO_DEVICE, "no MTP device\n", "list: no MTP device$"),

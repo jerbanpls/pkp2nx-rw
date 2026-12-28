@@ -28,6 +28,8 @@ SLOWEST = 500_000   # for the bytes of a file, this many a second on top
 TURNS = "", ".2", ".3"      # in the names of a half file, see _put
 TAKEN = 16 << 20            # a copy that got this far had no trouble with its name
 OWN_JOB = 0x01000000        # CREATE_BREAKAWAY_FROM_JOB
+NO_ANSWER = "0x80070079"    # what Windows says when a console's USB app no longer answers
+OPEN_AGAIN = "Close the USB file transfer app on the console, open it again, and try again"
 
 
 class PutFailed(CardError):
@@ -140,7 +142,10 @@ class WindowsWay(WholeFileWay):
         if status == NOT_THERE and absent_ok:
             return None
         if status:
-            raise failed("".join(said).strip() or "helper exited %s" % status,
+            why = "".join(said).strip() or "helper exited %s" % status
+            if NO_ANSWER in why:
+                raise failed("the console's USB app stopped answering. %s" % OPEN_AGAIN)
+            raise failed(why,
                          PutFailed if operation == "put" and status == 1 else CardError)
         return answer
 
@@ -234,8 +239,7 @@ class WindowsWay(WholeFileWay):
                     if self.moved >= TAKEN:
                         raise
                     if turn == TURNS[-1]:
-                        raise CardError("%s. Close the USB file transfer app on the console, open it "
-                                        "again, and try again" % str(e).rstrip(".")) from e
+                        raise CardError("%s. %s" % (str(e).rstrip("."), OPEN_AGAIN)) from e
                     print("  %s; trying another name" % e, flush=True)
         finally:
             self.turn = ""
