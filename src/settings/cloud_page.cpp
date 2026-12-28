@@ -21,7 +21,7 @@ using namespace o2n::ui;
 
 namespace
 {
-using Use = std::function<void(const std::string& address)>;
+using Use = std::function<bool(const std::string& address)>;
 
 void choose(const std::string& title, const std::vector<std::string>& answers, std::function<void(size_t)> then)
 {
@@ -59,7 +59,8 @@ void take(const IslandServer& server, const Use& use)
             [server, use] {
                 if (!server.certificate.empty() && !keepIslandCertificate(server.certificate))
                     return alert("Couldn't Save", "Could not write cloud_ca.der to the SD card.");
-                use(server.address);
+                if (!use(server.address))
+                    return; // it said why
                 alert("Cloud Islands Ready", server.islands
                                                  ? "Start the game, go to the PC in your town, and choose Link Play, then Play on a "
                                                    "Cloud Island."
@@ -115,7 +116,7 @@ void type(const std::string& before, const Use& use)
 void o2n::ui::setUpCloudIslands(const std::string& now, Use use)
 {
     std::vector<std::string> ways = {"Find It for Me", "Type Its Address"};
-    if (!now.empty())
+    if (!now.empty() || hasIslandCertificate()) // the address alone goes with Reset to Defaults
         ways.push_back("Turn Off");
     choose("Your Island Server", ways, [now, use = std::move(use)](size_t way) {
         if (way == 0)

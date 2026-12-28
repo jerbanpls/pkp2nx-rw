@@ -220,8 +220,12 @@ void begin(bool install) {
 
 void idle() {
   const O2nUiApp a = o2n_ui_running_app();
-  require(!a.rc && (!a.pid || a.self),
-          "Close the game and reopen settings in full application mode.");
+  require(a.rc || !a.pid || a.self,
+          "A game is still open. Close it on the HOME Menu, then try again.");
+  // Opened from the Album there is no application at all, and too little memory.
+  require(!a.rc, "This needs more memory than the Album gives this app. Close it, "
+                 "hold R while you start any game, and open PKP2NX in the "
+                 "homebrew menu that appears.");
 }
 
 void preflight(const Paths &p) {
@@ -290,7 +294,7 @@ void warnVersions() {
   else if (v.installed)
     alert("", words);
   else
-    toast("The game and this app may be different versions. See System, Updates.");
+    toast("The game and this app may be different versions. See App Settings, Updates.");
 }
 
 string modsNote() {
@@ -531,6 +535,11 @@ void tick() {
     }
   }
   if (!worker.joinable() || !done)
+    return;
+  // Not over another window or work that has the buttons off: borealis closes whichever is on top.
+  // The result waits until one of the app's own pages is there again.
+  if (brls::Application::isInputBlocks() ||
+      brls::Application::getActivitiesStack().size() > 1)
     return;
   if (progressBox)
     progressBox->setVisibility(brls::Visibility::GONE);

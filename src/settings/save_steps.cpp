@@ -31,7 +31,8 @@ void o2n::ui::withGameClosed(const saves::Place& place, const std::function<void
     askToEndGame("The game is still open. Its save can only be used while it is closed.",
                  [place, next] {
                      if (!saves::gameRuns(place))
-                         next();
+                         return next();
+                     alert("The Game Is Still Open", "Close it on the HOME Menu, then try again.");
                  });
 }
 

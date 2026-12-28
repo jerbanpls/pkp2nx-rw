@@ -402,12 +402,15 @@ void saves::forgetAsked(const Place& place)
 
 // ---- What there is ----
 
-std::vector<O2nUiPlayer> saves::players(const Place& place)
+std::vector<O2nUiPlayer> saves::players(const Place& place, bool* listed)
 {
     std::vector<O2nUiPlayer> all(8); // as many accounts as a console can have
     uint32_t count = 0;
-    if (const uint32_t rc = o2n_ui_save_players(place.title, all.data(),
-                                                static_cast<uint32_t>(all.size()), &count))
+    const uint32_t rc =
+        o2n_ui_save_players(place.title, all.data(), static_cast<uint32_t>(all.size()), &count);
+    if (listed)
+        *listed = !rc;
+    if (rc)
         place.log(code("cannot list the saves:", rc));
     all.resize(count);
     return all;

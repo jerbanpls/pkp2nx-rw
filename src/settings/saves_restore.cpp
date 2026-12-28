@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cstring>
+#include <memory>
 #include <set>
 #include <unistd.h>
 #include <zlib.h>
@@ -286,9 +287,9 @@ bool findNote(const Place& place, CutOff& note)
     return readNote(notePath(place), note) || readNote(notePath(place) + ".new", note);
 }
 
-bool hasSave(const Place& place, const O2nUiPlayer& player)
+bool hasSave(const Place& place, const O2nUiPlayer& player, bool* listed = nullptr)
 {
-    const std::vector<O2nUiPlayer> have = players(place);
+    const std::vector<O2nUiPlayer> have = players(place, listed);
     return std::any_of(have.begin(), have.end(), [&](const O2nUiPlayer& p) {
         return !std::memcmp(p.id, player.id, sizeof p.id);
     });
@@ -535,17 +536,34 @@ CutOff saves::lookForCutOff(const Place& place)
     place.log("a restore was cut off");
     try
     {
-        if (!hasSave(place, cut.player)) // deleted since: there is nothing left to finish
+        bool listed = false;
+        if (!hasSave(place, cut.player, &listed)) // deleted since: there is nothing left to finish
         {
+            if (!listed)
+                return {}; // not known: the note stays for the next time
             place.log("its save is gone");
             removeNote(place);
             return {};
         }
         cut.is = CutOff::Is::Open;
-        if (cut.repair && isThere(cut.backup))
+        if (cut.repair)
         {
-            const save::ZipArchive zip(cut.backup);
-            if (isRestored(place, cut.player, &zip, allIn(zip))) // only the note was left
+            std::unique_ptr<const save::ZipArchive> zip;
+            try
+            {
+                zip = std::make_unique<const save::ZipArchive>(cut.backup);
+            }
+            catch (const SaveError& e)
+            {
+                // Nothing can be finished from it, and the note would keep every other restore back.
+                logFailure(place, "the backup for the repair", e);
+                removeNote(place);
+                cut.is   = CutOff::Is::Over;
+                cut.text = "Your save isn't right: a restore went wrong, and the backup of your earlier "
+                           "save can't be read. Restore another backup from the list.\n\n" + fileName(cut.backup);
+                return cut;
+            }
+            if (isRestored(place, cut.player, zip.get(), allIn(*zip))) // only the note was left
             {
                 removeNote(place);
                 cut.is   = CutOff::Is::Over;

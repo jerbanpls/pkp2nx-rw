@@ -11,10 +11,11 @@ void idle() {
           "Cannot check running game. Use the PC.");
   Result rc = pmdmntGetApplicationProcessId(&pid);
   pmdmntExit();
-  require(R_SUCCEEDED(rc) &&
-              R_SUCCEEDED(svcGetProcessId(&self, CUR_PROCESS_HANDLE)) &&
-              pid == self,
-          "Close the game. Use full application mode.");
+  // From the Album there is no application at all: closing games does not help.
+  require(R_SUCCEEDED(rc), "Hold R while you start any game. Open Rescue in the "
+                           "homebrew menu that appears.");
+  require(R_SUCCEEDED(svcGetProcessId(&self, CUR_PROCESS_HANDLE)) && pid == self,
+          "A game is still open. Close it on the HOME Menu, then try again.");
 }
 void space(size_t bytes) {
   auto fs = fsdevGetDeviceFileSystem("sdmc");

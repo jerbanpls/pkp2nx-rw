@@ -14,10 +14,12 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <functional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -267,8 +269,8 @@ Page* noGamesPage(const std::function<void(Place)>& open)
     auto* page = new Page();
     page->add({card({
                    text("No Games Yet", 26.0f),
-                   spaced(4.0f, note("Upload a game with sdftp.py push-game, install its NSP, then "
-                                     "reopen this app. Games folder: " +
+                   spaced(4.0f, note("Copy the game here with the PKP2NX desktop app, then close this app "
+                                     "and open it again. Games folder: " +
                                          onCard("games"),
                                      18.0f)),
                }),
@@ -428,6 +430,15 @@ void o2n::ui::askToEndGame(const std::string& why, std::function<void()> then)
     confirm((why.empty() ? "" : why + "\n\n") + "End the game?\n\nUnsaved progress is lost.",
             "End Game", [then = std::move(then)] {
                 const uint32_t refused = o2n_ui_end_app(&runningApp());
+                // The console clears its list a moment after the game is gone.
+                const uint64_t ended = runningApp().pid;
+                for (int i = 0; !refused && i < 30; i++)
+                {
+                    const O2nUiApp now = o2n_ui_running_app();
+                    if (now.rc || now.pid != ended)
+                        break;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                }
                 refreshApp(); // whatever the answer was
                 if (refused)
                     alert("Couldn't End the Game", "pm:shell answered " + hexCode(refused) + ".");

@@ -59,6 +59,8 @@ endif()
 # What the app reads is in its romfs, or in resources/ beside the desktop build.
 if(PLATFORM_SWITCH)
     set(O2N_RES "${CMAKE_BINARY_DIR}/romfs")
+    # All of it goes into the app, so nothing stays from an older build.
+    file(REMOVE_RECURSE "${O2N_RES}" "${CMAKE_BINARY_DIR}/resources.stamp")
 else()
     set(BRLS_RESOURCES_DIR "${CMAKE_BINARY_DIR}") # borealis adds the folder's name
     set(O2N_RES "${BRLS_RESOURCES_DIR}/resources")

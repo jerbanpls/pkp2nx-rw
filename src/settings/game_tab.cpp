@@ -341,11 +341,13 @@ class GameTab : public Page
     }
 
     // After every change. All settings are shown anew, as one can change what another says.
-    void save()
+    bool save()
     {
-        if (!readable || !o2n_config_save(&cfg, file.c_str()))
+        const bool saved = readable && o2n_config_save(&cfg, file.c_str());
+        if (!saved)
             alert("Couldn't Save", "Could not write " + file + ".");
         showAll();
+        return saved;
     }
 
     // ---- The parts of the page, from the top ----
@@ -565,14 +567,14 @@ class GameTab : public Page
         cell->registerClickAction([this](brls::View*) {
             setUpCloudIslands(cfg.cloud_host, [this, alive = alive](const std::string& address) {
                 if (!*alive)
-                    return;
+                    return false;
                 o2n_strlcpy(cfg.cloud_host, address.c_str(), sizeof(cfg.cloud_host));
                 if (!address.empty())
                 {
                     cfg.online_events = true; // or the game does not try to go online
                     cfg.chosen |= O2N_CHOSE_ONLINE_EVENTS;
                 }
-                save();
+                return save();
             });
             return true;
         });

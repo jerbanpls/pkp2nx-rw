@@ -965,6 +965,13 @@ int main(int argc, char **argv) {
       assert(status(p).find("not confirmed") != string::npos);
       put(summary, "Game ran and stopped: exit at X" + tag);
       assert(status(p).find("drew frames") != string::npos);
+      // Without Log Detail there is no log, only the summary.
+      fs::rename(logs + "last.log", logs + "away.log");
+      assert(status(p).find("choose Keep") != string::npos);
+      put(summary, "The runtime itself crashed." + tag);
+      assert(status(p).find("failure") != string::npos);
+      put(summary, "Game ran and stopped: exit at X" + tag);
+      fs::rename(logs + "away.log", logs + "last.log");
       put(logs + "last.log",
           header + frame + "runtime, based on Ounce2NX (build old)");
       assert(status(p).find("not confirmed") != string::npos);

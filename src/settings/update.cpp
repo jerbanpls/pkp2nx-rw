@@ -1148,20 +1148,18 @@ string status(const Paths &p) {
       "Boot not confirmed. Start the game or undo this update.";
   auto logPath = bootLog(p),
        summaryPath = p.root + "/games/pokopia/logs/last-summary.txt";
-  if (!exists(logPath) || !exists(summaryPath) || logHash(p) == tx.log ||
-      fingerprint(summaryPath) == tx.summary)
+  if (!exists(summaryPath) || fingerprint(summaryPath) == tx.summary)
     return unknown;
-  auto log = readFile(logPath, maxFile), summary = readFile(summaryPath, 1024);
-  auto start = log.rfind("runtime, based on Ounce2NX (build ");
-  auto wanted = "runtime, based on Ounce2NX (build " + tx.build + ") attempt ";
-  if (start == string::npos || log.compare(start, wanted.size(), wanted))
-    return unknown;
-  auto attempt = log.substr(start + wanted.size(), 16);
-  if (attempt.size() != 16 || !digits(attempt, hexchars))
-    return unknown;
-  auto tag = "\nBuild " + tx.build + " attempt " + attempt + "\n";
+  auto summary = readFile(summaryPath, 1024);
+  const string named = "\nBuild " + tx.build + " attempt ";
   auto marker = summary.find('\n');
-  if (marker == string::npos || summary.substr(marker) != tag)
+  if (marker == string::npos || summary.compare(marker, named.size(), named))
+    return unknown;
+  auto attempt = summary.substr(marker + named.size());
+  if (attempt.size() != 17 || attempt.back() != '\n')
+    return unknown;
+  attempt.pop_back();
+  if (!digits(attempt, hexchars))
     return unknown;
   summary.resize(marker);
   if (summary.find("crashed") != string::npos ||
@@ -1170,6 +1168,14 @@ string status(const Paths &p) {
       (summary.rfind("Game ran and stopped: ", 0) == 0 &&
        summary.rfind("Game ran and stopped: exit ", 0) != 0))
     return "New build reported a failure. Choose Undo or open PKP2NX Rescue.";
+  // The game writes a log only with Log Detail on, and that is off by default.
+  if (!exists(logPath) || logHash(p) == tx.log)
+    return "The new version was started. If it played well, choose Keep.";
+  auto log = readFile(logPath, maxFile);
+  auto start = log.rfind("runtime, based on Ounce2NX (build ");
+  auto wanted = "runtime, based on Ounce2NX (build " + tx.build + ") attempt " + attempt;
+  if (start == string::npos || log.compare(start, wanted.size(), wanted))
+    return unknown;
   // A picture of the game was shown after this start and before `end`.
   auto drew = [&](size_t end) {
     for (size_t i = start;

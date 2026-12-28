@@ -22,7 +22,7 @@ const char *io = "SD operation failed. Reopen Rescue or use the PC backup.";
 // nothing for Rescue to put back (installs from the desktop app keep none).
 const char *nothing =
     "Nothing to undo. Rescue only puts back files after an update installed "
-    "on this console (System > Updates). Nothing was installed that way "
+    "on this console (App Settings > Updates). Nothing was installed that way "
     "here, so no files were changed. To repair an install made with the "
     "desktop app, copy it to the console again from the desktop app.";
 struct Close {

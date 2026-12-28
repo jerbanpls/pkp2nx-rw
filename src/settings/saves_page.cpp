@@ -51,6 +51,7 @@ class SavesPage : public brls::Box
     const saves::Place place;
     const std::vector<saves::Backup> backups;
     const std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+    bool working                      = false;   // until this page is made anew
     brls::Label* title                = nullptr; // of the big tile
     brls::Label* below                = nullptr;
 
@@ -151,6 +152,7 @@ class SavesPage : public brls::Box
     // the page anew. The app can still be closed from the HOME Menu: saves.hpp is made for that.
     void work(const std::string& what, std::function<saves::Answer(const saves::Tell&)> task)
     {
+        working = true;
         title->setText(what);
         below->setText("");
         brls::Application::blockInputs(true);
@@ -257,6 +259,9 @@ class SavesPage : public brls::Box
 
     void askAbout(const saves::CutOff& cut)
     {
+        // A window over the work would outlive this page. The next page asks again.
+        if (working || brls::Application::getActivitiesStack().size() > 1)
+            return;
         if (cut.is == saves::CutOff::Is::Over)
             return alert("", cut.text);
         if (cut.is != saves::CutOff::Is::Open)

@@ -175,7 +175,7 @@ void waitNetwork(const Source &src, const string &phase,
   for (;;) {
     require(!cancelled, "Canceled.");
     require(Clock::now() < end,
-            phase + " timed out. Check Wi-Fi and the certificate.");
+            phase + " timed out. Check Wi-Fi and the console's date and time.");
     bool done = progress();
     require(!cancelled, "Canceled.");
     require(Clock::now() < end, phase + " timed out.");

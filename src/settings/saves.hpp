@@ -65,7 +65,8 @@ struct Answer
 uint32_t versionOf(const std::string& backup);
 
 // The accounts that have a save of the game.
-std::vector<O2nUiPlayer> players(const Place& place);
+// `listed` is false when the console could not say.
+std::vector<O2nUiPlayer> players(const Place& place, bool* listed = nullptr);
 bool gameRuns(const Place& place);
 
 // A player as the names of their backups have it.
