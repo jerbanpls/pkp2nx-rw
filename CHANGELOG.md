@@ -54,6 +54,11 @@ For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
 - **Missing Graphics:** We fixed a fault that could leave parts of the picture missing after the game
   loaded new graphics. We could not make it happen again to prove the fix, so please open an issue
   if you still see it.
+- **Windows User Names in Other Alphabets:** If your Windows user name has letters such as Cyrillic or
+  Japanese, building the game always failed. It works now.
+- **Less Memory for the Shader Pack:** The desktop app no longer keeps the whole shader pack, about
+  4 GB, in memory while it writes it. This helps computers with 8 GB.
+- **USB Copy Progress on Linux:** The progress bar now moves while the app copies over USB.
 - **Backups and Restores:** If a restore is cut off, the app no longer forgets that a save still has
   to be put right. Leaving the Saves page while it asks a question no longer risks a crash, and
   unfinished files from the save editor are now cleaned up.
