@@ -67,6 +67,9 @@ brls::View* makeGamePage(const Game& game, GamePart part, int number);
 // Its last card: Remove files and Uninstall game (remove_page.cpp).
 brls::View* removeCard(const Game& game, int tab);
 
+// Extras, Cloud Islands (cloud_page.cpp): `now` is the server's address, empty for none; `use` gets the new one.
+void setUpCloudIslands(const std::string& now, std::function<void(const std::string& address)> use);
+
 // ---- Saves ----
 
 inline bool hasSaves(const Game& game) { return game.folder == "pokopia"; }

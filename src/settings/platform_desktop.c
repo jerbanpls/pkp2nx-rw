@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 #include "platform.h"
+#include <o2n/util.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -54,6 +55,11 @@ O2nUiIcon o2n_ui_icon_compare(uint64_t tid)
 uint32_t o2n_ui_icon_cache_clear(void)
 {
     return 0;
+}
+
+bool o2n_ui_address(uint8_t ip[4])
+{
+    return o2n_parse_ipv4(told("O2N_UI_ADDRESS", NULL), ip);
 }
 
 const char *o2n_ui_programs(void)

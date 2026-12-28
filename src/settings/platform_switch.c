@@ -49,6 +49,17 @@ uint32_t o2n_ui_end_app(const O2nUiApp *app)
     return rc;
 }
 
+bool o2n_ui_address(uint8_t ip[4])
+{
+    uint32_t address = 0; /* as the network has it: the first number lowest */
+    if (R_FAILED(nifmInitialize(NifmServiceType_User)))
+        return false;
+    const Result rc = nifmGetCurrentIpAddress(&address);
+    nifmExit();
+    memcpy(ip, &address, 4);
+    return R_SUCCEEDED(rc) && address;
+}
+
 /* Control data is the NACP with the picture behind it, and ns counts both. */
 static O2nUiIconCopy read_icon(NsApplicationControlSource source, uint64_t title,
                                NsApplicationControlData *data)

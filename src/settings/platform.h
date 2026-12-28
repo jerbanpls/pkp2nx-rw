@@ -55,6 +55,8 @@ uint32_t o2n_ui_icon_cache_clear(void);
 
 /* The console's Atmosphere version, 0x010203 for 1.2.3; 0 when it is not known. */
 uint32_t o2n_ui_atmosphere(void);
+/* The console's own address in the network, its first number first. False: it is in none. */
+bool o2n_ui_address(uint8_t ip[4]);
 /* The folder with the programs that the console starts by itself. */
 const char *o2n_ui_programs(void);
 /* Ends the fan program of PKP1.4.1 (fan.cpp). */

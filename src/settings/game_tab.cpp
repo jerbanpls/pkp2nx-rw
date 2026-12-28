@@ -3,6 +3,7 @@
 //
 // The tab of one game: its settings in sections, then what is known about its files.
 
+#include "cloud_islands.hpp"
 #include "games.hpp"
 #include "kit.hpp"
 #include "langpack.hpp"
@@ -551,6 +552,41 @@ class GameTab : public Page
                   always("Starts the game in the language your console is set to, if the game has it"));
         addModTabs();
         addLinkPlay();
+        addCloudIslands();
+    }
+
+    void addCloudIslands()
+    {
+        if (!info || !info->online_events)
+            return;
+        add({section("Cloud Islands")});
+        auto* cell = new brls::DetailCell();
+        cell->setText("Your Island Server");
+        cell->registerClickAction([this](brls::View*) {
+            setUpCloudIslands(cfg.cloud_host, [this, alive = alive](const std::string& address) {
+                if (!*alive)
+                    return;
+                o2n_strlcpy(cfg.cloud_host, address.c_str(), sizeof(cfg.cloud_host));
+                if (!address.empty())
+                {
+                    cfg.online_events = true; // or the game does not try to go online
+                    cfg.chosen |= O2N_CHOSE_ONLINE_EVENTS;
+                }
+                save();
+            });
+            return true;
+        });
+        addSetting(
+            cell, [this, cell](bool) { cell->setDetailText(cfg.cloud_host[0] ? cfg.cloud_host : "Set Up"); },
+            [this] {
+                if (cfg.cloud_host[0])
+                    return Remark{"Cloud Islands goes to this server on your home network"};
+                if (hasIslandCertificate())
+                    return Remark{"cloud_ca.der is on the SD card, so the hosts file says where your server is. If Cloud Islands "
+                                  "works, you don't need to change anything"};
+                return Remark{"Cloud Islands needs your own island server on your home network. When it runs, this finds it and "
+                              "sets up the game: no files to copy, no restart of the console. pkp2nx.com/cloud-server"};
+            });
     }
 
     void addLinkPlay()
