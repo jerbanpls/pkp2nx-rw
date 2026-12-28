@@ -6,17 +6,47 @@ released.
 
 ## PKP1.4.3
 
+**Link Play is now easy to set up: one button on your Switch.** The save editor also scrolls
+correctly, and new players start with every mod off.
+
 You must own the game and supply your own dump. No game data is included.
+
+### How to Update
+
+Back up your save first: in the PKP2NX app, go to **Saves → Back Up Now**.
+
+1. On your Switch, open the PKP2NX app and go to **App Settings → Updates**.
+2. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**.
+3. On your computer, open the desktop app and accept its update.
+
+For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
+[PKP1.4.2](../../releases/tag/vPKP1.4.2) first. This version does not need a new shader pack.
 
 ### What's New
 
-- **Every Mod Starts Off for New Players:** Jump momentum, Camera aim, Inventory sort, and Save now
-  used to be on from the first start. New players now choose each one in the game's **Settings →
-  Mods**. If you already play with PKP2NX, your mods stay the way they are.
 - **One-Button Link Play Support:** Link Play over your home network needs **ldn_mitm**, a program by
   [spacemeowx2](https://github.com/spacemeowx2/ldn_mitm). It now comes with PKP2NX. On your Switch,
   open the PKP2NX app, go to **Extras → Link Play Support**, select **Install**, and restart your
   console. That's all. Already have ldn_mitm and Link Play works? You don't need to change anything.
+- **Frame Generation Files on Windows:** The desktop app now makes the frame generation files on
+  Windows too, not only on Linux. Go to **Settings → Frame Generation Files** and choose the
+  Lossless.dll from your own copy of Lossless Scaling.
+
+### Changed
+
+- **Every Mod Starts Off for New Players:** Jump momentum, Camera aim, Inventory sort, and Save now
+  used to be on from the first start. New players now choose each one in the game's **Settings →
+  Mods**. If you already play with PKP2NX, your mods stay the way they are.
+
+### Fixed
+
+- **Scrolling in the Save Editor:** After you pressed a row, the page could jump back to it and hide
+  the rows further down.
+- **Long Lists in the Save Editor:** A list with more than one page now ends with a **Next Page** row.
+  Before, it just stopped.
+- **Missing Graphics:** We fixed a fault that could leave parts of the picture missing after the game
+  loaded new graphics. We could not make it happen again to prove the fix, so please open an issue
+  if you still see it.
 
 ## PKP1.4.2
 
