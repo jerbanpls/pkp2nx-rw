@@ -1,4 +1,4 @@
-<!-- i18n source: 612cf325b1fee82fa4e47670fa1baf1cb1e5577bb2883d285ef61b7f1531faf9 -->
+<!-- i18n source: 01e8a985a859b907032815eb360562f9ee3ceb8c040e7c7ceff4253bae9ec38f -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -58,7 +58,12 @@ Pokopia a encontrar PKP2NX.
 - **Muestra lo que hiciste:** una captura o un clip de tu isla corriendo en PKP2NX, en el Discord.
 - **Envía un resultado de prueba o un reporte de error** ([cómo](https://pkp2nx.com/testing)). Cada reporte mejora la próxima versión.
 
-## Novedades de PKP1.4.1
+## Novedades de PKP1.4.2
+
+- **Opción de ventilador eliminada:** si elegiste una velocidad en **Extras → Fan**,
+  actualiza y luego abre la app PKP2NX una vez. [Motivo (en inglés)](CHANGELOG.md#pkp142).
+
+### Novedades de PKP1.4.1
 
 - **Frame Generation (generación de cuadros) más fluida:** casi todos los cuadros adicionales
   llegan ahora a la pantalla. En nuestra prueba en una Switch V1, antes se perdía la mitad. Sigue
@@ -78,8 +83,6 @@ Pokopia a encontrar PKP2NX.
   Antes, separa los dos Joy-Con de la consola. Todavía no lo hemos probado con un mouse real.
 - **Custom sigue seleccionado:** la app ya no muestra otra opción después de que seleccionas
   **Custom**.
-- **Opción de ventilador eliminada en PKP1.4.2:** si elegiste una velocidad en **Extras → Fan**,
-  actualiza y luego abre la app PKP2NX una vez. [Motivo (en inglés)](CHANGELOG.md#pkp142).
 - **Tres errores del juego corregidos:** puedes cocinar de inmediato en la olla de la fiesta de los
   copos de nieve, puedes volver a quitarle los accesorios al profesor Tangrowth, y el desafío de fotos de 100,000 puntos muestra el número correcto en inglés.
 
@@ -109,9 +112,9 @@ Pokopia a encontrar PKP2NX.
 </details>
 
 Todos los cambios, correcciones y problemas conocidos están en el
-[changelog](CHANGELOG.md#pkp141) (en inglés).
+[changelog](CHANGELOG.md#pkp142) (en inglés).
 
-### Problemas conocidos en PKP1.4.1
+### Problemas conocidos en PKP1.4.2
 
 - **Frame Generation (generación de cuadros):** Sigue siendo experimental. Los botones responden un
   poco más tarde mientras está activada.
@@ -127,8 +130,8 @@ Todos los cambios, correcciones y problemas conocidos están en el
 
 Los planes pueden cambiar antes del lanzamiento.
 
-<a id="updating-to-pkp141"></a>
-## Actualizar a PKP1.4.1
+<a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+## Actualizar a PKP1.4.2
 
 Tu partida, tus ajustes y el paquete de shaders ya terminado se conservan. Aun así, haz
 primero una copia de seguridad de tu partida con **JKSV**
@@ -136,7 +139,7 @@ primero una copia de seguridad de tu partida con **JKSV**
 
 | Tienes | Haz esto |
 |---|---|
-| **PKP1.4.1** | En la Switch, abre la app PKP2NX y entra a **App Settings → Updates**. Si las actualizaciones están apagadas, elige primero **Turn Updates On / Off**. Después elige **Check for Update**. Después de actualizar, abre la app una vez. |
+| **PKP1.4.1** | En la Switch, abre la app PKP2NX y entra a **App Settings → Updates**. Si las actualizaciones están apagadas, elige primero **Turn Updates On / Off**. Después elige **Check for Update**. Después de actualizar, abre la app una vez. En tu computadora, abre la app de escritorio y acepta su actualización. |
 | **PKP1.4** | En la Switch, abre la app PKP2NX y entra a **This App → Updates**. Si las actualizaciones están apagadas, elige primero **Turn Updates On / Off**. Después elige **Check for Update**. En tu computadora, abre la app de escritorio y acepta su actualización. |
 | **PKP1.3 a PKP1.3.2** | En la Switch, abre la app PKP2NX y entra a **System → Updates**. Si las actualizaciones están apagadas, elige primero **Turn Updates On / Off**. Después elige **Check for Update**. En Mac y Linux, abre la app de escritorio y acepta su actualización. **En Windows, descarga la nueva app de escritorio** desde la [página de versiones](../../releases) solo esta vez: el botón de actualización de las versiones anteriores no funciona ahí. |
 | **PKP1.3 a PKP1.3.2, y usas Link Play** | Haz el paso de arriba. Luego, en la app de escritorio, selecciona **Prepare Pokopia** y **Copy and Install**. En la Switch, abre la app PKP2NX y selecciona **Install**. Haz esto en cada consola con la que juegues: una consola con el título viejo no puede ver a una con el título nuevo. |
@@ -270,9 +273,9 @@ chmod +x PKP2NX-x86_64.AppImage
 Abre la app PKP2NX en el menú homebrew y entra a **App Settings → Updates**
 (**This App** en PKP1.4, **System** antes de eso). Instala actualizaciones firmadas sin
 una computadora. Si vienes de PKP1.2.3 o anterior, necesitas la app de escritorio una vez:
-consulta [Actualizar a PKP1.4.1](#updating-to-pkp141).
+consulta [Actualizar a PKP1.4.2](#updating-to-pkp142).
 
-<a id="rebuild-141"></a>**¿Tengo que volver a generar el paquete de shaders para PKP1.4.1?**
+<a id="rebuild-141"></a>**¿Tengo que volver a generar el paquete de shaders para PKP1.4.2?**
 No, pero lo recomendamos si usas **Prioritize Performance** (la opción predeterminada) o una **3D Resolution**
 menor que 1280x720. Agrega **SGSR 1** y **Catmull-Rom**, y hace que **Bilinear + Sharpening**, la opción
 predeterminada, realmente dé más nitidez a la imagen. En la app de escritorio, abre **See Every Step → Shader
@@ -280,6 +283,7 @@ Pack**, selecciona **Build Again** (volver a generar), regresa a la primera pág
 Install**. Si tu paquete se generó con
 PKP1.4, solo hay tres shaders pequeños nuevos; con uno más antiguo tarda más. Con **Prioritize Graphics** no lo necesitas. Si borraste la
 carpeta de trabajo de shaders, todo se genera de nuevo, lo que puede tardar horas.
+Si ya volviste a generar el paquete con PKP1.4.1, no hace falta repetirlo.
 
 **Mi partida falló con "not enough free storage space".**
 Es el límite de 64 MiB de antes de PKP1.3 ([#5](../../issues/5)). Haz una copia de

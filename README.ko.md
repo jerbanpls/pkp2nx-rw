@@ -1,4 +1,4 @@
-<!-- i18n source: 612cf325b1fee82fa4e47670fa1baf1cb1e5577bb2883d285ef61b7f1531faf9 -->
+<!-- i18n source: 01e8a985a859b907032815eb360562f9ee3ceb8c040e7c7ceff4253bae9ec38f -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -58,7 +58,11 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 - **만든 것을 보여 주세요**: PKP2NX에서 돌아가는 섬의 스크린샷이나 영상을 Discord에 올려 주세요.
 - **테스트 결과나 버그 신고를 보내 주세요** ([방법](https://pkp2nx.com/testing)). 신고 하나하나가 다음 버전을 더 좋게 만듭니다.
 
-## PKP1.4.1의 새로운 점
+## PKP1.4.2의 새로운 점
+
+- **팬 옵션 제거**: **Extras → Fan**에서 팬 속도를 골랐다면 업데이트한 뒤 PKP2NX 앱을 한 번 여세요. [이유(영어)](CHANGELOG.md#pkp142).
+
+### PKP1.4.1의 새로운 점
 
 - **더 부드러운 Frame Generation(프레임 생성)**: 이제 추가된 프레임이 거의 모두 화면에 표시됩니다.
   Switch V1에서 한 저희 테스트에서는 이전에 절반이 사라졌습니다. 이 기능은 아직 실험적이며
@@ -75,7 +79,6 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 - **USB 마우스(실험적)**: 콘솔이 독에 있을 때 USB 마우스를 게임의 포인터로 사용할 수 있습니다. 먼저 양쪽 Joy-Con을 콘솔에서 분리하세요. 아직 실제 마우스로
   시험해 보지는 못했습니다.
 - **Custom 선택 유지**: **Custom**을 선택한 뒤 앱이 더 이상 다른 선택 항목을 표시하지 않습니다.
-- **PKP1.4.2에서 팬 옵션 제거**: **Extras → Fan**에서 팬 속도를 골랐다면 업데이트한 뒤 PKP2NX 앱을 한 번 여세요. [이유(영어)](CHANGELOG.md#pkp142).
 - **게임 버그 세 개 수정**: 눈송이 파티의 요리 냄비에서 바로 요리할 수 있고, 덩쿠림보 박사의 액세서리를 다시 벗길 수 있으며, 100,000점 사진
   챌린지가 영어에서 올바른 숫자를 표시합니다.
 
@@ -101,9 +104,9 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 
 </details>
 
-모든 변경 사항, 수정, 알려진 문제는 [변경 기록](CHANGELOG.md#pkp141)(영어)에 있습니다.
+모든 변경 사항, 수정, 알려진 문제는 [변경 기록](CHANGELOG.md#pkp142)(영어)에 있습니다.
 
-### PKP1.4.1의 알려진 문제
+### PKP1.4.2의 알려진 문제
 
 - **Frame Generation(프레임 생성):** 아직 실험적인 기능입니다. 켜져 있는 동안에는 버튼 반응이 조금 늦어집니다.
 - **USB 마우스:** 아직 실제 마우스로 테스트하지 않았습니다. 작동하지 않으면 어떤 마우스를 쓰는지 알려 주세요.
@@ -116,15 +119,15 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 
 출시 전에 계획이 바뀔 수 있습니다.
 
-<a id="updating-to-pkp141"></a>
-## PKP1.4.1로 업데이트
+<a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+## PKP1.4.2로 업데이트
 
 세이브, 설정, 완성된 셰이더 팩은 그대로 유지됩니다. 그래도 먼저 **JKSV**로 세이브를
 백업하세요(홈브루 메뉴 → JKSV → Pokopia → Back Up).
 
 | 사용 중인 것 | 할 일 |
 |---|---|
-| **PKP1.4.1** | Switch에서 PKP2NX 앱을 열고 **App Settings → Updates**로 갑니다. 업데이트가 꺼져 있으면 먼저 **Turn Updates On / Off**를 선택합니다. 그런 다음 **Check for Update**를 선택합니다. 업데이트한 뒤 앱을 한 번 엽니다. |
+| **PKP1.4.1** | Switch에서 PKP2NX 앱을 열고 **App Settings → Updates**로 갑니다. 업데이트가 꺼져 있으면 먼저 **Turn Updates On / Off**를 선택합니다. 그런 다음 **Check for Update**를 선택합니다. 업데이트한 뒤 앱을 한 번 엽니다. 컴퓨터에서는 데스크톱 앱을 열고 업데이트를 수락합니다. |
 | **PKP1.4** | Switch에서 PKP2NX 앱을 열고 **This App → Updates**로 갑니다. 업데이트가 꺼져 있으면 먼저 **Turn Updates On / Off**를 선택합니다. 그런 다음 **Check for Update**를 선택합니다. 컴퓨터에서는 데스크톱 앱을 열고 업데이트를 수락합니다. |
 | **PKP1.3~PKP1.3.2** | Switch에서 PKP2NX 앱을 열고 **System → Updates**로 갑니다. 업데이트가 꺼져 있으면 먼저 **Turn Updates On / Off**를 선택합니다. 그런 다음 **Check for Update**를 선택합니다. Mac과 Linux에서는 데스크톱 앱을 열고 업데이트를 수락합니다. **Windows에서는 이번 한 번만 새 데스크톱 앱을** [릴리스 페이지](../../releases)에서 내려받으세요. 이전 버전의 업데이트 버튼은 Windows에서 작동하지 않습니다. |
 | **PKP1.3~PKP1.3.2이고 Link Play를 사용** | 위 단계를 먼저 하세요. 그런 다음 데스크톱 앱에서 **Prepare Pokopia**와 **Copy and Install**을 선택합니다. Switch에서 PKP2NX 앱을 열고 **Install**을 선택합니다. 함께 플레이하는 모든 본체에서 하세요. 이전 타이틀이 설치된 본체에서는 새 타이틀이 설치된 본체가 보이지 않습니다. |
@@ -251,15 +254,16 @@ chmod +x PKP2NX-x86_64.AppImage
 홈브루 메뉴에서 PKP2NX 앱을 열고 **App Settings → Updates**(PKP1.4에서는 **This App**, 그
 이전에는 **System**)로 갑니다. 서명된 업데이트를 PC 없이 설치합니다. PKP1.2.3 이하에서
 올라오는 경우 데스크톱 앱이 한 번 필요합니다.
-[PKP1.4.1로 업데이트](#updating-to-pkp141)를 보세요.
+[PKP1.4.2로 업데이트](#updating-to-pkp142)를 보세요.
 
-<a id="rebuild-141"></a>**PKP1.4.1을 쓰려면 셰이더 팩을 다시 빌드해야 하나요?**
+<a id="rebuild-141"></a>**PKP1.4.2을 쓰려면 셰이더 팩을 다시 빌드해야 하나요?**
 아니요. 하지만 **Prioritize Performance**(기본값)나 1280x720보다 낮은 **3D Resolution**을 쓴다면 권장합니다.
 **SGSR 1**과 **Catmull-Rom**이 추가되고, 기본값인 **Bilinear + Sharpening**이 실제로 화면을 선명하게 만듭니다.
 데스크톱 앱에서 **See Every Step → Shader Pack**을 열고 **Build Again**(다시 빌드)을 선택한 다음, 첫 페이지로
 돌아가 **Copy and Install**을 선택하세요. PKP1.4로 빌드한 팩이라면 새로운 것은 작은 셰이더 세
 개뿐이고, 더 오래된 팩은 시간이 더 걸립니다. **Prioritize Graphics**를 쓴다면
 필요 없습니다. 셰이더 작업 폴더를 삭제했다면 모든 것을 다시 빌드하며, 몇 시간이 걸릴 수 있습니다.
+PKP1.4.1로 이미 다시 빌드했다면 또 할 필요가 없습니다.
 
 **"not enough free storage space"라며 저장에 실패했어요.**
 PKP1.3 이전에 있던 64 MiB 제한 때문입니다([#5](../../issues/5)). JKSV로 백업한 뒤

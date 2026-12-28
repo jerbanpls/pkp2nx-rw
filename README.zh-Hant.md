@@ -1,4 +1,4 @@
-<!-- i18n source: 612cf325b1fee82fa4e47670fa1baf1cb1e5577bb2883d285ef61b7f1531faf9 -->
+<!-- i18n source: 01e8a985a859b907032815eb360562f9ee3ceb8c040e7c7ceff4253bae9ec38f -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -56,7 +56,11 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
 - **分享你的成果**:在 Discord 發一張你在 PKP2NX 上執行的島嶼截圖或影片。
 - **提交測試結果或錯誤回報**([方法](https://pkp2nx.com/testing))。每份回報都會讓下一個版本更好。
 
-## PKP1.4.1 新內容
+## PKP1.4.2 新內容
+
+- **移除了風扇選項**：如果您在 **Extras → Fan** 中選擇過風扇速度，請更新，然後開啟一次 PKP2NX 應用程式。[原因（英文）](CHANGELOG.md#pkp142)。
+
+### PKP1.4.1 新內容
 
 - **更流暢的 Frame Generation（畫格生成）**：現在幾乎每個額外的畫格都能顯示到螢幕上。在我們的 Switch V1
   測試中，以前有一半會遺失。此功能仍在實驗階段，預設為關閉。
@@ -69,7 +73,6 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
   **Steady Speed** 叫 **Prioritize Performance**，**Always Sharp** 叫 **Prioritize Graphics**。
 - **USB 滑鼠（實驗性）**：主機插入底座時，可以用 USB 滑鼠作為遊戲中的指標。請先把兩個 Joy-Con 從主機上取下。我們還沒有用真正的滑鼠試過。
 - **Custom 保持選取**：選擇 **Custom** 後，應用程式不再顯示成其他選項。
-- **PKP1.4.2 移除了風扇選項**：如果您在 **Extras → Fan** 中選擇過風扇速度，請更新，然後開啟一次 PKP2NX 應用程式。[原因（英文）](CHANGELOG.md#pkp142)。
 - **修正三個遊戲錯誤**：雪花派對的烹飪鍋現在可以馬上使用，巨蔓藤博士的飾品可以再次取下，100,000 分的拍照挑戰在英文版中會顯示正確的數字。
 
 <details>
@@ -90,9 +93,9 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
 
 </details>
 
-所有變更、修正和已知問題都在[更新日誌](CHANGELOG.md#pkp141)（英文）中。
+所有變更、修正和已知問題都在[更新日誌](CHANGELOG.md#pkp142)（英文）中。
 
-### PKP1.4.1 的已知問題
+### PKP1.4.2 的已知問題
 
 - **Frame Generation（畫格生成）：** 此功能仍在實驗階段。開啟時，按鍵反應會稍慢一點。
 - **USB 滑鼠：** 尚未用真正的滑鼠測試。如果你的滑鼠無法使用，請告訴我們是哪一款。
@@ -105,15 +108,15 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
 
 發布前計畫可能會有變動。
 
-<a id="updating-to-pkp141"></a>
-## 更新到 PKP1.4.1
+<a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+## 更新到 PKP1.4.2
 
 你的存檔、設定和已完成的著色器包都會保留。但還是請先用 **JKSV** 備份存檔
 （homebrew 選單 → JKSV → Pokopia → Back Up）。
 
 | 你使用的是 | 這樣做 |
 |---|---|
-| **PKP1.4.1** | 在 Switch 上開啟 PKP2NX 應用程式，進入 **App Settings → Updates**。如果更新已關閉，請先選擇 **Turn Updates On / Off**，再選擇 **Check for Update**。更新後請開啟一次應用程式。 |
+| **PKP1.4.1** | 在 Switch 上開啟 PKP2NX 應用程式，進入 **App Settings → Updates**。如果更新已關閉，請先選擇 **Turn Updates On / Off**，再選擇 **Check for Update**。更新後請開啟一次應用程式。在電腦上開啟桌面應用程式並接受更新。 |
 | **PKP1.4** | 在 Switch 上開啟 PKP2NX 應用程式，進入 **This App → Updates**。如果更新已關閉，請先選擇 **Turn Updates On / Off**，再選擇 **Check for Update**。在電腦上開啟桌面應用程式並接受更新。 |
 | **PKP1.3 到 PKP1.3.2** | 在 Switch 上開啟 PKP2NX 應用程式，進入 **System → Updates**。如果更新已關閉，請先選擇 **Turn Updates On / Off**，再選擇 **Check for Update**。在 Mac 和 Linux 上開啟桌面應用程式並接受更新。**在 Windows 上，這一次請從**[發布頁面](../../releases)**下載新的桌面應用程式**：舊版本的更新按鈕在 Windows 上無法使用。 |
 | **PKP1.3 到 PKP1.3.2，並且使用 Link Play** | 先完成上一列的步驟。然後在桌面應用程式中選擇 **Prepare Pokopia** 和 **Copy and Install**。在 Switch 上開啟 PKP2NX 應用程式，選擇 **Install**。一起遊玩的每台主機都要這樣做：裝有舊標題的主機看不到裝有新標題的主機。 |
@@ -235,15 +238,16 @@ chmod +x PKP2NX-x86_64.AppImage
 **怎麼更新 PKP2NX？**
 在 homebrew 選單中開啟 PKP2NX 應用程式，然後進入 **App Settings → Updates**（PKP1.4 中是
 **This App**，更早的版本中是 **System**）。它不需電腦就能安裝已簽章的更新。如果你是從 PKP1.2.3
-或更早版本升級，需要用一次桌面應用程式：見[更新到 PKP1.4.1](#updating-to-pkp141)。
+或更早版本升級，需要用一次桌面應用程式：見[更新到 PKP1.4.2](#updating-to-pkp142)。
 
-<a id="rebuild-141"></a>**PKP1.4.1 需要重新建置著色器包嗎？**
+<a id="rebuild-141"></a>**PKP1.4.2 需要重新建置著色器包嗎？**
 不需要，但如果你使用 **Prioritize Performance**（預設）或低於 1280x720 的 **3D Resolution**，我們建議這樣做。
 這會加入 **SGSR 1** 和 **Catmull-Rom**，並讓預設的 **Bilinear + Sharpening** 真正銳化畫面。
 在桌面應用程式中開啟 **See Every Step → Shader Pack**，選擇 **Build Again**（重新建置），然後回到第一頁並選擇
 **Copy and Install**。如果你的著色器包是用 PKP1.4 建置的，
 只有三個小著色器是新的；更舊的包需要更長時間。使用 **Prioritize Graphics** 時不需要。
 如果你刪除了著色器工作資料夾，所有內容都要重新建置，可能需要幾個小時。
+如果你已經用 PKP1.4.1 重新建置過，就不需要再建置一次。
 
 **儲存失敗，顯示 "not enough free storage space"。**
 這是 PKP1.3 之前的 64 MiB 限制（[#5](../../issues/5)）。先用 JKSV 備份，然後照

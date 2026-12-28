@@ -1,4 +1,4 @@
-<!-- i18n source: 612cf325b1fee82fa4e47670fa1baf1cb1e5577bb2883d285ef61b7f1531faf9 -->
+<!-- i18n source: 01e8a985a859b907032815eb360562f9ee3ceb8c040e7c7ceff4253bae9ec38f -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -58,7 +58,11 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 - **作ったものを見せる**:PKP2NX で動く島のスクリーンショットや動画を Discord に投稿してください。
 - **テスト結果やバグ報告を送る**([方法](https://pkp2nx.com/testing))。報告のたびに次のバージョンが良くなります。
 
-## PKP1.4.1 の新機能
+## PKP1.4.2 の新機能
+
+- **ファンの設定を削除しました**：**Extras → Fan** でファンの速さを選んだ場合は、アップデートしてから PKP2NX アプリを一度開いてください。[理由（英語）](CHANGELOG.md#pkp142)。
+
+### PKP1.4.1 の新機能
 
 - **よりなめらかな Frame Generation（フレーム生成）**：追加フレームのほぼすべてが画面に表示される
   ようになりました。Switch V1 での私たちのテストでは、以前は半分が失われていました。この機能はまだ
@@ -76,7 +80,6 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 - **USB マウス（試験的）**：本体をドックに置いた状態で、USB マウスをゲームのポインターとして使えます。先に両方の Joy-Con を本体から取り外してください。実物のマウスではまだ試していません。
 - **Custom の選択がそのまま残る**：**Custom** を選んだ後に、アプリが別の選択肢を表示することは
   なくなりました。
-- **PKP1.4.2 でファンの設定を削除しました**：**Extras → Fan** でファンの速さを選んだ場合は、アップデートしてから PKP2NX アプリを一度開いてください。[理由（英語）](CHANGELOG.md#pkp142)。
 - **ゲームのバグを 3 つ修正**：雪の結晶パーティーの料理用の鍋ですぐに料理できます。モジャンボはかせのアクセサリーも、また外せるようになりました。また、100,000 点の
   写真チャレンジが、英語表示で正しい数字を示すようになりました。
 
@@ -105,9 +108,9 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 
 </details>
 
-すべての変更、修正、既知の問題は[変更履歴](CHANGELOG.md#pkp141)（英語）にあります。
+すべての変更、修正、既知の問題は[変更履歴](CHANGELOG.md#pkp142)（英語）にあります。
 
-### PKP1.4.1 の既知の問題
+### PKP1.4.2 の既知の問題
 
 - **Frame Generation（フレーム生成）：** まだ試験的な機能です。オンにしている間は、ボタンの反応が少し遅くなります。
 - **USB マウス：** 実物のマウスではまだテストしていません。動作しない場合は、お使いのマウスの機種を教えてください。
@@ -120,15 +123,15 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 
 リリースまでに予定が変わることがあります。
 
-<a id="updating-to-pkp141"></a>
-## PKP1.4.1 へのアップデート
+<a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+## PKP1.4.2 へのアップデート
 
 セーブデータ、設定、完成したシェーダーパックはそのまま残ります。念のため、先に **JKSV** で
 セーブデータをバックアップしてください（ホームブリューメニュー → JKSV → Pokopia → Back Up）。
 
 | 使っているもの | やること |
 |---|---|
-| **PKP1.4.1** | Switch で PKP2NX アプリを開き、**App Settings → Updates** を選びます。アップデートがオフの場合は、先に **Turn Updates On / Off** を選びます。次に **Check for Update** を選びます。アップデート後に、アプリを一度開きます。 |
+| **PKP1.4.1** | Switch で PKP2NX アプリを開き、**App Settings → Updates** を選びます。アップデートがオフの場合は、先に **Turn Updates On / Off** を選びます。次に **Check for Update** を選びます。アップデート後に、アプリを一度開きます。PC では、デスクトップアプリを開いてアップデートを受け入れます。 |
 | **PKP1.4** | Switch で PKP2NX アプリを開き、**This App → Updates** を選びます。アップデートがオフの場合は、先に **Turn Updates On / Off** を選びます。次に **Check for Update** を選びます。PC では、デスクトップアプリを開いてアップデートを受け入れます。 |
 | **PKP1.3 から PKP1.3.2** | Switch で PKP2NX アプリを開き、**System → Updates** を選びます。アップデートがオフの場合は、先に **Turn Updates On / Off** を選びます。次に **Check for Update** を選びます。Mac と Linux では、デスクトップアプリを開いてアップデートを受け入れます。**Windows では今回だけ、新しいデスクトップアプリを**[リリースページ](../../releases)からダウンロードしてください。以前のバージョンの更新ボタンは Windows では動作しません。 |
 | **PKP1.3 から PKP1.3.2 で、Link Play を使う** | 上の手順を行います。次に、デスクトップアプリで **Prepare Pokopia** と **Copy and Install** を選びます。Switch で PKP2NX アプリを開き、**Install** を選びます。一緒に遊ぶすべての本体で行ってください。古いタイトルの本体からは、新しいタイトルの本体が見えません。 |
@@ -262,9 +265,9 @@ chmod +x PKP2NX-x86_64.AppImage
 ホームブリューメニューで PKP2NX アプリを開き、**App Settings → Updates**（PKP1.4 では
 **This App**、それより前は **System**）を選びます。署名済みのアップデートを PC なしで
 インストールします。PKP1.2.3 以前からの場合は、デスクトップアプリが一度だけ必要です。
-[PKP1.4.1 へのアップデート](#updating-to-pkp141)を見てください。
+[PKP1.4.2 へのアップデート](#updating-to-pkp142)を見てください。
 
-<a id="rebuild-141"></a>**PKP1.4.1 のためにシェーダーパックをビルドし直す必要はありますか？**
+<a id="rebuild-141"></a>**PKP1.4.2 のためにシェーダーパックをビルドし直す必要はありますか？**
 いいえ。ただし、**Prioritize Performance**（初期設定）か、1280x720 未満の **3D Resolution** を使っている場合は、
 おすすめします。**SGSR 1** と **Catmull-Rom** が使えるようになり、初期設定の **Bilinear + Sharpening** が
 実際に映像をくっきりさせるようになります。デスクトップアプリで **See Every Step → Shader Pack** を開き、
@@ -272,6 +275,7 @@ chmod +x PKP2NX-x86_64.AppImage
 PKP1.4 でビルドしたパックなら、
 新しいのは小さなシェーダー 3 つだけです。それより古いパックでは、もっと時間がかかります。**Prioritize Graphics** では必要ありません。シェーダーの作業フォルダーを
 削除した場合は、すべてをビルドし直すため、何時間もかかることがあります。
+PKP1.4.1 ですでにビルドし直した場合は、もう一度行う必要はありません。
 
 **"not enough free storage space" と出て保存に失敗しました。**
 それは PKP1.3 より前にあった 64 MiB の上限です（[#5](../../issues/5)）。JKSV で
