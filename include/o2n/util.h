@@ -46,6 +46,27 @@ static inline unsigned o2n_hex_digit(char c)
 /* "dir/name"; false when it does not fit */
 bool o2n_path_join(char *dst, size_t dstsz, const char *dir, const char *name);
 
+/* "192.0.2.10" and nothing else; false for anything that is no IPv4 address */
+static inline bool o2n_parse_ipv4(const char *s, uint8_t out[4])
+{
+    for (int part = 0; s && part < 4; ++part) {
+        unsigned value = 0;
+        if (*s < '0' || *s > '9')
+            return false;
+        for (; *s >= '0' && *s <= '9'; ++s) {
+            value = value * 10 + (unsigned)(*s - '0');
+            if (value > 255)
+                return false;
+        }
+        out[part] = (uint8_t)value;
+        if (part == 3)
+            return *s == '\0';
+        if (*s++ != '.')
+            return false;
+    }
+    return false;
+}
+
 /* ---- formatting ---- */
 
 /* a printf subset */

@@ -57,6 +57,12 @@ void boot_apply_network(void)
         free(ca);
     } else if (ca) {
         o2n_ipc_set_cloud_ca(ca, n);
+        const char *home = g_boot.cfg->cloud_host;
+        if (home[0] && !o2n_ipc_set_cloud_host(home)) {
+            O2N_ERR("Cloud Islands: cloud_host = %s is no IPv4 address such as 192.0.2.10: the hosts "
+                    "file says where the server is",
+                    home);
+        }
         O2N_INFO("Cloud Islands: %s, %lu bytes: the game trusts it in place of the console's "
                  "built-in certificates",
                  O2N_CLOUD_CA_PATH, LU(n));
@@ -176,13 +182,44 @@ static void focus_changed(int focus)
     }
 }
 
+static void end_at_once(void *unused)
+{
+    (void)unused;
+    svcExitThread();
+}
+
+/* Something that is signaled for good, as an event would be to who only waits
+   for it: a thread that has ended. */
+static uint32_t ended_thread(void)
+{
+    static uint8_t stack[0x1000] __attribute__((aligned(0x1000))); /* they do not use it */
+    Handle thread = 0;
+    if (R_FAILED(svcCreateThread(&thread, end_at_once, NULL, stack + sizeof(stack), 0x2C, -2))) {
+        return 0;
+    }
+    if (R_FAILED(svcStartThread(thread))) {
+        svcCloseHandle(thread);
+        return 0;
+    }
+    return thread;
+}
+
 /* An event for the game in a reply of ours: its readable end, which the game
    closes, or 0. Without its writable end it stays as it is. */
 static uint32_t still_event(bool signaled)
 {
+    static bool told;
     Handle set = 0, wait = 0;
-    if (R_FAILED(svcCreateEvent(&set, &wait))) {
-        return 0;
+    const Result rc = svcCreateEvent(&set, &wait);
+    if (R_FAILED(rc)) {
+        const uint32_t other = signaled ? ended_thread() : 0;
+        if (!told) {
+            told = true;
+            O2N_INFO("events: the console gives this process none (0x%x); a thread that has ended "
+                     "in its place: 0x%x",
+                     rc, other);
+        }
+        return other;
     }
     if (signaled) {
         svcSignalEvent(set);

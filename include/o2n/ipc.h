@@ -186,6 +186,8 @@ void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap);
 /* ---- what the runtime answers with ---- */
 void o2n_ipc_set_bsd_tmem(uint32_t handle, uint64_t size);
 void o2n_ipc_set_cloud_ca(const uint8_t *der, size_t size);
+/* The names of the island service lead to this IPv4 address; false if it is none. */
+bool o2n_ipc_set_cloud_host(const char *host);
 /* the game's own files, and those of its add-ons */
 void o2n_ipc_serve_rom(const O2nIpcRomStorage *rs);
 void o2n_ipc_set_aoc_info(uint64_t app_id, uint64_t base_id);

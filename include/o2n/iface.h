@@ -37,6 +37,7 @@ typedef enum {
     O2N_IF_ACC_MANAGER,
     O2N_IF_ACC_ASYNC,
     O2N_IF_ACC_LICENSE_ASYNC,
+    O2N_IF_ACC_HOME_ASYNC, /* done at once, for a home server */
     O2N_IF_SSL_ROOT,
     O2N_IF_SSL_CONTEXT,
     O2N_IF_SSL_CONNECTION,

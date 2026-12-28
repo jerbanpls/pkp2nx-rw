@@ -138,6 +138,7 @@ static const O2nIfaceDesc k_ifaces[O2N_IF_COUNT] = {
     [O2N_IF_ACC_ASYNC] = {.name = "IAsyncContext", COMMANDS(k_acc_async)},
     [O2N_IF_ACC_LICENSE_ASYNC] = {.name = "IAsyncNetworkServiceLicenseKindContext",
         COMMANDS(k_acc_license_async)},
+    [O2N_IF_ACC_HOME_ASYNC] = {.name = "IAsyncContext (home server)", .local = true},
     [O2N_IF_SSL_ROOT] = {.name = "ISslService", .service = "ssl:s", COMMANDS(k_ssl_root)},
     [O2N_IF_SSL_CONTEXT] = {.name = "ISslContext", COMMANDS(k_ssl_context)},
     [O2N_IF_SSL_CONNECTION] = {.name = "ISslConnection"},

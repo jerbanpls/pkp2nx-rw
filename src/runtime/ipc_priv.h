@@ -9,6 +9,7 @@
      ipc_media.c  sound, album, vibration, fonts
      ipc_fs.c     game files: RomFS, add-ons, read sizes, shared session, ldr:ro
      ipc_net.c    local wireless, sockets, account and certificates
+     ipc_dns.c    the island server's names
    All of it runs on game threads: no SIMD, no lock held over a send, and no C
    library, so no large initialised local either (it becomes a memset call). */
 #pragma once
@@ -95,6 +96,8 @@ typedef struct {
 bool ipc_answer(void *msg, size_t cap, const IpcAnswer *a);
 bool ipc_answer_domain(void *msg, size_t cap, uint32_t result, const void *data, uint32_t size,
                        uint32_t object);
+/* Adds a copied handle to what ipc_answer_domain wrote. */
+void ipc_answer_handle(void *msg, uint32_t handle);
 
 /* A plain CMIF request (type 4) or control request (type 5). */
 void ipc_ask(void *msg, uint32_t type, uint32_t cmd, const uint32_t *arg);
@@ -127,6 +130,7 @@ enum {
     SESS_FS,  /* "fsp-srv" */
     SESS_AOC, /* "aoc:u", with add-ons installed */
     SESS_LDN, /* the local wireless service */
+    SESS_DNS, /* "sfdnsres", with a home server set */
 };
 
 typedef struct {
@@ -228,12 +232,18 @@ void ipc_aoc_reset(void);
 bool ipc_aoc_command(O2nIpcCall *c, void *msg, size_t cap);
 bool ipc_ro_command(O2nIpcCall *c, void *msg, size_t cap);
 
+/* ipc_dns.c */
+bool ipc_dns_on(void); /* a home server is set */
+bool ipc_dns_command(O2nIpcCall *c, void *msg, size_t cap);
+
 /* ipc_net.c */
 void ipc_net_begin(O2nIpcCall *c, const void *msg, size_t cap);
 void ipc_net_translate(O2nIpcCall *c, void *msg, size_t cap);
 bool ipc_ldn_command(O2nIpcCall *c, void *msg, size_t cap);
 /* Rewrites an account or certificate answer in msg; then sets *result. */
 bool ipc_cloud_fix(O2nIpcCall *c, void *msg, size_t cap, const O2nIpcMsg *resp, uint32_t *result);
+/* A command of the runtime's IAsyncContext, which is done from the start. */
+bool ipc_cloud_async(uint32_t cmd, uint8_t *out, uint32_t *size, uint32_t *handle);
 void ipc_net_reply(O2nIpcCall *c, const void *msg, size_t cap, const O2nIpcMsg *resp,
                    uint32_t result);
 /* Before a new ssl context goes to the game. True if msg was used (and put

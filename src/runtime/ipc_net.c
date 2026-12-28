@@ -332,6 +332,20 @@ static void bsd_register(const O2nIpcCall *c, void *msg, size_t cap)
     }
 }
 
+/* --- Cloud Islands: whose account ---------------------------------------- */
+
+static uint64_t g_account; /* 0: not asked yet */
+static uint64_t g_user;    /* made from the user whose account the game opened */
+
+/* GetBaasAccountManagerForApplication (101): the user's 16 bytes. */
+static void note_user(const O2nIpcCall *c)
+{
+    if (c->iface == O2N_IF_ACC_ROOT && ipc_is_command(c) && c->req.cmd == 101 && c->req.payload &&
+        c->req.payload_size >= 16) {
+        g_user = o2n_fnv64(O2N_FNV64_INIT, c->req.payload, 16);
+    }
+}
+
 /* --- both: before and after a send ----------------------------------------- */
 
 void ipc_net_begin(O2nIpcCall *c, const void *msg, size_t cap)
@@ -339,6 +353,7 @@ void ipc_net_begin(O2nIpcCall *c, const void *msg, size_t cap)
     if (c->iface == O2N_IF_LDN_USER && c->req.cmif) {
         ldn_log(c, msg, cap, false);
     }
+    note_user(c);
     bsd_log_request(c, msg, cap);
 }
 
@@ -371,13 +386,12 @@ void ipc_net_reply(O2nIpcCall *c, const void *msg, size_t cap, const O2nIpcMsg *
    the home network needs no such token, only something that tells consoles
    apart. So the failed fetches report success, the token is an unsigned one
    whose "sub" is this console's own account ID (GetAccountId), and the
-   membership check says 1.
+   membership check says 1. A profile with no account linked has no such ID:
+   it gets one that is made from the console's own ID of that user, and so
+   stays the same.
    Only with the home server's certificate on the card: without it the account
-   answers are the console's own, whatever they are. A profile with no account
-   linked has no such ID, and gets the console's answers, too. */
+   answers are the console's own, whatever they are. */
 #define CLOUD_LINES 4u
-
-static uint64_t g_account; /* 0: not asked yet */
 
 static uint32_t base64_url(const uint8_t *in, uint32_t n, char *out)
 {
@@ -412,19 +426,15 @@ static uint32_t account_token(char out[96])
 /* Answers with success and, if wanted, one word. */
 static bool cloud_answer(void *msg, size_t cap, uint32_t *result, const uint32_t *word)
 {
-    uint8_t out[4] = {0};
-    if (word) {
-        o2n_wr32(out, *word);
-    }
     *result = 0;
-    return ipc_answer_domain(msg, cap, 0, out, word ? 4 : 0, 0);
+    return ipc_answer_domain(msg, cap, 0, word, word ? 4 : 0, 0);
 }
 
-/* Asks for the account's ID on the game's own object, and keeps it; 0: there
-   is none. msg comes back as it was. */
+/* Asks for the account's ID on the game's own object; 0: there is none. msg
+   comes back as it was. */
 static uint64_t ask_account(const O2nIpcCall *c, void *msg, size_t cap)
 {
-    g_account = 0;
+    uint64_t id = 0;
     if (!c->by.send || cap < 0x60) {
         return 0;
     }
@@ -441,30 +451,52 @@ static uint64_t ask_account(const O2nIpcCall *c, void *msg, size_t cap)
     b[18] = 16;
     o2n_wr32(b + 20, c->req.object_id);
     if (!send_ours(c, msg, cap, &r, &rc) && !rc && r.payload && r.payload_size >= 8) {
-        g_account = o2n_rd64(r.payload);
+        id = o2n_rd64(r.payload);
     }
     restore_msg(&game, msg);
-    return g_account;
+    return id;
 }
 
 static bool fix_manager(const O2nIpcCall *c, void *msg, size_t cap, const O2nIpcMsg *resp,
                         uint32_t *result)
 {
-    static uint32_t lines;
+    static uint32_t lines, checks;
     const uint32_t cmd = c->req.cmd, was = *result;
     if (cmd == 0 && was) { /* CheckAvailability */
-        if (!ask_account(c, msg, cap)) {
-            O2N_ERR("Cloud Islands: this console profile has no linked account, which the home "
-                    "server needs to tell players apart; the console's answer 0x%x stands "
-                    "(docs/cloud-islands.md)",
+        const uint64_t linked = ask_account(c, msg, cap), id = linked ? linked : g_user;
+        if (!id) {
+            O2N_ERR("Cloud Islands: neither the account nor the user is known; the console's "
+                    "answer 0x%x stands",
                     was);
             return false;
         }
-        O2N_INFO("Cloud Islands: network service account check 0x%x -> success", was);
+        g_account = id;
+        if (ipc_few(&checks, CLOUD_LINES)) {
+            O2N_INFO("Cloud Islands: network service account check 0x%x -> success (%s)", was,
+                     linked ? "linked account" : "no linked account: an ID from the console's user");
+        }
         return cloud_answer(msg, cap, result, NULL);
     }
     if (cmd == 1) { /* GetAccountId */
-        g_account = !was && resp->payload && resp->payload_size >= 8 ? o2n_rd64(resp->payload) : 0;
+        if (!was && resp->payload && resp->payload_size >= 8) {
+            g_account = o2n_rd64(resp->payload);
+        } else if (was && g_user) {
+            g_account = g_user;
+            *result = 0;
+            return ipc_answer_domain(msg, cap, 0, &g_user, sizeof(g_user), 0);
+        }
+    }
+    if ((cmd == 2 || cmd == 170) && was && g_account) {
+        /* EnsureIdTokenCacheAsync, and the membership's: refused without a
+           linked account, and the game would ask for ever. */
+        const uint32_t object = ipc_local_new();
+        ipc_obj_set(c->handle, object, O2N_IF_ACC_HOME_ASYNC, 0);
+        if (ipc_few(&lines, CLOUD_LINES)) {
+            O2N_INFO("Cloud Islands: account command %u (console 0x%x) -> own object 0x%x", cmd,
+                     was, object);
+        }
+        *result = 0;
+        return ipc_answer_domain(msg, cap, 0, NULL, 0, object);
     }
     if (cmd != 3 && cmd != 4) {
         return false;
@@ -486,6 +518,25 @@ static bool fix_manager(const O2nIpcCall *c, void *msg, size_t cap, const O2nIpc
                  cmd, was, LU(g_account), LU(n));
     }
     return cloud_answer(msg, cap, result, &n);
+}
+
+bool ipc_cloud_async(uint32_t cmd, uint8_t *out, uint32_t *size, uint32_t *handle)
+{
+    switch (cmd) {
+    case 0: /* GetSystemEvent */
+        *handle = g_ipc_host.make_event ? g_ipc_host.make_event(true) : 0;
+        return *handle != 0;
+    case 1: /* Cancel */
+    case 3: /* GetResult */
+        return true;
+    case 2:   /* HasDone */
+    case 100: /* GetNetworkServiceLicenseKind: a member */
+        o2n_wr32(out, 1);
+        *size = 4;
+        return true;
+    default:
+        return false;
+    }
 }
 
 /* --- Cloud Islands: certificates ------------------------------------------- */

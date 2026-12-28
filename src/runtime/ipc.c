@@ -151,6 +151,7 @@ typedef struct {
     uint32_t size;   /* of data */
     uint32_t result;
     uint32_t object; /* a new local object's ID; 0: none */
+    uint32_t handle; /* for the game, which closes it; 0: none */
     O2nIface iface;  /* what that object is */
     uint8_t tag;     /* and which add-on */
 } Answer;
@@ -186,6 +187,8 @@ static void local_object(const O2nIpcCall *c, uint32_t cmd, const void *msg, siz
             done = ipc_rom_command(c, cmd, &m, a->data, &a->size, &rc);
         } else if (c->iface == O2N_IF_AM_GFX_SCALING) {
             done = ipc_am_scaling(c, cmd, &m, a->data, &a->size);
+        } else if (c->iface == O2N_IF_ACC_HOME_ASYNC) {
+            done = ipc_cloud_async(cmd, a->data, &a->size, &a->handle);
         }
         if (done) {
             a->result = rc;
@@ -315,6 +318,9 @@ static bool answer_object(const O2nIpcCall *c, void *msg, size_t cap)
     if (!ipc_answer_domain(msg, cap, a.result, a.data, a.size, a.object)) {
         return false;
     }
+    if (a.handle) {
+        ipc_answer_handle(msg, a.handle);
+    }
     if (a.object) {
         ipc_obj_set(c->handle, a.object, a.iface, a.tag);
     }
@@ -379,6 +385,16 @@ static NOINLINE bool local(O2nIpcCall *c, void *msg, size_t cap)
             return false;
         }
         break;
+    case SESS_DNS:
+        if (plain) {
+            return ipc_dns_command(c, msg, cap);
+        }
+        if (command && ipc_first(O2N_IF_NONE, 0, 15)) {
+            O2N_ERR("ipc %s: the game made its name lookup session a domain; the home server's "
+                    "address there needs lines in the hosts file",
+                    c->name);
+        }
+        break;
     case SESS_AUD:
         if (plain) {
             return ipc_aud_command(c, msg, cap);
@@ -422,14 +438,17 @@ static uint8_t kind_for(const O2nIpcCall *c)
         const char *name;
         uint8_t kind;
     } k_kinds[] = {
-        {"ldr:ro", SESS_RO}, {"pl:u", SESS_PL}, {"fsp-srv", SESS_FS}, {"aoc:u", SESS_AOC}};
+        {"ldr:ro", SESS_RO}, {"pl:u", SESS_PL}, {"fsp-srv", SESS_FS}, {"aoc:u", SESS_AOC},
+        {"sfdnsres", SESS_DNS}};
     if (c->aud_open) {
         return SESS_AUD;
     }
     for (unsigned k = 0; k < O2N_ARRAY_SIZE(k_kinds); k++) {
         if (o2n_strcmp(c->sm_name, k_kinds[k].name) == 0) {
             const uint8_t kind = k_kinds[k].kind;
-            return kind == SESS_AOC && !ipc_aoc_any() ? SESS_PLAIN : kind;
+            return (kind == SESS_AOC && !ipc_aoc_any()) || (kind == SESS_DNS && !ipc_dns_on())
+                       ? SESS_PLAIN
+                       : kind;
         }
     }
     return SESS_PLAIN;
@@ -479,13 +498,13 @@ static void follow_root(const O2nIpcCall *c, const O2nIpcMsg *resp)
 }
 
 /* The objects that known commands return. They return nothing else, so the ID
-   is the first word. A real object never gets an interface of the runtime's
-   own: then the service answered what the runtime could not (fsp-srv 200
+   is the first word. One of the runtime's own is known already. A real object
+   never gets an interface of the runtime's own: then the service answered what the runtime could not (fsp-srv 200
    without a RomFS), and the object is the service's. */
 static void follow_object(const O2nIpcCall *c, const O2nIpcMsg *resp)
 {
     const O2nIface child = o2n_iface_cmd(c->iface, command_sent(c)).opens;
-    if (!o2n_iface(child)->local) {
+    if (!o2n_iface(child)->local && !ipc_local_id(o2n_rd32(resp->payload))) {
         ipc_obj_set(c->handle, o2n_rd32(resp->payload), child, 0);
     }
 }

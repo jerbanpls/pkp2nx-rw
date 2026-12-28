@@ -310,6 +310,15 @@ bool ipc_answer_domain(void *msg, size_t cap, uint32_t result, const void *data,
     return true;
 }
 
+/* It takes the place of the padding before the domain header. */
+void ipc_answer_handle(void *msg, uint32_t handle)
+{
+    uint8_t *b = msg;
+    o2n_wr32(b + 4, o2n_rd32(b + 4) | 1u << 31);
+    o2n_wr32(b + 8, 1u << 1);
+    o2n_wr32(b + 12, handle);
+}
+
 void ipc_ask(void *msg, uint32_t type, uint32_t cmd, const uint32_t *arg)
 {
     uint8_t *b = msg;
