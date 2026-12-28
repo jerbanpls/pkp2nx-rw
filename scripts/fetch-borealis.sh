@@ -23,6 +23,9 @@ if [ "$(borealis rev-parse HEAD 2>/dev/null)" != "$commit" ]; then
     borealis fetch --quiet origin "$commit" 2>/dev/null || borealis fetch --quiet origin
     borealis checkout --quiet --force "$commit"
 fi
+# Our correction: a line never begins with the space it was broken at.
+fix=$PWD/scripts/borealis-line-breaks.patch
+borealis apply --reverse --check "$fix" 2>/dev/null || borealis apply "$fix"
 if [ "$sdl2" = yes ]; then
     borealis submodule update --init --depth 1 library/lib/extern/SDL
 fi

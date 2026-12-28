@@ -1,0 +1,16 @@
+diff --git a/library/lib/extern/nanovg/nanovg.c b/library/lib/extern/nanovg/nanovg.c
+index 8db38447..3b8d77bf 100644
+--- a/library/lib/extern/nanovg/nanovg.c
++++ b/library/lib/extern/nanovg/nanovg.c
+@@ -2966,8 +2966,9 @@ int nvgTextBreakLines(NVGcontext* ctx, const char* string, const char* end, floa
+                     wordSize = 0;
+ 				}
+ 
+-				// Break to new line when a character is beyond break width.
+-				if ((type == NVG_CHAR || type == NVG_CJK_CHAR || type == NVG_SPACE) && nextWidth > breakRowWidth) {
++				// Break to new line when a character is beyond break width. A space may hang over:
++				// the next line would begin with it.
++				if ((type == NVG_CHAR || type == NVG_CJK_CHAR) && nextWidth > breakRowWidth) {
+ 					// The run length is too long, need to break to new line.
+ 					if (breakEnd == rowStart) {
+ 						// The current word is longer than the row length, just break it from here.
