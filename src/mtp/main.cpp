@@ -190,7 +190,15 @@ void put(const Job &job)
     std::optional<ULONGLONG> length;
     for (size_t i = 1; i < job.more.size(); i += 2)
         (job.more[i] == L"--offset" ? offset : length.emplace()) = numberOf(job.more[i + 1]);
-    job.device.upload(job.more[0], offset, length, job.parent(), job.path.back());
+    // Four lines a second at the most. Whoever reads them may be gone: no error.
+    ULONGLONG told = GetTickCount64();
+    job.device.upload(job.more[0], offset, length, job.parent(), job.path.back(), [&told](ULONGLONG sent) {
+        if (GetTickCount64() - told < 250)
+            return;
+        told = GetTickCount64();
+        Answer answer;
+        std::cout << answer.number("sent", sent).line() << std::flush;
+    });
 }
 
 void rename(const Job &job)
@@ -271,6 +279,24 @@ void storages()
     std::cout << answers;
 }
 
+// The caller holds the other end of stdin. It closes when the caller is stopped,
+// and a transfer has to be called off then: a console whose transfer just breaks
+// off keeps the file's name taken.
+DWORD WINAPI watchCaller(void *)
+{
+    char byte;
+    DWORD got = 0;
+    while (ReadFile(GetStdHandle(STD_INPUT_HANDLE), &byte, 1, &got, nullptr) && got) {
+    }
+    // A driver that hangs must not hold the call that calls it off, nor this program.
+    if (const HANDLE stop = CreateThread(nullptr, 0, [](void *) -> DWORD { stopTransfer(); return 0; },
+                                         nullptr, 0, nullptr))
+        CloseHandle(stop);
+    Sleep(10000);
+    TerminateProcess(GetCurrentProcess(), static_cast<UINT>(Exit::Failed));
+    return 0;
+}
+
 struct Com {
     Com()
     {
@@ -284,7 +310,7 @@ void run(const std::vector<std::wstring> &args)
 {
     const std::wstring name = args.empty() ? L"" : args[0];
     if (args.size() == 1 && name == L"--version") {
-        std::cout << "o2n-mtp 2\n";
+        std::cout << "o2n-mtp 3\n";
         return;
     }
     if (args.size() == 1 && name == L"storages") {
@@ -316,6 +342,9 @@ void run(const std::vector<std::wstring> &args)
 int wmain(int count, wchar_t **words)
 {
     Exit exit = Exit::Failed;
+    if (GetFileType(GetStdHandle(STD_INPUT_HANDLE)) == FILE_TYPE_PIPE)
+        if (const HANDLE watch = CreateThread(nullptr, 0, watchCaller, nullptr, 0, nullptr))
+            CloseHandle(watch);
     try {
         run({words + 1, words + count});
         exit = Exit::Done;

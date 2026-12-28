@@ -77,7 +77,7 @@ def put_rescue(card, local):
     """Copies the Rescue app, which has a folder of its own on the card so
     that it works when PKP2NX's folder does not. The one copy that may write
     there."""
-    with may_change(RESCUE_DIR, RESCUE_APP, RESCUE_APP + ".part"):
+    with may_change(RESCUE_DIR, RESCUE_APP, *card.beside(RESCUE_APP)):
         card.put(local, RESCUE_APP, full=True)
         if not card.same(local, 0, os.path.getsize(local), RESCUE_APP, True):
             raise CardError("Rescue failed final verification")

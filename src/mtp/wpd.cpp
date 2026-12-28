@@ -3,8 +3,10 @@
 #include "wpd.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <memory>
+#include <mutex>
 
 namespace {
 
@@ -160,7 +162,42 @@ std::vector<BYTE> bufferFor(DWORD liked)
     return std::vector<BYTE>(liked ? std::min(liked, 4096 * KiB) : 64 * KiB);
 }
 
+// The transfer that runs, for stopTransfer() on another thread.
+std::atomic<bool> g_stopping{false};
+std::mutex g_streamLock;
+IPortableDeviceDataStream *g_stream = nullptr;
+
+struct Cancellable {
+    explicit Cancellable(const ComPtr<IStream> &stream)
+    {
+        // Not every driver has it. The loop over the data stops all the same.
+        if (FAILED(stream.Get()->QueryInterface(__uuidof(IPortableDeviceDataStream),
+                                                reinterpret_cast<void **>(m_stream.GetAddressOf()))))
+            return;
+        const std::lock_guard<std::mutex> lock(g_streamLock);
+        g_stream = m_stream.Get();
+    }
+    ~Cancellable()
+    {
+        const std::lock_guard<std::mutex> lock(g_streamLock);
+        g_stream = nullptr;
+    }
+    Cancellable(const Cancellable &) = delete;
+    Cancellable &operator=(const Cancellable &) = delete;
+
+private:
+    ComPtr<IPortableDeviceDataStream> m_stream;
+};
+
 } // namespace
+
+void stopTransfer()
+{
+    g_stopping = true;
+    const std::lock_guard<std::mutex> lock(g_streamLock);
+    if (g_stream)
+        g_stream->Cancel();
+}
 
 std::string utf8(const std::wstring &text)
 {
@@ -436,7 +473,8 @@ void Device::download(const Entry &file, const std::wstring &local)
 }
 
 void Device::upload(const std::wstring &local, ULONGLONG offset, std::optional<ULONGLONG> length,
-                    const Entry &parent, const std::wstring &name)
+                    const Entry &parent, const std::wstring &name,
+                    const std::function<void(ULONGLONG)> &sent)
 {
     LocalFile in(local, GENERIC_READ, OPEN_EXISTING);
     const ULONGLONG size = in.size();
@@ -456,18 +494,23 @@ void Device::upload(const std::wstring &local, ULONGLONG offset, std::optional<U
     must(m_content->CreateObjectWithPropertiesAndData(values.Get(), &stream, &liked, nullptr),
          "make a file on the device");
     std::vector<BYTE> buffer = bufferFor(liked);
+    const ULONGLONG whole = left;
+    const Cancellable now(stream);
     try {
         while (left) {
+            if (g_stopping)
+                throw Failure("stopped");
             const DWORD got = in.read(buffer.data(), static_cast<DWORD>(std::min<ULONGLONG>(left, buffer.size())));
             if (!got)
                 throw Failure("the file on this computer became shorter while it was sent");
             left -= got;
-            for (ULONG sent = 0, taken; sent < got; sent += taken) {
+            for (ULONG done = 0, taken; done < got; done += taken) {
                 taken = 0;
-                must(stream->Write(buffer.data() + sent, got - sent, &taken), "write the file on the device");
+                must(stream->Write(buffer.data() + done, got - done, &taken), "write the file on the device");
                 if (!taken)
                     throw Failure("the device takes no more data");
             }
+            sent(whole - left);
         }
         // Only now does the file exist, an empty one too.
         must(stream->Commit(STGC_DEFAULT), "finish the file on the device");

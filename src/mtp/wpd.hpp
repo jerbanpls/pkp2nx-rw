@@ -43,6 +43,9 @@ struct Entry {
 
 using Path = std::vector<std::wstring>;
 
+// Calls off the upload that runs, from another thread; no other starts after it.
+void stopTransfer();
+
 class Device {
 public:
     Device(const std::wstring &id, bool forWriting);
@@ -65,7 +68,8 @@ public:
     void download(const Entry &file, const std::wstring &local);
     // The bytes from `offset` on, `length` of them or all that follow.
     void upload(const std::wstring &local, ULONGLONG offset, std::optional<ULONGLONG> length,
-                const Entry &parent, const std::wstring &name);
+                const Entry &parent, const std::wstring &name,
+                const std::function<void(ULONGLONG)> &sent);
 
 private:
     ComPtr<IPortableDeviceValues> ask(const std::wstring &id, std::initializer_list<PROPERTYKEY> what);

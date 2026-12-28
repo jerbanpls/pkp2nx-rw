@@ -291,7 +291,7 @@ Now dumpNow(const GameState& g)
     if (failed(nup) && nup.finished > check.finished)
         return wrong("Unpacking Stopped", errorText(nup),
                      {"Try Again", [folder, last = lastNup(folder)] { extractNup(folder, last.nup, last.parent); }},
-                     details(folder));
+                     {"Another Folder", choose.act});
     if (const auto& packed = check.result["packed"].list(); check.ok && !packed.empty())
         return packedNow(folder, packed, choose);
     if (failed(check))

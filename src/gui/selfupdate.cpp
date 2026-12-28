@@ -195,7 +195,7 @@ void checkAppUpdateAtStart()
 
 void offerAppUpdate(const std::string& version, bool test)
 {
-    confirm((test ? "Test Build " : "PKP2NX ") + version + " Is Ready",
+    confirm((test ? "Test Build " : "") + version + " Is Ready",
             "Update now? The app downloads it, checks that it is signed by PKP2NX, then "
             "closes and starts the new version. Your settings and games stay. The "
             "version you have now is kept, so you can go back by hand.",

@@ -116,7 +116,7 @@ class ConsoleTab : public brls::Box
             tf->onCommit = [this, target](const std::string& val) {
                 const bool isPort = target == &settings().port;
                 if (isPort)
-                    portErr->setText(val.empty() || isNumber(val, 1, MOST_PORT) ? "" : "1 to 65535");
+                    portErr->setText(val.empty() || isNumber(val, 1, MOST_PORT) ? "" : "Not changed: a port is a number from 1 to 65535");
                 if (isPort && !val.empty() && !isNumber(val, 1, MOST_PORT))
                 {
                     portF->setText(*target);

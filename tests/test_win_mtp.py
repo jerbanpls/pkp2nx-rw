@@ -10,22 +10,43 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
+import card_winmtp
 import o2n_card
 import sdftp
 from card_core import ROOT_NEW, ROOT_OLD, CardError
 
 NO_WINDOW = 0x08000000
+OWN_JOB = 0x01000000
 FAILED, NOT_THERE, NOT_ALLOWED, NO_DEVICE = 1, 3, 4, 5
 
 
 class Refused(Exception):
     """An operation that ends with another exit status than 0."""
+
+
+class Running:
+    """A program that subprocess.Popen started; None as status: it hangs."""
+
+    def __init__(self, status, text="", why=""):
+        self.status, self.killed = status, False
+        self.stdin, self.stderr = io.StringIO(), io.StringIO(why)
+        self.stdout = io.StringIO(text) if status is not None else self
+
+    def __iter__(self):
+        threading.Event().wait()
+
+    def wait(self, timeout):
+        return self.status
+
+    def kill(self):
+        self.killed = True
 
 
 class Helper:
@@ -36,29 +57,33 @@ class Helper:
         self.program = str(program)
         self.consoles = {}
         self.asked = []      # every command line, without the program
-        self.limits = {}     # operation: the seconds it was last given
         self.stuck = set()   # operations that never end
+        self.taken = set()   # names that the console holds without listing them
+        self.job = True      # whether a program may leave the app's job
         self.instead = {}    # operation: (exit status, stdout, stderr) to give once
 
     def __call__(self, command, **options):
-        """In the place of subprocess.run."""
+        """In the place of subprocess.Popen."""
         program, operation, *args = command
-        # No window may flash up over the app, and nothing may wait for typing.
-        assert program == self.program and options["creationflags"] == NO_WINDOW
-        assert options["stdin"] == subprocess.DEVNULL and options["encoding"] == "utf-8"
+        # No window may flash up over the app, and the helper has to see its end.
+        flags = options["creationflags"]
+        assert program == self.program and flags & NO_WINDOW and options["encoding"] == "utf-8"
+        assert options["stdin"] == subprocess.PIPE
+        if flags & OWN_JOB and not self.job:
+            raise PermissionError("access denied")
         self.asked.append((operation, *args))
-        self.limits[operation] = options["timeout"]
         if operation in self.stuck:
-            raise subprocess.TimeoutExpired(command, options["timeout"])
+            self.running = Running(None)
+            return self.running
         if operation in self.instead:
-            return subprocess.CompletedProcess(command, *self.instead.pop(operation))
+            return Running(*self.instead.pop(operation))
         try:
             rows = getattr(self, "do_" + operation)(*args) or []
+            text = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
         except Refused as e:
             status, why = e.args
-            return subprocess.CompletedProcess(command, status, "", "o2n-mtp: %s\n" % why)
-        text = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
-        return subprocess.CompletedProcess(command, 0, text, "")
+            return Running(status, "", "o2n-mtp: %s\n" % why)
+        return Running(0, text)
 
     def operations(self):
         return [line[0] for line in self.asked]
@@ -115,9 +140,10 @@ class Helper:
         assert options[::2] == ("--offset", "--length")
         start, length = map(int, options[1::2])
         target = self.at(device, storage, path, needed=False)
-        if target.exists() or not target.parent.is_dir():
+        if path in self.taken or target.exists() or not target.parent.is_dir():
             raise Refused(FAILED, "there already, or no folder for it")
         target.write_bytes(Path(local).read_bytes()[start:start + length])
+        return [{"sent": length // 2}, {"sent": length}] if length else []
 
     def do_rename(self, device, storage, path, name):
         assert "/" not in name
@@ -136,7 +162,7 @@ class WindowsUsb(unittest.TestCase):
         program.parent.mkdir(parents=True)
         program.touch()
         self.helper = Helper(program)
-        for patch in (mock.patch.object(subprocess, "run", self.helper),
+        for patch in (mock.patch.object(subprocess, "Popen", self.helper),
                       mock.patch.object(subprocess, "CREATE_NO_WINDOW", NO_WINDOW, create=True)):
             patch.start()
             self.addCleanup(patch.stop)
@@ -233,7 +259,7 @@ class Finding(WindowsUsb):
         self.assertEqual(self.helper.asked, [])
 
     def test_a_helper_that_does_not_start(self):
-        with mock.patch.object(subprocess, "run", side_effect=OSError("blocked")), \
+        with mock.patch.object(subprocess, "Popen", side_effect=OSError("blocked")), \
                 self.refuses("Windows MTP storages: blocked"):
             self.connect()
 
@@ -315,9 +341,9 @@ class Writing(WindowsUsb):
         self.assertEqual(self.put(card, self.local(b"0123456789"), ROOT_NEW + "/文件.bin", base=3, size=4), 4)
         self.assertEqual({p.name: p.read_bytes() for p in here.iterdir()}, {"文件.bin": b"3456"})
         self.assertEqual([o for o in self.helper.operations() if o != "stat"],
-                         ["mkdirs", "rm", "put", "rm", "rename"])
-        # The old file goes only after the new one is there whole.
-        self.assertEqual(self.helper.asked[-1][1:], ("console", "s1", "switch/pkp2nx/文件.bin.part", "文件.bin"))
+                         ["list", "mkdirs", "rm", "put", "rename", "rename", "rm"])
+        # The old file goes last: the console may be slow after it.
+        self.assertEqual(self.helper.asked[-1][1:], ("console", "s1", "switch/pkp2nx/文件.bin.old"))
 
     def test_a_copy_that_arrives_wrong_leaves_the_old_file(self):
         card, here = self.ready()
@@ -333,12 +359,88 @@ class Writing(WindowsUsb):
         big = self.local(b"")
         os.truncate(big, 3_000_000_000)  # a sparse file: no byte of it is read
         self.helper.stuck = {"put"}
-        with self.refuses("Windows MTP put: the console stopped answering"):
+        with mock.patch.object(card_winmtp, "ANSWER_IN", 0.2), \
+                mock.patch.object(card_winmtp, "SLOWEST", 1e13), \
+                self.refuses("Windows MTP put: the console stopped answering"):
             self.put(card, big, ROOT_NEW + "/a.bin")
+        self.assertTrue(self.helper.running.killed)
         self.assertEqual({p.name: p.read_bytes() for p in here.iterdir()}, {"a.bin": b"old one"})
-        # A big file may take its time, a question may not.
-        self.assertGreater(self.helper.limits["put"], 3000)
-        self.assertLess(self.helper.limits["stat"], 600)
+
+    def test_a_name_the_console_still_holds(self):
+        card, here = self.ready()
+        part = "switch/pkp2nx/a.bin%s.part"
+        for held, words in ((["", ".2"], None), (["", ".2", ".3"], "open it again, and try again")):
+            self.helper.taken = {part % n for n in held}
+            with self.subTest(held=held):
+                if words:
+                    with self.refuses(words):
+                        self.put(card, self.local(b"newer"), ROOT_NEW + "/a.bin", full=True)
+                else:
+                    self.put(card, self.local(b"new"), ROOT_NEW + "/a.bin")
+                self.assertEqual({p.name: p.read_bytes() for p in here.iterdir()}, {"a.bin": b"new"})
+
+    def test_what_cut_copies_left_goes(self):
+        card, here = self.ready()
+        for name in "a.bin", "a.bin.part", "a.bin.2.part", "a.bin.old", "b.bin.part":
+            (here / name).write_bytes(b"left")
+        self.put(card, self.local(b"new"), ROOT_NEW + "/a.bin")
+        self.assertEqual(sorted(p.name for p in here.iterdir()), ["a.bin", "b.bin.part"])
+
+    def test_a_copy_cut_between_its_renames(self):
+        card, here = self.ready()
+        (here / "a.bin.old").write_bytes(b"old one")
+        (here / "a.bin.part").write_bytes(b"new")
+        self.helper.instead["put"] = FAILED, "", "no"
+        self.helper.taken = {"switch/pkp2nx/a.bin%s.part" % n for n in ("", ".2", ".3")}
+        with self.refuses("put"):
+            self.put(card, self.local(b"new"), ROOT_NEW + "/a.bin")
+        self.assertEqual((here / "a.bin").read_bytes(), b"old one")
+
+    def test_an_old_file_that_does_not_go_is_no_failure(self):
+        card, here = self.ready()
+        (here / "a.bin").write_bytes(b"old one")
+        self.helper.instead["rm"] = FAILED, "", "busy"
+        self.put(card, self.local(b"new"), ROOT_NEW + "/a.bin")
+        self.assertEqual((here / "a.bin").read_bytes(), b"new")
+        self.put(card, self.local(b"newer"), ROOT_NEW + "/a.bin")
+        self.assertEqual([p.name for p in here.iterdir()], ["a.bin"])
+
+    def test_a_failure_far_into_a_file_is_not_tried_again(self):
+        card, _ = self.ready()
+        big = self.local(b"")
+        os.truncate(big, 100 << 20)
+        self.helper.instead["put"] = FAILED, '{"sent": %d}\n' % (50 << 20), "unplugged"
+        with self.refuses("unplugged"):
+            self.put(card, big, ROOT_NEW + "/a.bin")
+        self.assertEqual(self.helper.operations().count("put"), 1)
+
+    def test_the_settings_wait_where_the_console_looks(self):
+        card, here = self.ready()
+        (here / "settings.ini").write_bytes(b"old one")
+        self.put(card, self.local(b"new"), ROOT_NEW + "/settings.ini")
+        renames = [line[-1] for line in self.helper.asked if line[0] == "rename"]
+        self.assertEqual(renames, ["settings.ini.new", "settings.ini"])
+
+    def test_the_rescue_app(self):
+        card, here = self.ready()
+        folder = here.parent / "PKP2NX-Rescue"
+        for data in b"one", b"two!":
+            with contextlib.redirect_stdout(io.StringIO()):
+                o2n_card.put_rescue(card, self.local(data))
+            found = [p for p in here.parent.rglob("*.nro*")]
+            self.assertEqual([p.read_bytes() for p in found], [data], folder)
+
+    def test_a_job_that_keeps_its_programs(self):
+        self.helper.job = False
+        card, here = self.ready()
+        self.put(card, self.local(b"new"), ROOT_NEW + "/a.bin")
+        self.assertEqual((here / "a.bin").read_bytes(), b"new")
+
+    def test_progress_inside_a_file(self):
+        card, _ = self.ready()
+        progress = mock.Mock()
+        card.send(self.local(b"12345678"), 0, 8, ROOT_NEW + "/a.part", progress)
+        self.assertEqual([c.args[0] for c in progress.call_args_list], [0, 4, 4])
 
     def test_an_empty_file(self):
         card, here = self.ready()

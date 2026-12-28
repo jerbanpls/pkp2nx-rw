@@ -221,6 +221,10 @@ class Card:
         """The name a file has while it is copied."""
         return path + ".part"
 
+    def beside(self, path):
+        """Every name a copy of the file may leave next to it when it is cut."""
+        return (path + ".part",)
+
     def whole(self, path):
         """Where the file is that belongs at path: under <path>.new when a save
         or a copy of a file of SWAPPED was cut before its last step."""
