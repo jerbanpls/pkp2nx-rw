@@ -588,58 +588,16 @@ class GameTab : public Page
                                alert(wrong.empty() ? "Link Play Support Removed" : "Couldn't Remove", wrong.empty() ? "Restart the console now." : wrong);
                                showAll();
                            });
-        if (!linkPlayFits(o2n_ui_atmosphere()))
-            return confirm("The version that PKP2NX downloads was tested with Atmosphere 1.12.3 only. With yours, the console may not start. "
-                           "You can choose a version that is made for your Atmosphere.",
-                           "Choose a File", [this] { chooseLinkPlayFile(); });
-        confirm("Download ldn_mitm by spacemeowx2? It is a small program that starts with the console and runs all the time. A version that is "
-                "already there is kept as a backup.",
-                "Download", [this] { downloadLinkPlay(); });
-    }
-
-    // The author's own file, which every release of PKP2NX carries, as his downloads need an account.
-    void downloadLinkPlay()
-    {
-        static std::atomic_bool running{false};
-        if (running.exchange(true))
-            return;
-        toast("Downloading...");
-        brls::async([this, alive = alive] {
-            auto program = std::make_shared<std::string>();
-            std::string wrong;
-#ifdef PKP_SWITCH_UPDATE
-            try
-            {
-                swupd::cancelled = false;
-                swupd::getLinkPlay(*program);
-            }
-            catch (const std::exception& e)
-            {
-                wrong = e.what();
-            }
-#else
-            wrong = "This build has no downloads.";
-#endif
-            if (wrong.empty() && !linkPlayTested(*program))
-                wrong = "The file is not the one that was tested.";
-            brls::sync([this, alive, program, wrong] {
-                running = false;
-                if (!*alive)
-                    return;
-                if (wrong.empty())
-                    return finishLinkPlay(*program);
-                confirm("The download did not work: " + wrong + " You can choose a file yourself.", "Choose a File", [this] { chooseLinkPlayFile(); });
-            });
-        });
+        chooseLinkPlayFile();
     }
 
     void chooseLinkPlayFile()
     {
         const std::vector<std::string> files = linkPlayFiles();
         if (files.empty())
-            return alert("No File Yet", "1. On a computer, get ldn_mitm from github.com/spacemeowx2/ldn_mitm. Take the version for your Atmosphere.\n"
-                                        "2. In it, find exefs.nsp in the folder atmosphere/contents/4200000000000010.\n"
-                                        "3. Copy that file to " + linkPlayFolder() + " on the SD card, then come back here.");
+            return alert("No File Yet", "On a computer: open the PKP2NX desktop app and use Link Play Support.\n\n"
+                                        "Without the app: get ldn_mitm from github.com/spacemeowx2/ldn_mitm, find exefs.nsp in its folder "
+                                        "atmosphere/contents/4200000000000010, and copy that file to " + linkPlayFolder() + " on the SD card.");
         auto chosen = std::make_shared<int>(-1);
         auto* list = new brls::Dropdown(
             "Choose a File", files, [chosen](int number) { *chosen = number; }, 0, [this, alive = alive, chosen, files](int) {
@@ -652,10 +610,10 @@ class GameTab : public Page
     void askOwnLinkPlay(const std::string& name)
     {
         const std::string program = readLinkPlayFile(name);
-        if (linkPlayTested(program) && linkPlayFits(o2n_ui_atmosphere()))
-            return finishLinkPlay(program);
-        confirm("PKP2NX was not tested with this file. If it does not fit your Atmosphere version, the console may not start until you delete the "
-                "folder atmosphere/contents/4200000000000010 on a computer. Install it?",
+        const bool tested = linkPlayTested(program) && linkPlayFits(o2n_ui_atmosphere());
+        confirm(tested ? "This is the version that PKP2NX was tested with. It starts with the console and runs all the time. Install it?"
+                       : "PKP2NX was not tested with this file and your Atmosphere version. If they do not fit together, the console may not start "
+                         "until you delete the folder atmosphere/contents/4200000000000010 on a computer. Install it?",
                 "Install", [this, program] { finishLinkPlay(program); });
     }
 

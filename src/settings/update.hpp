@@ -55,8 +55,6 @@ void waitNetwork(const Source &, const string &, const std::function<bool()> &);
 void get(const Source &, const string &asset, size_t limit, const Sink &);
 string response(const std::function<string()> &read, size_t limit,
                 const Sink &sink);
-// ldn_mitm as this project's newest release carries it (link_play.cpp).
-void getLinkPlay(string &program);
 string readFile(const string &path, size_t limit);
 string digest(const string &data);
 Release authenticate(const string &msg, const string &sig, bool prod = false);

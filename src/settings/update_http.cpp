@@ -368,11 +368,5 @@ void get(const Source &src, const string &asset, size_t limit,
   }
   require(false, "Too many update redirects.");
 }
-
-void getLinkPlay(string &program) {
-  program.clear();
-  Source src{feedBase("https://github.com/" + string(updateRepo) + "/releases/", false), ""};
-  get(src, "ldn-mitm.nsp", 1024 * 1024, [&](const char *data, size_t n) { program.append(data, n); });
-}
 #endif
 } // namespace swupd

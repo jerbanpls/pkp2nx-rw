@@ -59,6 +59,8 @@ The card:
   loading-screen <folder> <light|dark|ditto|off>
   mod-tabs <folder> <shown|hidden>
                               the Mods, Cheats and Testing tabs in the game
+  link-play <file>            the player's own copy of ldn_mitm, its zip or
+                              exefs.nsp, for the settings app to install (1.16)
   saves <dir>                 save backups on the card, and copies in <dir>
                               ("local": the name of a backup's copy there, ""
                               without one)
@@ -105,6 +107,7 @@ import engine_copied
 import engine_core
 import engine_doctor
 import engine_dumps
+import engine_link_play
 import engine_lsfg
 import engine_movies
 import engine_nup
@@ -119,7 +122,7 @@ import engine_work
 
 _PARTS = (engine_core, engine_tools, engine_profiles, engine_work, engine_copied, engine_dumps,
           engine_packs, engine_doctor, engine_movies, engine_nup, engine_shaders, engine_card,
-          engine_lsfg, engine_remove, engine_saves, engine_state)
+          engine_link_play, engine_lsfg, engine_remove, engine_saves, engine_state)
 for _part in _PARTS:
     globals().update((name, value) for name, value in vars(_part).items()
                      if not name.startswith("__"))
@@ -179,6 +182,7 @@ CARD_COMMANDS = {
     "push-settings": engine_card.cmd_push_settings,
     "loading-screen": engine_card.cmd_loading_screen,
     "mod-tabs": engine_card.cmd_mod_tabs,
+    "link-play": engine_link_play.cmd_link_play,
     "remove": engine_remove.cmd_remove,
     "saves": engine_saves.cmd_saves,
     "save-get": engine_saves.cmd_save_get,

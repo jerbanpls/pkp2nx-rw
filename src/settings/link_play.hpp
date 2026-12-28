@@ -2,8 +2,8 @@
 // Copyright (C) 2026 PKP2NX contributors
 //
 // Link Play over the home network needs ldn_mitm, a program by spacemeowx2 that the console starts by
-// itself. The app downloads the author's own build, or takes a file that the player chose, and puts it on
-// the SD card, but only when the player asks.
+// itself. PKP2NX does not carry it: the player gets it from its author, and the app installs that file, but
+// only when the player asks.
 #pragma once
 
 #include <cstdint>

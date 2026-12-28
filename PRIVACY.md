@@ -20,7 +20,6 @@ Questions about privacy: open an issue on this repository.
 | What | Goes to | When | Turn it off |
 |---|---|---|---|
 | Console update check and download | `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `github-releases.githubusercontent.com` | Only when you press Check for update or Download, with Updates on | Updates is off until you turn it on (System → Updates) |
-| Link Play Support download | the same four GitHub addresses | Only when you press **Link Play Support** in Extras and confirm Download | Do not press it, or choose a file yourself |
 | Desktop app update check | `api.github.com` | Only when you press **Check for Updates** in Settings, or at each start if you switched **Check at Start** on | **Check at Start** is off until you turn it on (Settings → Updates) |
 | Desktop app update download | `github.com` release files | Only after you say Update now | Do not accept the offer |
 | Island time | Your own Cloud Islands server (`cloud_host`) | When the game goes online, if `cloud_host` is set and Testing is on | Leave `cloud_host` empty (the default) |
@@ -36,15 +35,6 @@ Questions about privacy: open an issue on this repository.
 - What is kept, and for how long: whatever GitHub keeps of its own request logs; PKP2NX keeps nothing remote.
 - Turn it off: Updates is off by default; leave it off (System → Updates).
 - Source: `src/settings/update_ui.cpp`, `src/settings/update_http.cpp`, `src/settings/update.cpp`
-
-## Link Play Support download
-- What it is for: getting ldn_mitm, the program by spacemeowx2 that Link Play over the home network needs.
-- When: only when you press **Link Play Support** in Extras and confirm **Download**. It also works with Updates off.
-- What is sent: one ordinary HTTPS request for a release file of this project, with the header `User-Agent: PKP2NX`.
-- Who runs it: GitHub.
-- What is kept, and for how long: whatever GitHub keeps of its own request logs.
-- Turn it off: do not press it, or choose a file from the SD card.
-- Source: `src/settings/game_tab.cpp` (`downloadLinkPlay`), `src/settings/update_http.cpp` (`getLinkPlay`)
 
 ## Desktop app update check and download
 - What it is for: telling you that a newer desktop app exists, and installing it if you agree.
