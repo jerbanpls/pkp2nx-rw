@@ -183,6 +183,7 @@ constexpr Work WORK[] = {
     {"movies:", "Re-encoding movies", false},
     {"nup:", "Extracting a NUP", false},
     {"build-app", "The build of PKP2NX", false},
+    {"app-update", "Downloading the update", false},
     {"saves", "Copying save backups", true},
     {"pull-logs", "Fetching the logs", true},
     {"lsfg-preview", "Checking experimental LSFG", false},

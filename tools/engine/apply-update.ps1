@@ -24,6 +24,46 @@ function Tell($m) {
         [void][System.Windows.Forms.MessageBox]::Show($m, 'PKP2NX update')
     } catch { }
 }
+# Windows moves nothing that a program has open, as a virus scanner has new files for some seconds.
+function Put($from, $to) {
+    $until = (Get-Date).AddSeconds(45)
+    while ($true) {
+        try { Move-Item -LiteralPath $from -Destination $to -ErrorAction Stop; return }
+        catch { if ((Get-Date) -gt $until) { throw } }
+        Pause-Shown 300
+    }
+}
+# The app has closed: a small window says what goes on.
+$form = $null
+$label = $null
+function Show-Words($m) {
+    if ($NoStart) { return }
+    try {
+        if (-not $script:form) {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $script:form = New-Object System.Windows.Forms.Form
+            $script:form.Text = 'PKP2NX'
+            $script:form.ClientSize = New-Object System.Drawing.Size(400, 90)
+            $script:form.FormBorderStyle = 'FixedDialog'
+            $script:form.StartPosition = 'CenterScreen'
+            $script:form.ControlBox = $false
+            $script:label = New-Object System.Windows.Forms.Label
+            $script:label.Dock = 'Fill'
+            $script:label.TextAlign = 'MiddleCenter'
+            $script:label.Font = New-Object System.Drawing.Font('Segoe UI', 11)
+            $script:form.Controls.Add($script:label)
+            $script:form.Show()
+            $script:form.Activate()
+        }
+        $script:label.Text = $m
+        [System.Windows.Forms.Application]::DoEvents()
+    } catch { }
+}
+function Pause-Shown($ms) {
+    if ($script:form) { [System.Windows.Forms.Application]::DoEvents() }
+    Start-Sleep -Milliseconds $ms
+}
+function Close-Words { if ($script:form) { $script:form.Close(); $script:form = $null } }
 try {
     if ($AppPid -gt 0) {
         Wait-Process -Id $AppPid -Timeout 120 -ErrorAction SilentlyContinue
@@ -31,7 +71,24 @@ try {
     }
     Start-Sleep -Milliseconds 500
     if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Recurse -Force }
-    Expand-Archive -LiteralPath $Zip -DestinationPath $new
+    Show-Words 'Installing the update. PKP2NX opens again in a moment.'
+    # Beside this thread, which keeps the window alive.
+    $unpack = [PowerShell]::Create().AddScript({
+        param($zip, $to)
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($zip, $to)
+    }).AddArgument($Zip).AddArgument($new)
+    $going = $unpack.BeginInvoke()
+    while (-not $going.IsCompleted) { Pause-Shown 50 }
+    [void]$unpack.EndInvoke($going)
+    # Opened again in the meantime: its folder cannot be moved until it is closed.
+    $until = (Get-Date).AddMinutes(5)
+    while (Get-Process -Name pkp2nx-gui -ErrorAction SilentlyContinue |
+           Where-Object { $_.Path -eq (Join-Path $Root 'bin\pkp2nx-gui.exe') }) {
+        if ($NoStart -or (Get-Date) -gt $until) { throw 'PKP2NX was opened again before the update was done' }
+        Show-Words 'Please close PKP2NX. The update then goes on.'
+        Pause-Shown 300
+    }
     if (-not (Test-Path -LiteralPath (Join-Path $new 'bin\pkp2nx-gui.exe'))) {
         throw 'the download has no bin\pkp2nx-gui.exe'
     }
@@ -45,14 +102,14 @@ try {
     $oldData = Join-Path $old 'bin\data'
     if ((Test-Path -LiteralPath $oldData) -and (Test-Path -LiteralPath (Join-Path $Root 'bin\data'))) {
         $kept = $old + '-kept-' + (Get-Date -Format yyyyMMdd-HHmmss)
-        Move-Item -LiteralPath $old -Destination $kept
+        Put $old $kept
         Say "older portable data kept in $kept"
     }
     foreach ($keep in 'data', 'portable.txt') {
         $from = Join-Path $old ('bin\' + $keep)
         $at = Join-Path $Root ('bin\' + $keep)
         if ((Test-Path -LiteralPath $from) -and -not (Test-Path -LiteralPath $at)) {
-            Move-Item -LiteralPath $from -Destination $at
+            Put $from $at
             Say "$keep brought back from an update that was cut off"
         }
     }
@@ -60,15 +117,15 @@ try {
     New-Item -ItemType Directory -Path $old | Out-Null
     foreach ($item in Get-ChildItem -LiteralPath $new -Force) {
         $cur = Join-Path $Root $item.Name
-        if (Test-Path -LiteralPath $cur) { Move-Item -LiteralPath $cur -Destination (Join-Path $old $item.Name) }
+        if (Test-Path -LiteralPath $cur) { Put $cur (Join-Path $old $item.Name) }
         $swapped += $item.Name
-        Move-Item -LiteralPath $item.FullName -Destination $cur
+        Put $item.FullName $cur
     }
     # The portable data and its marker come along from the old bin.
     foreach ($keep in 'data', 'portable.txt') {
         $from = Join-Path $old ('bin\' + $keep)
         if (Test-Path -LiteralPath $from) {
-            Move-Item -LiteralPath $from -Destination (Join-Path $Root ('bin\' + $keep))
+            Put $from (Join-Path $Root ('bin\' + $keep))
             $dataMoved += $keep
         }
     }
@@ -78,22 +135,24 @@ try {
     # The app's own copy of the download, which it put beside this script.
     if ((Split-Path -Parent $Zip) -eq $PSScriptRoot) { Remove-Item -LiteralPath $Zip -Force -ErrorAction SilentlyContinue }
 } catch {
+    Close-Words
     Say ("failed: " + $_)
     # The portable data goes back to the old bin first: nothing below may remove it.
     foreach ($keep in $dataMoved) {
         $at = Join-Path $Root ('bin\' + $keep)
-        if (Test-Path -LiteralPath $at) { Move-Item -LiteralPath $at -Destination (Join-Path $old ('bin\' + $keep)) }
+        if (Test-Path -LiteralPath $at) { Put $at (Join-Path $old ('bin\' + $keep)) }
     }
     foreach ($name in $swapped) {
         $cur = Join-Path $Root $name
         if (Test-Path -LiteralPath $cur) { Remove-Item -LiteralPath $cur -Recurse -Force }
         $back = Join-Path $old $name
-        if (Test-Path -LiteralPath $back) { Move-Item -LiteralPath $back -Destination $cur }
+        if (Test-Path -LiteralPath $back) { Put $back $cur }
     }
     if ($swapped.Count) { Say 'old files put back' }
     # Tests (-NoStart) have nobody to press OK: the log is enough there.
     if (-not $NoStart) { Tell ("The update did not install, and the app was left as it was (" + $_ + "). " +
           "Download the new version by hand from the release page. Details: " + $log) }
 }
+Close-Words
 if (-not $NoStart) { Start-Process -FilePath (Join-Path $Root 'bin\pkp2nx-gui.exe') }
 if (-not $ok) { exit 1 }

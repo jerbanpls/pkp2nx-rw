@@ -3,6 +3,7 @@
 # Copyright (C) 2026 PKP2NX contributors
 """Tries the finished Windows zip: first start, tools, movies, USB helper, update."""
 import os
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -66,9 +67,13 @@ def try_update(room, archive, root):
     shell = Path(os.environ["SystemRoot"], "System32/WindowsPowerShell/v1.0/powershell.exe")
 
     def update(zip_file, status):
-        room.run(shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
-                 "-Zip", zip_file, "-Root", root, "-NoStart", status=status,
-                 inside=app)
+        # As startDetached in src/gui/appupdate.cpp does it: a console without a window, and an
+        # app that still runs for a moment.
+        with subprocess.Popen([shell, "-NoProfile", "-Command", "Start-Sleep 2"]) as closing:
+            room.run(shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden",
+                     "-File", script, "-AppPid", str(closing.pid), "-Zip", zip_file, "-Root", root,
+                     "-NoStart", status=status, inside=app,
+                     flags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
 
     def files():
         # Not the script's own two folders.

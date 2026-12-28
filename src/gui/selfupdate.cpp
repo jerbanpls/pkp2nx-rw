@@ -81,6 +81,11 @@ bool busyNow(const char* what)
     if (running() == 0) {
         return false;
     }
+    if (running("app-update")) {
+        alert("The Update Is Downloading", "The app closes and starts the new version when it is done. "
+                                           "Settings, Updates shows how far it is.");
+        return true;
+    }
     alert("Update Waits",
           std::string("A copy, build or other task is running. ") + what +
               " Try again when it has finished (Settings, Updates).");
