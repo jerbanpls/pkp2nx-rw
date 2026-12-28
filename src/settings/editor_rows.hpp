@@ -7,6 +7,7 @@
 
 #include "editor.hpp"
 
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <utility>
@@ -76,8 +77,13 @@ class Rows : public Page
         return cell;
     }
 
+    // The row that is chosen now, else the one that was pressed last time. The page scrolls to what
+    // this gives, so it must follow the focus.
     brls::View* getDefaultFocus() override
     {
+        brls::View* const chosen = brls::Application::getCurrentFocus();
+        if (std::find(rows.begin(), rows.end(), chosen) != rows.end())
+            return chosen;
         const auto last = editor.place.find(topic);
         if (last == editor.place.end() || last->second >= static_cast<int>(rows.size()))
             return Page::getDefaultFocus();
