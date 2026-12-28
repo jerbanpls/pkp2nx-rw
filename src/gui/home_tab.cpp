@@ -224,7 +224,10 @@ Now copyNow(const GameState& g)
                      errorText(saves) + "\nSo the copy did not start. You can switch this off on the Saves page.",
                      {"Try Again", [folder] { startCopy(folder, "copy", false); }},
                      {"Open Saves", [] { goTo(Screen::Saves); }});
-    if (failed(last))
+    // A connection that failed is told above, as long as it is the one that is chosen.
+    const std::string& why = last.trouble.code;
+    const bool connection  = why == "no_card" || why == "lost" || why == "card_locked";
+    if (failed(last) && !connection)
         return wrong("The Copy Stopped", errorText(last),
                      {"Try Again", [folder] { startCopy(folder, "copy", false); }}, details(folder));
 
@@ -327,7 +330,7 @@ Now prepareNow(const GameState& g, const std::string& step)
                     details(folder));
     // After an update only the title is made anew, from what is here.
     if (step == "nsp" && g.done("shaders"))
-        return next("Make " + g.name() + "'s title again",
+        return next("Make " + g.name() + "'s Title Again",
                     "PKP2NX or the icon changed since it was made. This takes about a minute.",
                     {"Make the Title", go.act}, details(folder));
     return next("Prepare " + g.name(),

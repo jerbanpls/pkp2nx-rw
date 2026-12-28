@@ -567,11 +567,16 @@ CopyState::CopyState(const json::Value& state, bool otherCard)
     all    = known && parts.size() > 0;
     starts = known;
     for (size_t i = 0; i < parts.size(); i++) {
-        const std::string status = parts[i]["status"].str();
+        const std::string id = parts[i]["id"].str();
+        std::string status   = parts[i]["status"].str();
+        // The pack is gone from this computer, and the console keeps its copy: nothing to do.
+        if (!otherCard && id == "movies" && status == "missing" && state["movies"]["status"].str() == "complete") {
+            status = "copied";
+        }
         if (!otherCard) {
-            add(parts[i]["id"].str(), status, parts[i]["title"].str());
+            add(id, status, parts[i]["title"].str());
         } else if (status != "removed") { // what is missing here cannot be sent there either
-            add(parts[i]["id"].str(), status == "missing" ? status : "never", "");
+            add(id, status == "missing" ? status : "never", "");
         }
     }
 }

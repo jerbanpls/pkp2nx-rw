@@ -1697,7 +1697,9 @@ class CopyStep : public GameStep
             l.main = 1;
         }
         if (run.ended) {
-            l.note = run.is("remove:") ? removedText(run.task) : copiedText(g, run.key);
+            l.note = run.is("remove:")       ? removedText(run.task)
+                     : onOtherCard(g.folder) ? "This is another SD card than the one copied to last."
+                                             : copiedText(g, run.key);
         }
     }
 
@@ -1760,16 +1762,17 @@ class CopyStep : public GameStep
             }
         }
         const bool dumpChosen = !g.local["exefs"].str().empty();
+        const bool other      = onOtherCard(g.folder); // the notes are about the card before
         for (size_t i = 0; i < lines.size(); i++) {
-            fillPart(lines[i], all[i], ids[i], dumpChosen);
+            const std::string status = all[i]["status"].str();
+            fillPart(lines[i], all[i], other && status != "missing" ? "never" : status, ids[i], dumpChosen);
         }
         showIf(parts, !lines.empty());
     }
 
-    static void fillPart(ListLine& line, const json::Value& part, const std::string& id,
-                         bool dumpChosen)
+    static void fillPart(ListLine& line, const json::Value& part, const std::string& status,
+                         const std::string& id, bool dumpChosen)
     {
-        const std::string status = part["status"].str();
         uint32_t sign            = glyph::TODO;
         NVGcolor c               = color::text3();
         std::string say;

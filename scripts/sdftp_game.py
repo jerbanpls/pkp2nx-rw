@@ -187,9 +187,10 @@ def check_swap_targets(profile):
         print("%d edited shader(s) are not in this shader pack: the settings for them do nothing until "
               "the pack is built again. The game runs as before." % edits)
     if missing:
+        print("Shaders that are not in %s: %s" % (folder, ", ".join(sorted(missing))))
         die("the shader pack is from an older version of PKP2NX: %d shader(s) that this version needs "
-            "are not in it. Build the shader pack again (Every Step, Shader Pack), then copy again. "
-            "Missing in %s: %s" % (len(missing), folder, ", ".join(sorted(missing))))
+            "are not in it. Build the shader pack again (Every Step, Shader Pack), then copy again."
+            % len(missing))
 
 
 def beside_pack(prof, name, required):
