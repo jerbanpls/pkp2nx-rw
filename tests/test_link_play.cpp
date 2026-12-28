@@ -22,7 +22,7 @@ static void put(fs::path p, const char* s) { fs::create_directories(p.parent_pat
 static std::string get(fs::path p) { std::ifstream f(p, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
 int main(int, char** v)
 {
-    const std::string from = v[2];
+    const std::string from = get(fs::path(v[2]) / "exefs.nsp"), own = "PFS0" + std::string(2000, 'x');
     root = std::string(v[1]) + "/pkp2nx"; programs = std::string(v[1]) + "/contents";
     const fs::path us = fs::path(programs) / "4200000000000010", part = us.string() + ".new", other = fs::path(programs) / "00FF0000636C6BFF";
     put(other / "exefs.nsp", "x"); put(other / "flags/boot2.flag", "");
@@ -31,7 +31,7 @@ int main(int, char** v)
     assert(linkPlayFits(0x010C03) && !linkPlayFits(0x010C02) && !linkPlayFits(0x010D00) && !linkPlayFits(0));
     assert(linkPlayState() == LinkPlay::Off && !removeLinkPlay().empty());
     assert(installLinkPlay(from, kept).empty() && kept.empty() && linkPlayState() == LinkPlay::Ours);
-    assert(get(us / "exefs.nsp") == get(fs::path(from) / "exefs.nsp") && fs::exists(us / "toolbox.json") && !fs::exists(part));
+    assert(get(us / "exefs.nsp") == from && fs::exists(us / "toolbox.json") && !fs::exists(part));
     assert(removeLinkPlay().empty() && !fs::exists(us) && linkPlayState() == LinkPlay::Off);
 
     // another version: kept whole, twice under two names, and never deleted by us
@@ -46,9 +46,15 @@ int main(int, char** v)
     // what a cut-off install left behind does no harm
     fs::remove_all(us); put(part / "exefs.nsp", "half"); assert(linkPlayState() == LinkPlay::Off);
     assert(installLinkPlay(from, kept).empty() && linkPlayState() == LinkPlay::Ours && !fs::exists(part));
-    // a damaged file in the app changes nothing
-    put(fs::path(v[1]) / "bad/exefs.nsp", "bad"); put(fs::path(v[1]) / "bad/toolbox.json", "{}");
-    assert(!installLinkPlay(std::string(v[1]) + "/bad", kept).empty() && linkPlayState() == LinkPlay::Ours);
+    // what is no program changes nothing
+    for (const std::string& bad : {std::string(), std::string("PFS0"), std::string(5000, 'x'), "PFS0" + std::string(5 << 20, 'x')})
+        assert(!installLinkPlay(bad, kept).empty() && linkPlayState() == LinkPlay::Ours && get(us / "exefs.nsp") == from);
+    // a version that the player chose: from the folder for it, and removed like ours
+    assert(linkPlayTested(from) && !linkPlayTested(own) && linkPlayFiles().empty());
+    put(fs::path(linkPlayFolder()) / "b.nsp", own.c_str()); put(fs::path(linkPlayFolder()) / "a.nsp", "x"); put(fs::path(linkPlayFolder()) / "note.txt", "x");
+    assert((linkPlayFiles() == std::vector<std::string>{"a.nsp", "b.nsp"}) && readLinkPlayFile("b.nsp") == own && readLinkPlayFile("none.nsp").empty());
+    assert(installLinkPlay(own, kept).empty() && get(us / "exefs.nsp") == own && linkPlayState() == LinkPlay::Ours && removeLinkPlay().empty() && !fs::exists(us));
+    assert(installLinkPlay(from, kept).empty());
     // a file of the player's own stays when ours goes
     put(us / "own.txt", "mine"); assert(removeLinkPlay().empty() && get(us / "own.txt") == "mine" && !fs::exists(us / "exefs.nsp"));
     // the card takes no writes: the version that is there still starts

@@ -8,7 +8,7 @@ extern "C" {
 #include "o2n/codec.h"
 }
 
-#include <cstring>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -18,8 +18,12 @@ namespace fs = std::filesystem;
 
 namespace
 {
-// SHA-256 of third_party/ldn_mitm/exefs.nsp
+// SHA-256 of exefs.nsp in the author's nightly build of 2026-12-27
 constexpr const char* PROGRAM_SHA = "1a7bb57e1afe995ea0ad32ac72411ef73bc1387ff4ccf9e6dcbb6fb20530e83e";
+// Beside the program, so that the app removes only what it installed.
+constexpr const char* MARK = "installed-by-pkp2nx.txt";
+constexpr const char* TOOLBOX = "{\n    \"name\": \"ldn_mitm\",\n    \"tid\": \"4200000000000010\",\n    \"requires_reboot\": true\n}\n";
+constexpr size_t LARGEST = 4 * 1024 * 1024;
 constexpr uint32_t TESTED[] = {0x010C03}; // Atmosphere 1.12.3
 
 fs::path folder()
@@ -34,7 +38,9 @@ bool read(const fs::path& file, std::string& data)
     return in.good() || in.eof();
 }
 
-bool isOurs(const std::string& data)
+} // namespace
+
+bool o2n::ui::linkPlayTested(const std::string& data)
 {
     uint8_t digest[32];
     o2n_sha256(data.data(), data.size(), digest);
@@ -44,6 +50,9 @@ bool isOurs(const std::string& data)
             words += "0123456789abcdef"[half];
     return words == PROGRAM_SHA;
 }
+
+namespace
+{
 
 bool write(const fs::path& file, const std::string& data)
 {
@@ -87,23 +96,50 @@ o2n::ui::LinkPlay o2n::ui::linkPlayState()
     std::error_code e;
     if (!fs::exists(folder() / "exefs.nsp", e) || !fs::exists(folder() / "flags" / "boot2.flag", e))
         return LinkPlay::Off;
-    std::string data;
-    return read(folder() / "exefs.nsp", data) && isOurs(data) ? LinkPlay::Ours : LinkPlay::Another;
+    return fs::exists(folder() / MARK, e) ? LinkPlay::Ours : LinkPlay::Another;
 }
 
-std::string o2n::ui::installLinkPlay(const std::string& from, std::string& kept)
+std::string o2n::ui::linkPlayFolder()
+{
+    return (fs::path(o2n_ui_root()) / "ldn_mitm").string();
+}
+
+std::vector<std::string> o2n::ui::linkPlayFiles()
+{
+    std::vector<std::string> names;
+    std::error_code e;
+    fs::create_directories(linkPlayFolder(), e);
+    for (fs::directory_iterator at(linkPlayFolder(), e), end; !e && at != end; at.increment(e))
+        if (at->path().extension() == ".nsp")
+            names.push_back(at->path().filename().string());
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+std::string o2n::ui::readLinkPlayFile(const std::string& name)
+{
+    const fs::path file = fs::path(linkPlayFolder()) / name;
+    std::error_code e;
+    const auto size = fs::file_size(file, e);
+    std::string program;
+    if (e || size > LARGEST || !read(file, program))
+        program.clear();
+    return program;
+}
+
+std::string o2n::ui::installLinkPlay(const std::string& program, std::string& kept)
 {
     kept.clear();
-    std::string program, toolbox;
-    if (!read(fs::path(from) / "exefs.nsp", program) || !isOurs(program) || !read(fs::path(from) / "toolbox.json", toolbox))
-        return "The file in this app is damaged. Install the app again.";
+    if (program.size() < 1024 || program.size() > LARGEST || program.compare(0, 4, "PFS0") != 0)
+        return "This is not an ldn_mitm program file. Nothing was changed.";
 
     const fs::path to = folder(), part = to.string() + ".new";
     std::error_code e;
     // Complete beside the old one first: until the last step the console starts what it started before.
     fs::remove_all(part, e);
     fs::create_directories(part / "flags", e);
-    if (e || !write(part / "exefs.nsp", program) || !write(part / "toolbox.json", toolbox) || !write(part / "flags" / "boot2.flag", ""))
+    if (e || !write(part / "exefs.nsp", program) || !write(part / "toolbox.json", TOOLBOX) ||
+        !write(part / MARK, linkPlayTested(program) ? "tested version\n" : "own version\n") || !write(part / "flags" / "boot2.flag", ""))
     {
         fs::remove_all(part, e);
         return "Could not write to the SD card. Nothing was changed.";
@@ -136,10 +172,10 @@ std::string o2n::ui::installLinkPlay(const std::string& from, std::string& kept)
 std::string o2n::ui::removeLinkPlay()
 {
     if (linkPlayState() != LinkPlay::Ours)
-        return "This version is not from PKP2NX, so it stays.";
+        return "PKP2NX did not install this version, so it stays.";
     std::error_code e;
     fs::remove(folder() / "flags" / "boot2.flag", e); // first: without it nothing starts any more
-    for (const char* name : {"flags", "exefs.nsp", "toolbox.json"})
+    for (const char* name : {"flags", "exefs.nsp", "toolbox.json", MARK})
         fs::remove(folder() / name, e);
     fs::remove(folder(), e);
     o2n_ui_card_flush();

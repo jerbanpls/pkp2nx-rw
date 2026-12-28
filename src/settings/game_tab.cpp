@@ -15,6 +15,7 @@
 #include "../save_editor/save_fields.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <functional>
@@ -568,42 +569,105 @@ class GameTab : public Page
                 cell->setDetailText(now == LinkPlay::Ours ? "Remove" : now == LinkPlay::Another ? "Replace" : "Install");
             },
             [] {
-                static const std::string what = "Link Play over your home network needs ldn_mitm by spacemeowx2. ";
-                switch (linkPlayState())
-                {
-                    case LinkPlay::Ours: return Remark{what + "It is installed and starts with the console", false};
-                    case LinkPlay::Another: return Remark{what + "A different version is installed", false};
-                    default: return Remark{what + "It is not installed", false};
-                }
+                const LinkPlay now = linkPlayState();
+                return Remark{std::string("Link Play over your home network needs ldn_mitm, a program by spacemeowx2. ") +
+                                  (now == LinkPlay::Ours      ? "It is installed and starts with the console."
+                                   : now == LinkPlay::Another ? "A version that PKP2NX did not install is on the SD card."
+                                                              : "It is not installed.") +
+                                  " All versions and the source code: github.com/spacemeowx2/ldn_mitm",
+                              false};
             });
     }
 
     void changeLinkPlay()
     {
-        static const std::string restart = " Restart the console for this to take effect.";
-        const LinkPlay now = linkPlayState();
-        if (now == LinkPlay::Ours)
-            return confirm("Remove ldn_mitm from the SD card? Link Play over your home network stops working." + restart, "Remove", [this] {
-                const std::string wrong = removeLinkPlay();
-                alert(wrong.empty() ? "Link Play Support Removed" : "Couldn't Remove", wrong.empty() ? "Restart the console now." : wrong);
-                showAll();
-            });
+        if (linkPlayState() == LinkPlay::Ours)
+            return confirm("Remove ldn_mitm from the SD card? Link Play over your home network stops working. Restart the console afterward.",
+                           "Remove", [this] {
+                               const std::string wrong = removeLinkPlay();
+                               alert(wrong.empty() ? "Link Play Support Removed" : "Couldn't Remove", wrong.empty() ? "Restart the console now." : wrong);
+                               showAll();
+                           });
         if (!linkPlayFits(o2n_ui_atmosphere()))
-            return alert("Not Tested With Your Atmosphere",
-                         "This ldn_mitm was tested with Atmosphere 1.12.3 only. With another version, the console may not start, so nothing "
-                         "was installed.");
-        confirm(std::string(now == LinkPlay::Another ? "Replace the ldn_mitm on the SD card with the version by spacemeowx2? The old one is kept as a backup."
-                                                     : "Install ldn_mitm by spacemeowx2? It is a small program that starts with the console and runs all the time.") +
-                    restart,
-                now == LinkPlay::Another ? "Replace" : "Install", [this] {
-                    std::string kept;
-                    const std::string wrong = installLinkPlay(BRLS_ASSET("link-play"), kept);
-                    if (!wrong.empty())
-                        alert("Couldn't Install", wrong);
-                    else
-                        alert("Link Play Support Installed", "Restart the console now." + (kept.empty() ? "" : " The old version is in " + kept + "."));
-                    showAll();
-                });
+            return confirm("The version that PKP2NX downloads was tested with Atmosphere 1.12.3 only. With yours, the console may not start. "
+                           "You can choose a version that is made for your Atmosphere.",
+                           "Choose a File", [this] { chooseLinkPlayFile(); });
+        confirm("Download ldn_mitm by spacemeowx2? It is a small program that starts with the console and runs all the time. A version that is "
+                "already there is kept as a backup.",
+                "Download", [this] { downloadLinkPlay(); });
+    }
+
+    // The author's own file, which every release of PKP2NX carries, as his downloads need an account.
+    void downloadLinkPlay()
+    {
+        static std::atomic_bool running{false};
+        if (running.exchange(true))
+            return;
+        toast("Downloading...");
+        brls::async([this, alive = alive] {
+            auto program = std::make_shared<std::string>();
+            std::string wrong;
+#ifdef PKP_SWITCH_UPDATE
+            try
+            {
+                swupd::cancelled = false;
+                swupd::getLinkPlay(*program);
+            }
+            catch (const std::exception& e)
+            {
+                wrong = e.what();
+            }
+#else
+            wrong = "This build has no downloads.";
+#endif
+            if (wrong.empty() && !linkPlayTested(*program))
+                wrong = "The file is not the one that was tested.";
+            brls::sync([this, alive, program, wrong] {
+                running = false;
+                if (!*alive)
+                    return;
+                if (wrong.empty())
+                    return finishLinkPlay(*program);
+                confirm("The download did not work: " + wrong + " You can choose a file yourself.", "Choose a File", [this] { chooseLinkPlayFile(); });
+            });
+        });
+    }
+
+    void chooseLinkPlayFile()
+    {
+        const std::vector<std::string> files = linkPlayFiles();
+        if (files.empty())
+            return alert("No File Yet", "1. On a computer, get ldn_mitm from github.com/spacemeowx2/ldn_mitm. Take the version for your Atmosphere.\n"
+                                        "2. In it, find exefs.nsp in the folder atmosphere/contents/4200000000000010.\n"
+                                        "3. Copy that file to " + linkPlayFolder() + " on the SD card, then come back here.");
+        auto chosen = std::make_shared<int>(-1);
+        auto* list = new brls::Dropdown(
+            "Choose a File", files, [chosen](int number) { *chosen = number; }, 0, [this, alive = alive, chosen, files](int) {
+                if (*alive && *chosen >= 0)
+                    askOwnLinkPlay(files[static_cast<size_t>(*chosen)]);
+            });
+        brls::Application::pushActivity(new brls::Activity(list));
+    }
+
+    void askOwnLinkPlay(const std::string& name)
+    {
+        const std::string program = readLinkPlayFile(name);
+        if (linkPlayTested(program) && linkPlayFits(o2n_ui_atmosphere()))
+            return finishLinkPlay(program);
+        confirm("PKP2NX was not tested with this file. If it does not fit your Atmosphere version, the console may not start until you delete the "
+                "folder atmosphere/contents/4200000000000010 on a computer. Install it?",
+                "Install", [this, program] { finishLinkPlay(program); });
+    }
+
+    void finishLinkPlay(const std::string& program)
+    {
+        std::string kept;
+        const std::string wrong = installLinkPlay(program, kept);
+        if (wrong.empty())
+            alert("Link Play Support Installed", "Restart the console now." + (kept.empty() ? std::string() : " The old version is in " + kept + "."));
+        else
+            alert("Couldn't Install", wrong);
+        showAll();
     }
 
     // In mods.ini: the mods read it, not the runtime.

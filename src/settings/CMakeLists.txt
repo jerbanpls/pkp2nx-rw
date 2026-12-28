@@ -94,8 +94,6 @@ if(PLATFORM_DESKTOP)
     o2n_copy(copy "${O2N_PLEX}" font/switch_icons.ttf)
 endif()
 
-o2n_copy(copy_directory "${O2N_ROOT}/third_party/ldn_mitm" link-play) # link_play.cpp installs it
-
 set(O2N_LICENSE_PARTS settings)
 if(PLATFORM_DESKTOP AND MINGW)
     list(APPEND O2N_LICENSE_PARTS windows-mingw)
