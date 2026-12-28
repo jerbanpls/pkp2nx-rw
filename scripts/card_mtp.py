@@ -204,12 +204,14 @@ class GioWay(WholeFileWay):
         self.remove(part)
         if base == 0 and size == os.path.getsize(local):
             self.upload(local, part)
+            progress(size)
             return
         self.room(size, "a part of %s" % posixpath.basename(part))
         with work_folder("o2n-part-", self.tmpdir) as tmp:
             piece = os.path.join(tmp, "part")
             cut_out(local, base, size, piece)
             self.upload(piece, part)
+        progress(size)
 
     def upload(self, local, part):
         done = gio("copy", local, self.own(part), check=False)
