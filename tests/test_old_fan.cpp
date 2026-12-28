@@ -10,7 +10,7 @@
 #include <fstream>
 #include <string>
 namespace fs=std::filesystem; static std::string root; static int stops;
-extern "C" const char* o2n_ui_fan_programs(void){return root.c_str();}
+extern "C" const char* o2n_ui_programs(void){return root.c_str();}
 extern "C" void o2n_ui_fan_stop(void){++stops;}
 using o2n::ui::OldFanProgram; using o2n::ui::removeOldFanProgram;
 static void w(fs::path p){fs::create_directories(p.parent_path()); std::ofstream(p)<<"x";}

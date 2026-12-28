@@ -12,7 +12,7 @@ namespace fs = std::filesystem;
 o2n::ui::OldFanProgram o2n::ui::removeOldFanProgram()
 {
     // The console starts what stands here (Atmosphere): a folder for each program, named by its ID.
-    const fs::path ours = fs::path(o2n_ui_fan_programs()) / "00FF0000504B4650";
+    const fs::path ours = fs::path(o2n_ui_programs()) / "00FF0000504B4650";
     std::error_code e;
     if (!fs::exists(ours, e))
         return OldFanProgram::NotThere;

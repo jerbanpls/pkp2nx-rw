@@ -6,7 +6,9 @@
 #include "games.hpp"
 #include "kit.hpp"
 #include "langpack.hpp"
+#include "link_play.hpp"
 #include "mods_file.hpp"
+#include "platform.h"
 #include "save_steps.hpp"
 #include "screens.hpp"
 #include "update.hpp"
@@ -547,6 +549,61 @@ class GameTab : public Page
         addSwitch("Console Language", &O2nConfig::system_language,
                   always("Starts the game in the language your console is set to, if the game has it"));
         addModTabs();
+        addLinkPlay();
+    }
+
+    void addLinkPlay()
+    {
+        add({section("Link Play")});
+        auto* cell = new brls::DetailCell();
+        cell->setText("Link Play Support");
+        cell->registerClickAction([this](brls::View*) {
+            changeLinkPlay();
+            return true;
+        });
+        addSetting(
+            cell,
+            [cell](bool) {
+                const LinkPlay now = linkPlayState();
+                cell->setDetailText(now == LinkPlay::Ours ? "Remove" : now == LinkPlay::Another ? "Replace" : "Install");
+            },
+            [] {
+                static const std::string what = "Link Play over your home network needs ldn_mitm by spacemeowx2. ";
+                switch (linkPlayState())
+                {
+                    case LinkPlay::Ours: return Remark{what + "It is installed and starts with the console", false};
+                    case LinkPlay::Another: return Remark{what + "A different version is installed", false};
+                    default: return Remark{what + "It is not installed", false};
+                }
+            });
+    }
+
+    void changeLinkPlay()
+    {
+        static const std::string restart = " Restart the console for this to take effect.";
+        const LinkPlay now = linkPlayState();
+        if (now == LinkPlay::Ours)
+            return confirm("Remove ldn_mitm from the SD card? Link Play over your home network stops working." + restart, "Remove", [this] {
+                const std::string wrong = removeLinkPlay();
+                alert(wrong.empty() ? "Link Play Support Removed" : "Couldn't Remove", wrong.empty() ? "Restart the console now." : wrong);
+                showAll();
+            });
+        if (!linkPlayFits(o2n_ui_atmosphere()))
+            return alert("Not Tested With Your Atmosphere",
+                         "This ldn_mitm was tested with Atmosphere 1.12.3 only. With another version, the console may not start, so nothing "
+                         "was installed.");
+        confirm(std::string(now == LinkPlay::Another ? "Replace the ldn_mitm on the SD card with the version by spacemeowx2? The old one is kept as a backup."
+                                                     : "Install ldn_mitm by spacemeowx2? It is a small program that starts with the console and runs all the time.") +
+                    restart,
+                now == LinkPlay::Another ? "Replace" : "Install", [this] {
+                    std::string kept;
+                    const std::string wrong = installLinkPlay(BRLS_ASSET("link-play"), kept);
+                    if (!wrong.empty())
+                        alert("Couldn't Install", wrong);
+                    else
+                        alert("Link Play Support Installed", "Restart the console now." + (kept.empty() ? "" : " The old version is in " + kept + "."));
+                    showAll();
+                });
     }
 
     // In mods.ini: the mods read it, not the runtime.

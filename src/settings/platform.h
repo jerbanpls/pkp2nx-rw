@@ -53,11 +53,11 @@ O2nUiIcon o2n_ui_icon_compare(uint64_t tid);
 /* Makes the HOME menu forget all icons and names, so that it reads them again. */
 uint32_t o2n_ui_icon_cache_clear(void);
 
-/* ---- The fan program of PKP1.4.1 (fan.cpp) ---- */
-
+/* The console's Atmosphere version, 0x010203 for 1.2.3; 0 when it is not known. */
+uint32_t o2n_ui_atmosphere(void);
 /* The folder with the programs that the console starts by itself. */
-const char *o2n_ui_fan_programs(void);
-/* Ends that program. */
+const char *o2n_ui_programs(void);
+/* Ends the fan program of PKP1.4.1 (fan.cpp). */
 void o2n_ui_fan_stop(void);
 
 /* ---- A game's save (platform_*_saves.c) ---- */

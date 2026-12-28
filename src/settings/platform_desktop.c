@@ -56,9 +56,14 @@ uint32_t o2n_ui_icon_cache_clear(void)
     return 0;
 }
 
-const char *o2n_ui_fan_programs(void)
+const char *o2n_ui_programs(void)
 {
     return told("O2N_UI_PROGRAMS", "./sd/atmosphere/contents");
+}
+
+uint32_t o2n_ui_atmosphere(void)
+{
+    return (uint32_t)strtoul(told("O2N_UI_ATMOSPHERE", "0x010C03"), NULL, 16);
 }
 
 void o2n_ui_fan_stop(void)
