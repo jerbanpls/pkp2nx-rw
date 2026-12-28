@@ -394,6 +394,15 @@ class GameTab : public Page
         add({banner});
     }
 
+    // Only a copy from the computer brings a new game.ini; one from before PKP1.4.2 has fewer upscalers.
+    bool olderList() const
+    {
+        const auto* end = info->option + info->option_count;
+        return info->upscale_group[0] && std::none_of(info->option, end, [this](const auto& o) {
+            return o.name == std::string(info->upscale_group) + ":sgsr";
+        });
+    }
+
     void addGraphics()
     {
         add({section("Main Settings"),
@@ -406,6 +415,11 @@ class GameTab : public Page
         {
             addRow("3D Resolution", render);
             addRow("Upscaling", {O2N_ROW_UPSCALING});
+            if (olderList())
+                add({card({note("SGSR 1 and Catmull-Rom are missing here. Updates on the console do not add new "
+                                "choices to this page. To get them, copy the game to the console once more with "
+                                "the PKP2NX app on your computer.",
+                                17.0f)})});
         }
         addRow("FPS Limit", {O2N_ROW_FPS});
         if (sized && o2n_row_state(info, &cfg, &floor).shown)
