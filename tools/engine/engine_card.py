@@ -85,11 +85,12 @@ def with_card(via, work_on):
             raise core.Failure("lost", "The connection to the console broke.",
                                "Nothing that was on it is damaged. Check that it is awake and has a "
                                "good connection, then try again: a copy goes on where it stopped.")
+        code = "no_card" if card.gone() else "card_locked" if card.locked() else "card_error"
         if isinstance(e, sd.o2n_card.CardError):
-            raise core.Failure("card_error", core.redact(str(e)))
+            raise core.Failure(code, core.redact(str(e)))
         why = card.refusal(e)
         if why:
-            raise core.Failure("card_error", core.redact(why), _way_help((via or "ftp").strip()))
+            raise core.Failure(code, core.redact(why), _way_help((via or "ftp").strip()))
         raise
     finally:
         with contextlib.suppress(Exception):

@@ -18,7 +18,8 @@ namespace
 struct
 {
     std::string chosen;
-    bool good = false;
+    bool good   = false;
+    bool locked = false;
 } g_last;
 
 std::string chosenNow()
@@ -36,10 +37,13 @@ void note(const std::string& key)
     if (t.running || !t.ran)
         return;
     const std::string& code = t.trouble.code;
-    const bool broke        = code == "no_card" || code == "card_error" || code == "lost";
-    const bool testFailed   = key == "card" && code != "stopped"; // whatever it was: the page says it
+    const bool locked       = code == "card_locked" || (t.ok && t.result["locked"].truthy());
+    const bool broke        = code == "no_card" || code == "lost" || locked;
+    const bool testFailed   = key == "card" && !t.ok && code != "stopped"; // whatever it was: the page says it
     if (t.ok || broke || testFailed)
-        g_last = {chosenNow(), t.ok};
+        g_last = {chosenNow(), t.ok && !locked, locked};
+    else if (!g_last.good)
+        g_last = {}; // it failed for a reason of its own, which must not pass for the old one
 }
 
 } // namespace
@@ -97,6 +101,16 @@ Reach gui::consoleReach()
     return g_last.good ? Reach::Good : Reach::Bad;
 }
 
+bool gui::cardLocked() { return consoleReach() == Reach::Bad && g_last.locked; }
+
+std::string& gui::lastCardFolder()
+{
+    static std::string folder;
+    if (connectionWay() == "folder")
+        folder = settings().via;
+    return folder;
+}
+
 std::string gui::reachText()
 {
     const std::string way = connectionWay();
@@ -106,7 +120,8 @@ std::string gui::reachText()
     case Reach::NotSet: return "No connection set up";
     case Reach::Good:
         return folder ? "SD card found" : way == "usb" ? "Switch connected by USB" : "Switch connected over Wi-Fi";
-    case Reach::Bad: return folder ? "SD card not found" : "Switch not found";
+    case Reach::Bad:
+        return cardLocked() ? "SD card is locked" : folder ? "SD card not found" : "Switch not found";
     case Reach::Unknown: break;
     }
     return cardBusy() ? "Connecting\u2026" : "Connection not tested yet";

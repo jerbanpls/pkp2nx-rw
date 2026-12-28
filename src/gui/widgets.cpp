@@ -110,7 +110,10 @@ std::string gui::sentence(const std::string& s)
         out.pop_back();
     if (out.empty())
         return out;
-    if (out[0] >= 'a' && out[0] <= 'z')
+    // A file's name in front stays as it is.
+    const std::string first = out.substr(0, out.find(' '));
+    const bool isName       = first.find_first_of("._/\\") < first.size() - 1;
+    if (!isName && out[0] >= 'a' && out[0] <= 'z')
         out[0] = static_cast<char>(out[0] - ('a' - 'A'));
     char last = out.back();
     if (last != '.' && last != '?' && last != '!' && last != ':' && last != ')')

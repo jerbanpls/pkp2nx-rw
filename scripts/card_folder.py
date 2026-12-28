@@ -117,7 +117,10 @@ class FolderWay(Card):
             with tempfile.TemporaryFile(prefix="o2n-", dir=self.root):
                 return False
         except OSError as error:
-            return error.errno != errno.ENOSPC  # a full card is no locked one
+            return error.errno in (errno.EROFS, errno.EACCES, errno.EPERM)
+
+    def gone(self):
+        return not os.path.isdir(self.root)
 
     def refusal(self, error):
         named = isinstance(error, OSError) and isinstance(error.filename, str) and \

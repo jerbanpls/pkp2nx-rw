@@ -34,8 +34,6 @@ class ConsoleTab : public brls::Box
     ConsoleTab() : brls::Box(brls::Axis::COLUMN)
     {
         mode = connectionWay();
-        if (mode == "folder")
-            rememberedFolder = settings().via;
 
         const desk::Page page(this);
         desk::PageHead head(page.header, "Connection");
@@ -56,7 +54,7 @@ class ConsoleTab : public brls::Box
     // The way chosen on this page. "folder" with no folder yet is saved as FTP, so the setting
     // alone does not say it.
     std::string mode;
-    std::string rememberedFolder;
+    std::string& rememberedFolder = lastCardFolder();
 
     desk::Segmented* modeSeg  = nullptr;
     desk::Stack* modeStack    = nullptr;
@@ -309,8 +307,7 @@ class ConsoleTab : public brls::Box
             const bool locked = cardT.result["locked"].truthy();
             if (locked)
             {
-                msg = "The SD card is locked, so nothing can be copied to it. Check the small switch on "
-                      "the card or its adapter, or this computer's rights for the folder.";
+                msg = "The SD card is locked. Check its small switch, or your rights for this folder.";
             }
             else if (cardUsedSince(cardT.finished))
             {

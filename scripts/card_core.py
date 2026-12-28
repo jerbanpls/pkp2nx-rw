@@ -178,6 +178,10 @@ class Card:
         """Whether the card is known to take no files."""
         return False
 
+    def gone(self):
+        """Whether the card is known to be away."""
+        return False
+
     def reconnect(self):
         """Opens a lost connection again."""
 

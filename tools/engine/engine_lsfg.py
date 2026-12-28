@@ -51,8 +51,10 @@ def _run(tool, *params):
 
 
 def _is_the_dll(path):
-    return path.is_file() and path.name.lower() == "lossless.dll" \
-        and 0 < path.stat().st_size <= DLL_LIMIT
+    if not (path.is_file() and path.name.lower() == "lossless.dll" and path.stat().st_size <= DLL_LIMIT):
+        return False
+    with open(path, "rb") as f:
+        return f.read(2) == b"MZ"  # a program file of Windows at all
 
 
 def _drop_work(private, but=None):

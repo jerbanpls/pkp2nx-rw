@@ -18,6 +18,7 @@ bool addressFromEnv();       // no address is chosen, but the checkout's .env ha
 // What is missing before the console can be reached that way; empty when it can be tried.
 std::string connectionMissing(const std::string& way, const std::string& folder);
 std::string consoleReason(); // the same for what is chosen
+std::string& lastCardFolder(); // the card's folder, kept while another way is chosen
 
 enum class Reach
 {
@@ -27,6 +28,7 @@ enum class Reach
     Bad,
 };
 Reach consoleReach();
+bool cardLocked();       // Bad, because the card in this computer takes no files
 std::string reachText(); // in a few words, for the top of the window
 
 void watchConnection(); // once, at the start: follows every task that uses the console

@@ -143,6 +143,7 @@ Deed details(const std::string& folder)
 // Chooses another way to the console and shows its page, which says what that needs.
 void takeWay(const std::string& way)
 {
+    lastCardFolder(); // kept, for the way back
     settings().via = way == "ftp" ? "" : way;
     saveSettings();
     refreshDoctor();
@@ -188,7 +189,9 @@ Now notAnswering(const std::string& folder)
         else
             startTask("card", {"card"});
     };
-    Now now = wrong(connectionWay() == "folder" ? "Your SD Card Isn't There" : "Your Switch Isn't Answering",
+    Now now = wrong(cardLocked()                  ? "Your SD Card Is Locked"
+                    : connectionWay() == "folder" ? "Your SD Card Isn't There"
+                                                  : "Your Switch Isn't Answering",
                     again ? "The copy is not complete. Check these three things, then try again: it goes on with "
                             "what is missing."
                           : "Check these three things, then try again.",
@@ -239,6 +242,11 @@ Now copyNow(const GameState& g)
     }
     // None changed: they are what a copy that was cut short has not sent yet.
     const int parts       = g.copy.sendable + (g.copy.title ? 1 : 0);
+    if (g.copy.any && !parts)
+        return next("Something Is Missing on This PC",
+                    "What is here is on your Switch already, but a part of " + name + " is no longer on this PC. "
+                    "See Every Step shows which one to make again.",
+                    details(folder));
     const std::string say = !g.copy.any ? "Everything is ready."
                             : std::to_string(parts) + (parts == 1 ? " part" : " parts") +
                                   (g.copy.stale.empty() ? " still to copy. It goes on where it stopped."

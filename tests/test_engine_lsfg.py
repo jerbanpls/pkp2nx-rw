@@ -3,6 +3,7 @@
 """The app's side of the LSFG cache (tools/engine/engine_lsfg.py) with made-up
 tools: what the player is told, and that no work folder is left over."""
 import contextlib
+import errno
 import os
 from pathlib import Path
 import sys
@@ -71,6 +72,10 @@ class Lsfg(unittest.TestCase):
         second = lsfg.cmd_lsfg_preview(["dll", str(self.dll)])["dir"]
         self.assertEqual(set(self.private.iterdir()), {own, Path(second).parent})
 
+    def test_a_text_with_the_name_of_the_dll(self):
+        self.dll.write_bytes(b"no DLL...")
+        self.assertEqual(self.fails("dll", str(self.dll)).code, "lsfg_dll")
+
     def test_a_dll_of_another_version_is_named_as_such(self):
         for number, code in ((131073, "lsfg_version"), (131074, "lsfg_version"),
                              (6, "lsfg_version"), (131075, "lsfg_compile")):
@@ -87,6 +92,27 @@ class Lsfg(unittest.TestCase):
         self.tool("o2n-lsfg-verify", "#!/bin/sh\nexit 1\n")
         self.assertEqual(self.fails("dll", str(self.dll)).code, "lsfg_cache")
         self.assertEqual(list(self.private.iterdir()), [])
+
+    def test_a_locked_card_and_one_that_was_pulled(self):
+        sd = core.sdftp()
+        folder = self.dir / "card"
+        folder.mkdir()
+        card = sd.o2n_card.LocalCard(str(folder))
+
+        def refused(sd, card):
+            raise PermissionError(errno.EACCES, "Permission denied", str(folder / "switch"))
+        for lock, pull, code in ((False, False, "card_error"), (True, False, "card_locked"),
+                                 (False, True, "no_card")):
+            with self.subTest(code=code), contextlib.ExitStack() as patches:
+                patches.enter_context(mock.patch.object(lsfg.cards, "open_card", lambda via: (sd, card)))
+                if lock:
+                    patches.enter_context(mock.patch("tempfile.TemporaryFile",
+                                                     side_effect=OSError(errno.EROFS, "read-only")))
+                if pull:
+                    folder.rmdir()
+                with self.assertRaises(core.Failure) as caught:
+                    lsfg.cards.with_card(None, refused)
+                self.assertEqual(caught.exception.code, code)
 
     def test_a_card_that_breaks_off_is_said_in_words(self):
         sd = core.sdftp()
