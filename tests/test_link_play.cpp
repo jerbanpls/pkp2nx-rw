@@ -3,7 +3,7 @@
 //
 // The app installs and removes ldn_mitm on the SD card (src/settings/link_play.cpp).
 //   c++ -std=c++17 -Isrc/settings -Iinclude tests/test_link_play.cpp src/settings/link_play.cpp codec.o -o t
-//   ./t EMPTY_FOLDER third_party/ldn_mitm
+//   ./t EMPTY_FOLDER FOLDER_WITH_EXEFS_NSP (from third_party/ldn_mitm/sdcard.zip)
 #include "link_play.hpp"
 #undef NDEBUG
 #include <cassert>
@@ -52,7 +52,7 @@ int main(int, char** v)
     // a version that the player chose: from the folder for it, and removed like ours
     assert(linkPlayTested(from) && !linkPlayTested(own) && linkPlayFiles().empty());
     put(fs::path(linkPlayFolder()) / "b.nsp", own.c_str()); put(fs::path(linkPlayFolder()) / "a.nsp", "x"); put(fs::path(linkPlayFolder()) / "note.txt", "x");
-    assert((linkPlayFiles() == std::vector<std::string>{"a.nsp", "b.nsp"}) && readLinkPlayFile("b.nsp") == own && readLinkPlayFile("none.nsp").empty());
+    assert((linkPlayFiles() == std::vector<std::string>{"a.nsp", "b.nsp"}) && readLinkPlayFile(linkPlayFolder() + "/b.nsp") == own && readLinkPlayFile(linkPlayFolder() + "/none.nsp").empty());
     assert(installLinkPlay(own, kept).empty() && get(us / "exefs.nsp") == own && linkPlayState() == LinkPlay::Ours && removeLinkPlay().empty() && !fs::exists(us));
     assert(installLinkPlay(from, kept).empty());
     // a file of the player's own stays when ours goes

@@ -82,6 +82,15 @@ foreach(folder material img/sys)
     o2n_copy(copy_directory "${BOREALIS_DIR}/resources/${folder}" ${folder})
 endforeach()
 o2n_copy(copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/res" "")
+
+# ldn_mitm as its author packed it; link_play.cpp installs the program from it
+set(LDN_MITM "${O2N_ROOT}/third_party/ldn_mitm/sdcard.zip")
+file(SHA256 "${LDN_MITM}" LDN_MITM_SHA)
+if(NOT LDN_MITM_SHA STREQUAL c0a2c042f7fe7e6bf736a9dc92aa69d7797615d74b432795d45797b5725dd2f0)
+    message(FATAL_ERROR "third_party/ldn_mitm/sdcard.zip is not the file that SOURCE.txt names")
+endif()
+file(ARCHIVE_EXTRACT INPUT "${LDN_MITM}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/ldn_mitm" PATTERNS "*/exefs.nsp")
+o2n_copy(copy_directory "${CMAKE_CURRENT_BINARY_DIR}/ldn_mitm/atmosphere/contents/4200000000000010" link-play)
 if(PLATFORM_DESKTOP)
     # A console has its own fonts. borealis carries copies of those, but they may only be used on
     # a console: the desktop build gets IBM Plex (OFL-1.1) under the names borealis looks for.

@@ -34,6 +34,17 @@ published trust anchors, not code, embedded so the Switch updater can check
 GitHub's release hosts. `scripts/gen-update-roots.py` copies them from the
 system trust store and refuses any whose pinned SHA-256 differs.
 
+## Link Play support (ldn_mitm)
+
+[ldn_mitm](https://github.com/spacemeowx2/ldn_mitm) by spacemeowx2 and
+contributors ([GPL-2.0](third_party/ldn_mitm/LICENSE)) makes Link Play work over
+a home network. `third_party/ldn_mitm/sdcard.zip` is the author's own nightly
+build of 2026-12-27, unmodified. The settings app carries the program from it and
+copies it to the SD card when the player selects Install. It is a separate
+program that runs beside PKP2NX.
+[SOURCE.txt](third_party/ldn_mitm/SOURCE.txt) names the exact build and its
+checksums, and the matching source code is in `third_party/ldn_mitm/source`.
+
 ## Experimental frame generation
 
 [lsfg-deko3d](third_party/lsfg-deko3d/SOURCE.txt) is from NetherSX2_nx

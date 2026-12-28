@@ -1,0 +1,20 @@
+ldn_mitm by spacemeowx2 and contributors
+https://github.com/spacemeowx2/ldn_mitm
+License: GNU General Public License, version 2 (LICENSE)
+
+sdcard.zip is the author's own nightly build of 2026-12-27, unmodified:
+  https://github.com/spacemeowx2/ldn_mitm/actions/runs/52056222510
+  SHA-256 c0a2c042f7fe7e6bf736a9dc92aa69d7797615d74b432795d45797b5725dd2f0
+  (the same value that GitHub shows for the file named "sdcard")
+
+PKP2NX uses one file of it, exefs.nsp. It is a separate program. The PKP2NX
+app copies it to the SD card when the player selects Install.
+  SHA-256 1a7bb57e1afe995ea0ad32ac72411ef73bc1387ff4ccf9e6dcbb6fb20530e83e
+
+The source code of that build is in the folder "source":
+  ldn_mitm-9a2639ef.tar.gz         ldn_mitm, commit 9a2639eff5b2e60065be3dfae69c46de6c3d7648
+  Atmosphere-libs-6a7cd000.tar.gz  https://github.com/Atmosphere-NX/Atmosphere-libs (GPL-2.0),
+                                   commit 6a7cd000308f1db6598363505531c480d179b184
+The author's build script is .github/workflows/nightly.yml in the first one. It
+uses devkitPro's compiler and libnx (ISC license,
+https://github.com/switchbrew/libnx).

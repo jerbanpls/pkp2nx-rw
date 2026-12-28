@@ -583,6 +583,8 @@ no game art.
   (Qualcomm): the SGSR 1 upscaler
 - [FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR)
   by AMD: enlarging the picture
+- [ldn_mitm](https://github.com/spacemeowx2/ldn_mitm)
+  (GPL-2.0) by spacemeowx2: Link Play over the home network
 - [libvpx](https://chromium.googlesource.com/webm/libvpx): decoding the movies
 - [P4rfa1t/Ounce2NX](https://github.com/P4rfa1t/Ounce2NX) (MIT): native
   Windows support, packaging design, the RomFS read-ahead window and the

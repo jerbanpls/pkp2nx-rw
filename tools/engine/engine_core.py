@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 
-PROTOCOL = "1.16"
+PROTOCOL = "1.15"
 ENGINE_DIR = os.path.dirname(os.path.abspath(__file__))
 ENTRY = os.path.join(ENGINE_DIR, "o2n_engine.py")
 OWN_REPO = os.path.abspath(os.path.join(ENGINE_DIR, os.pardir, os.pardir))

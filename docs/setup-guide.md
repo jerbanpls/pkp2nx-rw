@@ -68,19 +68,15 @@ and can cause boot crashes if they are outdated.
    127.0.0.1 *nintendowifi*
    127.0.0.1 *nintendoswitch*
    ```
-3. **Only if you want Link Play co-op:** Install `ldn_mitm` by
-   [spacemeowx2](https://github.com/spacemeowx2/ldn_mitm) on every Switch that
-   joins. PKP2NX does not include it. The easy way (PKP1.4.3 and newer):
-   1. In the desktop app, open **Connection → Link Play Support** and click
-      **Get It from the Author**. Sign in with a free GitHub account, open the
-      newest entry, and download the file named **sdcard** under **Artifacts**.
-   2. Click **Use My Own File** and choose that file. It is copied to your SD card.
-   3. On the Switch, open the PKP2NX app, go to **Extras → Link Play Support**,
-      select **Install**, and restart the console.
+3. **Only if you want Link Play co-op:** On every Switch that joins, open the
+   PKP2NX app, go to **Extras → Link Play Support**, select **Install**, and
+   restart the console (PKP1.4.3 and newer). This installs `ldn_mitm` by
+   [spacemeowx2](https://github.com/spacemeowx2/ldn_mitm) (GPL-2.0), which comes
+   with the app. If Link Play already works for you, keep the version you have.
 
-   Without the desktop app, copy the folders in that download to your SD card. A
-   different version works too if it is made for your Atmosphère version. If the
-   console does not start afterward, delete the folder
+   To install another version, copy its `exefs.nsp` to
+   `/switch/pkp2nx/ldn_mitm` on the SD card and select **Use Another Version**.
+   If the console does not start afterward, delete the folder
    `/atmosphere/contents/4200000000000010` on a computer.
 
 ---

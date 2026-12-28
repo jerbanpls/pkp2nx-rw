@@ -116,9 +116,9 @@ std::vector<std::string> o2n::ui::linkPlayFiles()
     return names;
 }
 
-std::string o2n::ui::readLinkPlayFile(const std::string& name)
+std::string o2n::ui::readLinkPlayFile(const std::string& path)
 {
-    const fs::path file = fs::path(linkPlayFolder()) / name;
+    const fs::path file = path;
     std::error_code e;
     const auto size = fs::file_size(file, e);
     std::string program;

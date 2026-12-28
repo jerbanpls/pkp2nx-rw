@@ -572,11 +572,20 @@ class GameTab : public Page
                 const LinkPlay now = linkPlayState();
                 return Remark{std::string("Link Play over your home network needs ldn_mitm, a program by spacemeowx2. ") +
                                   (now == LinkPlay::Ours      ? "It is installed and starts with the console."
-                                   : now == LinkPlay::Another ? "A version that PKP2NX did not install is on the SD card."
+                                   : now == LinkPlay::Another ? "You already have it. If Link Play works, you don't need to change anything."
                                                               : "It is not installed.") +
-                                  " All versions and the source code: github.com/spacemeowx2/ldn_mitm",
+                                  " License GPL-2.0, github.com/spacemeowx2/ldn_mitm",
                               false};
             });
+        auto* own = new brls::DetailCell();
+        own->setText("Use Another Version");
+        own->registerClickAction([this](brls::View*) {
+            chooseLinkPlayFile();
+            return true;
+        });
+        addSetting(
+            own, [own](bool) { own->setDetailText("Choose a File"); },
+            always("Installs an ldn_mitm file of your own. Most players don't need this"));
     }
 
     void changeLinkPlay()
@@ -588,32 +597,30 @@ class GameTab : public Page
                                alert(wrong.empty() ? "Link Play Support Removed" : "Couldn't Remove", wrong.empty() ? "Restart the console now." : wrong);
                                showAll();
                            });
-        chooseLinkPlayFile();
+        askLinkPlay(BRLS_ASSET("link-play/exefs.nsp"));
     }
 
     void chooseLinkPlayFile()
     {
         const std::vector<std::string> files = linkPlayFiles();
         if (files.empty())
-            return alert("No File Yet", "On a computer: open the PKP2NX desktop app and use Link Play Support.\n\n"
-                                        "Without the app: get ldn_mitm from github.com/spacemeowx2/ldn_mitm, find exefs.nsp in its folder "
-                                        "atmosphere/contents/4200000000000010, and copy that file to " + linkPlayFolder() + " on the SD card.");
+            return alert("No File Yet", "Copy the exefs.nsp of your ldn_mitm version to " + linkPlayFolder() + " on the SD card, then come back here.");
         auto chosen = std::make_shared<int>(-1);
         auto* list = new brls::Dropdown(
             "Choose a File", files, [chosen](int number) { *chosen = number; }, 0, [this, alive = alive, chosen, files](int) {
                 if (*alive && *chosen >= 0)
-                    askOwnLinkPlay(files[static_cast<size_t>(*chosen)]);
+                    askLinkPlay(linkPlayFolder() + "/" + files[static_cast<size_t>(*chosen)]);
             });
         brls::Application::pushActivity(new brls::Activity(list));
     }
 
-    void askOwnLinkPlay(const std::string& name)
+    void askLinkPlay(const std::string& file)
     {
-        const std::string program = readLinkPlayFile(name);
+        const std::string program = readLinkPlayFile(file);
         const bool tested = linkPlayTested(program) && linkPlayFits(o2n_ui_atmosphere());
-        confirm(tested ? "This is the version that PKP2NX was tested with. It starts with the console and runs all the time. Install it?"
-                       : "PKP2NX was not tested with this file and your Atmosphere version. If they do not fit together, the console may not start "
-                         "until you delete the folder atmosphere/contents/4200000000000010 on a computer. Install it?",
+        confirm(tested ? "Install ldn_mitm by spacemeowx2? It starts with the console and runs all the time."
+                       : "PKP2NX was not tested with this ldn_mitm and your Atmosphere version. If they do not fit together, the console may not "
+                         "start until you delete the folder atmosphere/contents/4200000000000010 on a computer. Install it?",
                 "Install", [this, program] { finishLinkPlay(program); });
     }
 

@@ -39,7 +39,6 @@ class ConsoleTab : public brls::Box
         head.addBack(goBack, "Back");
 
         buildConnection(page.column);
-        buildLinkPlay(page.column);
 
         listener = tasksChanged().listen([this](const std::string& key) {
             if (key.empty() || key == "doctor" || isCardTask(key))
@@ -66,9 +65,6 @@ class ConsoleTab : public brls::Box
     desk::Button* testBtn      = nullptr;
     desk::StatusLine* cardSt   = nullptr;
     Problem* cardProb          = nullptr;
-    desk::Button* linkBtn      = nullptr;
-    desk::StatusLine* linkSt   = nullptr;
-    Problem* linkProb          = nullptr;
 
     // The pages for each way, in the order of connectionWays.
     brls::View* ftpPage()
@@ -229,55 +225,11 @@ class ConsoleTab : public brls::Box
         col->addView(p);
     }
 
-    // PKP2NX does not carry ldn_mitm: its author's page, and the way to the card for that file.
-    void buildLinkPlay(brls::Box* col)
-    {
-        auto* h = desk::add(col, desk::heading("Link Play Support"), desk::gap::xxl);
-        h->setMarginBottom(desk::gap::m);
-        auto* p = desk::panel();
-        p->addView(desk::body("Link Play over your home network needs ldn_mitm, a program by spacemeowx2. Only for Link Play: "
-                              "you don't need it to play alone."));
-        desk::add(p, desk::body("1. Get it from the author. On the page, sign in with a free GitHub account, open the "
-                                "newest entry, and download the file named sdcard under Artifacts."),
-                  desk::gap::s);
-        desk::add(p, desk::body("2. Choose that file here. Another version, or a version by someone else, works the same way."),
-                  desk::gap::s);
-        desk::add(p, desk::body("3. On your Switch, open PKP2NX, then Extras, then Link Play Support."), desk::gap::s);
-
-        auto* row = desk::hbox();
-        row->addView(desk::button("Get It from the Author", desk::Kind::Secondary, [] {
-            openFolder("https://github.com/spacemeowx2/ldn_mitm/actions/workflows/nightly.yml?query=is%3Asuccess");
-        }));
-        linkBtn = desk::add(row, desk::button("Use My Own File", desk::Kind::Secondary, [] {
-            pick(Pick::File, "ldn_mitm", "", [](const std::string& file) {
-                if (!file.empty())
-                    startTask("link-play", {"link-play", file});
-            }, {"ldn_mitm", "*.zip *.nsp"});
-        }), desk::gap::s);
-        desk::add(p, row, desk::gap::m);
-        linkSt   = desk::add(p, new desk::StatusLine(), desk::gap::s);
-        linkProb = desk::add(p, new Problem(), desk::gap::s);
-        col->addView(p);
-    }
-
-    void refreshLinkPlay(bool ready)
-    {
-        const bool offered = protocolMinor() >= 16;
-        linkBtn->setEnabled(offered && ready && !cardBusy());
-        const Task& t = task("link-play");
-        updateTaskNote(t, linkSt, linkProb, "Copied. Now open PKP2NX on your Switch, then Extras, then Link Play Support.");
-        if (!t.running && (!offered || !ready))
-            linkSt->setText(!ready ? "Set up the connection first." : protocolMinor() > 0
-                                ? "The PKP2NX version in use can't do this yet. Update it under Setup." : "",
-                            desk::color::text2());
-    }
-
     void refresh()
     {
         std::string reason = connectionMissing(mode, rememberedFolder);
         bool ready         = reason.empty();
         bool busy          = cardBusy();
-        refreshLinkPlay(ready);
 
         modeSeg->setChosen(wayIndex(mode));
         modeStack->showPage(static_cast<size_t>(wayIndex(mode)));

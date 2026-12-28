@@ -13,18 +13,10 @@ You must own the game and supply your own dump. No game data is included.
 - **Every Mod Starts Off for New Players:** Jump momentum, Camera aim, Inventory sort, and Save now
   used to be on from the first start. New players now choose each one in the game's **Settings →
   Mods**. If you already play with PKP2NX, your mods stay the way they are.
-- **Link Play Support:** Link Play over your home network needs **ldn_mitm**, a program by
-  [spacemeowx2](https://github.com/spacemeowx2/ldn_mitm). PKP2NX now helps you install it:
-  1. **On your computer:** In the desktop app, click **Connection** and find **Link Play Support**.
-     **Get It from the Author** opens the author's download page. Sign in with a free GitHub
-     account, open the newest entry, and download the file named **sdcard**. Then click **Use My Own
-     File** and choose it.
-  2. **On your Switch:** In the PKP2NX app, go to **Extras → Link Play Support**, select **Install**,
-     and restart your console.
-
-  You can use another version of ldn_mitm too. The app tells you if it is not the one we tested, and
-  keeps the version you had as a backup. Already have ldn_mitm and Link Play works? You don't need to
-  change anything.
+- **One-Button Link Play Support:** Link Play over your home network needs **ldn_mitm**, a program by
+  [spacemeowx2](https://github.com/spacemeowx2/ldn_mitm). It now comes with PKP2NX. On your Switch,
+  open the PKP2NX app, go to **Extras → Link Play Support**, select **Install**, and restart your
+  console. That's all. Already have ldn_mitm and Link Play works? You don't need to change anything.
 
 ## PKP1.4.2
 
