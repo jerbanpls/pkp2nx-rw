@@ -14,9 +14,10 @@ namespace o2n::ui
 {
 enum class LinkPlay
 {
-    Off,     // not on the SD card, or it does not start with the console
-    Ours,    // this app installed it
-    Another, // it came some other way
+    Off,        // not on the SD card
+    NotStarted, // on the SD card, but it does not start with the console
+    Ours,       // this app installed it
+    Another,    // it came some other way
 };
 
 LinkPlay linkPlayState();

@@ -43,9 +43,14 @@ void whileWaiting(const std::string& words, Work work, Then then)
     auto* window = new brls::Dialog(box);
     window->setCancelable(false);
     window->open();
+    // The window has nothing to choose, so the buttons would reach the page under it.
+    brls::Application::blockInputs(true);
     brls::async([window, work, then] {
         auto result = std::make_shared<decltype(work())>(work());
-        brls::sync([window, then, result] { window->close([then, result] { then(*result); }); });
+        brls::sync([window, then, result] {
+            brls::Application::unblockInputs();
+            window->close([then, result] { then(*result); });
+        });
     });
 }
 

@@ -26,7 +26,7 @@ const char* madeBy(saves::Kind kind)
         case saves::Kind::Jksv:          return "From JKSV";
         case saves::Kind::Yours:         break;
     }
-    return "Made by you";
+    return "Full backup"; // by hand, or before the save editor
 }
 
 class SavesPage : public brls::Box

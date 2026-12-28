@@ -80,6 +80,14 @@ bool canUndo(const Paths &);
 // new cycle and the folder rename may go ahead.
 bool canKeep(const Paths &);
 void keep(const Paths &);
+// status, canUndo and canKeep for the page, with each file read once.
+struct Look {
+  string status;
+  bool canUndo = false, canKeep = false;
+};
+Look look(const Paths &);
+// Settings app start: the Rescue app that came with this app, in place of an older one.
+void renewRescue(const Paths &, const string &rescueApp);
 // Settings app start: allows the rename of /switch/ounce2nx to
 // /switch/pkp2nx (o2n/sdroot.h) when no update can be undone, setting the
 // recovery kit aside and installing rescueApp (empty: none) as the Rescue

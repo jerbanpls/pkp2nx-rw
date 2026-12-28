@@ -80,29 +80,19 @@ public:
 Controls *Controls::shown = nullptr;
 bool busy() { return worker.joinable() || exitInstall || exitUndo; }
 bool downloading() { return worker.joinable() && !done && !cancelled; }
-bool undoable() {
-  try {
-    return paths.active && canUndo(paths);
-  } catch (const std::exception &) {
-    return false;
-  }
-}
-bool keepable() {
-  try {
-    return canKeep(paths);
-  } catch (const std::exception &) {
-    return false;
-  }
-}
 void shade(brls::Button *b, bool on) {
   if (b)
     b->setState(on ? brls::ButtonState::ENABLED : brls::ButtonState::DISABLED);
 }
-// Reads the update journal, so it runs when something changed, not every frame.
-void refreshButtons() {
+// Reads the installed files, so it runs when something changed, not every frame, and never while
+// a download writes.
+void refresh() {
+  const Look now = busy() ? Look{} : look(paths);
   shade(cancelBtn, downloading());
-  shade(undoBtn, !busy() && undoable());
-  shade(keepBtn, !busy() && keepable());
+  shade(undoBtn, now.canUndo);
+  shade(keepBtn, now.canKeep);
+  if (statusText && !busy())
+    statusText->setText(now.status);
 }
 
 // The progress of what runs now, from its start; tick() goes on with it.
@@ -127,14 +117,6 @@ string otherVersion() {
   return string("PC needed. Updates on the console are for game version ") +
          updateGame + ". For another one, such as 2.0.1a, get the new PKP2NX "
          "with the desktop app and copy the game to the console again.";
-}
-
-string statusLine() {
-  try {
-    return status(paths);
-  } catch (const std::exception &e) {
-    return e.what();
-  }
 }
 
 string first(const string &path, long offset, size_t n) {
@@ -210,7 +192,7 @@ void begin(bool install) {
       done = true;
     });
     stayAwake(true);
-    refreshButtons();
+    refresh();
     toast(install ? "Downloading and verifying..." : "Checking for updates...");
   } catch (const std::exception &e) {
     alert("Updates", e.what());
@@ -278,6 +260,12 @@ void prepareFolder() {
     folderNote = prepareMove(paths, "romfs:/rescue/PKP2NX-Rescue.nro");
   } catch (const std::exception &e) {
     folderNote = string("Folder rename not ready: ") + e.what();
+  }
+  try {
+    renewRescue(paths, "romfs:/rescue/PKP2NX-Rescue.nro");
+  } catch (const std::exception &e) {
+    if (folderNote.empty())
+      folderNote = string("PKP2NX Rescue is still an older version: ") + e.what();
   }
 }
 
@@ -378,7 +366,7 @@ brls::Box *controls() {
       return;
     }
     cancelled = true;
-    refreshButtons();
+    refresh();
   });
   progressBox = column();
   progressBox->setMarginTop(12);
@@ -403,7 +391,7 @@ brls::Box *controls() {
     showProgress(); // back on this page in the middle of it
   // The console opens no file for writing that is being read here: not in the
   // middle of a download. tick() fills it in.
-  statusText = note(worker.joinable() ? "" : statusLine(), 17);
+  statusText = note("", 17);
   statusText->setMarginTop(10);
   box->addView(statusText);
   if (!folderNote.empty()) {
@@ -429,9 +417,7 @@ brls::Box *controls() {
               try {
                 keep(paths);
                 prepareFolder();
-                refreshButtons();
-                if (statusText)
-                  statusText->setText(statusLine());
+                refresh();
                 alert("Keep", folderNote.empty() ? "Update kept." : "Update kept. " + folderNote);
               } catch (const std::exception &e) {
                 alert("Keep", e.what());
@@ -441,7 +427,7 @@ brls::Box *controls() {
   undoBtn = addBtn("Undo Last Update", ButtonKind::Danger, [] {
     if (busy())
       return;
-    if (!undoable()) {
+    if (!look(paths).canUndo) {
       alert("Undo", "There is no update to go back to.");
       return;
     }
@@ -461,7 +447,7 @@ brls::Box *controls() {
           }
         });
   });
-  refreshButtons();
+  refresh();
   return view;
 }
 
@@ -512,7 +498,7 @@ void sendLogs() {
       done = true;
     });
     stayAwake(true);
-    refreshButtons();
+    refresh();
   });
 }
 
@@ -545,9 +531,7 @@ void tick() {
     progressBox->setVisibility(brls::Visibility::GONE);
   worker.join();
   stayAwake(false);
-  refreshButtons();
-  if (statusText)
-    statusText->setText(statusLine());
+  refresh();
   if (sending) {
     sending = false;
     alert("Send Logs", cancelled ? "Canceled." : error.empty() ? "Report ID: " + reportId : error);
@@ -576,7 +560,7 @@ void tick() {
   else
     confirm(string(offerTesting ? "Test build " : "Full release ") + offer.version +
                 (!offerTesting && string(O2N_VERSION).find("-pre") != string::npos ? " (replaces your test build)" : "") +
-                "\n" + offer.notes + "\n" +
+                "\n" + (offer.notes == offer.version ? "" : offer.notes + "\n") +
                 std::to_string((offer.app.size + offer.runtime.size + 1023) /
                                1024) +
                 " KiB. Download?",

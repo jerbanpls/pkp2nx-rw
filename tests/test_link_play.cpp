@@ -44,6 +44,7 @@ int main(int, char** v)
         assert(get(fs::path(kept) / "own.txt") == "mine" && fs::exists(fs::path(kept) / "flags/boot2.flag"));
     }
     // what a cut-off install left behind does no harm
+    fs::remove(us / "flags" / "boot2.flag"); assert(linkPlayState() == LinkPlay::NotStarted);
     fs::remove_all(us); put(part / "exefs.nsp", "half"); assert(linkPlayState() == LinkPlay::Off);
     assert(installLinkPlay(from, kept).empty() && linkPlayState() == LinkPlay::Ours && !fs::exists(part));
     // what is no program changes nothing

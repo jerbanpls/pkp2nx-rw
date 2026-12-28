@@ -611,7 +611,9 @@ class GameTab : public Page
                 return Remark{std::string("Link Play over your home network needs ldn_mitm, a program by spacemeowx2. ") +
                                   (now == LinkPlay::Ours      ? "It is installed and starts with the console."
                                    : now == LinkPlay::Another ? "You already have it. If Link Play works, you don't need to change anything."
-                                                              : "It is not installed.") +
+                                   : now == LinkPlay::NotStarted
+                                       ? "It is on the SD card, but it doesn't start with the console. Install sets that up."
+                                       : "It is not installed.") +
                                   " License GPL-2.0, github.com/spacemeowx2/ldn_mitm",
                               false};
             });

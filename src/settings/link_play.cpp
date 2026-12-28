@@ -94,8 +94,10 @@ bool o2n::ui::linkPlayFits(uint32_t atmosphere)
 o2n::ui::LinkPlay o2n::ui::linkPlayState()
 {
     std::error_code e;
-    if (!fs::exists(folder() / "exefs.nsp", e) || !fs::exists(folder() / "flags" / "boot2.flag", e))
+    if (!fs::exists(folder() / "exefs.nsp", e))
         return LinkPlay::Off;
+    if (!fs::exists(folder() / "flags" / "boot2.flag", e))
+        return LinkPlay::NotStarted;
     return fs::exists(folder() / MARK, e) ? LinkPlay::Ours : LinkPlay::Another;
 }
 

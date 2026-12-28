@@ -92,9 +92,8 @@ class SystemPage : public Page
 #endif
         addClocks();
         add({section("HOME Menu Icons"),
-             card({note("Old icons or a stale wireless cache? Clearing affects every title. "
-                        "Restart afterward. For an installed wireless ID mismatch, check the PC "
-                        "build instead.",
+             card({note("Old or wrong game icons? You can clear the icons that the console has "
+                        "saved. It affects every title. Restart the console afterward.",
                         17.0f),
                    spaced(14.0f, row({button("Check Icons", ButtonKind::Plain, checkIcons,
                                              BUTTON)}))})});
@@ -394,9 +393,7 @@ class Shell : public Screen
 
         const bool home = now == Place::Home;
         std::vector<Hint> hints{{"A", "Choose"}, {"+", "Exit"}};
-        if (now == Place::Saves)
-            hints = {{"A", "Choose"}, {"B", "Back"}};
-        else if (!home)
+        if (!home)
             hints.insert(hints.begin() + 1, {"B", "Back"});
         else if (games().size() > 1)
             hints.insert(hints.begin(), {"L / R", "Other Game"});

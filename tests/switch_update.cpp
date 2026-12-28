@@ -248,6 +248,10 @@ static void folderTests(const string &dir, Fresh fresh, Installed installed,
   assert(o2n_sd_move_dirs(target.c_str(), m.root.c_str()) == 0);
   Paths n{target, m.exefs, 1, m.rescue};
   assert(status(n) == "No update in progress." && prepareMove(n, app).empty());
+  // Later versions of this app bring their Rescue along too.
+  put(app, "newer rescue");
+  renewRescue(n, app);
+  assert(readFile(n.rescue + "PKP2NX-Rescue.nro", 64) == "newer rescue");
   // From the new folder: older releases are refused, newer ones install and
   // undo as before.
   sample = dir + "/mini-old";
@@ -382,6 +386,7 @@ static void replacedTests(const string &dir, Fresh fresh, Installed installed,
       put(p.root + "/PKP2NX.nro", "damaged");
     rejected([&] { status(p); });
     assert(canUndo(p));
+    assert(look(p).status == status(p) && look(p).canUndo && look(p).canKeep == canKeep(p));
     finish(p, true);
     assert(readFile(p.root + "/PKP2NX.nro", 64) == "current");
   }

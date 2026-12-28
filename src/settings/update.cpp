@@ -9,9 +9,11 @@ extern "C" {
 #include <array>
 #include <cerrno>
 #include <cstdio>
+#include <map>
 #include <memory>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <vector>
 
 namespace swupd {
 std::atomic_bool cancelled{false};
@@ -198,13 +200,15 @@ static bool exists(const string &path) {
 
 static void consume(const string &path, size_t limit, const Sink &sink) {
   auto h = openFile(path, "rb");
-  std::array<char, 4096> buf;
-  while (auto n = fread(buf.data(), 1, buf.size(), h.get())) {
-    require(n <= limit, "File too large for the updater.");
-    sink(buf.data(), n);
-    limit -= n;
+  // Past stdio, which asks the console for 1 KiB at a time: a program took seconds.
+  std::vector<char> buf(256 * 1024);
+  ssize_t n;
+  while ((n = read(fileno(h.get()), buf.data(), buf.size())) > 0) {
+    require(size_t(n) <= limit, "File too large for the updater.");
+    sink(buf.data(), size_t(n));
+    limit -= size_t(n);
   }
-  require(!ferror(h.get()), storage);
+  require(n == 0, storage);
 }
 
 string readFile(const string &path, size_t limit) {
@@ -213,7 +217,20 @@ string readFile(const string &path, size_t limit) {
   return data;
 }
 
+// What look() has read so far. Only there: every step that changes files reads them anew.
+static thread_local std::map<string, string> *seen;
+
+static string freshFingerprint(const string &path);
 static string fingerprint(const string &path) {
+  if (!seen)
+    return freshFingerprint(path);
+  auto known = seen->find(path);
+  if (known == seen->end())
+    known = seen->emplace(path, freshFingerprint(path)).first;
+  return known->second;
+}
+
+static string freshFingerprint(const string &path) {
   if (!exists(path))
     return "-";
   O2nSha256 ctx;
@@ -812,6 +829,8 @@ static string retained(const Paths &p, int index) {
 
 static void moveFile(const string &a, const string &b) {
   require(exists(a) && !exists(b), conflict);
+  if (seen)
+    seen->clear();
   point("before rename");
   require(rename(a.c_str(), b.c_str()) == 0, storage);
   point("after rename");
@@ -1086,6 +1105,14 @@ static void installRescue(const Paths &p, const string &app) {
   moveFile(part, dest);
 }
 
+void renewRescue(const Paths &p, const string &rescueApp) {
+  const auto tx = load(p);
+  if (tx.state == "install" || tx.state == "undo")
+    return; // the player may be about to need the one that is there
+  require(!mkdir(p.work().c_str(), 0777) || errno == EEXIST, storage);
+  installRescue(p, rescueApp);
+}
+
 string prepareMove(const Paths &p, const string &rescueApp) {
   if (!endsWith(p.root, "/ounce2nx"))
     return "";
@@ -1204,5 +1231,25 @@ string status(const Paths &p) {
     return "New build drew frames and exited. Verify play yourself. Undo "
            "remains available.";
   return unknown;
+}
+
+Look look(const Paths &p) {
+  struct Remember {
+    std::map<string, string> files;
+    Remember() { seen = &files; }
+    ~Remember() { seen = nullptr; }
+  } remember;
+  Look now;
+  try {
+    now.status = status(p);
+  } catch (const std::exception &e) {
+    now.status = e.what();
+  }
+  try {
+    now.canUndo = p.active && canUndo(p);
+    now.canKeep = canKeep(p);
+  } catch (const std::exception &) {
+  }
+  return now;
 }
 } // namespace swupd
