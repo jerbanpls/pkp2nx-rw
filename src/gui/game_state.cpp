@@ -188,6 +188,7 @@ void gui::startCopy(const std::string& folder, const char* step, bool all)
     static const TaskListener forget = tasksChanged().listen([](const std::string& key) {
         if (key.empty()) {
             g_waits.clear();
+            forgetMovieChecks();
         }
     });
     g_copyFrom[folder] = step;

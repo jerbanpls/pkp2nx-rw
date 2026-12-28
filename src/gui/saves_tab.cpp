@@ -7,6 +7,7 @@
 #include "connection.hpp"
 #include "desk.hpp"
 #include "engine.hpp"
+#include "paths.hpp"
 #include "pick.hpp"
 #include "saves.hpp"
 #include "screens.hpp"
@@ -52,7 +53,11 @@ class SavesTab : public brls::Box
         const desk::Page page(this);
         desk::PageHead head(page.header, "Saves");
         head.addBack(goBack, "Back");
-        head.actions->addView(desk::button("Show in Folder", desk::Kind::Secondary, [] { openFolder(savesDir()); }));
+        head.actions->addView(desk::button("Show in Folder", desk::Kind::Secondary, [] {
+            std::error_code ec; // the first backup makes it otherwise
+            std::filesystem::create_directories(fromUtf8(savesDir()), ec);
+            openFolder(savesDir());
+        }));
 
         auto* columns = desk::add(page.column, new desk::Columns(900.0f, 0.0f));
         buildTile(columns->main);
@@ -65,6 +70,9 @@ class SavesTab : public brls::Box
                 // The engine's greeting comes with its first answer, whatever that is about.
                 if (key.empty() || key == "doctor" || key == "saves-here" || isCardTask(key))
                     refresh();
+                // This page was opened before the engine had said what it can do.
+                if (!lookedHere && savesOffered())
+                    listSavesHere(), lookedHere = true;
                 // Stopped or failed on the way: what was copied until then is here.
                 const Task& t = task("saves");
                 if (key == "saves" && t.ran && !t.running && !t.ok && !running("saves-here"))
@@ -77,6 +85,7 @@ class SavesTab : public brls::Box
         if (savesOffered())
         {
             listSavesHere();
+            lookedHere = true;
             if (consoleReach() == Reach::Good && !cardBusy())
                 listSaves();
         }
@@ -84,6 +93,8 @@ class SavesTab : public brls::Box
     }
 
   private:
+    bool lookedHere = false; // the backups on this computer were asked for
+
     static bool failed(const Task& t) { return t.ran && !t.running && !t.ok && t.trouble.code != "stopped"; }
 
     void buildTile(brls::Box* column)

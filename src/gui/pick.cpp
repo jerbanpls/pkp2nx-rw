@@ -180,7 +180,10 @@ void gui::openFolder(const std::string& path)
 {
 #ifdef _WIN32
     std::wstring wpath = std::filesystem::u8path(path).wstring();
-    ShellExecuteW(nullptr, L"open", wpath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    // Above 32 it worked.
+    if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", wpath.c_str(), nullptr, nullptr,
+                                                SW_SHOWNORMAL)) <= 32)
+        desk::alert("Windows Could Not Open It", path);
 #else
     std::thread([path]() {
 #ifdef __APPLE__

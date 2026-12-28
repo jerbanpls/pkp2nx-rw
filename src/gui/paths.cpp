@@ -109,11 +109,12 @@ bool gui::sameFolder(const std::string& a, const std::string& b)
 std::string gui::homeFolder()
 {
 #ifdef _WIN32
-    const char* home = std::getenv("USERPROFILE");
+    const wchar_t* home = _wgetenv(L"USERPROFILE");
+    return home ? bare(toUtf8(home)) : "";
 #else
     const char* home = std::getenv("HOME");
-#endif
     return home ? bare(home) : "";
+#endif
 }
 
 std::string gui::underHome(const std::string& path, const std::string& home)

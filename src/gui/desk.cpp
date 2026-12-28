@@ -1562,7 +1562,8 @@ void TextField::copyAll() const
 void TextField::key(const SDL_Keysym& pressed)
 {
     g_typing.blinkFrom   = nowSeconds(); // the caret shows while keys are pressed
-    const bool clipboard = pressed.mod & (KMOD_CTRL | KMOD_GUI); // or Cmd
+    // Or Cmd. Windows sends AltGr, which types letters on many keyboards, as Ctrl and Alt.
+    const bool clipboard = (pressed.mod & (KMOD_CTRL | KMOD_GUI)) && !(pressed.mod & KMOD_ALT);
     switch (pressed.sym)
     {
     // These end the typing.

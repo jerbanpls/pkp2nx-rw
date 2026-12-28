@@ -169,6 +169,14 @@ void Problem::set(const Task* failed)
     showIf(this, !what.empty() || !fix.empty());
 }
 
+bool gui::isNumber(const std::string& text, int lo, int hi)
+{
+    if (text.empty() || text.size() > 6 || text.find_first_not_of("0123456789") != std::string::npos)
+        return false;
+    const int n = std::stoi(text);
+    return n >= lo && n <= hi;
+}
+
 brls::Box* gui::formRow(const std::string& label, bool first)
 {
     auto* row = desk::hbox();

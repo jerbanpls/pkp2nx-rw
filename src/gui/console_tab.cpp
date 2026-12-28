@@ -4,6 +4,7 @@
 #include "connection.hpp"
 #include "desk.hpp"
 #include "engine.hpp"
+#include "paths.hpp"
 #include "pick.hpp"
 #include "screens.hpp"
 #include "tasks.hpp"
@@ -18,6 +19,8 @@ using namespace o2n::gui;
 
 namespace
 {
+
+constexpr int MOST_PORT = 65535;
 
 int wayIndex(const std::string& way)
 {
@@ -59,12 +62,30 @@ class ConsoleTab : public brls::Box
     desk::Stack* modeStack    = nullptr;
     desk::TextField* hostF    = nullptr;
     desk::TextField* portF    = nullptr;
+    desk::Text* portErr       = nullptr;
     desk::TextField* userF    = nullptr;
     desk::TextField* passF    = nullptr;
     desk::PathField* folderPf  = nullptr;
     desk::Button* testBtn      = nullptr;
     desk::StatusLine* cardSt   = nullptr;
     Problem* cardProb          = nullptr;
+
+    // FTP apps show the address as ftp://192.168.1.20:5000, and players type it like that.
+    void takeAddressApart()
+    {
+        std::string& host = settings().host;
+        host              = trimmed(host);
+        if (host.rfind("ftp://", 0) == 0)
+            host.erase(0, 6);
+        while (!host.empty() && host.back() == '/')
+            host.pop_back();
+        const size_t colon = host.find(':');
+        if (colon == std::string::npos || !isNumber(host.substr(colon + 1), 1, MOST_PORT))
+            return;
+        settings().port = host.substr(colon + 1);
+        host.erase(colon);
+        portErr->setText("");
+    }
 
     // The pages for each way, in the order of connectionWays.
     brls::View* ftpPage()
@@ -93,7 +114,17 @@ class ConsoleTab : public brls::Box
                 tf->setMaxWidth(440.0f);
             }
             tf->onCommit = [this, target](const std::string& val) {
+                const bool isPort = target == &settings().port;
+                if (isPort)
+                    portErr->setText(val.empty() || isNumber(val, 1, MOST_PORT) ? "" : "1 to 65535");
+                if (isPort && !val.empty() && !isNumber(val, 1, MOST_PORT))
+                {
+                    portF->setText(*target);
+                    return;
+                }
                 *target = val;
+                if (target == &settings().host)
+                    takeAddressApart();
                 saveSettings();
                 refreshDoctor();
                 refresh();
@@ -106,6 +137,10 @@ class ConsoleTab : public brls::Box
         hostF = makeFtpField("Address", "The address the FTP app shows", &settings().host,
                              false, 0.0f);
         portF = makeFtpField("Port", "5000", &settings().port, false, 120.0f);
+        portErr = new desk::Text("", desk::size::body, desk::color::bad());
+        portErr->setMarginLeft(desk::gap::m);
+        portErr->setShrink(0.0f);
+        portF->getParent()->addView(portErr);
         userF = makeFtpField("User", "anonymous", &settings().user, false, 0.0f);
         passF = makeFtpField("Password", "None", &settings().pass, true, 0.0f);
         return page;

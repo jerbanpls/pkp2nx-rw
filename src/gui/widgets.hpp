@@ -43,6 +43,8 @@ void showIf(brls::View* v, bool on); // hidden it takes no room
 
 // A row with a label at its left, for the control that belongs to it.
 brls::Box* formRow(const std::string& label, bool first = false);
+// If the text is a whole number from lo to hi, for a field that takes one.
+bool isNumber(const std::string& text, int lo, int hi);
 
 // How a task goes or went: on the line under its button, and in the box.
 void updateTaskNote(const Task& t, desk::StatusLine* status, Problem* prob,

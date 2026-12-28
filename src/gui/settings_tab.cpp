@@ -48,25 +48,7 @@ brls::Box* numberRow(const std::string& label, bool first, const std::string& pl
     r->addView(err);
 
     tf->onCommit = [tf, err, lo, hi, ruleText, field](const std::string& val) {
-        bool valid = val.empty();
-        if (!valid && val.size() <= 6)
-        {
-            valid = true;
-            for (char c : val)
-            {
-                if (c < '0' || c > '9')
-                {
-                    valid = false;
-                    break;
-                }
-            }
-            if (valid)
-            {
-                int n = std::atoi(val.c_str());
-                valid = (n >= lo && n <= hi);
-            }
-        }
-        if (!valid)
+        if (!val.empty() && !isNumber(val, lo, hi))
         {
             err->setText(ruleText);
             tf->setText(*field);
@@ -162,7 +144,7 @@ class SettingsTab : public brls::Box
             addUpdates(section(page, "Updates"));
         addLsfg(section(page, "Frame Generation Files (Experimental)"));
         listener = tasksChanged().listen([this](const std::string& key) {
-            if (updateStatus && (key.empty() || key == "updates"))
+            if (updateStatus && (key.empty() || key == "updates" || key == "app-update"))
                 refreshUpdates();
             if (key.empty() || key == "doctor" || key == "lsfg-preview" || isCardTask(key))
                 refreshLsfg();
@@ -339,7 +321,8 @@ class SettingsTab : public brls::Box
         const Task& instT = task("lsfg-install");
         lsfgShowBtn->setEnabled(prevT.ran && prevT.ok && !prevT.running);
         lsfgInstallBtn->setEnabled(prevT.ran && prevT.ok && !prevT.running && !instT.running && !busy && ready);
-        if (instT.running || !instT.trouble.text.empty() || (instT.ran && instT.ok))
+        // The one that runs, else the one that ended last.
+        if (instT.running || (!prevT.running && instT.ran && instT.finished > prevT.finished))
             updateTaskNote(instT, lsfgSt, lsfgProb, "Copied to lsfg/cache/ in the PKP2NX folder.");
         else
             updateTaskNote(prevT, lsfgSt, lsfgProb, prevT.result["preview"].str());
@@ -394,11 +377,17 @@ class SettingsTab : public brls::Box
 
         if (state == "test" && settings().testBuilds != "on")
             state.clear(); // found before the choice was turned off
-        bool canAct = !t.running && t.ok && (state == "release" || state == "test") && !url.empty();
+        const Task& load = task("app-update");
+        bool canAct = !load.running && !t.running && t.ok && (state == "release" || state == "test") && !url.empty();
         showIf(openPageBtn, canAct);
         showIf(updateNowBtn, canAct);
 
-        if (t.running)
+        if (load.running)
+        {
+            updateStatus->setProgress(load.progress.share(), "Downloading the update. The app then closes and "
+                                                             "starts the new version.");
+        }
+        else if (t.running)
         {
             updateStatus->setProgress(-1.0f, "Asking GitHub…");
         }

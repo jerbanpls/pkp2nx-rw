@@ -103,8 +103,10 @@ std::string gui::stepTask(const std::string& folder, const std::string& step)
 void gui::prepare(const std::string& folder)
 {
     watch();
-    if (g_at.try_emplace(folder).second)
-        goOn(folder);
+    if (!g_at.try_emplace(folder).second)
+        return;
+    forgetMovieChecks(); // asked for by hand: one that was stopped or failed runs again
+    goOn(folder);
 }
 
 bool gui::preparing(const std::string& folder) { return g_at.count(folder) > 0; }
