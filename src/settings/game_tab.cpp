@@ -741,7 +741,9 @@ class GameTab : public Page
                   always("Shows one computed picture between two real ones, which looks smoother. The game itself "
                          "does not run faster, and buttons react a little later. Needs FPS Limit at 30 and files "
                          "you make on a PC from your own Lossless.dll"));
-        add({note("LSFG status: " + buildLsfgStatus(game, cfg.frame_gen))});
+        brls::Label* const status = note("LSFG status: " + buildLsfgStatus(game, cfg.frame_gen));
+        status->setMargins(14.0f, INSET, 0.0f, INSET); // in line with the notes above
+        add({status});
     }
 
     void addTroubleshooting()

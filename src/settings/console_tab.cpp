@@ -76,8 +76,9 @@ class SystemPage : public Page
     SystemPage(const Game* game, const std::function<void(Place)>& open)
     {
         end->setMarginRight(16.0f);
-        add({section("Last Run"), card({outcome, log})});
+        // First, with the buttons: the page opens scrolled to the first one.
         add({section("Running Now"), card({runs, aboutIt, spaced(16.0f, row({end, refresh}))})});
+        add({section("Last Run"), card({outcome, log})});
         if (brls::View* const title = game ? titleCard(*game, open) : nullptr)
             add({section("On the HOME Menu"), title});
         if (game)
@@ -99,7 +100,6 @@ class SystemPage : public Page
                                              BUTTON)}))})});
         add({section("Logs"), card({note("Each game keeps its logs in its folder", 17.0f),
                                     spaced(14.0f, logButtons())})});
-        showLastRun();
         refreshApp();
         showRunning();
     }
@@ -136,7 +136,9 @@ class SystemPage : public Page
             const std::string last = "See last.log.";
             const size_t at        = summary.find(last);
             const size_t rest      = at == std::string::npos ? summary.find('\n') : at + last.size();
-            summary = "The game ran and was closed. If it froze or closed by itself, the log tells more." +
+            summary = std::string(runningGame() ? "The game is still open."
+                                                : "The game ran and was closed. If it froze or closed by itself, "
+                                                  "the log tells more.") +
                       (rest == std::string::npos ? "" : summary.substr(rest));
         }
         outcome->setText(any ? summary : "No game has run yet.");
@@ -166,6 +168,7 @@ class SystemPage : public Page
         if (!game && brls::Application::getCurrentFocus() == end)
             brls::Application::giveFocus(refresh);
         end->setVisibility(game ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+        showLastRun();
     }
 
     void addClocks()

@@ -40,6 +40,9 @@ void whileWaiting(const std::string& words, Work work, Then then)
 {
     auto* box = column({text(words, 22.0f)});
     box->setPadding(40.0f, 40.0f, 40.0f, 40.0f);
+    // Unseen, or the frame around the chosen row of the page would lie across the words.
+    box->setFocusable(true);
+    box->setHideHighlight(true);
     auto* window = new brls::Dialog(box);
     window->setCancelable(false);
     window->open();

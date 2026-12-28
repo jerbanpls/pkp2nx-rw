@@ -213,6 +213,7 @@ void Editor::show(Topic topic)
         hints.push_back({"Y", "Undo"});
     if (topic != Topic::Changes && topic != Topic::Start)
         hints.push_back({"X", "Changes"});
+    hints.push_back({"+", "Exit"});
     put(titleOf(*this, topic), "", makeEditorPage(*this, topic), hints);
     sayChanges();
 }

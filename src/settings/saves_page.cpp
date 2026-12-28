@@ -51,6 +51,7 @@ class SavesPage : public brls::Box
     const saves::Place place;
     const std::vector<saves::Backup> backups;
     const std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+    bool several                      = false;   // more than one player has a save here
     bool working                      = false;   // until this page is made anew
     brls::Label* title                = nullptr; // of the big tile
     brls::Label* below                = nullptr;
@@ -100,13 +101,12 @@ class SavesPage : public brls::Box
         brls::Box* const rows = column();
         // Room for the frame around the selected one.
         rows->setPadding(6.0f, 6.0f, 6.0f, 6.0f);
-        const bool several = saves::players(place).size() > 1;
+        several = saves::players(place).size() > 1;
         for (const saves::Backup& b : backups)
         {
-            const std::string from = several && !b.player.empty() ? ", " + b.player : "";
             brls::Box* const words = column(
                 {headline(saves::inWords(b.when, std::time(nullptr)), 24.0f, color.quiet.ink),
-                 spaced(4.0f, text(madeBy(b.kind) + from, 19.0f, color.quiet.soft))});
+                 spaced(4.0f, text(source(b), 19.0f, color.quiet.soft))});
             words->setGrow(1.0f);
             brls::Label* const does = headline("Options", 20.0f, color.quiet.ink);
             does->setSingleLine(true);
@@ -181,9 +181,15 @@ class SavesPage : public brls::Box
         });
     }
 
+    // Who made it, and of whose save where the console has more than one player.
+    std::string source(const saves::Backup& b) const
+    {
+        return madeBy(b.kind) + (several && !b.player.empty() ? ", " + b.player : "");
+    }
+
     std::string describe(const saves::Backup& b) const
     {
-        return saves::inWords(b.when, std::time(nullptr)) + ", " + madeBy(b.kind);
+        return saves::inWords(b.when, std::time(nullptr)) + ", " + source(b);
     }
 
     void askWhatToDo(const saves::Backup& b)
