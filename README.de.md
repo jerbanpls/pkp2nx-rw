@@ -1,4 +1,4 @@
-<!-- i18n source: 28dc31a99b3f8bcf559181c7c93a229e7f7dcc8ed7151ada2f035403c8a70956 -->
+<!-- i18n source: ab07a4a27459b539033d96d1da8aecb302f5ba683815cd27d2bb31804c4c70da -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -131,6 +131,9 @@ Alle Änderungen, Fehlerbehebungen und bekannten Probleme stehen im
 
 ### Bekannte Probleme in PKP1.4.3
 
+- **Update der Desktop-App unter Windows:** Der Knopf **Update Now** funktioniert noch nicht: Die App
+  schließt sich und bleibt bei der alten Version. Lade die neue Desktop-App stattdessen von der
+  [Release-Seite](../../releases) herunter. Die Korrektur ist für PKP1.5 geplant.
 - **Frame Generation (Zwischenbilder):** Die Funktion ist weiterhin experimentell. Tasten reagieren
   etwas später, solange sie eingeschaltet ist.
 - **USB-Maus:** Noch nicht mit einer echten Maus getestet. Wenn sie bei dir nicht funktioniert, sag
@@ -152,9 +155,9 @@ Spielstand trotzdem vorher mit **JKSV** (Homebrew-Menü → JKSV → Pokopia →
 
 | Du hast | So geht's |
 |---|---|
-| **PKP1.4.1, PKP1.4.2** | Öffne auf der Switch die PKP2NX-App und geh zu **App Settings → Updates**. Sind Updates aus, wähle zuerst **Turn Updates On / Off**. Wähle dann **Check for Update**. Öffne die App nach dem Update einmal. Öffne auf deinem Computer die Desktop-App und nimm ihr Update an. |
-| **PKP1.4** | Öffne auf der Switch die PKP2NX-App und geh zu **This App → Updates**. Sind Updates aus, wähle zuerst **Turn Updates On / Off**. Wähle dann **Check for Update**. Öffne auf deinem Computer die Desktop-App und nimm ihr Update an. |
-| **PKP1.3 bis PKP1.3.2** | Öffne auf der Switch die PKP2NX-App und geh zu **System → Updates**. Sind Updates aus, wähle zuerst **Turn Updates On / Off**. Wähle dann **Check for Update**. Öffne auf Mac und Linux die Desktop-App und nimm ihr Update an. **Lade die neue Desktop-App unter Windows** dieses eine Mal von der [Release-Seite](../../releases) herunter: Der Update-Knopf älterer Versionen funktioniert dort nicht. |
+| **PKP1.4.1, PKP1.4.2** | Öffne auf der Switch die PKP2NX-App und geh zu **App Settings → Updates**. Sind Updates aus, wähle zuerst **Turn Updates On / Off**. Wähle dann **Check for Update**. Öffne die App nach dem Update einmal. Öffne auf Mac und Linux die Desktop-App und nimm ihr Update an. **Lade unter Windows die neue Desktop-App** von der [Release-Seite](../../releases) herunter und entpacke sie in einen neuen Ordner. Der Knopf **Update Now** funktioniert unter Windows noch nicht. |
+| **PKP1.4** | Öffne auf der Switch die PKP2NX-App und geh zu **This App → Updates**. Sind Updates aus, wähle zuerst **Turn Updates On / Off**. Wähle dann **Check for Update**. Öffne auf Mac und Linux die Desktop-App und nimm ihr Update an. **Lade unter Windows die neue Desktop-App** von der [Release-Seite](../../releases) herunter und entpacke sie in einen neuen Ordner. Der Knopf **Update Now** funktioniert unter Windows noch nicht. |
+| **PKP1.3 bis PKP1.3.2** | Öffne auf der Switch die PKP2NX-App und geh zu **System → Updates**. Sind Updates aus, wähle zuerst **Turn Updates On / Off**. Wähle dann **Check for Update**. Öffne auf Mac und Linux die Desktop-App und nimm ihr Update an. **Lade unter Windows die neue Desktop-App** von der [Release-Seite](../../releases) herunter und entpacke sie in einen neuen Ordner. Der Knopf **Update Now** funktioniert unter Windows noch nicht. |
 | **PKP1.3 bis PKP1.3.2, und du nutzt Link Play** | Mach den Schritt oben. Wähle dann in der Desktop-App **Prepare Pokopia** (Pokopia vorbereiten) und **Copy and Install** (kopieren und installieren). Öffne auf der Switch die PKP2NX-App und wähle **Install** (installieren). Mach das auf jeder Konsole, mit der du spielst: Eine Konsole mit dem alten Titel kann eine mit dem neuen Titel nicht sehen. |
 | **PKP1.2.3 oder älter** | <a id="updating-to-pkp13"></a>Mach zuerst einmal die [Schritte für PKP1.3](https://pkp2nx.com/install#update-13). Sie bauen den Titel neu, damit dein Spielstand über 64 MiB wachsen kann. |
 | **Spielversion 2.0.1a** | Aktualisiere die Desktop-App und kopiere das Spiel dann erneut auf die Konsole. Updates auf der Konsole brauchen Spielversion 3.0.0. |

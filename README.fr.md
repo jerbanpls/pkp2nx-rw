@@ -1,4 +1,4 @@
-<!-- i18n source: 28dc31a99b3f8bcf559181c7c93a229e7f7dcc8ed7151ada2f035403c8a70956 -->
+<!-- i18n source: ab07a4a27459b539033d96d1da8aecb302f5ba683815cd27d2bb31804c4c70da -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -135,6 +135,9 @@ Tous les changements, corrections et problèmes connus sont dans le
 
 ### Problèmes connus dans PKP1.4.3
 
+- **Mise à jour de l'application de bureau sous Windows :** Le bouton **Update Now** ne fonctionne pas
+  encore : l'application se ferme et reste à l'ancienne version. Téléchargez plutôt la nouvelle
+  application depuis la [page des versions](../../releases). La correction est prévue pour PKP1.5.
 - **Frame Generation (génération d'images) :** La fonction reste expérimentale. Les boutons
   réagissent un peu plus tard lorsqu'elle est activée.
 - **Souris USB :** Pas encore testée avec une vraie souris. Si la vôtre ne fonctionne pas,
@@ -158,9 +161,9 @@ quand même d'abord une copie de votre sauvegarde avec **JKSV**
 
 | Vous avez | Faites ceci |
 |---|---|
-| **PKP1.4.1, PKP1.4.2** | Sur la Switch, ouvrez l'application PKP2NX et allez dans **App Settings → Updates**. Si les mises à jour sont désactivées, choisissez d'abord **Turn Updates On / Off**. Choisissez ensuite **Check for Update**. Après la mise à jour, ouvrez l'application une fois. Sur votre ordinateur, ouvrez l'application de bureau et acceptez sa mise à jour. |
-| **PKP1.4** | Sur la Switch, ouvrez l'application PKP2NX et allez dans **This App → Updates**. Si les mises à jour sont désactivées, choisissez d'abord **Turn Updates On / Off**. Choisissez ensuite **Check for Update**. Sur votre ordinateur, ouvrez l'application de bureau et acceptez sa mise à jour. |
-| **PKP1.3 à PKP1.3.2** | Sur la Switch, ouvrez l'application PKP2NX et allez dans **System → Updates**. Si les mises à jour sont désactivées, choisissez d'abord **Turn Updates On / Off**. Choisissez ensuite **Check for Update**. Sur Mac et Linux, ouvrez l'application de bureau et acceptez sa mise à jour. **Sous Windows, téléchargez la nouvelle application de bureau** depuis la [page des versions](../../releases), cette fois seulement : le bouton de mise à jour des anciennes versions n'y fonctionne pas. |
+| **PKP1.4.1, PKP1.4.2** | Sur la Switch, ouvrez l'application PKP2NX et allez dans **App Settings → Updates**. Si les mises à jour sont désactivées, choisissez d'abord **Turn Updates On / Off**. Choisissez ensuite **Check for Update**. Après la mise à jour, ouvrez l'application une fois. Sur Mac et Linux, ouvrez l'application de bureau et acceptez sa mise à jour. **Sous Windows, téléchargez la nouvelle application de bureau** depuis la [page des versions](../../releases) et extrayez-la dans un nouveau dossier. Le bouton **Update Now** ne fonctionne pas encore sous Windows. |
+| **PKP1.4** | Sur la Switch, ouvrez l'application PKP2NX et allez dans **This App → Updates**. Si les mises à jour sont désactivées, choisissez d'abord **Turn Updates On / Off**. Choisissez ensuite **Check for Update**. Sur Mac et Linux, ouvrez l'application de bureau et acceptez sa mise à jour. **Sous Windows, téléchargez la nouvelle application de bureau** depuis la [page des versions](../../releases) et extrayez-la dans un nouveau dossier. Le bouton **Update Now** ne fonctionne pas encore sous Windows. |
+| **PKP1.3 à PKP1.3.2** | Sur la Switch, ouvrez l'application PKP2NX et allez dans **System → Updates**. Si les mises à jour sont désactivées, choisissez d'abord **Turn Updates On / Off**. Choisissez ensuite **Check for Update**. Sur Mac et Linux, ouvrez l'application de bureau et acceptez sa mise à jour. **Sous Windows, téléchargez la nouvelle application de bureau** depuis la [page des versions](../../releases) et extrayez-la dans un nouveau dossier. Le bouton **Update Now** ne fonctionne pas encore sous Windows. |
 | **PKP1.3 à PKP1.3.2, et vous utilisez le Link Play** | Faites l'étape ci-dessus. Ensuite, dans l'application de bureau, sélectionnez **Prepare Pokopia** et **Copy and Install**. Sur la Switch, ouvrez l'application PKP2NX et sélectionnez **Install**. Faites-le sur chaque console avec laquelle vous jouez : une console avec l'ancien titre ne peut pas voir une console avec le nouveau. |
 | **PKP1.2.3 ou plus ancien** | <a id="updating-to-pkp13"></a>Suivez d'abord une fois les [étapes de PKP1.3](https://pkp2nx.com/install#update-13). Elles reconstruisent le titre pour que votre sauvegarde puisse dépasser 64 Mio. |
 | **Version 2.0.1a du jeu** | Mettez à jour l'application de bureau, puis copiez de nouveau le jeu sur la console. Les mises à jour depuis la console demandent la version 3.0.0 du jeu. |

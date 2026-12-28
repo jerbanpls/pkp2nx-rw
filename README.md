@@ -124,6 +124,9 @@ Every change, fix, and known issue is in the [changelog](CHANGELOG.md#pkp143).
 
 ### Known Issues in PKP1.4.3
 
+- **Updating the Desktop App on Windows:** The app's **Update Now** button does not work yet: the app
+  closes and stays on the old version. Download the new desktop app from the
+  [release page](../../releases) instead. A fix is planned for PKP1.5.
 - **Frame Generation:** It is still experimental. Buttons react a little later while it is on.
 - **USB Mouse:** Not yet tested with a real mouse. If it does not work for you, please tell us which
   mouse you have.
@@ -144,9 +147,9 @@ Your save, settings, and finished shader pack are kept. Back up your save with *
 
 | You Have | Do This |
 |---|---|
-| **PKP1.4.1, PKP1.4.2** | On the Switch, open the PKP2NX app and go to **App Settings → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. Open the app once after the update. On your computer, open the desktop app and accept its update. |
-| **PKP1.4** | On the Switch, open the PKP2NX app and go to **This App → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. On your computer, open the desktop app and accept its update. |
-| **PKP1.3 to PKP1.3.2** | On the Switch, open the PKP2NX app and go to **System → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. On Mac and Linux, open the desktop app and accept its update. **On Windows, download the new desktop app** from the [release page](../../releases) this one time: the update button in older versions does not work there. |
+| **PKP1.4.1, PKP1.4.2** | On the Switch, open the PKP2NX app and go to **App Settings → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. Open the app once after the update. On Mac and Linux, open the desktop app and accept its update. **On Windows, download the new desktop app** from the [release page](../../releases) and extract it to a new folder. The **Update Now** button does not work on Windows yet. |
+| **PKP1.4** | On the Switch, open the PKP2NX app and go to **This App → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. On Mac and Linux, open the desktop app and accept its update. **On Windows, download the new desktop app** from the [release page](../../releases) and extract it to a new folder. The **Update Now** button does not work on Windows yet. |
+| **PKP1.3 to PKP1.3.2** | On the Switch, open the PKP2NX app and go to **System → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. On Mac and Linux, open the desktop app and accept its update. **On Windows, download the new desktop app** from the [release page](../../releases) and extract it to a new folder. The **Update Now** button does not work on Windows yet. |
 | **PKP1.3 to PKP1.3.2, and you use Link Play** | Do the step above. Then, in the desktop app, select **Prepare Pokopia** and **Copy and Install**. On the Switch, open the PKP2NX app and select **Install**. Do this on every console you play with: a console with the old title cannot see one with the new title. |
 | **PKP1.2.3 or older** | <a id="updating-to-pkp13"></a>Follow the [PKP1.3 steps](https://pkp2nx.com/install#update-13) once first. They rebuild the title so that your save can grow past 64 MiB. |
 | **Game version 2.0.1a** | Update the desktop app, then copy the game to the console again. Updates on the console need game version 3.0.0. |

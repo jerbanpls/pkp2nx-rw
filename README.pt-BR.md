@@ -1,4 +1,4 @@
-<!-- i18n source: 28dc31a99b3f8bcf559181c7c93a229e7f7dcc8ed7151ada2f035403c8a70956 -->
+<!-- i18n source: ab07a4a27459b539033d96d1da8aecb302f5ba683815cd27d2bb31804c4c70da -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -129,6 +129,9 @@ Todas as mudanças, correções e problemas conhecidos estão no
 
 ### Problemas conhecidos no PKP1.4.3
 
+- **Atualizar o app de desktop no Windows:** O botão **Update Now** ainda não funciona: o app fecha e
+  continua na versão antiga. Baixe o novo app de desktop na [página de versões](../../releases).
+  A correção está prevista para o PKP1.5.
 - **Frame Generation (geração de quadros):** O recurso ainda é experimental. Os botões respondem
   um pouco mais tarde enquanto ele está ligado.
 - **Mouse USB:** Ainda não testado com um mouse de verdade. Se não funcionar para você, conte para
@@ -151,9 +154,9 @@ assim, faça antes um backup do save com o **JKSV**
 
 | Você tem | Faça isto |
 |---|---|
-| **PKP1.4.1, PKP1.4.2** | No Switch, abra o app PKP2NX e vá em **App Settings → Updates**. Se as atualizações estiverem desligadas, escolha primeiro **Turn Updates On / Off**. Depois escolha **Check for Update**. Depois da atualização, abra o app uma vez. No computador, abra o app de desktop e aceite a atualização dele. |
-| **PKP1.4** | No Switch, abra o app PKP2NX e vá em **This App → Updates**. Se as atualizações estiverem desligadas, escolha primeiro **Turn Updates On / Off**. Depois escolha **Check for Update**. No computador, abra o app de desktop e aceite a atualização dele. |
-| **PKP1.3 a PKP1.3.2** | No Switch, abra o app PKP2NX e vá em **System → Updates**. Se as atualizações estiverem desligadas, escolha primeiro **Turn Updates On / Off**. Depois escolha **Check for Update**. No Mac e no Linux, abra o app de desktop e aceite a atualização dele. **No Windows, baixe o novo app de desktop** na [página de versões](../../releases) só desta vez: o botão de atualização das versões anteriores não funciona lá. |
+| **PKP1.4.1, PKP1.4.2** | No Switch, abra o app PKP2NX e vá em **App Settings → Updates**. Se as atualizações estiverem desligadas, escolha primeiro **Turn Updates On / Off**. Depois escolha **Check for Update**. Depois da atualização, abra o app uma vez. No Mac e no Linux, abra o app de desktop e aceite a atualização dele. **No Windows, baixe o novo app de desktop** na [página de versões](../../releases) e extraia em uma pasta nova. O botão **Update Now** ainda não funciona no Windows. |
+| **PKP1.4** | No Switch, abra o app PKP2NX e vá em **This App → Updates**. Se as atualizações estiverem desligadas, escolha primeiro **Turn Updates On / Off**. Depois escolha **Check for Update**. No Mac e no Linux, abra o app de desktop e aceite a atualização dele. **No Windows, baixe o novo app de desktop** na [página de versões](../../releases) e extraia em uma pasta nova. O botão **Update Now** ainda não funciona no Windows. |
+| **PKP1.3 a PKP1.3.2** | No Switch, abra o app PKP2NX e vá em **System → Updates**. Se as atualizações estiverem desligadas, escolha primeiro **Turn Updates On / Off**. Depois escolha **Check for Update**. No Mac e no Linux, abra o app de desktop e aceite a atualização dele. **No Windows, baixe o novo app de desktop** na [página de versões](../../releases) e extraia em uma pasta nova. O botão **Update Now** ainda não funciona no Windows. |
 | **PKP1.3 a PKP1.3.2, e você usa Link Play** | Faça o passo acima. Depois, no app de desktop, selecione **Prepare Pokopia** e **Copy and Install**. No Switch, abra o app PKP2NX e selecione **Install**. Faça isso em todos os consoles com que você joga: um console com o título antigo não enxerga um com o título novo. |
 | **PKP1.2.3 ou anterior** | <a id="updating-to-pkp13"></a>Siga antes, uma vez, os [passos do PKP1.3](https://pkp2nx.com/install#update-13). Eles geram o título de novo para que seu save possa passar de 64 MiB. |
 | **Versão 2.0.1a do jogo** | Atualize o app de desktop e copie o jogo para o console de novo. As atualizações pelo console precisam da versão 3.0.0 do jogo. |

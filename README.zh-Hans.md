@@ -1,4 +1,4 @@
-<!-- i18n source: 28dc31a99b3f8bcf559181c7c93a229e7f7dcc8ed7151ada2f035403c8a70956 -->
+<!-- i18n source: ab07a4a27459b539033d96d1da8aecb302f5ba683815cd27d2bb31804c4c70da -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -105,6 +105,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
 
 ### PKP1.4.3 的已知问题
 
+- **在 Windows 上更新桌面应用：** **Update Now** 按钮目前无法使用：应用会关闭，但仍是旧版本。请改为从[发布页面](../../releases)下载新的桌面应用。修复计划在 PKP1.5 中提供。
 - **Frame Generation（帧生成）：** 此功能仍处于实验阶段。开启时，按键反应会稍慢一点。
 - **USB 鼠标：** 尚未用真正的鼠标测试。如果你的鼠标无法使用，请告诉我们是哪一款。
 - **游戏版本 3.0.1：** 尚不支持。目前请继续使用 3.0.0。
@@ -124,9 +125,9 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
 
 | 你使用的是 | 这样做 |
 |---|---|
-| **PKP1.4.1, PKP1.4.2** | 在 Switch 上打开 PKP2NX 应用，进入 **App Settings → Updates**。如果更新已关闭，请先选择 **Turn Updates On / Off**，再选择 **Check for Update**。更新后请打开一次应用。在电脑上打开桌面应用并接受更新。 |
-| **PKP1.4** | 在 Switch 上打开 PKP2NX 应用，进入 **This App → Updates**。如果更新已关闭，请先选择 **Turn Updates On / Off**，再选择 **Check for Update**。在电脑上打开桌面应用并接受更新。 |
-| **PKP1.3 到 PKP1.3.2** | 在 Switch 上打开 PKP2NX 应用，进入 **System → Updates**。如果更新已关闭，请先选择 **Turn Updates On / Off**，再选择 **Check for Update**。在 Mac 和 Linux 上打开桌面应用并接受更新。**在 Windows 上，这一次请从**[发布页面](../../releases)**下载新的桌面应用**：旧版本的更新按钮在 Windows 上无法使用。 |
+| **PKP1.4.1, PKP1.4.2** | 在 Switch 上打开 PKP2NX 应用，进入 **App Settings → Updates**。如果更新已关闭，请先选择 **Turn Updates On / Off**，再选择 **Check for Update**。更新后请打开一次应用。在 Mac 和 Linux 上打开桌面应用并接受更新。**在 Windows 上，请从**[发布页面](../../releases)**下载新的桌面应用**，并解压到新的文件夹。**Update Now** 按钮目前在 Windows 上无法使用。 |
+| **PKP1.4** | 在 Switch 上打开 PKP2NX 应用，进入 **This App → Updates**。如果更新已关闭，请先选择 **Turn Updates On / Off**，再选择 **Check for Update**。在 Mac 和 Linux 上打开桌面应用并接受更新。**在 Windows 上，请从**[发布页面](../../releases)**下载新的桌面应用**，并解压到新的文件夹。**Update Now** 按钮目前在 Windows 上无法使用。 |
+| **PKP1.3 到 PKP1.3.2** | 在 Switch 上打开 PKP2NX 应用，进入 **System → Updates**。如果更新已关闭，请先选择 **Turn Updates On / Off**，再选择 **Check for Update**。在 Mac 和 Linux 上打开桌面应用并接受更新。**在 Windows 上，请从**[发布页面](../../releases)**下载新的桌面应用**，并解压到新的文件夹。**Update Now** 按钮目前在 Windows 上无法使用。 |
 | **PKP1.3 到 PKP1.3.2，并且使用 Link Play** | 先完成上一行的步骤。然后在桌面应用中选择 **Prepare Pokopia** 和 **Copy and Install**。在 Switch 上打开 PKP2NX 应用，选择 **Install**。一起游玩的每台主机都要这样做：装有旧标题的主机看不到装有新标题的主机。 |
 | **PKP1.2.3 或更早版本** | <a id="updating-to-pkp13"></a>请先按 [PKP1.3 的步骤](https://pkp2nx.com/install#update-13)操作一次。这些步骤会重新构建标题，让你的存档能超过 64 MiB。 |
 | **游戏版本 2.0.1a** | 更新桌面应用，然后把游戏重新复制到主机。在主机上直接更新需要游戏版本 3.0.0。 |

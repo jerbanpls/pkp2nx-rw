@@ -17,7 +17,9 @@ Back up your save first: in the PKP2NX app, go to **Saves → Back Up Now**.
 
 1. On your Switch, open the PKP2NX app and go to **App Settings → Updates**.
 2. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**.
-3. On your computer, open the desktop app and accept its update.
+3. **On a Mac or Linux computer:** Open the desktop app and accept its update.
+   **On Windows:** Download the new desktop app below and extract it to a new folder. The app's
+   **Update Now** button does not work on Windows yet. A fix is planned for PKP1.5.
 
 For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
 [PKP1.4.2](../../releases/tag/vPKP1.4.2) first. This version does not need a new shader pack.
@@ -93,7 +95,9 @@ Back up your save with JKSV first (Homebrew Menu → JKSV → Pokopia → Back U
    **This App → Updates**.
 2. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**.
 3. **Open the PKP2NX app once after the update.** That is when the old fan program is removed.
-4. On your computer, open the desktop app and accept its update.
+4. **On a Mac or Linux computer:** Open the desktop app and accept its update.
+   **On Windows:** Download the newest desktop app from the [latest release](../../releases/latest) and
+   extract it to a new folder. The app's **Update Now** button does not work on Windows yet.
 
 For an older version or game version 2.0.1a, follow the steps for
 [PKP1.4.1](../../releases/tag/vPKP1.4.1). This version does not need a new shader pack.
@@ -142,8 +146,9 @@ Back up your save with JKSV first (Homebrew Menu → JKSV → Pokopia → Back U
 | **Game version 2.0.1a** | Update the desktop app and select **Prepare Pokopia**, then **Copy and Install**. On the Switch, open the PKP2NX app and select **Install**. | Yes |
 | **New to PKP2NX** | Follow [Getting Started](https://pkp2nx.com/install). | Yes |
 
-**To update the desktop app,** open it and accept its update. **On Windows with PKP1.3.2 or older,**
-download the new desktop app below and extract it to a new folder instead.
+**To update the desktop app,** open it and accept its update. **On Windows,** download the
+newest desktop app from the [latest release](../../releases/latest) and extract it to a new folder
+instead. The app's **Update Now** button does not work on Windows yet.
 
 Your save, settings, and finished shader pack are kept.
 
@@ -248,8 +253,8 @@ since PKP1.3.2, including the test builds.
 1. **Back up your save** with JKSV (Homebrew Menu → JKSV → Pokopia → Back Up).
 2. **On your Switch:** Open the PKP2NX app, then go to **System → Updates**.
 3. **On a Mac or Linux computer:** Open the desktop app and accept its update.
-   **On Windows:** Download the new desktop app below and extract it to a new folder. The update
-   button in older versions does not work on Windows. This is fixed from PKP1.4 on.
+   **On Windows:** Download the newest desktop app from the [latest release](../../releases/latest) and
+   extract it to a new folder. The app's **Update Now** button does not work on Windows yet.
 4. **If you use Link Play:** In the desktop app, select **Prepare Pokopia**, then **Copy and
    Install**. Next, open the PKP2NX app on your Switch and select **Install**. Do this on every
    console you play with. Consoles with the old title cannot see consoles with the new one.
@@ -361,7 +366,8 @@ license notice is still included with every download.
 - Missing tools, such as ffmpeg, are restored when the app starts.
 - Error messages now clearly explain a full SD card or an incorrect password.
 - The window now fits on small laptop screens.
-- **Windows:** The app can now install its own updates.
+- **Windows:** We said here that the app can now install its own updates. That was wrong: the
+  **Update Now** button still does not work on Windows.
 - **Mac:** Buttons such as **Choose Keyset** and **Extract a NUP** now open the file window.
 - Setup no longer lists developer tools that players do not need.
 - Copied activity logs no longer include the name of your home folder.

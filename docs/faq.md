@@ -204,6 +204,9 @@ There are no files to copy, and you do not need to restart.
 
 ### What are the known issues in PKP1.4.3, and what is being worked on?
 
+- **Updating the Desktop App on Windows:** The app's **Update Now** button does not work yet: the app
+  closes and stays on the old version. Download the new desktop app from the
+  [release page](../../../releases/latest) instead. A fix is planned for PKP1.5.
 - **Frame Generation:** It is still experimental and off by default. Buttons react a little later
   while it is on.
 - **USB Mouse:** Not yet tested with a real mouse.
