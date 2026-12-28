@@ -104,7 +104,7 @@ std::string freeName(const Place& place, const O2nUiPlayer& player, bool before)
 void removeHalves(const Place& place)
 {
     for (const std::string& name : namesIn(place.folder()))
-        if (endsWith(name, HALF))
+        if (endsWith(name, HALF) || (endsWith(name, ".zip.tmp") && name.find("-pokohexnx-") != std::string::npos))
             std::remove((place.folder() + "/" + name).c_str());
 }
 

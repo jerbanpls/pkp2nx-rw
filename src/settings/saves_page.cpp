@@ -247,7 +247,9 @@ class SavesPage : public brls::Box
         if (!saves::asked(place))
             return;
         decide("The PKP2NX app on your PC asked for a backup of your save. Make it now?", "No",
-               [place = place] { saves::forgetAsked(place); }, "Back Up", [this] {
+               [place = place] { saves::forgetAsked(place); }, "Back Up", [this, alive = std::weak_ptr<bool>(alive)] {
+                   if (alive.expired())
+                       return;
                    saves::forgetAsked(place);
                    askToBackUp();
                });
@@ -259,7 +261,10 @@ class SavesPage : public brls::Box
             return alert("", cut.text);
         if (cut.is != saves::CutOff::Is::Open)
             return askAsThePcDid();
-        const auto finish = [this, cut] {
+        // The question may stay longer than the page it came from.
+        const auto finish = [this, cut, alive = std::weak_ptr<bool>(alive)] {
+            if (alive.expired())
+                return;
             work("Restoring", [place = place, cut](const saves::Tell& tell) {
                 return saves::finish(place, cut, tell);
             });
@@ -268,7 +273,9 @@ class SavesPage : public brls::Box
         if (cut.repair)
             return decide(question, "Not Now", [] {}, "Put It Back", finish);
         decide(question, "Keep My Save",
-               [this, cut] {
+               [this, cut, alive = std::weak_ptr<bool>(alive)] {
+                   if (alive.expired())
+                       return;
                    work("One Moment", [place = place, cut](const saves::Tell&) {
                        return saves::drop(place, cut);
                    });

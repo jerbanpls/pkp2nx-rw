@@ -302,13 +302,16 @@ bool stageIsThere(const Place& place, const O2nUiPlayer& player)
 }
 
 // The save is the old one: takes the unfinished files away. If that does not work the note stays,
-// and the next start of the page does it.
-void tidyUp(const Place& place, const O2nUiPlayer& player)
+// and the next start of the page does it. `earlier`: a save that still has to be put right, or null.
+void tidyUp(const Place& place, const O2nUiPlayer& player, const CutOff* earlier = nullptr)
 {
     try
     {
         removeStage(OpenSave(place, player, true));
-        removeNote(place);
+        if (earlier)
+            writeNote(place, *earlier);
+        else
+            removeNote(place);
     }
     catch (const std::exception& e)
     {
@@ -436,6 +439,8 @@ Answer restoreIt(const Place& place, const std::string& backup, const O2nUiPlaye
 
     tell("Restoring the backup. Keep this app open.");
     bool switching = false;
+    CutOff earlier;
+    const bool brokenBefore = !repair && findNote(place, earlier) && earlier.repair;
     try
     {
         CutOff note;
@@ -463,7 +468,7 @@ Answer restoreIt(const Place& place, const std::string& backup, const O2nUiPlaye
         {
             if (repair)
                 return broken(backup); // and the note stays
-            tidyUp(place, player);
+            tidyUp(place, player, brokenBefore ? &earlier : nullptr);
             return notRestored(dynamic_cast<const NoRoom*>(&e)
                                    ? "The Switch's own memory is too full for it. Free up some space "
                                      "there, then try again."
