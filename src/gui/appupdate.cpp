@@ -107,8 +107,9 @@ bool startDetached(const std::vector<std::string>& argv, std::string& why,
     STARTUPINFOW si = {};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi = {};
-    DWORD flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW |
-                  CREATE_UNICODE_ENVIRONMENT;
+    // A console, but no window for it. With DETACHED_PROCESS there is none, and Windows PowerShell
+    // then ends at once with code 0 and runs nothing.
+    DWORD flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT;
     // Not in the app's folder, where the app itself runs: Windows moves no folder that a program
     // runs in, and the update moves that one.
     const std::wstring from = fs::temp_directory_path().wstring();
