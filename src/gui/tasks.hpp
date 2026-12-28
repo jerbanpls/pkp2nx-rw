@@ -47,6 +47,7 @@ bool running(const std::string& key);
 bool anyRunning(const std::string& prefix); // of the tasks whose key begins so
 std::vector<std::string> runningWork(); // in words: what closing the app would cut off
 bool isCardTask(const std::string& key); // it uses the console's card, which takes one at a time
+bool cardUsedSince(unsigned long long finished); // whether a task used the card after that run (Task::finished)
 bool cardBusy();
 
 // ---- Starting and ending ----

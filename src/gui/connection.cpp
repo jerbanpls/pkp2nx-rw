@@ -92,6 +92,8 @@ Reach gui::consoleReach()
         return Reach::NotSet;
     if (g_last.chosen != chosenNow())
         return Reach::Unknown;
+    if (!g_last.good && cardBusy())
+        return Reach::Unknown; // being tried again
     return g_last.good ? Reach::Good : Reach::Bad;
 }
 
@@ -107,7 +109,7 @@ std::string gui::reachText()
     case Reach::Bad: return folder ? "SD card not found" : "Switch not found";
     case Reach::Unknown: break;
     }
-    return "Connection not tested yet";
+    return cardBusy() ? "Connecting\u2026" : "Connection not tested yet";
 }
 
 void gui::watchConnection()

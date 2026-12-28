@@ -306,7 +306,17 @@ class ConsoleTab : public brls::Box
         else if (tested && cardT.ok)
         {
             std::string msg = "Reached the SD card. ";
-            if (!cardT.result["ounce2nx"].truthy())
+            const bool locked = cardT.result["locked"].truthy();
+            if (locked)
+            {
+                msg = "The SD card is locked, so nothing can be copied to it. Check the small switch on "
+                      "the card or its adapter, or this computer's rights for the folder.";
+            }
+            else if (cardUsedSince(cardT.finished))
+            {
+                // What the test saw there is old.
+            }
+            else if (!cardT.result["ounce2nx"].truthy())
             {
                 msg += "No PKP2NX files on it yet.";
             }
@@ -326,7 +336,7 @@ class ConsoleTab : public brls::Box
                 }
                 msg += ".";
             }
-            cardSt->setText(msg, desk::color::ok());
+            cardSt->setText(msg, locked ? desk::color::bad() : desk::color::ok());
         }
         else
         {

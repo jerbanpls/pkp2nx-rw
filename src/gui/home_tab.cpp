@@ -360,7 +360,8 @@ Now gameNow(const std::string& folder)
     const Deed stop{"Stop", [folder] { stopPreparing(folder); }};
     if (!step.empty())
     {
-        std::string say = "Now: " + (step == "movies" ? MOVIE_STEP : stepName(step, "")) + ". Keep this app open.";
+        std::string say = "Now: " + (step == "movies" ? MOVIE_STEP : stepName(step, "")) +
+                          (step == "shaders" ? ". This step goes on when you close the app." : ". Keep this app open.");
         if (const std::string why = buildGoesOn(folder); step == "shaders" && !why.empty())
             say += "\n" + why;
         return follow("Preparing " + g.name(), say, task(stepTask(folder, step)), stop);

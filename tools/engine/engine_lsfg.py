@@ -68,7 +68,8 @@ def _drop_work(private, but=None):
 def _prepare(dll):
     """A new cache from the player's own DLL, in a private folder."""
     if not _is_the_dll(dll):
-        raise core.Failure("lsfg_dll", "Select Lossless.dll from your licensed installation.")
+        raise core.Failure("lsfg_dll", "This is not the Lossless.dll of Lossless Scaling.",
+                           "Choose the file with that name in the folder of your own copy.")
     prep = _tool("o2n-lsfg-prep")
     if not prep.is_file():
         raise core.Failure("lsfg_prep", "The program that makes the files is missing.",

@@ -7,6 +7,7 @@ import os
 import posixpath
 import re
 import shutil
+import tempfile
 
 from card_core import RESCUE_APP, RESCUE_DIR, Card, CardError, cut_out, digest, ranges_to_check
 
@@ -110,6 +111,13 @@ class FolderWay(Card):
     # Writing.
     def mkdirs(self, path):
         os.makedirs(self.own(path), exist_ok=True)
+
+    def locked(self):
+        try:
+            with tempfile.TemporaryFile(prefix="o2n-", dir=self.root):
+                return False
+        except OSError as error:
+            return error.errno != errno.ENOSPC  # a full card is no locked one
 
     def refusal(self, error):
         named = isinstance(error, OSError) and isinstance(error.filename, str) and \

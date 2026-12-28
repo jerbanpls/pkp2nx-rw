@@ -143,7 +143,7 @@ def translate_new(opts, jobs):
               "shader is translated again", flush=True)
     announce_uam(opts, before)
     print("o2n_shbuild: %d shaders, %d to translate" % (len(jobs), len(chosen)), flush=True)
-    translate(opts, chosen, fails, log=changed)
+    translate(opts, chosen, fails, log=changed, before=len(jobs) - len(chosen))
     finish_translation(opts.work, opts.tools)
     return fails, {job["key"] for job in chosen}
 

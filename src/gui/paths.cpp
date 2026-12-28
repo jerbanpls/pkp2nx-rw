@@ -129,8 +129,9 @@ std::string gui::withoutHome(const std::string& text, const std::string& home)
 {
     // Programs write a path with either slash, a quoted one with two of them,
     // and Windows takes any case.
-    std::string pattern;
-    size_t names = 0;
+    // /home is a link to /var/home on some systems, and programs write either.
+    std::string pattern = home.compare(0, 6, "/home/") == 0 ? "(?:/var)?" : "";
+    size_t names        = 0;
     for (char c : home)
     {
         if (c == '/' || c == '\\')

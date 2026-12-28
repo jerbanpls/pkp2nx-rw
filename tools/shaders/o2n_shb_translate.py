@@ -175,11 +175,12 @@ def translate_batch(opts, batch, fails):
     save_fails(opts, fails)
 
 
-def translate(opts, jobs, fails, log=False):
+def translate(opts, jobs, fails, log=False, before=0):
     """Translates the jobs, J processes to a batch, whose GLSL goes to the
     store when the batch is done. `fails` gains the keys
     that did not translate and loses those that now did. With `log` the
-    finished keys go into the folder's record of the pass."""
+    finished keys go into the folder's record of the pass. `before` were done
+    by an earlier run: the count goes on from there."""
     total = len(jobs)
     size = BATCH * opts.j
     # Batches cost much the same, so the estimate counts shaders.
@@ -194,4 +195,4 @@ def translate(opts, jobs, fails, log=False):
         clock.done(len(batch))
         if total > size:
             print("o2n_shbuild: %stranslated %d of %d%s" % (
-                opts.label, start + len(batch), total, clock.text()), flush=True)
+                opts.label, before + start + len(batch), before + total, clock.text()), flush=True)

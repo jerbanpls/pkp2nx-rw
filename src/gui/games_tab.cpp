@@ -1298,7 +1298,7 @@ class ShaderStep : public EngineStep
                  { "Shader Pack", "*.pack" });
         });
         // A build needs a drive with much room.
-        workFolder = button("Change the Work Folder…", Kind::Secondary, [folder = folder] {
+        workFolder = button("Work Folder…", Kind::Secondary, [folder = folder] {
             // The folder of all games: "work" is this game's own, deeper in it.
             pick(Pick::Folder, "Where Shader Packs Are Built",
                  stateTask(folder).result["work_root"].str(),
@@ -1367,11 +1367,11 @@ class ShaderStep : public EngineStep
     {
         const Task& start = task("shaders:" + folder);
         if (start.ok && start.result["low_space"].truthy()) {
-            l.warning += " Little free space.";
+            l.warning += "  Little free space.";
         }
         if (start.ok && start.result["low_memory"].truthy()) {
-            l.warning += " Less than 16 GB of memory: this takes longer, and it "
-                         "pauses when other programs need the memory.";
+            l.detail += "\nLess than 16 GB of memory: the build takes longer, and it "
+                        "pauses when other programs need the memory.";
         }
         if (const std::string why = buildGoesOn(folder); !why.empty()) {
             l.note      = why;

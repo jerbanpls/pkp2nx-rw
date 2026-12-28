@@ -161,7 +161,7 @@ def cmd_card(args, via):
         cid = record.read_card_id(sd, card) if there else None
         # Games whose record is another card's: nothing of them is known to be on this one.
         others = [folder for folder in _with_profile() if not record.record_is_cards(folder, cid)]
-        return {"reachable": True, "ounce2nx": there, "root": root, "games": names,
+        return {"reachable": True, "locked": card.locked(), "ounce2nx": there, "root": root, "games": names,
                 "dropped": dropped, "other_card": others}
 
     return with_card(via, look)
@@ -338,7 +338,7 @@ def cmd_mod_tabs(args, via):
     place = profiles.profile_dir(folder)
 
     def change(sd, card):
-        sd.cmd_set_mod(card, place, "hide_mod_tabs=" + MOD_TABS[tabs])
+        sd.cmd_set_mod(card, [place, "hide_mod_tabs=" + MOD_TABS[tabs]])
         return {"mod_tabs": tabs, "game": folder}
 
     return with_card(via, change)

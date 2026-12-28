@@ -225,6 +225,14 @@ bool gui::cardBusy()
     return false;
 }
 
+bool gui::cardUsedSince(unsigned long long finished)
+{
+    for (const auto& [key, entry] : g_tasks)
+        if (entry.task.finished > finished && isCardTask(key))
+            return true;
+    return false;
+}
+
 bool gui::anyRunning(const std::string& prefix)
 {
     for (const auto& [key, entry] : g_tasks)

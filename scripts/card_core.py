@@ -174,6 +174,10 @@ class Card:
     verb = "copied"
     checks = ("size + sampled sha256", "sha256")  # what a quick and a full check are called
 
+    def locked(self):
+        """Whether the card is known to take no files."""
+        return False
+
     def reconnect(self):
         """Opens a lost connection again."""
 

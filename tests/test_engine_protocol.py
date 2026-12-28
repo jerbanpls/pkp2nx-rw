@@ -57,6 +57,24 @@ class EngineProtocol(unittest.TestCase):
         with open(local) as f:
             self.assertIn("# shader_pack = \n", f.read())
 
+    def test_a_file_that_is_no_pack_is_not_chosen(self):
+        other = os.path.join(self.tmp, "notes.pack")
+        with open(other, "w") as f:
+            f.write("no")
+        for key in ("shader_pack", "movie_pack"):
+            self.assertEqual(self.run_engine("set-local", "made-up", key + "=" + other)["code"], "bad_pack")
+        self.assertFalse(os.path.exists(os.path.join(self.repo, "games", "made-up", "local.ini")))
+
+    def test_the_tabs_of_the_mods_on_a_card(self):
+        self.repo = ROOT
+        card = os.path.join(self.tmp, "card")
+        os.makedirs(os.path.join(card, "switch", "pkp2nx", "games", "pokopia"))
+        for tabs, wanted in (("hidden", "on"), ("shown", "off")):
+            data = self.run_engine("--via", card, "mod-tabs", "pokopia", tabs)
+            self.assertEqual(data.get("data", data).get("mod_tabs"), tabs, data)
+            with open(os.path.join(card, "switch", "pkp2nx", "games", "pokopia", "mods.ini")) as f:
+                self.assertIn("hide_mod_tabs = " + wanted, f.read())
+
     def test_state_names_the_work_folder_of_all_games(self):
         """The app offers it as the folder to change; "work" is this game's own, deeper in it."""
         self.repo = ROOT  # needs the shader tools; it only reads
@@ -69,7 +87,8 @@ class EngineProtocol(unittest.TestCase):
         chosen = os.path.join(self.tmp, "mine", "shaders.pack")
         for path in (own, chosen):
             os.makedirs(os.path.dirname(path))
-            open(path, "wb").close()
+            with open(path, "wb") as f:
+                f.write(b"O2NSHPK1")
         self.run_engine("set-local", "made-up", "shader_pack=" + chosen)
         data = self.run_engine("remove-local", "made-up", "pack")["data"]
         self.assertEqual(data["removed"], [{"part": "pack", "path": own}])

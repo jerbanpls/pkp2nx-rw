@@ -232,6 +232,24 @@ def _requested(pm, pairs):
     return wanted
 
 
+PACKS = {"shader_pack": (b"O2NSHPK1", "a shader pack"), "movie_pack": (b"O2NROVL1", "a movie pack")}
+
+
+def _check_pack(key, path):
+    """Any file can be chosen in the dialog; only a pack may be kept."""
+    magic, what = PACKS[key]
+    if not path or not os.path.isfile(path):
+        return  # none, or on a drive that is not connected now
+    try:
+        with open(path, "rb") as f:
+            head = f.read(len(magic))
+    except OSError as e:
+        raise core.Failure("bad_pack", "cannot read %s (%s)" % (path, e.strerror))
+    if head != magic:
+        raise core.Failure("bad_pack", "%s is not %s." % (os.path.basename(path), what),
+                           "Choose the .pack file that PKP2NX built.")
+
+
 def _check_icon(path):
     """make game's own rule (pack-game.py), told now and not at the build."""
     try:
@@ -295,10 +313,15 @@ def _rewrite_local(pm, path, wanted):
 def cmd_set_local(args):
     if len(args) < 2:
         raise core.Failure("usage", "usage: set-local <folder> key=value ...")
-    folder = args[0]
+    wanted = _requested(core.profile_mod(), args[1:])
+    for key in PACKS:
+        _check_pack(key, wanted.get(key))
+    return _set_local(args[0], wanted)
+
+
+def _set_local(folder, wanted):
     place = profiles.profile_dir(folder)
     pm = core.profile_mod()
-    wanted = _requested(pm, args[1:])
     if wanted.get("icon") not in (None, "", profiles.NO_ICON_CHOSEN):
         _check_icon(wanted["icon"])
     swap = None
@@ -344,7 +367,7 @@ def choose_pack(folder, key, value):
     choice has moved to another one since the build began."""
     version = _other_version(profiles.profile_dir(folder))
     if version is None:
-        cmd_set_local([folder, "%s=%s" % (key, value)])
+        _set_local(folder, _requested(core.profile_mod(), ["%s=%s" % (key, value)]))
         return
     kept = work.read_kept(folder, version)
     kept[key] = core.full(value) if value else ""

@@ -479,7 +479,8 @@ std::string gui::copiedText(const GameState& g, const std::string& key)
 {
     const json::Value& result = task(key).result;
     if (result.has("pushed") && result["pushed"].size() == 0) {
-        return "Nothing to copy: the card has it all.";
+        // Said about the moment of that copy, not about what changed since.
+        return g.copy.stale.empty() ? "Nothing to copy: the card has it all." : "";
     }
     // The last copy of "everything" is the data; the title was in the one
     // before it.
