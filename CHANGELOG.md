@@ -17,7 +17,8 @@ Back up your save first: in the PKP2NX app, go to **Saves → Back Up Now**.
 
 1. On your Switch, open the PKP2NX app and go to **App Settings → Updates**.
 2. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**.
-3. **On a Mac or Linux computer:** Open the desktop app and accept its update.
+3. **On Linux:** Open the desktop app and accept its update.
+   **On a Mac:** This version has no Mac app. A fix is planned for PKP1.5.
    **On Windows:** Download the new desktop app below and extract it to a new folder. The app's
    **Update Now** button does not work on Windows yet. A fix is planned for PKP1.5.
 
