@@ -169,8 +169,8 @@ test also needs the log steps above.
 - **Setup:** if the tabs are missing, turn on **Extras → Mods and Cheats Tabs** in the PKP2NX app and
   start the game again.
 - **Steps:** in the Mods tab, turn each switch on and off and leave Settings,
-  then check that the feature changes in play. Jump momentum and Camera aim are
-  sliders: the far left is Off. In the **Cheats** tab, turn on **Cheats**; its
+  then check that the feature changes in play. For a new player, every mod starts
+  off. Jump momentum and Camera aim are sliders: the far left is Off. In the **Cheats** tab, turn on **Cheats**; its
   rows show at once. Move an action to **Use now**: the row shows **Done** or
   **No change**.
 - **Should happen:** every row's text says what moving it does, and it does that.

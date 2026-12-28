@@ -4,6 +4,16 @@ What is new in each version. The text of a release on GitHub is made from the
 list here (`scripts/release-notes.sh`), so a version without one cannot be
 released.
 
+## PKP1.4.3
+
+You must own the game and supply your own dump. No game data is included.
+
+### What's New
+
+- **Every Mod Starts Off for New Players:** Jump momentum, Camera aim, Inventory sort, and Save now
+  used to be on from the first start. New players now choose each one in the game's **Settings →
+  Mods**. If you already play with PKP2NX, your mods stay the way they are.
+
 ## PKP1.4.2
 
 **This version removes the Fan option. If you chose Quiet, Balanced, or Cool in Extras → Fan, please
