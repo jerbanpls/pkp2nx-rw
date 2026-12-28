@@ -10,8 +10,8 @@ the change and its new hash.
 
 It also checks that README.md and every translation name the version in
 include/o2n/version.h: the latest release, the headings, and the changelog
-link. A test version (-pre) is not checked: the README stays on the last
-release then.
+link. The known issues in docs/faq.md must be about that version too. A test
+version (-pre) is not checked: these pages stay on the last release then.
 
 usage: scripts/check-readme-translations.py          check every translation
        scripts/check-readme-translations.py --hash   print the current hash
@@ -29,6 +29,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SECTIONS = ["## Website", "## What's New in {v}", "## Updating to {v}", "### What You Need",
             "### Quick Start", "## FAQ", "## Legal"]
 VERSIONED = ["## What's New in {v}", "### Known Issues in {v}", "## Updating to {v}"]
+FAQ = "docs/faq.md"
+FAQ_HEADING = "### What are the known issues in {v}, and what is being worked on?"
 LANGS = ["pt-BR", "pt-PT", "es-419", "fr", "de", "it", "zh-Hans", "zh-Hant",
          "ja", "ko", "hi", "id"]
 MARK = re.compile(r"<!-- i18n source: ([0-9a-f]{64}) -->")
@@ -54,14 +56,26 @@ def readme_version():
     return m.group(1) if m else version
 
 
+def changelog_link(name, version, path="CHANGELOG.md"):
+    if "](%s#%s)" % (path, version.lower().replace(".", "")) in read(name):
+        return []
+    return ["%s: no changelog link for %s" % (name, version)]
+
+
+def old_faq(version):
+    """What in the FAQ page's known issues does not name the version."""
+    heading = FAQ_HEADING.format(v=version)
+    bad = [] if heading in read(FAQ).split("\n") else ["%s: no heading %r" % (FAQ, heading)]
+    return bad + changelog_link(FAQ, version, "../CHANGELOG.md")
+
+
 def old_versions(name, version):
     """What in this README does not name the version."""
     text = read(name)
     bad = []
     if "[%s](../../releases/latest)" % version not in text:
         bad.append("%s: the latest release is not %s" % (name, version))
-    if "](CHANGELOG.md#%s)" % version.lower().replace(".", "") not in text:
-        bad.append("%s: no changelog link for %s" % (name, version))
+    bad += changelog_link(name, version)
     if name == "README.md":
         lines = text.split("\n")
         bad += ["%s: no heading %r" % (name, h.format(v=version)) for h in VERSIONED
@@ -100,9 +114,9 @@ def main():
         print(current_hash())
         return 0
     version = readme_version()
-    bad = old_versions("README.md", version)
+    bad = old_versions("README.md", version) + old_faq(version)
     if bad:
-        print("check-readme-translations: README.md is not about %s yet:" % version)
+        print("check-readme-translations: the English pages are not about %s yet:" % version)
         for b in bad:
             print("  " + b)
         return 1
@@ -126,7 +140,7 @@ def main():
         for b in bad:
             print("  " + b)
         return 1
-    print("check-readme-translations: README.md is about %s, %d translations match it" % (version, len(LANGS)))
+    print("check-readme-translations: README.md and the FAQ are about %s, %d translations match" % (version, len(LANGS)))
     return 0
 
 
