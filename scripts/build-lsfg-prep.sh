@@ -76,6 +76,8 @@ fetch "$SPIRV_URL" "$SPIRV_COMMIT" "$SPIRV_SRC"
 fetch "$DXBC_URL" "$DXBC_COMMIT" "$DXBC_SRC"
 fetch "$VULKAN_URL" "$VULKAN_COMMIT" "$VULKAN_SRC"
 
+# shellcheck source=scripts/mesa-flags.sh
+. "$ROOT/scripts/mesa-flags.sh"
 [ "$FORCE" = 1 ] && rm -rf "$BUILD"
 cmake -S "$ROOT/tools/lsfg" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DUAM_ROOT="$UAM_SRC" -DLSFG_SPIRV_CROSS_ROOT="$SPIRV_SRC" \
