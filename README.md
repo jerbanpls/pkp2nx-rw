@@ -63,7 +63,12 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 | [Language Packs](docs/language-packs.md) | Using a community fan translation (not tested by PKP2NX, not included) |
 | [FAQ](docs/faq.md) | Common questions and problems |
 
-## What's New in PKP1.4.1
+## What's New in PKP1.4.2
+
+- **Fan Option Removed:** If you chose **Quiet**, **Balanced**, or **Cool** in **Extras → Fan**, please
+  update now, then open the PKP2NX app once. [Why](CHANGELOG.md#pkp142).
+
+### New in PKP1.4.1
 
 - **Smoother Frame Generation:** Almost every extra frame now reaches the screen. In our test on a
   Switch V1, half of them were lost before. It is still experimental and off by default.
@@ -78,8 +83,6 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 - **USB Mouse (Experimental):** Use a USB mouse as the game's pointer while the console is in its
   dock. Detach both Joy-Con from the console first. We have not tried it with a real mouse yet.
 - **Custom Stays Selected:** The app no longer shows another choice after you select **Custom**.
-- **Fan Option Removed in PKP1.4.2:** If you chose a fan speed in **Extras → Fan**, please update,
-  then open the PKP2NX app once. [Why](CHANGELOG.md#pkp142).
 - **Three Game Bugs Fixed:** You can cook at the snowflake party cooking pot right away, you can take
   accessories off Professor Tangrowth again, and the 100,000-point photo challenge shows the right
   number in English.
@@ -104,9 +107,9 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 
 </details>
 
-Every change, fix, and known issue is in the [changelog](CHANGELOG.md#pkp141).
+Every change, fix, and known issue is in the [changelog](CHANGELOG.md#pkp142).
 
-### Known Issues in PKP1.4.1
+### Known Issues in PKP1.4.2
 
 - **Frame Generation:** It is still experimental. Buttons react a little later while it is on.
 - **USB Mouse:** Not yet tested with a real mouse. If it does not work for you, please tell us which
@@ -120,14 +123,15 @@ Every change, fix, and known issue is in the [changelog](CHANGELOG.md#pkp141).
 
 Plans can change before release.
 
-## Updating to PKP1.4.1
+<a id="updating-to-pkp141"></a>
+## Updating to PKP1.4.2
 
 Your save, settings, and finished shader pack are kept. Back up your save with **JKSV** first anyway
 (Homebrew Menu → JKSV → Pokopia → Back Up).
 
 | You Have | Do This |
 |---|---|
-| **PKP1.4.1** | On the Switch, open the PKP2NX app and go to **App Settings → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. Open the app once after the update. |
+| **PKP1.4.1** | On the Switch, open the PKP2NX app and go to **App Settings → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. Open the app once after the update. On your computer, open the desktop app and accept its update. |
 | **PKP1.4** | On the Switch, open the PKP2NX app and go to **This App → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. On your computer, open the desktop app and accept its update. |
 | **PKP1.3 to PKP1.3.2** | On the Switch, open the PKP2NX app and go to **System → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. On Mac and Linux, open the desktop app and accept its update. **On Windows, download the new desktop app** from the [release page](../../releases) this one time: the update button in older versions does not work there. |
 | **PKP1.3 to PKP1.3.2, and you use Link Play** | Do the step above. Then, in the desktop app, select **Prepare Pokopia** and **Copy and Install**. On the Switch, open the PKP2NX app and select **Install**. Do this on every console you play with: a console with the old title cannot see one with the new title. |
@@ -432,15 +436,16 @@ These pictures come from the apps running on a computer with a test SD card, not
 **How do I update PKP2NX?**
 Open the PKP2NX app in the Homebrew Menu, then go to **App Settings → Updates** (**This App** in
 PKP1.4, **System** before that). It installs signed updates without a computer. Coming from PKP1.2.3 or older, you
-need the desktop app once: see [Updating to PKP1.4.1](#updating-to-pkp141).
+need the desktop app once: see [Updating to PKP1.4.2](#updating-to-pkp142).
 
-<a id="rebuild-141"></a>**Do I have to rebuild the shader pack for PKP1.4.1?**
+<a id="rebuild-141"></a>**Do I have to rebuild the shader pack for PKP1.4.2?**
 No, but we recommend it if you use **Prioritize Performance** (the default) or a **3D Resolution**
 below 1280x720. It adds **SGSR 1** and **Catmull-Rom**, and it makes **Bilinear + Sharpening**, the
 default, really sharpen the picture. In the desktop app, open **See Every Step → Shader Pack**,
 select **Build Again**, then go back to the first page and select **Copy and Install**. If your
 pack was built with PKP1.4, only three small shaders are new; an older pack takes longer. With **Prioritize Graphics**, you do not need it. If you deleted the shader
 work folder, everything is built again, which can take hours.
+If you already built it again with PKP1.4.1, you do not need to do it again.
 
 **My save failed with "not enough free storage space".**
 That is the 64 MiB limit from before PKP1.3 ([#5](../../issues/5)). Back up with JKSV, then follow

@@ -35,6 +35,12 @@ For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
   anything.
 - **Cloud Islands without a Linked Account:** Your console profile no longer has to be linked to a
   Nintendo Account to play on your own island server.
+- **Hide the Mods and Cheats Tabs:** Turn off **Extras → Mods and Cheats Tabs** in the PKP2NX app to
+  hide the **Mods**, **Cheats**, and **Testing** tabs in the game's Settings. Mods that are on stay
+  on. The tabs are shown by default. The desktop app has the same choice under **Settings → Open
+  Setup**. It applies the next time the game starts.
+- **Quicker Saving:** "Save and continue playing?" now starts on **Yes**. In the game, **Settings →
+  Mods → Save now** has three choices: **Off**, **Asks first**, and **Saves at once**.
 - **Frame Generation Files on Windows:** The desktop app now makes the frame generation files on
   Windows too, not only on Linux. Go to **Settings → Frame Generation Files** and choose the
   Lossless.dll from your own copy of Lossless Scaling.
@@ -54,6 +60,8 @@ For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
 - **Missing Graphics:** We fixed a fault that could leave parts of the picture missing after the game
   loaded new graphics. We could not make it happen again to prove the fix, so please open an issue
   if you still see it.
+- **Prepare Graphics Memory Early:** With this setting on, a check at the start of the game failed
+  for no reason.
 - **Windows User Names in Other Alphabets:** If your Windows user name has letters such as Cyrillic or
   Japanese, building the game always failed. It works now.
 - **Less Memory for the Shader Pack:** The desktop app no longer keeps the whole shader pack, about
@@ -66,7 +74,7 @@ For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
 ## PKP1.4.2
 
 **This version removes the Fan option. If you chose Quiet, Balanced, or Cool in Extras → Fan, please
-update now.** You can also hide the Mods and Cheats tabs now, and save with fewer presses.
+update now.**
 
 You must own the game and supply your own dump. No game data is included.
 
@@ -82,15 +90,6 @@ Back up your save with JKSV first (Homebrew Menu → JKSV → Pokopia → Back U
 
 For an older version or game version 2.0.1a, follow the steps for
 [PKP1.4.1](../../releases/tag/vPKP1.4.1). This version does not need a new shader pack.
-
-### What's New
-
-- **Hide the Mods and Cheats Tabs:** Turn off **Extras → Mods and Cheats Tabs** in the PKP2NX app to
-  hide the **Mods**, **Cheats**, and **Testing** tabs in the game's Settings. Mods that are on stay
-  on. The tabs are shown by default. The desktop app has the same choice under **Settings → Open
-  Setup**. It applies the next time the game starts.
-- **Quicker Saving:** "Save and continue playing?" now starts on **Yes**. In the game, **Settings →
-  Mods → Save now** has three choices: **Off**, **Asks first** (the default), and **Saves at once**.
 
 ### Fan Option Removed
 
@@ -109,11 +108,6 @@ it yet**. We should have tested sleep before we released it, and we are sorry.
 - **You left it on Console Default, or never opened it:** The fan program is not on your console.
 - **Cannot update right now?** In PKP1.4.1, go to **Extras → Fan** and choose **Console Default**.
   That removes the fan program too.
-
-### Fixed
-
-- **Prepare Graphics Memory Early:** With this setting on, a check at the start of the game failed
-  for no reason.
 
 ### Need Help?
 

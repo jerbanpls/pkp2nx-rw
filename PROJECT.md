@@ -52,7 +52,10 @@ GitHub releases (`.github/workflows/release.yml`); the website is pkp2nx.com.
    then the settings app row in `src/settings/`. Describe it in `docs/settings.md`.
 4. **A new offset:** add it to `core/pkp_layout.h` with what it means; numbers only, never game code.
 5. **A new network connection:** update `PRIVACY.md` in the same change.
-6. **A README change:** update every `README.<lang>.md`; `scripts/check-readme-translations.py` checks them.
+6. **A README change:** update every `README.<lang>.md`; `scripts/check-readme-translations.py`
+   checks them. It also fails when the README or the known issues in `docs/faq.md` still name an older version
+   than `version.h`; a release cannot be
+   built then.
 7. **New third-party code:** license file kept, listed in `THIRD_PARTY.md`, `docs/licences.md` and
    `scripts/licences.ini`.
 

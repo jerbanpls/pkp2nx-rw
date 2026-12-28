@@ -1,4 +1,4 @@
-<!-- i18n source: 612cf325b1fee82fa4e47670fa1baf1cb1e5577bb2883d285ef61b7f1531faf9 -->
+<!-- i18n source: 01e8a985a859b907032815eb360562f9ee3ceb8c040e7c7ceff4253bae9ec38f -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -58,7 +58,12 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
 - **Tunjukkan buatanmu:** tangkapan layar atau klip pulaumu yang berjalan di PKP2NX, di Discord.
 - **Kirim hasil tes atau laporan bug** ([caranya](https://pkp2nx.com/testing)). Setiap laporan membuat versi berikutnya lebih baik.
 
-## Yang baru di PKP1.4.1
+## Yang baru di PKP1.4.2
+
+- **Opsi kipas dihapus:** Jika kamu memilih kecepatan kipas di **Extras → Fan**, perbarui
+  lalu buka aplikasi PKP2NX sekali. [Alasannya (bahasa Inggris)](CHANGELOG.md#pkp142).
+
+### Yang baru di PKP1.4.1
 
 - **Frame Generation (pembuatan frame tambahan) yang lebih mulus:** Hampir semua frame tambahan kini
   sampai ke layar. Dalam pengujian kami di Switch V1, sebelumnya setengahnya hilang. Fitur ini masih
@@ -78,8 +83,6 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
   di dock. Lepaskan dulu kedua Joy-Con dari konsol. Kami belum mencobanya dengan mouse sungguhan.
 - **Custom tetap terpilih:** Aplikasi tidak lagi menampilkan pilihan lain setelah kamu memilih
   **Custom**.
-- **Opsi kipas dihapus di PKP1.4.2:** Jika kamu memilih kecepatan kipas di **Extras → Fan**, perbarui
-  lalu buka aplikasi PKP2NX sekali. [Alasannya (bahasa Inggris)](CHANGELOG.md#pkp142).
 - **Tiga bug game diperbaiki:** Kamu bisa langsung memasak di panci pesta kepingan salju, bisa melepas
   lagi aksesori dari Professor Tangrowth, dan tantangan foto 100.000 poin menampilkan angka yang benar dalam bahasa Inggris.
 
@@ -106,10 +109,10 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
 
 </details>
 
-Semua perubahan, perbaikan, dan masalah yang diketahui ada di [changelog](CHANGELOG.md#pkp141)
+Semua perubahan, perbaikan, dan masalah yang diketahui ada di [changelog](CHANGELOG.md#pkp142)
 (bahasa Inggris).
 
-### Masalah yang Diketahui di PKP1.4.1
+### Masalah yang Diketahui di PKP1.4.2
 
 - **Frame Generation (pembuatan frame tambahan):** Fitur ini masih eksperimental. Tombol bereaksi
   sedikit lebih lambat saat fitur ini aktif.
@@ -124,15 +127,15 @@ Semua perubahan, perbaikan, dan masalah yang diketahui ada di [changelog](CHANGE
 
 Rencana dapat berubah sebelum rilis.
 
-<a id="updating-to-pkp141"></a>
-## Memperbarui ke PKP1.4.1
+<a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+## Memperbarui ke PKP1.4.2
 
 Save, pengaturan, dan paket shader yang sudah jadi tetap aman. Tetap cadangkan save-mu dengan
 **JKSV** dulu (menu homebrew → JKSV → Pokopia → Back Up).
 
 | Kamu punya | Lakukan ini |
 |---|---|
-| **PKP1.4.1** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **App Settings → Updates**. Jika pembaruan nonaktif, pilih **Turn Updates On / Off** dulu. Lalu pilih **Check for Update**. Setelah pembaruan, buka aplikasi sekali. |
+| **PKP1.4.1** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **App Settings → Updates**. Jika pembaruan nonaktif, pilih **Turn Updates On / Off** dulu. Lalu pilih **Check for Update**. Setelah pembaruan, buka aplikasi sekali. Di komputer, buka aplikasi desktop dan terima pembaruannya. |
 | **PKP1.4** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **This App → Updates**. Jika pembaruan nonaktif, pilih **Turn Updates On / Off** dulu. Lalu pilih **Check for Update**. Di komputer, buka aplikasi desktop dan terima pembaruannya. |
 | **PKP1.3 sampai PKP1.3.2** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **System → Updates**. Jika pembaruan nonaktif, pilih **Turn Updates On / Off** dulu. Lalu pilih **Check for Update**. Di Mac dan Linux, buka aplikasi desktop dan terima pembaruannya. **Di Windows, unduh aplikasi desktop yang baru** dari [halaman rilis](../../releases) sekali ini saja: tombol pembaruan di versi lama tidak berfungsi di sana. |
 | **PKP1.3 sampai PKP1.3.2, dan kamu memakai Link Play** | Lakukan langkah di atas. Lalu, di aplikasi desktop, pilih **Prepare Pokopia** (siapkan Pokopia) dan **Copy and Install** (salin dan pasang). Di Switch, buka aplikasi PKP2NX dan pilih **Install** (pasang). Lakukan ini di setiap konsol yang kamu pakai bermain bersama: konsol dengan title lama tidak bisa melihat konsol dengan title baru. |
@@ -262,15 +265,16 @@ chmod +x PKP2NX-x86_64.AppImage
 Buka aplikasi PKP2NX di menu homebrew, lalu masuk ke **App Settings → Updates** (**This App** di
 PKP1.4, **System** di versi sebelumnya). Aplikasi ini memasang pembaruan bertanda tangan tanpa
 komputer. Jika kamu datang dari PKP1.2.3 atau lebih lama, kamu perlu aplikasi desktop sekali: lihat
-[Memperbarui ke PKP1.4.1](#updating-to-pkp141).
+[Memperbarui ke PKP1.4.2](#updating-to-pkp142).
 
-<a id="rebuild-141"></a>**Apakah saya harus mem-build ulang paket shader untuk PKP1.4.1?**
+<a id="rebuild-141"></a>**Apakah saya harus mem-build ulang paket shader untuk PKP1.4.2?**
 Tidak, tetapi kami menyarankannya jika kamu memakai **Prioritize Performance** (bawaan) atau **3D Resolution** di
 bawah 1280x720. Ini menambahkan **SGSR 1** dan **Catmull-Rom**, dan membuat **Bilinear + Sharpening**, pilihan
 bawaan, benar-benar mempertajam gambar. Di aplikasi desktop, buka **See Every Step → Shader Pack**, pilih **Build
 Again** (build lagi), lalu kembali ke halaman pertama dan pilih **Copy and Install**. Jika paketmu dibuat dengan PKP1.4, hanya tiga shader kecil
 yang baru; paket yang lebih lama butuh waktu lebih banyak. Dengan **Prioritize Graphics**, ini tidak diperlukan. Jika kamu sudah menghapus folder kerja shader, semuanya
 di-build ulang, dan itu bisa memakan waktu berjam-jam.
+Jika kamu sudah mem-build ulang paketnya dengan PKP1.4.1, kamu tidak perlu mengulanginya.
 
 **Penyimpanan gagal dengan pesan "not enough free storage space".**
 Itu batas 64 MiB dari sebelum PKP1.3 ([#5](../../issues/5)). Buat cadangan dengan JKSV, lalu ikuti

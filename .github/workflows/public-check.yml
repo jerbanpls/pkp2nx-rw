@@ -40,3 +40,5 @@ jobs:
           case "$base" in ""|0000000000000000000000000000000000000000) base=$(git rev-parse HEAD~1 2>/dev/null || git rev-list --max-parents=0 HEAD);; esac
           echo "checking commit messages after $base"
           PUBLIC_BASE="$base" ./scripts/check-public-tree.sh
+      - name: README version and translations
+        run: python3 scripts/check-readme-translations.py

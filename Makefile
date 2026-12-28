@@ -55,7 +55,8 @@ check-cave:
 	$(PYTHON) scripts/o2n_cave.py --check $(CAVE_SRC)
 	@echo "check-cave: $(words $(CAVE_SRC)) source(s) match"
 
-# The second one: are the README's translations made from its current text?
+# The second one: is the README about this version, and are its translations
+# made from its current text?
 check-public:
 	./scripts/check-public-tree.sh
 	$(PYTHON) scripts/check-readme-translations.py

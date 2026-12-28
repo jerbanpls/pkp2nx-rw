@@ -166,8 +166,8 @@ it again. To make it forget them:
 
 ### What about a TV, with the console in its dock?
 
-Nobody has tested it. The picture is 1280x720 there, too; the console enlarges it
-for the TV.
+Yes, you can play docked. We and a Discord member have both tried it with no issues. The picture is
+1280x720 there, too; the console enlarges it for the TV.
 
 ### What is the PKP2NX app in the homebrew menu for?
 
@@ -180,15 +180,16 @@ Yes: download `PKP2NX-windows-x86_64.zip` (see the [README](../README.md#getting
 If it gives you trouble, the Linux app in WSL2 is the fallback
 ([README](../README.md#getting-started)).
 
-### What are the known issues in PKP1.4.1, and what is being worked on?
+### What are the known issues in PKP1.4.2, and what is being worked on?
 
 - **Frame Generation:** It is still experimental and off by default. Buttons react a little later
   while it is on.
 - **USB Mouse:** Not yet tested with a real mouse.
-- **Game Version 3.0.1 and Newer:** Not supported yet. We are preparing PKP2NX for it. Stay on
-  3.0.0 for now. PKP1.4.1 already fixes the same three game bugs that 3.0.1 does.
+- **Game Version 3.0.1 and Newer:** Not supported yet, and you do not need it. Stay on 3.0.0
+  for now. PKP1.4.1 and later already fix the same three game bugs that 3.0.1 does. We are preparing
+  PKP2NX for it.
 
-The full list is in the [changelog](../CHANGELOG.md#pkp141). Plans can change before release.
+The full list is in the [changelog](../CHANGELOG.md#pkp142). Plans can change before release.
 
 ### Where did the Fan option go?
 
@@ -200,18 +201,17 @@ once: it removes the program and tells you. Without an update, choose **Console 
 ### Which consoles is PKP2NX tested on?
 
 A Switch V1, a Switch V2, and a Switch Lite, in handheld mode, on firmware 22.5.0 with game version
-3.0.0. A Discord member plays docked for many hours and reports no errors; we have not tested docked
-mode ourselves. OLED models have the same chip and memory as the Switch V2, so PKP2NX should run the
-same there, but we have not tried one. [How we test](testing.md#how-we-test-a-release)
-lists our rules, and what we did and did not test for PKP1.4.1. You can help: pick a test there and
-send a report, also when everything worked.
+3.0.0. We and a Discord member have also played docked with no issues. OLED models have the same
+chip and memory as the Switch V2, so PKP2NX should run the same there, but we have not tried one.
+[How we test](testing.md#how-we-test-a-release) lists our rules, and what we did and did not test
+for PKP1.4.1. You can help: pick a test there and send a report, also when everything worked.
 
 ### Which upscaling should I choose?
 
 It only matters when **3D Resolution** is below 1280x720, or when **Dynamic Resolution** lowers it.
 **SGSR 1** has the sharpest edges. **Bilinear + Sharpening** is the default, and **Catmull-Rom** is
 the lightest of the three. Try them and keep the one you like best. All three need a shader pack
-built with PKP1.4.1. If the picture does not change, open **See Every Step → Shader Pack** in the
+built with PKP1.4.1 or later. If the picture does not change, open **See Every Step → Shader Pack** in the
 desktop app, select **Build Again**, then **Copy and Install** on the first page.
 [What each one costs](settings.md#upscaling).
 
