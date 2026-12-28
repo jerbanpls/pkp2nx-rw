@@ -273,8 +273,9 @@ def cmd_setup_python(_args):
     if not os.path.isfile(wanted):
         raise core.Failure("no_requirements", "%s is missing." % wanted)
     aside = venv + ".old"
-    if os.path.isdir(aside):
-        shutil.rmtree(aside)
+    if os.path.isdir(aside):  # an earlier run was cut off: the one put aside is whole, the other may not be
+        shutil.rmtree(venv, ignore_errors=True)
+        os.replace(aside, venv)
     if os.path.isdir(venv):
         os.replace(venv, aside)
     try:
