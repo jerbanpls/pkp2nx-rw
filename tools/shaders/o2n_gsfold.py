@@ -24,6 +24,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from o2n_gsfold_read import (ADD, AND, CONST, F2I, F2U, FLAG_RELATIVE, LOAD,  # noqa: E402
                              MUL, OR, SAR, SHL, SHR, SUB, XOR, NoRecipe, recipe)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "host"))
+from o2n_place import put_in_place  # noqa: E402
 from o2n_shb_store import GLSL, NOTE, Store  # noqa: E402
 
 # the runtime knows the name (src/common/remove.c)
@@ -147,7 +149,7 @@ def write_table(path, table):
         raise ValueError("%d folds, and the runtime takes %d" % (len(rows), GSFOLD_MAX))
     with open(path + ".tmp", "wb") as out:
         out.write(HEADER.pack(GSFOLD_MAGIC, len(rows), 0) + b"".join(rows))
-    os.replace(path + ".tmp", path)
+    put_in_place(path + ".tmp", path)
     return len(rows)
 
 

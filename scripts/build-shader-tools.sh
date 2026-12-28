@@ -114,7 +114,10 @@ configure_uam() {
     [ ! -f "$uam_source/$uam_build/build.ninja" ] || return 0
     if [ -n "$exe" ] && [[ "$(c++ -dumpmachine)" == *mingw* ]]; then
         # Only so does GCC take its thread library into the program as well.
-        options=(-Dc_link_args=-static -Dcpp_link_args=-static)
+        # And paths as UTF-8: the player's name can be in them.
+        mkdir -p build
+        windres tools/lsfg/utf8.rc -o build/uam-utf8.o
+        options=(-Dc_link_args=-static "-Dcpp_link_args=-static,$top/build/uam-utf8.o")
     fi
     # Quiet unless it fails; meson has its errors on stdout.
     said=$(meson setup --buildtype=release ${options[@]+"${options[@]}"} \

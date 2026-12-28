@@ -237,14 +237,15 @@ def push_fix(card, prof, required=False):
         print("  removed  %s (this computer has none)" % target)
 
 
-def push_pack(card, prof):
-    """The shader pack with all that belongs to it."""
+def push_pack(card, prof, remade=False):
+    """The shader pack with all that belongs to it. remade: not the one copied
+    before. A shader made again can leave its size and most bytes as they were."""
     parts = pack_parts(os.path.expanduser(local_path(prof, "shader_pack")))
     names = [PACK_NAME] + [PACK_PART_FMT % n for n in range(1, PACK_PARTS)]
     folder = game_folder(card, prof)
     for path, name in zip(parts, names):
         need_pack(path)
-        card.put(path, "%s/%s" % (folder, name))
+        card.put(path, "%s/%s" % (folder, name), remade=remade)
     push_sbuf(card, prof)
     push_gsfold(card, prof)
     push_fix(card, prof)

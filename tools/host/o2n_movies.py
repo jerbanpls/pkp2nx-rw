@@ -54,6 +54,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, "..", "shaders"), HERE]
 import o2n_cra  # noqa: E402
 from o2n_guard import DRIVE_ROOM, GIB, MIB, Guard, NoRoom, default_jobs, step_back  # noqa: E402
+from o2n_place import put_in_place  # noqa: E402
 from o2n_shextract import saved_modules  # noqa: E402
 
 # WebM (EBML) element IDs.
@@ -113,7 +114,7 @@ def replace_with(path, pieces):
     try:
         with open(part, "wb") as f:
             f.writelines(pieces)
-        os.replace(part, path)
+        put_in_place(part, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(part)
@@ -581,7 +582,7 @@ def encode(a, movie, src, dst):
     else:
         cmd = encode_command(a, before.info["video"], before.key_times, src, part)
         output_of(cmd, a.guard.run(cmd))
-    os.replace(part, dst)
+    put_in_place(part, dst)
     with open(dst + ".json", "w") as f:
         json.dump(recipe(a, movie, src), f)
 

@@ -111,6 +111,14 @@ class FolderWay(Card):
     def mkdirs(self, path):
         os.makedirs(self.own(path), exist_ok=True)
 
+    def refusal(self, error):
+        named = isinstance(error, OSError) and isinstance(error.filename, str) and \
+            lies_in(self.root, os.path.realpath(error.filename))
+        if not named:
+            return None  # a file of this computer
+        return "the SD card did not take or give a file (%s). Is it still connected, and not " \
+               "locked?" % (error.strerror or type(error).__name__)
+
     def no_room(self, error):
         return isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT)
 

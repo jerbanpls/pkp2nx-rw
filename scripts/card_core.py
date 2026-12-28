@@ -228,20 +228,23 @@ class Card:
             self.remove(dst)
         self.rename(src, dst)
 
+    compares = True  # whether holds() can look at every byte without a copy of the file
+
     def same(self, local, base, size, path, full):
         """Whether path holds that range of the local file already."""
         return self.size(path) == size and self.holds(local, base, size, path, full)
 
     def put(self, local, path, full=False, base=0, size=None, done_before=0, total=None,
-            quiet=False):
+            quiet=False, remade=False):
         """Copies a local file (or `size` bytes of it from `base`) to path in
         the safe order above, and goes on with it when the connection breaks.
-        full: checks every byte. done_before and total: the bytes of the larger
+        full: checks every byte. remade: known to be another file than the one
+        copied before, which a look at some of its bytes may miss. done_before and total: the bytes of the larger
         copy this file belongs to. Returns the size. On a full card the half
         file goes again: the game needs some room for its save."""
         try:
             return self.steady(lambda: self._put(local, path, full, base, size, done_before, total,
-                                                 quiet))
+                                                 quiet, remade))
         except Exception as e:
             if not self.no_room(e):
                 why = self.refusal(e)
@@ -252,7 +255,7 @@ class Card:
                 self.remove(self.part_of(path))
             raise CardError(FULL) from e
 
-    def _put(self, local, path, full, base, size, done_before, total, quiet):
+    def _put(self, local, path, full, base, size, done_before, total, quiet, remade):
         path = self.owned(path)
         if size is None:
             size = os.path.getsize(local) - base
@@ -264,7 +267,11 @@ class Card:
             return self.progress(posixpath.basename(path), size, done_before,
                                  size if total is None else total)
 
-        if self.same(local, base, size, path, full):
+        there = self.size(path) == size
+        if remade and there and self.compares:
+            print("  checking %s" % path, flush=True)
+        if there and (self.compares or not remade) and \
+                self.holds(local, base, size, path, full or remade):
             progress()(size)  # a file that needs no copy still moves the bar
             if not quiet:
                 print("  same     %s" % path, flush=True)
@@ -274,7 +281,8 @@ class Card:
         part = self.part_of(path)
         began = time.time()
         resumed = self.send(local, base, size, part, progress()) or 0
-        whole = self.same(local, base, size, part, full)
+        # What was there of a half file may be of the one before.
+        whole = self.same(local, base, size, part, full or bool(remade and resumed))
         if not whole and resumed:  # it went on with the half of another file
             self.remove(part)
             resumed = self.send(local, base, size, part, progress()) or 0

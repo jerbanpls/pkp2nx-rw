@@ -31,6 +31,9 @@ import struct
 import sys
 from collections import namedtuple
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from o2n_place import put_in_place  # noqa: E402
+
 # The format's numbers; include/o2n/romfs.h has the same ones.
 INDEX_MAGIC = b"O2NRPAK1"
 INDEX_NAME = "index"
@@ -215,7 +218,7 @@ class Pack:
                     f.write(waiting[:room])
                     taken = min(room, len(waiting))
                     waiting, room = waiting[taken:], room - taken
-            os.replace(final + UNFINISHED, final)
+            put_in_place(final + UNFINISHED, final)
             self.log("romfs pack: part %d done (%d of %d)" % (number, number + 1, len(plan.parts)))
 
     def finish(self, plan, made_from):
@@ -226,7 +229,7 @@ class Pack:
                 os.remove(os.path.join(self.folder, name))
         with open(self.index + UNFINISHED, "wb") as f:
             f.write(index_data(plan))
-        os.replace(self.index + UNFINISHED, self.index)
+        put_in_place(self.index + UNFINISHED, self.index)
         with open(self.record, "w") as f:
             json.dump(made_from, f)
 

@@ -36,7 +36,16 @@ def pull_logs(card, dest, profile, repo):
             os.makedirs(target, exist_ok=True)
         for name in names:
             local = os.path.join(target, name)
-            card.get("%s/%s" % (source, name), local)
+            try:
+                card.get("%s/%s" % (source, name), local)
+            except Exception as e:  # the game that runs has its own log open
+                why = None if card.lost(e) else card.refusal(e)
+                if not why:
+                    raise
+                if os.path.isfile(local) and not os.path.getsize(local):
+                    os.remove(local)
+                print("  %s/%s was not copied: %s" % (source, name, why))
+                continue
             print("  %s/%s (%d bytes)" % (target, name, os.path.getsize(local)))
             count += 1
     if not count:

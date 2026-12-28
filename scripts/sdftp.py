@@ -212,15 +212,16 @@ def push_code(card, profile, prof):
     sdftp_game.push_exefs(card, local_path(prof, "exefs"), prof["folder"], card_sub(card, prof))
 
 
-@of_profile("push-game")
-def cmd_push_game(card, profile, prof):
+@of_profile("push-game", flags=("--remade",))
+def cmd_push_game(card, profile, prof, remade=False):
     # Title, pack and dump are looked at before anything goes.
     title = built_title(profile)
     sdftp_game.check_swap_targets(profile)
     sdftp_game.check_dump(profile, prof)
     push_code(card, profile, prof)
     push_ini(card, profile, prof)
-    for key, push in ("shader_pack", sdftp_game.push_pack), ("movie_pack", sdftp_game.push_movies):
+    push_pack = functools.partial(sdftp_game.push_pack, remade=remade)
+    for key, push in ("shader_pack", push_pack), ("movie_pack", sdftp_game.push_movies):
         pack = prof.get(key)
         if pack and os.path.isfile(os.path.expanduser(pack)):
             push(card, prof)
@@ -248,10 +249,10 @@ def cmd_push_nsp(card, profile):
     sdftp_game.push_title(card, built_title(profile))
 
 
-@of_profile("push-pack", "shader_pack")
-def cmd_push_pack(card, profile, prof):
+@of_profile("push-pack", "shader_pack", flags=("--remade",))
+def cmd_push_pack(card, profile, prof, remade=False):
     sdftp_game.check_swap_targets(profile)
-    sdftp_game.push_pack(card, prof)
+    sdftp_game.push_pack(card, prof, remade)
 
 
 @of_profile("push-fix", "shader_pack")

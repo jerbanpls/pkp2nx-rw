@@ -87,6 +87,9 @@ def with_card(via, work_on):
                                "good connection, then try again: a copy goes on where it stopped.")
         if isinstance(e, sd.o2n_card.CardError):
             raise core.Failure("card_error", core.redact(str(e)))
+        why = card.refusal(e)
+        if why:
+            raise core.Failure("card_error", core.redact(why), _way_help((via or "ftp").strip()))
         raise
     finally:
         with contextlib.suppress(Exception):
@@ -236,6 +239,10 @@ class _Push:
         return not record.title_installable(self.folder) or \
             not sd.receipt_there(card, sd.built_title(self.place))
 
+    def pack_remade(self):
+        """Whether the pack is known not to be the one that was copied."""
+        return any(p["id"] == "pack" and p["status"] == "changed" for p in self.state())
+
     def copy(self, sd, card):
         self.check_card(sd, card)
         send = card.send
@@ -253,7 +260,10 @@ class _Push:
             # build ending) then shows as changed since the copy.
             now = record.copy_now(self.info, self.folder)
             icon = record.title_icon(self.info)
-            getattr(sd, PUSH[push])(card, [self.place])
+            words = [self.place]
+            if push in ("game", "pack") and self.pack_remade():
+                words.append("--remade")
+            getattr(sd, PUSH[push])(card, words)
             dump = record.copied_dump(self.info)
             record.write_copied(self.folder, now, PUSH_RECORDS[push],
                                 {"title": {"icon": icon, "receipt": True}, "pack": {"dump": dump},

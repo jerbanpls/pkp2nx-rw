@@ -28,6 +28,7 @@ LOCAL_TITLES = {"nsp": "Title (NSP)", "pack": "Shader Pack", "work": "Shader Bui
 LOCAL_PARTS = tuple(LOCAL_TITLES)  # never the dump, its modules or the profile
 PACK_FILES = ["shaders.pack", *("shaders.%d.pack" % k for k in range(1, 8)),
               "shaders.fix.pack", "shaders.sbuf", "shaders.gsfold", "shaders.uam.json"]
+PACK_FILES += [name + ".tmp" for name in PACK_FILES]  # what a stopped build left
 _PACK_PARTS = (("shader_pack", "pack"), ("movie_pack", "movies"))  # local.ini's key, the part
 _KEPT_EXTRACT = "shader-images.txt"  # image formats learned from console runs
 

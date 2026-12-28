@@ -174,7 +174,7 @@ def translate_changed(opts, jobs, fails, redo):
 
 
 def run_tool(script, args):
-    done = subprocess.run([sys.executable, "-I", script] + args, encoding="utf-8",
+    done = subprocess.run([sys.executable, "-I", "-X", "utf8", script] + args, encoding="utf-8",
                           errors="replace", creationflags=CREATE_NO_WINDOW)
     if done.returncode:
         die("%s failed (%d)" % (os.path.basename(script), done.returncode))

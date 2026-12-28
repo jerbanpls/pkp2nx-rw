@@ -7,7 +7,9 @@ import json
 import os
 import sys
 
-from o2n_shb_store import GLSL, NOTE
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "host"))
+from o2n_place import put_in_place  # noqa: E402
+from o2n_shb_store import GLSL, NOTE  # noqa: E402
 
 
 def die(msg):
@@ -29,7 +31,7 @@ def put_text(path, text):
     part = path + ".tmp"
     with open(part, "w") as out:
         out.write(text)
-    os.replace(part, path)
+    put_in_place(part, path)
 
 
 def slurp(path):

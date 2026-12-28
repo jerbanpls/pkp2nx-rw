@@ -41,6 +41,8 @@ from collections import Counter, namedtuple
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                 "shaders"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from o2n_place import put_in_place  # noqa: E402
 from o2n_shb_store import MODULE, NOTE, PICK_NAME, Store  # noqa: E402
 
 # ---- the numbers of include/o2n/nvn_pack.h ----
@@ -374,7 +376,7 @@ def write_fresh(path, pieces):
 def replace_file(path, pieces):
     """The file has all of the pieces or stays what it was."""
     write_fresh(path, pieces)
-    os.replace(fresh(path), path)
+    put_in_place(fresh(path), path)
 
 
 def holds(path, pieces, size):
@@ -392,7 +394,7 @@ def write_pack_file(path, shaders):
     """Writes [(key, bytes)], sorted by key, as one file; its size."""
     size, new = prepare_pack_file(path, shaders)
     if new:
-        os.replace(fresh(path), path)
+        put_in_place(fresh(path), path)
     return size
 
 
@@ -695,12 +697,12 @@ def write_whole(out, shaders, limit):
                 ready.append(path)
             if len(files) > 1:
                 print("%s: part %d, %d shaders, %.1f MiB" % (path, number, len(part), mib(size)))
-    except OSError:
+    except BaseException:
         for path in ready:
             os.remove(fresh(path))
         raise
     for path in ready:
-        os.replace(fresh(path), path)
+        put_in_place(fresh(path), path)
     for number in range(len(files), MOST_FILES):
         if os.path.exists(pack_file(out, number)):
             os.remove(pack_file(out, number))

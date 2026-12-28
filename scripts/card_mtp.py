@@ -24,6 +24,7 @@ class WholeFileWay(Card):
     """What the ways over MTP share. They set tmpdir."""
 
     checks = ("size", "sha256")
+    compares = False
 
     def room(self, size, purpose):
         """Stops when the temporary folder cannot take `size` bytes."""
