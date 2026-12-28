@@ -17,14 +17,15 @@ struct Slot {
     SiteHookFn site;
     InlineHookFn inl;
     void* user;
+    uint64_t addr;
+    Slot* next;   // the next hook of the same place, or null
 };
 
 constexpr uint32_t kMax = O2N_MOD_HOOK_MAX;
 Slot g_slots[kMax];
 uint32_t g_n;
 
-int trampoline(O2nModCtx* c, uint64_t addr, void* user) {
-    Slot& s = *static_cast<Slot*>(user);
+int run(Slot& s, O2nModCtx* c, uint64_t addr) {
     if (s.idle) return O2N_MOD_CONTINUE;
     if (s.kind == Kind::Inline) {
         s.inl(c, addr, s.user);
@@ -42,6 +43,20 @@ int trampoline(O2nModCtx* c, uint64_t addr, void* user) {
     return O2N_MOD_CONTINUE;
 }
 
+// The hooks of one place, in the order they were added, until one of them has done the function's work.
+int trampoline(O2nModCtx* c, uint64_t addr, void* user) {
+    for (Slot* s = static_cast<Slot*>(user); s; s = s->next)
+        if (const int what = run(*s, c, addr); what != O2N_MOD_CONTINUE) return what;
+    return O2N_MOD_CONTINUE;
+}
+
+// The last hook already at this place, or null. The code there is patched, so a second hook joins the first.
+Slot* last_at(uint64_t addr) {
+    for (uint32_t i = 0; i < g_n; ++i)
+        if (g_slots[i].addr == addr && !g_slots[i].next) return &g_slots[i];
+    return nullptr;
+}
+
 uint32_t add(Kind kind, uint64_t addr, SiteHookFn site, InlineHookFn inl, void* user) {
     if (!g_host || g_n >= kMax || (!site && !inl)) return 0;
     const uint64_t base = g_host->main_base;
@@ -49,12 +64,19 @@ uint32_t add(Kind kind, uint64_t addr, SiteHookFn site, InlineHookFn inl, void* 
         g_host->log("hook at 0x%lx: not in main's text", static_cast<unsigned long>(addr));
         return 0;
     }
+    Slot& s = g_slots[g_n];
+    s = Slot{kind, false, site, inl, user, addr, nullptr};
+    if (Slot* const first = last_at(addr)) {
+        first->next = &s;
+        return ++g_n;
+    }
     // Switch port: main is not mapped at its address yet while the hooks are installed: the runtime reads the word from its load image.
     const uint32_t word = g_host->main_word(static_cast<uint32_t>(addr - base));
-    Slot& s = g_slots[g_n];
-    s = Slot{kind, false, site, inl, user};
     static const char* const kNames[] = {"entry hook", "mid hook", "call hook", "inline hook"};
-    if (!g_host->hook(static_cast<uint32_t>(addr - base), word, &trampoline, &s, kNames[static_cast<int>(kind)])) return 0;
+    if (!g_host->hook(static_cast<uint32_t>(addr - base), word, &trampoline, &s, kNames[static_cast<int>(kind)])) {
+        s = {};
+        return 0;
+    }
     return ++g_n;
 }
 
