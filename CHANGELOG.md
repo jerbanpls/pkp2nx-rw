@@ -47,6 +47,9 @@ For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
 
 ### Changed
 
+- **Clearer Picture at Lower 3D Resolutions:** Ground, walls, and other surfaces now keep more of
+  their detail when the game is drawn smaller than 1280x720. On our Switch V1, this did not cost any
+  speed.
 - **Every Mod Starts Off for New Players:** Jump momentum, Camera aim, Inventory sort, and Save now
   used to be on from the first start. New players now choose each one in the game's **Settings →
   Mods**. If you already play with PKP2NX, your mods stay the way they are.
@@ -57,6 +60,9 @@ For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
   the rows further down.
 - **Long Lists in the Save Editor:** A list with more than one page now ends with a **Next Page** row.
   Before, it just stopped.
+- **Box Tabs:** This mod never turned on. It works now: storage boxes get extra pages, and **L** and
+  **R** flip through them. If you turn it off, items on the extra pages stay saved, and you see them
+  again when you turn it back on. It works offline only.
 - **Missing Graphics:** We fixed a fault that could leave parts of the picture missing after the game
   loaded new graphics. We could not make it happen again to prove the fix, so please open an issue
   if you still see it.
