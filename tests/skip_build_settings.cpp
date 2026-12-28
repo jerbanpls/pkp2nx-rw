@@ -114,6 +114,46 @@ int main(int argc, char** argv) {
     using namespace nxrt::games::pkp;
     using settings::Key;
     if (argc != 2 || !std::filesystem::create_directory(argv[1])) return 2;
+    // Every mod and cheat is off for a new player, also at the next start, when there is a log of the first one.
+    // Who played before keeps the four that were on, and an own choice in the file always stands.
+    {
+        namespace fs = std::filesystem;
+        constexpr Key kFour[] = {Key::JumpMomentum, Key::CameraAim, Key::InventorySort, Key::SaveNow};
+        const auto start = [&](const char* name, const char* left, const char* ini) {
+            const fs::path d = fs::path(argv[1]).concat(name);
+            fs::create_directories(d / "logs");
+            if (left) std::ofstream(d / left) << "x";
+            if (ini) std::ofstream(d / "mods.ini") << ini;
+            settings::load(d.c_str());
+            return d;
+        };
+        const fs::path fresh = start("-new", nullptr, nullptr);
+        for (size_t i = 0; i < static_cast<size_t>(Key::Count); ++i)
+            if (settings::row(static_cast<Key>(i)).is_bool) assert(!settings::get_bool(static_cast<Key>(i)));
+        assert(fs::exists(fresh / "mods.ini") && !settings::dirty());
+        std::ofstream(fresh / "logs/prev.log") << "x";
+        std::ofstream(fresh / "start-reads.bin") << "x";
+        settings::load(fresh.c_str());
+        for (Key k : kFour) assert(!settings::get_bool(k));
+        start("-app", nullptr, "hide_mod_tabs = on\n");   // new, and only the PC app wrote the file
+        for (Key k : kFour) assert(!settings::get_bool(k));
+        assert(settings::get_bool(Key::HideModTabs));
+        for (const char* left : {"logs/prev.log", "start-reads.bin"}) {
+            const fs::path old = start(left[0] == 'l' ? "-old1" : "-old2", left, nullptr);
+            for (Key k : kFour) assert(settings::get_bool(k));
+            assert(!settings::get_bool(Key::Cheats) && !settings::get_bool(Key::Testing));
+            fs::remove(old / left);   // written down: the logs may go
+            settings::load(old.c_str());
+            for (Key k : kFour) assert(settings::get_bool(k));
+        }
+        start("-mix", "logs/prev.log", "camera_aim = off\nsave_now = on\n");
+        assert(!settings::get_bool(Key::CameraAim) && settings::get_bool(Key::SaveNow) && settings::get_bool(Key::JumpMomentum));
+        start("-own", nullptr, "camera_aim = on\n");
+        assert(settings::get_bool(Key::CameraAim) && !settings::get_bool(Key::JumpMomentum));
+    }
+    // From here on somebody who has played before.
+    std::filesystem::create_directories(std::filesystem::path(argv[1]) / "logs");
+    std::ofstream(std::filesystem::path(argv[1]) / "logs/prev.log") << "x";
     settings::load(argv[1]);
     // The retired switch: an old mods.ini that still has it on reads as before, and no row shows it.
     std::ofstream(std::filesystem::path(argv[1]) / "mods.ini") << "craft_range = on\nskip_build = on\n";
@@ -327,7 +367,7 @@ int main(int argc, char** argv) {
         assert(tab.shape(jump).hi == 4 && at(jump, 0) == "Off" && at(jump, 1) == "25%" && at(jump, 4) == "100%");
         assert(tab.shape(aim).hi == 5 && at(aim, 0) == "Off" && at(aim, 1) == "Game's own reach" && at(aim, 2) == "+1 cell" &&
                at(aim, 5) == "+4 cells");
-        assert(tab.cur[jump] == 4 && tab.def(jump) == 4 && tab.cur[aim] == 1 && tab.def(aim) == 1);   // on, 100 %; on, reach 0
+        assert(tab.cur[jump] == 4 && tab.def(jump) == 0 && tab.cur[aim] == 1 && tab.def(aim) == 0);   // on (played before), 100 %, reach 0; reset: off
         assert(std::strstr(tab.desc(jump), "Off") && std::strstr(tab.desc(aim), "extra cells"));
         tab.cur[jump] = 2;   // 50 %
         tab.cur[aim] = 0;    // Off: the reach is kept
@@ -797,7 +837,7 @@ int main(int argc, char** argv) {
         assert(from("save_now_at_once = on\n") == 2 && from("cheats = off\n") == 1);
         const int row = find_in(tab, "Save now");
         char b[32];
-        assert(tab.shape(row).hi == 2 && tab.def(row) == 1 && !std::strcmp(tab.value_text(row, 0, b, sizeof b), "Off"));
+        assert(tab.shape(row).hi == 2 && tab.def(row) == 0 && !std::strcmp(tab.value_text(row, 0, b, sizeof b), "Off"));
         assert(!std::strcmp(tab.value_text(row, 1, b, sizeof b), "Asks first") && !std::strcmp(tab.value_text(row, 2, b, sizeof b), "Saves at once"));
         tab.cur[row] = 2;
         tab.commit(nullptr);

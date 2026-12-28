@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ported to the Switch (Ounce2NX mod hooks) from upstream game-layer's input/pkp_jump.cpp; changes marked "Switch port".
-// Jump momentum: a running jump carries the running speed instead of the fixed air speed. [pkp] jump_momentum (on by default),
+// Jump momentum: a running jump carries the running speed instead of the fixed air speed. [pkp] jump_momentum (off by default),
 // [pkp] jump_momentum_strength (0..1, default 1).
 //
 // How the game moves the player in the air (main 2.0.1a, measured with a per-frame log and write traps in a scripted run):

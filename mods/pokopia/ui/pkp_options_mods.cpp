@@ -117,7 +117,7 @@ constexpr Def kDefs[] = {
      "Abilities and tools aim where the camera looks. Move left or right: Off, the game's own reach, or 1 to 4 extra cells.",
      Kind::Int, Key::CameraAimReach, 0},
     {"Inventory sort", Kind::Bool, Key::InventorySort, kAlways, nullptr, nullptr},
-    {"Inventory auto-sort", Kind::Bool, Key::InventoryAutosort, kAlways, nullptr, nullptr},
+    {"Inventory auto-sort", Kind::Bool, Key::InventoryAutosort, Key::InventorySort, nullptr, nullptr},
     {"Box tabs", Kind::Bool, Key::BoxTabs, kAlways, nullptr, nullptr},
     {"Box tab pages", Kind::Int, Key::BoxTabPages, Key::BoxTabs, nullptr, nullptr},
     {"Big box tabs", Kind::Int, Key::BigBoxTabs, Key::BoxTabs, nullptr, nullptr},

@@ -4,7 +4,7 @@
 // The sort runs when [pkp] inventory_sort and [pkp] inventory_autosort are both on, read live.
 // Inventory sort (#323): the game's own sort, reachable without holding a button. The bag screen (X) and the container screens already
 // sort the panel under the cursor when X is held ("Hold to Sort" in their key guide, whatever button X is bound to); this module adds
-// two ways to run that same sort: a left click on the "Hold to Sort" prompt ([pkp] inventory_sort, on by default) and a sort of the bag
+// two ways to run that same sort: a left click on the "Hold to Sort" prompt ([pkp] inventory_sort, off by default) and a sort of the bag
 // each time the screen opens ([pkp] inventory_autosort, off by default). There is one sort: the game's, with its order and its
 // stack merging, offline and in Link Play alike.
 //

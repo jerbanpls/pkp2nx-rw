@@ -5,7 +5,7 @@
 // instruction) because the instruction after it, where the PC build hooked (0x77ab38), is a cbz that the mod hooks cannot move; the maths
 // is libm-free (game threads); the addresses named in the text below are the 2.0.1a ones the notes were written against.
 // Camera aim: the highlighted cell or area of an ability or tool is aimed where the camera looks, not where the character faces.
-// [pkp] camera_aim (on by default; 0 turns it off).
+// [pkp] camera_aim (off by default).
 //
 // The game's command target query 0x71002e19a0 (x1 = the character; every ability, tool and item preview and action asks it which
 // cells are in front) reads the character's heading through the character's virtual +0x18 (the call returns at 0x71002e1a14 with s0 =

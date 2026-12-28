@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 
 #include "nxrt/log.h"
 #include "o2n/wholefile.h"
@@ -15,11 +16,11 @@ namespace nxrt::games::pkp::settings {
 namespace {
 
 constexpr Row kRows[] = {
-    {"jump_momentum", true, 1, 0, 1, false, "A running jump keeps the running speed in the air."},
+    {"jump_momentum", true, 0, 0, 1, false, "A running jump keeps the running speed in the air."},
     {"jump_momentum_strength", false, 1.0, 0.0, 1.0, false, "How much of the extra running speed a jump keeps. Shown while Jump momentum is on."},
-    {"camera_aim", true, 1, 0, 1, false, "Abilities and tools aim where the camera looks."},
+    {"camera_aim", true, 0, 0, 1, false, "Abilities and tools aim where the camera looks."},
     {"camera_aim_reach", false, 0, 0, 4, false, "Extra cells of reach for Camera aim (0: the game's own range). Shown while Camera aim is on."},
-    {"inventory_sort", true, 1, 0, 1, false, "Allows Inventory auto-sort below; does nothing by itself. Holding the sort button always works."},
+    {"inventory_sort", true, 0, 0, 1, false, "Allows Inventory auto-sort below; does nothing by itself. Holding the sort button always works."},
     {"inventory_autosort", true, 0, 0, 1, false, "Sort the bag each time the bag or a container screen opens."},
     {"auto_stack", true, 0, 0, 1, true, "Testing: each time the bag or a container screen opens, the game's sort tops up partial stacks of the same item (it also orders the bag)."},
     {"box_tabs", true, 0, 0, 1, true, "Extra pages and tabs for storage boxes. Off during Link Play. Turning it on shows its two rows below."},
@@ -27,7 +28,7 @@ constexpr Row kRows[] = {
     {"big_box_tabs", false, 4, 1, 6, false, "Tabs per big storage box (needs Box tabs on)."},
     {"craft_search", true, 0, 0, 1, true, "A Search button in the crafting screen."},
     {"item_editor", true, 0, 0, 1, true, "Experimental: change the count of a stack in the bag."},
-    {"save_now", true, 1, 0, 1, false, "A Save prompt in the pause menu that keeps you in the world."},
+    {"save_now", true, 0, 0, 1, false, "A Save prompt in the pause menu that keeps you in the world."},
     {"craft_range", true, 0, 0, 1, true, "Crafting uses every storage box and the Portal Pod at any distance."},
     {"cheats", true, 0, 0, 1, true, "On shows the cheats below. Use now rows act at once; Add coins and Water Gun area apply when you leave Settings. Single player."},
     {"skip_build", true, 0, 0, 1, true, "Retired (2026-12-20): the Y-Y skip is gone; Cheats > Building time skip replaces it. Kept so old mods.ini files still read."},
@@ -45,6 +46,9 @@ static_assert(sizeof(kRows) / sizeof(kRows[0]) == static_cast<size_t>(Key::Count
 // Settings that are gone: an old file's line is skipped, and is not written again.
 constexpr const char* kGone[] = {"link_interact_everywhere"};   // always on: a stray off broke building in Link Play
 
+// On by default up to PKP1.4.2, off since. Who has played before keeps them on until they turn them off (load()).
+constexpr Key kOnBefore[] = {Key::JumpMomentum, Key::CameraAim, Key::InventorySort, Key::SaveNow};
+
 constexpr size_t kN = static_cast<size_t>(Key::Count);
 double g_val[kN];
 bool g_init;
@@ -54,6 +58,32 @@ char g_path[640];
 void defaults() {
     for (size_t i = 0; i < kN; ++i) g_val[i] = kRows[i].def;
     g_init = true;
+}
+
+// An earlier start of the game left its log or its list of files read at the start. Asked at boot, before this run writes the list.
+bool played_before(const char* game_dir) {
+    for (const char* left : {"logs/prev.log", "start-reads.bin"}) {
+        char path[sizeof g_path];
+        std::snprintf(path, sizeof path, "%s/%s", game_dir ? game_dir : ".", left);
+        if (FILE* f = o2n_file_open(path)) {
+            std::fclose(f);
+            return true;
+        }
+    }
+    return false;
+}
+
+// The mods of kOnBefore with no line in the file: on for who has played before, off for a new player. Written down at once, so that
+// the next start does not take a new player for an old one.
+void settle(const char* game_dir, const bool* read) {
+    bool open = false;
+    for (Key k : kOnBefore) open |= !read[static_cast<size_t>(k)];
+    if (!open) return;
+    const bool before = played_before(game_dir);
+    for (Key k : kOnBefore)
+        if (!read[static_cast<size_t>(k)]) set_bool(k, before);
+    NXLOG_I("mods", "%s: the mods that were on by default stay %s", g_path, before ? "on (played before)" : "off (new player)");
+    if (!save()) NXLOG_W("mods", "%s could not be written", g_path);
 }
 
 }  // namespace
@@ -109,9 +139,11 @@ bool file_bool(const char* game_dir, Key k) {
 void load(const char* game_dir) {
     defaults();
     std::snprintf(g_path, sizeof g_path, "%s/mods.ini", game_dir ? game_dir : ".");
+    bool read[kN] = {};
     FILE* f = o2n_file_open(g_path);
     if (!f) {
         NXLOG_I("mods", "no %s: every mod at its default", g_path);
+        settle(game_dir, read);
         return;
     }
     char line[256];
@@ -134,6 +166,7 @@ void load(const char* game_dir) {
             found = true;
             const double d = kRows[i].is_bool ? (text_is_on(v) ? 1.0 : 0.0) : std::strtod(v, nullptr);
             set_double(static_cast<Key>(i), d);
+            read[i] = true;
             ++n;
         }
         if (!found) ++bad;
@@ -141,6 +174,7 @@ void load(const char* game_dir) {
     std::fclose(f);
     g_dirty = false;
     NXLOG_I("mods", "%s: %u setting(s) read, %u line(s) not understood", g_path, n, bad);
+    settle(game_dir, read);
 }
 
 bool save() {
