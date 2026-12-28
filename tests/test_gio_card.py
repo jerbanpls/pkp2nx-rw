@@ -18,6 +18,7 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO / "scripts")]
+import card_mtp  # noqa: E402
 import sdftp  # noqa: E402
 
 URI = "mtp://console/SD"
@@ -142,6 +143,20 @@ class GioCard(unittest.TestCase):
         self.write("card/%s/updates/stray.txt" % GAME, "x")
         code, said = self.sdftp("rm-game", self.tmp / "two", "code", "--yes")
         self.assertEqual((code, os.listdir(self.game / "updates")), (0, ["stray.txt"]), said)
+
+    def test_a_console_that_does_not_answer_ends_the_wait(self):
+        def silent(command, timeout=None, **options):
+            limits.append((command[1], timeout))
+            if timeout:
+                raise subprocess.TimeoutExpired(command, timeout)
+            return subprocess.CompletedProcess(command, 0, "", "")
+        limits = []
+        with mock.patch.object(subprocess, "run", silent):
+            code, said = self.sdftp("set", self.tmp / "two", "log_level=3")
+            card_mtp.gio("copy", "a", "b")
+        self.assertEqual(code, 1, said)
+        self.assertIn("did not answer over USB", said)
+        self.assertEqual((len(limits), limits[-1]), (2, ("copy", None)))
 
 
 if __name__ == "__main__":

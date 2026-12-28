@@ -43,12 +43,20 @@ class WholeFileWay(Card):
                 return digest(ours, base, size) == digest(theirs, 0, os.path.getsize(copy))
 
 
+ANSWER_S = 120  # a console that has not answered a short question by then is stuck
+
+
 def gio(*args, check=True):
     """Runs `gio args`. The finished process; with check a failure raises.
     LANGUAGE: its messages are not to be translated (NOT_THERE)."""
+    limit = None if args[0] == "copy" else ANSWER_S  # a large file takes as long as it takes
     try:
         done = subprocess.run(["gio", *args], capture_output=True, text=True,
-                              env={**os.environ, "LANGUAGE": "C"})
+                              env={**os.environ, "LANGUAGE": "C"}, timeout=limit)
+    except subprocess.TimeoutExpired as e:
+        raise CardError("the console did not answer over USB for %d seconds. Unplug the cable, "
+                        "open the USB file transfer (MTP) app again, and try again"
+                        % ANSWER_S) from e
     except OSError as e:
         raise CardError("USB copies need the program gio, which does not start (%s)" % e) from e
     if check and done.returncode:
