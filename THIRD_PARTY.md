@@ -55,7 +55,8 @@ also contains [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross)
 (Apache-2.0), PalindromicBreadLoaf's version of
 [uam](https://github.com/PalindromicBreadLoaf/uam) (fincs' zlib-style license;
 Mesa parts MIT), the shader translator of
-[DXVK](https://github.com/doitsujin/dxvk) (zlib) as Bloodframe has it, and the
+[DXVK](https://github.com/doitsujin/dxvk) (zlib) as Bloodframe has it, with the
+change in `tools/lsfg/dxbc.patch`, and the
 [Vulkan headers](https://github.com/KhronosGroup/Vulkan-Headers) (Apache-2.0 or
 MIT). Their license texts are in each download. Users prepare shaders locally
 from their own licensed copy of Lossless Scaling. No DLL or generated shaders

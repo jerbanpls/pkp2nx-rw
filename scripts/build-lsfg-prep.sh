@@ -8,7 +8,8 @@
 #                                          tools/lsfg/uam.patch
 #   SPIRV-Cross (Apache-2.0)               external/lsfg-spirv-cross-src
 #   DXVK's shader translator (zlib), of which Bloodframe keeps a copy without
-#   the rest of DXVK                       external/lsfg-dxbc-src
+#   the rest of DXVK                       external/lsfg-dxbc-src, with
+#                                          tools/lsfg/dxbc.patch
 #   the Vulkan headers (Apache-2.0 or MIT), for the translator
 #                                          external/lsfg-vulkan-src
 # Needs git, cmake, ninja, bison, flex, a C++20 compiler and Python 3 with mako.
@@ -64,16 +65,17 @@ fetch() { # <url> <commit> <dir>
         git -C "$3" checkout --quiet --force "$2"
     fi
 }
-# The changes in tools/lsfg/uam.patch, once: a checkout that has them stays as it is.
-patch_uam() {
-    git -C "$UAM_SRC" apply --reverse --check "$ROOT/tools/lsfg/uam.patch" 2>/dev/null && return
-    git -C "$UAM_SRC" checkout --quiet --force "$UAM_COMMIT"
-    git -C "$UAM_SRC" apply "$ROOT/tools/lsfg/uam.patch" || fail "tools/lsfg/uam.patch does not fit"
+# The changes in a patch of tools/lsfg, once: a checkout that has them stays as it is.
+change() { # <dir> <commit> <patch>
+    git -C "$1" apply --reverse --check "$ROOT/tools/lsfg/$3" 2>/dev/null && return
+    git -C "$1" checkout --quiet --force "$2"
+    git -C "$1" apply "$ROOT/tools/lsfg/$3" || fail "tools/lsfg/$3 does not fit"
 }
 fetch "$UAM_URL" "$UAM_COMMIT" "$UAM_SRC"
-patch_uam
+change "$UAM_SRC" "$UAM_COMMIT" uam.patch
 fetch "$SPIRV_URL" "$SPIRV_COMMIT" "$SPIRV_SRC"
 fetch "$DXBC_URL" "$DXBC_COMMIT" "$DXBC_SRC"
+change "$DXBC_SRC" "$DXBC_COMMIT" dxbc.patch
 fetch "$VULKAN_URL" "$VULKAN_COMMIT" "$VULKAN_SRC"
 
 # Mesa's part of uam brings its own strndup for Windows. MinGW's newer headers have one
