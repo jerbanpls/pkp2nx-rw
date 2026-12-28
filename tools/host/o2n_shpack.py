@@ -31,9 +31,12 @@ shaders: it is game data and stays out of the source tree.
 """
 import contextlib
 import json
+import mmap
 import os
+import shutil
 import struct
 import sys
+import tempfile
 from collections import Counter, namedtuple
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -332,19 +335,25 @@ class PackReader:
         return self.file.read(size)
 
 
-def all_shaders(pack):
-    """{key: its bytes} of a whole pack."""
-    found = {}
+def each_shader(pack):
+    """(key, its bytes) of a whole pack, one at a time."""
+    found = set()
     for path in pack_files(pack):
         with PackReader(path) as part:
             for key, at, size in part.places:
                 shader = part.read(at, size)
                 if len(shader) != size:
                     raise BadPack("%s: cut short" % path)
-                found.setdefault(key, shader)
+                if key not in found:
+                    found.add(key)
+                    yield key, shader
     if not found and not os.path.exists(pack):
         raise BadPack("%s: no such pack" % pack)
-    return found
+
+
+def all_shaders(pack):
+    """{key: its bytes}, all in memory: for a small pack."""
+    return dict(each_shader(pack))
 
 
 def fresh(path):
@@ -594,6 +603,42 @@ def read_inputs(folders):
                     yield key, json.loads(store.get(key, NOTE)), module
 
 
+class Spool:
+    """The shaders of a pack until it is written: in a file beside it that is
+    gone at the end, as all of them take gigabytes and not every computer has
+    the memory. Where the drive has no room for that they stay in memory."""
+
+    ROOM = 12 << 30   # this file, the new pack and what else is under way
+
+    def __init__(self, folder):
+        room = shutil.disk_usage(folder or ".").free >= self.ROOM
+        self.file = tempfile.TemporaryFile(dir=folder or ".") if room else None
+        self.at, self.found = 0, {}
+
+    def __contains__(self, key):
+        return key in self.found
+
+    def __len__(self):
+        return len(self.found)
+
+    def add(self, key, shader):
+        if self.file:
+            self.file.write(shader)
+            self.found[key] = slice(self.at, self.at + len(shader))
+            self.at += len(shader)
+        else:
+            self.found[key] = shader
+
+    def sorted(self):
+        """[(key, bytes)]. Nothing can be added any more."""
+        whole = None
+        if self.file and self.at:
+            self.file.flush()
+            whole = memoryview(mmap.mmap(self.file.fileno(), 0, access=mmap.ACCESS_READ))
+        keys = sorted(self.found, key=lambda key: int(key, 16))
+        return [(key, whole[self.found[key]] if whole else self.found[key]) for key in keys]
+
+
 class Report:
     """What is told about the shaders of a pack."""
 
@@ -663,21 +708,22 @@ def write_whole(out, shaders, limit):
 
 
 def make_pack(out, folders, limit, base, fix):
-    built = {}
+    built = Spool(os.path.dirname(out))
     bindless = dropped = 0
     for key, resources, module in read_inputs(folders):
         bindings = Bindings(resources)
         bindless += bindings.bindless
         dropped += bindings.dropped
-        built[key] = bindings.packed() + module
+        built.add(key, bindings.packed() + module)
     kept = 0
     if base:
-        older = all_shaders(base)
-        kept = len(older.keys() - built.keys())
-        built = {**older, **built}
-    if not built:
+        for key, shader in each_shader(base):
+            if key not in built:
+                built.add(key, shader)
+                kept += 1
+    if not len(built):
         sys.exit("nothing to pack: no usable shader in %s" % ", ".join(folders))
-    shaders = sorted(built.items(), key=lambda item: int(item[0], 16))
+    shaders = built.sorted()
     report = Report(shaders, bindless, dropped)
 
     is_fix = os.path.basename(out) == FIX_NAME   # asked for by name: a pack like any other
