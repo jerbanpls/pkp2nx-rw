@@ -6,6 +6,7 @@
 
 #include "boot_priv.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -279,6 +280,20 @@ static uint32_t shown_fps(uint32_t limit)
     return limit;
 }
 
+/* A scene drawn smaller takes blurrier levels of its textures, and no upscaler
+   brings those back. This is how many levels sharper its surfaces are read, so
+   that they look as at the size of the picture. The samplers are made once:
+   with dynamic resolution it is for the middle of its range. */
+static float surface_bias(const O2nScene *sc, O2nSize picture)
+{
+    if (!sc->on || !picture.h || !sc->scene.h || !sc->floor.h) {
+        return 0.0f;
+    }
+    const float full = (float)picture.h;
+    const float bias = 0.5f * log2f((float)sc->scene.h / full * ((float)sc->floor.h / full));
+    return bias < 0.0f ? bias : 0.0f;
+}
+
 static void apply_scene(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
@@ -286,6 +301,14 @@ static void apply_scene(void)
     const bool dynamic = sc.dynamic;
     O2nNvnProfile *const to = &g_nvn_profile;
     to->scene.aim = sc.aim;
+    const O2nSize picture = o2n_sizes_offered(gi).size[0]; /* the largest */
+    to->surface_bias = surface_bias(&sc, picture);
+    if (to->surface_bias < 0.0f) {
+        PROFILE("textures of surfaces are read %d hundredths of a level sharper: the scene is "
+                "%ux%u to %ux%u for a picture of %ux%u",
+                (int)(to->surface_bias * -100.0f), sc.floor.w, sc.floor.h, sc.scene.w, sc.scene.h,
+                picture.w, picture.h);
+    }
     if (dynamic && (gi->scene_gpu_time.on || sc.live)) {
         to->scene.fps = shown_fps(sc.fps);
     }

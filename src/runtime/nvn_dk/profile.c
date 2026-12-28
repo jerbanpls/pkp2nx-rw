@@ -63,6 +63,7 @@ void o2n_nvn_use_profile(const O2nNvnProfile *p)
     profile_replay(gi);
     profile_aids(gi);
     g_max_aniso = p->max_anisotropy;
+    g_surface_bias = p->surface_bias;
     g_frame_gen_on = p->frame_gen;
     g_fg_turns.mode = gi->fg_turns;
     g_fg_turns.now = gi->fg_turns == O2N_FG_TURNS_ALTERNATE ? O2N_FG_TURNS_OFF : gi->fg_turns;

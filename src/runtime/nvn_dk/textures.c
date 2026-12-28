@@ -869,6 +869,7 @@ static uint32_t tex_init(NvnCall *c)
 /* --- samplers ---------------------------------------------------------------------- */
 
 static float g_max_aniso;
+static float g_surface_bias;
 
 /* Counts what the game asked for: 1, 2, 4, 8, and 16 or more. */
 static void aniso_count(float asked)
@@ -970,6 +971,14 @@ static float sampler_aniso(float asked)
     return g_max_aniso > 0.0f && a > g_max_aniso ? g_max_aniso : a;
 }
 
+/* The game asks for anisotropy on the surfaces of its world only, not on menus,
+   shadows or the picture's own steps. */
+static float sampler_bias(const NvnSamplerParams *p)
+{
+    const bool surface = p->aniso > 1.0f && p->min_filter >= 4 && !p->compare_mode;
+    return surface ? p->lod_bias + g_surface_bias : p->lod_bias;
+}
+
 /* p[0] the game's sampler, out[0] its descriptor. */
 static uint32_t sampler_desc(NvnCall *c)
 {
@@ -980,7 +989,7 @@ static uint32_t sampler_desc(NvnCall *c)
         .wrapMode = {sampler_wrap(p->wrap_s), sampler_wrap(p->wrap_t), sampler_wrap(p->wrap_r)},
         .lodClampMin = p->lod_min,
         .lodClampMax = p->lod_max,
-        .lodBias = p->lod_bias,
+        .lodBias = sampler_bias(p),
         .lodSnap = 0.0f, /* deko3d's default; NVN has no such thing */
         .compareEnable = p->compare_mode != 0,
         /* The same numbers, 1 to 8. */

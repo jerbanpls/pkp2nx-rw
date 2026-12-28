@@ -21,6 +21,7 @@ typedef struct {
     bool frame_gen;
     uint32_t texture_size;   /* longest side to keep, 0: all levels */
     uint32_t max_anisotropy; /* 0: as the game asks */
+    float surface_bias;      /* levels sharper (below 0) for the samplers of surfaces */
 
     /* Shaders that load as another one, and pixel shaders that lose their
        depth output: those of the profile whose options are on. */
