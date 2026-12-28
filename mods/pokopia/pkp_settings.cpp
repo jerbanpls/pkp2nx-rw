@@ -112,13 +112,10 @@ bool dirty() { return g_dirty; }
 
 namespace {
 bool text_is_on(const char* v) { return !std::strncmp(v, "on", 2) || !std::strncmp(v, "true", 4) || *v == '1'; }
-}  // namespace
 
-bool file_bool(const char* game_dir, Key k) {
+// A switch as the file at `path` has it now; `on` when the file or its line is not there.
+bool switch_in(const char* path, Key k, bool on) {
     const Row& r = kRows[static_cast<size_t>(k)];
-    bool on = r.def != 0.0;
-    char path[sizeof g_path];
-    std::snprintf(path, sizeof path, "%s/mods.ini", game_dir ? game_dir : ".");
     FILE* f = o2n_file_open(path);
     if (!f) return on;
     char line[256];
@@ -136,6 +133,13 @@ bool file_bool(const char* game_dir, Key k) {
     }
     std::fclose(f);
     return on;
+}
+}  // namespace
+
+bool file_bool(const char* game_dir, Key k) {
+    char path[sizeof g_path];
+    std::snprintf(path, sizeof path, "%s/mods.ini", game_dir ? game_dir : ".");
+    return switch_in(path, k, kRows[static_cast<size_t>(k)].def != 0.0);
 }
 
 void load(const char* game_dir) {
@@ -183,6 +187,9 @@ bool save() {
     if (!g_path[0]) return false;
     // First, so that a change made from here on is saved the next time.
     g_dirty = false;
+    // Only the apps change this one, perhaps while the game is open: the file is right, not what was read at the start.
+    const bool hide = switch_in(g_path, Key::HideModTabs, get_bool(Key::HideModTabs));
+    g_val[static_cast<size_t>(Key::HideModTabs)] = hide ? 1.0 : 0.0;
     static char text[96 * (kN + 1)];
     size_t len = 0;
     const auto line = [&len](const char* form, const auto... values) {
