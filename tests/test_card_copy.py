@@ -380,7 +380,29 @@ class Ftp(Case):
         self.assertTrue((updates / "9/romfs/a/0.bin").is_file())
 
 
+class WorkFolders(Case):
+    def test_only_old_ones_of_the_same_step_go(self):
+        for name in "o2n-part-old", "o2n-part-new", "o2n-card-old", "mine":
+            (self.tmp / "work" / name).mkdir(parents=True)
+            if name != "o2n-part-new":
+                os.utime(self.tmp / "work" / name, (1, 1))
+        with card_core.work_folder("o2n-part-", self.tmp / "work") as folder:
+            self.assertTrue(os.path.isdir(folder))
+        self.assertEqual(sorted(os.listdir(self.tmp / "work")),
+                         ["mine", "o2n-card-old", "o2n-part-new"])
+
+
 class Folder(Case):
+    def test_a_remade_file_of_the_same_size(self):
+        """A shader pack that was built again often has the size of the one before."""
+        old, new = b"a" * 200000, b"a" * 100000 + b"b" + b"a" * 99999
+        local = self.write("repo/pack", old)
+        card = LocalCard(str(self.sd))
+        card.put(str(local), HOME + "/pack", quiet=True)
+        self.write("repo/pack", new)
+        card.put(str(local), HOME + "/pack", quiet=True, remade=True)
+        self.assertEqual((self.sd / "switch/pkp2nx/pack").read_bytes(), new)
+
     def test_nothing_outside_the_folder(self):
         self.write("card/secret.txt", b"mine")
         self.write("card/switch/other.nro", b"other")

@@ -48,11 +48,23 @@ class CardLost(CardError):
     """The connection to the card broke, or none could be opened."""
 
 
+def remove_left(where, prefix):
+    """The work folders of steps that were ended from outside, once a day has passed: a part of the
+    game in one takes gigabytes."""
+    with contextlib.suppress(OSError), os.scandir(where) as entries:
+        for entry in entries:
+            with contextlib.suppress(OSError):
+                if (entry.name.startswith(prefix) and entry.is_dir(follow_symlinks=False)
+                        and time.time() - entry.stat(follow_symlinks=False).st_mtime > 24 * 3600):
+                    shutil.rmtree(entry.path, ignore_errors=True)
+
+
 @contextlib.contextmanager
 def work_folder(prefix, where=None):
     """A folder on this computer for the time of one step (in `where`, else the
     system's place for such folders)."""
     folder = tempfile.mkdtemp(prefix=prefix, dir=where)
+    remove_left(os.path.dirname(folder), prefix)
     try:
         yield folder
     finally:
