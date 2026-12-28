@@ -136,10 +136,10 @@ and can cause boot crashes if they are outdated.
   is untested.) Every console that plays together needs the title built by
   the same PKP2NX release line: titles built before the Link Play network id
   change (see CHANGELOG.md, PKP1.4-pre1) do not see titles built after it.
-- **Private Cloud Islands:** Run `pkp2nx-cloud-server` on Docker or Unraid on
-  your home network, copy `/certs/ca.der` to `sdmc:/switch/pkp2nx/cloud_ca.der`,
-  and add the explicit NPLN lines **above** `127.0.0.1 *nintendo*` in
-  `/atmosphere/hosts/emummc.txt`. Full instructions: [cloud-islands.md](cloud-islands.md).
+- **Private Cloud Islands:** Run `pkp2nx-cloud-server` on a computer or home
+  server on your network. Then, on each Switch, open the PKP2NX app, go to
+  **Extras → Cloud Islands → Your Island Server**, and select **Find It for Me**
+  (PKP1.4.3 and newer). Full instructions: [cloud-islands.md](cloud-islands.md).
 
 ---
 
@@ -170,9 +170,9 @@ and can cause boot crashes if they are outdated.
 - **Atmosphère fatal crash in `boot2` right after updating:** Remove old
   `.kip` modules or mismatched `fusee.bin` / `hoc.kip` files so every CFW
   component comes from the same Atmosphère release.
-- **Error `2123-0011` in Cloud Islands:** Make sure `cloud_ca.der` is at
-  `sdmc:/switch/pkp2nx/cloud_ca.der` and your NPLN host lines in
-  `/atmosphere/hosts/emummc.txt` sit **above** `127.0.0.1 *nintendo*`.
+- **Error `2123-0011` in Cloud Islands:** In the PKP2NX app, go to **Extras →
+  Cloud Islands → Your Island Server** and select **Find It for Me** again. If you
+  set it up by hand, check the steps in [cloud-islands.md](cloud-islands.md).
 - **Something crashes or won't connect:** Open **PKP2NX** in Homebrew Menu ->
   **Something Wrong?** -> **Troubleshooting** -> set **Log Detail** to **Normal** -> trigger the issue -> use **Something wrong? -> Fetch logs**
   in the desktop app and inspect `last.log`.

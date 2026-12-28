@@ -7,11 +7,11 @@ In short:
 - Accounts and sign-in: none. PKP2NX has no account of its own.
 - Telemetry, analytics, crash upload: none. Logs are sent only when you press Send logs, and only to a receiver
   you set up yourself.
-- Features that need a server: update checks (console and desktop app), island time (only with your own Cloud
-  Islands server), log sending (only to your own receiver). None of them runs until you press its button or
+- Features that need a server: update checks (console and desktop app), Cloud Islands and island time (only with your
+  own Cloud Islands server), log sending (only to your own receiver). None of them runs until you press its button or
   switch it on yourself.
-- The game's own online play (Cloud Islands, Link Play) is the game's code, not PKP2NX's: where it goes is set by
-  your console's hosts file (`docs/cloud-islands.md`). Link Play over `ldn_mitm` stays on your local Wi-Fi.
+- The game's own online play (Cloud Islands, Link Play) is the game's code, not PKP2NX's: where it goes is set by the
+  island server you choose or by your console's hosts file (`docs/cloud-islands.md`). Link Play over `ldn_mitm` stays on your local Wi-Fi.
 - Every connection shows your IP address to the server at the other end.
 
 Questions about privacy: open an issue on this repository.
@@ -22,6 +22,8 @@ Questions about privacy: open an issue on this repository.
 | Console update check and download | `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `github-releases.githubusercontent.com` | Only when you press Check for update or Download, with Updates on | Updates is off until you turn it on (System → Updates) |
 | Desktop app update check | `api.github.com` | Only when you press **Check for Updates** in Settings, or at each start if you switched **Check at Start** on | **Check at Start** is off until you turn it on (Settings → Updates) |
 | Desktop app update download | `github.com` release files | Only after you say Update now | Do not accept the offer |
+| Cloud Islands setup | The addresses of your own home network, then your own Cloud Islands server | Only when you select **Find It for Me** or **Type Its Address** | Do not select it |
+| Cloud Islands play | Your own Cloud Islands server (`cloud_host`) | When you go online in the game, after you set it up | **Your Island Server → Turn Off** (off until you set it up) |
 | Island time | Your own Cloud Islands server (`cloud_host`) | When the game goes online, if `cloud_host` is set and Testing is on | Leave `cloud_host` empty (the default) |
 | Send Logs | Your own log receiver (`logs.ini`) | Only when you press Send logs and confirm | Do not install `logs.ini` (absent by default) |
 | Discord link | `discord.pkp2nx.com` in your browser | Only when you press Join the Discord | Do not press it |
@@ -47,11 +49,25 @@ Questions about privacy: open an issue on this repository.
 - Turn it off: **Check at Start** is off by default; leave it off (`auto_update = on` in `desktop.ini` is on).
 - Source: `src/gui/selfupdate.cpp`, `src/gui/settings_tab.cpp`, `src/gui/engine.cpp`, `tools/engine/o2n_fetch.py`
 
+## Cloud Islands setup and play
+- What it is for: finding your own Cloud Islands server, and leading the game to it.
+- When: the search runs only when you select **Extras → Cloud Islands → Your Island Server → Find It for Me** in the
+  PKP2NX app. After that, the game goes to the server whenever you go online in it.
+- What is sent: the search tries to connect to port 8080 of the 254 addresses around your console's own, and asks those
+  that answer for `/pkp/ca.der` and `/pkp/island-time`. Nothing about you or the console is in it, and nothing leaves
+  your home network. While you play, the game sends your server what Cloud Islands needs: your player's name, your
+  islands, and an ID for the player. That ID is the linked account's, or one made from the console's profile.
+- Who runs it: you, on your own server (`pkp2nx-cloud-server`).
+- What is kept, and for how long: your islands and players, on your server, until you delete them.
+- Turn it off: it is off until you set it up; then **Your Island Server → Turn Off**.
+- Source: `src/settings/cloud_islands.cpp`, `src/settings/cloud_page.cpp`, `src/runtime/ipc_dns.c`,
+  `src/runtime/ipc_net.c`
+
 ## Island time
 - What it is for: checking that your own Cloud Islands server can be reached; its island time goes to the game's log.
 - When: when the game goes online, if `cloud_host` is set in the game's `settings.ini` and **Testing** is on in the
   game's Settings.
-- What is sent: `GET /api/v1/island-time`, to the address you set (`cloud_host`, port `cloud_time_port`, default 8080). Plain HTTP on your own network.
+- What is sent: `GET /pkp/island-time`, to the address you set (`cloud_host`, port `cloud_time_port`, default 8080). Plain HTTP on your own network.
 - Who runs it: you, on your own server (`pkp2nx-cloud-server`).
 - What is kept, and for how long: only what your server logs of its own requests.
 - Turn it off: leave `cloud_host` empty (the default).

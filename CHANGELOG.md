@@ -6,8 +6,8 @@ released.
 
 ## PKP1.4.3
 
-**Link Play is now easy to set up: one button on your Switch.** The save editor also scrolls
-correctly, and new players start with every mod off.
+**Link Play and Cloud Islands are now easy to set up, right on your Switch.** The save editor also
+scrolls correctly, and new players start with every mod off.
 
 You must own the game and supply your own dump. No game data is included.
 
@@ -28,6 +28,13 @@ For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
   [spacemeowx2](https://github.com/spacemeowx2/ldn_mitm). It now comes with PKP2NX. On your Switch,
   open the PKP2NX app, go to **Extras → Link Play Support**, select **Install**, and restart your
   console. That's all. Already have ldn_mitm and Link Play works? You don't need to change anything.
+- **Easy Cloud Islands Setup:** If you run your own island server (`pkp2nx-cloud-server`), open the
+  PKP2NX app on your Switch, go to **Extras → Cloud Islands → Your Island Server**, and select
+  **Find It for Me**. That's all: no files to copy, no hosts file to edit, and no restart. Your server
+  needs its latest version for this. If Cloud Islands already works for you, you don't need to change
+  anything.
+- **Cloud Islands without a Linked Account:** Your console profile no longer has to be linked to a
+  Nintendo Account to play on your own island server.
 - **Frame Generation Files on Windows:** The desktop app now makes the frame generation files on
   Windows too, not only on Linux. Go to **Settings → Frame Generation Files** and choose the
   Lossless.dll from your own copy of Lossless Scaling.
@@ -47,6 +54,9 @@ For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
 - **Missing Graphics:** We fixed a fault that could leave parts of the picture missing after the game
   loaded new graphics. We could not make it happen again to prove the fix, so please open an issue
   if you still see it.
+- **Backups and Restores:** If a restore is cut off, the app no longer forgets that a save still has
+  to be put right. Leaving the Saves page while it asks a question no longer risks a crash, and
+  unfinished files from the save editor are now cleaned up.
 
 ## PKP1.4.2
 

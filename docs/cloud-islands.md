@@ -11,49 +11,67 @@ local network hardware:
    private LAN instance of `pkp2nx-cloud-server` (GPL-3.0-or-later, derived from
    `Raikaru/pokopia-cloud-server`) instead of any external server.
 
-## Keeping Nintendo Servers Blocked on emuMMC
+## Set It Up on Your Switch (PKP1.4.3 and Newer)
 
-Never remove `127.0.0.1 *nintendo*` from `/atmosphere/hosts/emummc.txt`.
-To route only private Cloud Islands traffic to your own server on your LAN
-(replace `192.0.2.10` with your own server's LAN IP):
+You need `pkp2nx-cloud-server` running on a computer or home server on the same
+network. Its [setup guide](https://pkp2nx.com/cloud-server) covers Unraid, Linux
+or Raspberry Pi, Windows or Mac, and Synology or other NAS. Then, on each Switch:
+
+1. Open the PKP2NX app and go to **Extras → Cloud Islands → Your Island Server**.
+2. Select **Find It for Me**. If it isn't found, select **Type Its Address** and
+   enter the server's address, for example `192.168.1.50`.
+3. Select **Use It**, then start the game.
+4. In the game, go to the PC in your town and choose **Link Play → Play on a
+   Cloud Island**.
+
+There are no files to copy, and the Switch doesn't need a restart. The app takes
+the server's public certificate, saves its address in the game's settings, and
+turns on **Online Events**. While the game runs, PKP2NX leads only the game's
+island addresses to your server. All other addresses are looked up as before, so
+a hosts file that blocks Nintendo keeps doing that.
+
+- **Your profile doesn't have to be linked to a Nintendo Account.** A linked
+  profile is known to your server by its account ID, any other by an ID made from
+  the profile. If you link the profile later, your server sees a new player.
+- **"Update Your Server":** Your server is older and can't hand out its
+  certificate. Update it, or set up the console by hand as below.
+- **Turn it off:** **Your Island Server → Turn Off**.
+
+## Set It Up by Hand (Older Versions)
+
+If this already works for you, you don't need to change anything.
+
+1. Copy `ca.der` (the public certificate only) from your server's certificate
+   folder to `sdmc:/switch/pkp2nx/cloud_ca.der`. Never share `ca.key` or
+   `server.key`.
+2. Tell the console where your server is. Use one of these:
+   - **PKP1.4.3 and newer:** Set `cloud_host = 192.0.2.10` (your server's IPv4
+     address; a host name does not work) in the game's `settings.ini`.
+   - **All versions:** Add these lines to the hosts file that your console uses,
+     such as `/atmosphere/hosts/emummc.txt`, then restart the console:
 
 ```text
-# Private Cloud Islands server on your LAN (put ABOVE the wildcard block)
+# Your own Cloud Islands server (put ABOVE a line that blocks *nintendo*)
 192.0.2.10 npln.nintendo.net
 192.0.2.10 *.npln.nintendo.net
 192.0.2.10 *.npln.srv.nintendo.net
 192.0.2.10 *.t.npln.srv.nintendo.net
 192.0.2.10 *.lp1.t.npln.srv.nintendo.net
-
-# Keep all other Nintendo domains blocked
-127.0.0.1 *nintendo*
-127.0.0.1 *nintendowifi*
-127.0.0.1 *nintendoswitch*
 ```
 
-## Trusting Your Server's CA
+If the file has lines that block Nintendo, such as `127.0.0.1 *nintendo*`, keep
+them.
 
-1. Start `pkp2nx-cloud-server` (`Docker` / `Unraid` / Python). Step-by-step
-   instructions for Unraid, Linux or Raspberry Pi, Windows or Mac, and Synology or
-   other NAS are in its [setup guide](https://pkp2nx.com/cloud-server).
-   On first boot it
-   generates its own private CA and server certificate in `/certs` and outputs
-   `/certs/ca.der`. Never share your `ca.key` or `server.key`.
-2. Copy `ca.der` (the public certificate only) to your Switch SD card at:
-   `sdmc:/switch/pkp2nx/cloud_ca.der`
-3. When `cloud_ca.der` is present, PKP2NX provides it to `ssl` contexts and uses
-   your console's own account ID in an unsigned local token so different consoles
-   on your LAN remain distinct players on your private server. Without the file,
-   the account answers your console gives the game are never changed.
-   The profile you play with must be linked to a Nintendo Account (System
-   Settings, Users): only a linked profile has an account ID. For any other,
-   PKP2NX leaves the console's answers as they are, and the log says so.
-4. To check that the console reaches your server, set `cloud_host = 192.0.2.10`
-   (your server's IPv4 address; a host name does not work) and
-   `cloud_time_port = 8080` in the game's `settings.ini`, and switch **Testing**
-   on in the game's Settings. When the game goes online, its log then says
-   `island time:` and the server's answer. This check needs game version 3.0.0:
-   2.0.1a has no **Testing** switch.
+With `cloud_ca.der` on the SD card, PKP2NX gives it to the game in place of the
+console's own certificates, and gives your server an unsigned token with the
+player's ID, so that it can tell players apart. Without the file, the account
+answers that your console gives the game are never changed.
+
+## Check the Connection
+
+Switch **Testing** on in the game's Settings (game version 3.0.0). When the game
+goes online, its log says `island time:` and the server's answer. The log also
+says `Cloud Islands:` with each address that was led to your server.
 
 ## Legal & Safety Notes
 
