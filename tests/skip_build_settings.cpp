@@ -135,11 +135,15 @@ int main(int argc, char** argv) {
         std::ofstream(fresh / "start-reads.bin") << "x";
         settings::load(fresh.c_str());
         for (Key k : kFour) assert(!settings::get_bool(k));
+        fs::create_directories(fs::path(argv[1]).concat("-failed") / "logs");   // only ever a start that failed
+        std::ofstream(fs::path(argv[1]).concat("-failed") / "logs/last-summary.txt") << "Boot failed: no game files";
+        start("-failed", nullptr, nullptr);
+        for (Key k : kFour) assert(!settings::get_bool(k));
         start("-app", nullptr, "hide_mod_tabs = on\n");   // new, and only the PC app wrote the file
         for (Key k : kFour) assert(!settings::get_bool(k));
         assert(settings::get_bool(Key::HideModTabs));
-        for (const char* left : {"logs/prev.log", "start-reads.bin"}) {
-            const fs::path old = start(left[0] == 'l' ? "-old1" : "-old2", left, nullptr);
+        for (const char* left : {"logs/prev.log", "start-reads.bin", "logs/last-summary.txt"}) {
+            const fs::path old = start((std::string("-old") + fs::path(left).filename().string()).c_str(), left, nullptr);
             for (Key k : kFour) assert(settings::get_bool(k));
             assert(!settings::get_bool(Key::Cheats) && !settings::get_bool(Key::Testing));
             fs::remove(old / left);   // written down: the logs may go

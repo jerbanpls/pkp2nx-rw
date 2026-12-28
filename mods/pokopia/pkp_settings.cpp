@@ -60,14 +60,16 @@ void defaults() {
     g_init = true;
 }
 
-// An earlier start of the game left its log or its list of files read at the start. Asked at boot, before this run writes the list.
+// An earlier start of the game left its log, its list of files read at the start, or the summary of its last run (all that PKP1.3.2
+// and older leave with the log off). Asked at boot, before this run writes any of them. A start that failed is no play.
 bool played_before(const char* game_dir) {
-    for (const char* left : {"logs/prev.log", "start-reads.bin"}) {
-        char path[sizeof g_path];
+    for (const char* left : {"logs/prev.log", "start-reads.bin", "logs/last-summary.txt"}) {
+        char path[sizeof g_path], first[12] = {};
         std::snprintf(path, sizeof path, "%s/%s", game_dir ? game_dir : ".", left);
         if (FILE* f = o2n_file_open(path)) {
+            const size_t n = std::fread(first, 1, sizeof first - 1, f);
             std::fclose(f);
-            return true;
+            if (n < 11 || std::memcmp(first, "Boot failed", 11) != 0) return true;
         }
     }
     return false;
