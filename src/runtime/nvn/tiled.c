@@ -675,11 +675,14 @@ static void tiled_copied(uint64_t dst, size_t n)
 }
 
 /* Status thread: the counters, if textures were converted since the last
-   time; at the stop if there ever was a candidate. */
+   time; at the stop if there ever was a candidate. It does not wait for the
+   lock: who holds it may need memory that this thread has to free. */
 static void tiled_summary(bool final)
 {
     static uint64_t whole_seen, init_seen;
-    o2n_spin_lock(&g_tiled_lock);
+    if (!o2n_spin_trylock(&g_tiled_lock)) {
+        return;
+    }
     __typeof__(g_tiled_stat) s = g_tiled_stat;
     uint32_t waiting = g_tiled_n;
     o2n_spin_unlock(&g_tiled_lock);
