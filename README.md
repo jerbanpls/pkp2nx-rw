@@ -22,7 +22,7 @@ rewritten as its own code.
   <img alt="The PKP2NX app on the Switch, with tiles for Graphics Settings, Saves, Extras, Something Wrong, and App Settings" src="docs/img/switch-home.png">
 </picture>
 
-**Latest release: [PKP1.4.2](../../releases/latest)** ·
+**Latest release: [PKP1.4.3](../../releases/latest)** ·
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Report a bug](../../issues)**
 
@@ -63,7 +63,20 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 | [Language Packs](docs/language-packs.md) | Using a community fan translation (not tested by PKP2NX, not included) |
 | [FAQ](docs/faq.md) | Common questions and problems |
 
-## What's New in PKP1.4.2
+## What's New in PKP1.4.3
+
+- **One-Button Link Play Support:** On your Switch, open the PKP2NX app, go to **Extras → Link Play
+  Support**, select **Install**, and restart your console. The program Link Play needs, **ldn_mitm** by
+  spacemeowx2, now comes with PKP2NX.
+- **Easy Cloud Islands Setup:** If you run your own island server, go to **Extras → Cloud Islands →
+  Your Island Server** and select **Find It for Me**. No files to copy and no restart.
+- **Clearer Picture at Lower 3D Resolutions:** Ground and walls keep more detail when the game is
+  drawn smaller than 1280x720.
+- **Every Mod Starts Off for New Players:** Choose your own in the game's **Settings → Mods**. If you
+  already play, your mods stay the way they are.
+- **Box Tabs Works Now:** This mod gives storage boxes extra pages. Before, it never turned on.
+
+### New in PKP1.4.2
 
 - **Fan Option Removed:** If you chose **Quiet**, **Balanced**, or **Cool** in **Extras → Fan**, please
   update now, then open the PKP2NX app once. [Why](CHANGELOG.md#pkp142).
@@ -107,9 +120,9 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 
 </details>
 
-Every change, fix, and known issue is in the [changelog](CHANGELOG.md#pkp142).
+Every change, fix, and known issue is in the [changelog](CHANGELOG.md#pkp143).
 
-### Known Issues in PKP1.4.2
+### Known Issues in PKP1.4.3
 
 - **Frame Generation:** It is still experimental. Buttons react a little later while it is on.
 - **USB Mouse:** Not yet tested with a real mouse. If it does not work for you, please tell us which
@@ -123,15 +136,15 @@ Every change, fix, and known issue is in the [changelog](CHANGELOG.md#pkp142).
 
 Plans can change before release.
 
-<a id="updating-to-pkp141"></a>
-## Updating to PKP1.4.2
+<a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+## Updating to PKP1.4.3
 
 Your save, settings, and finished shader pack are kept. Back up your save with **JKSV** first anyway
 (Homebrew Menu → JKSV → Pokopia → Back Up).
 
 | You Have | Do This |
 |---|---|
-| **PKP1.4.1** | On the Switch, open the PKP2NX app and go to **App Settings → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. Open the app once after the update. On your computer, open the desktop app and accept its update. |
+| **PKP1.4.1, PKP1.4.2** | On the Switch, open the PKP2NX app and go to **App Settings → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. Open the app once after the update. On your computer, open the desktop app and accept its update. |
 | **PKP1.4** | On the Switch, open the PKP2NX app and go to **This App → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. On your computer, open the desktop app and accept its update. |
 | **PKP1.3 to PKP1.3.2** | On the Switch, open the PKP2NX app and go to **System → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. On Mac and Linux, open the desktop app and accept its update. **On Windows, download the new desktop app** from the [release page](../../releases) this one time: the update button in older versions does not work there. |
 | **PKP1.3 to PKP1.3.2, and you use Link Play** | Do the step above. Then, in the desktop app, select **Prepare Pokopia** and **Copy and Install**. On the Switch, open the PKP2NX app and select **Install**. Do this on every console you play with: a console with the old title cannot see one with the new title. |
@@ -436,9 +449,9 @@ These pictures come from the apps running on a computer with a test SD card, not
 **How do I update PKP2NX?**
 Open the PKP2NX app in the Homebrew Menu, then go to **App Settings → Updates** (**This App** in
 PKP1.4, **System** before that). It installs signed updates without a computer. Coming from PKP1.2.3 or older, you
-need the desktop app once: see [Updating to PKP1.4.2](#updating-to-pkp142).
+need the desktop app once: see [Updating to PKP1.4.3](#updating-to-pkp143).
 
-<a id="rebuild-141"></a>**Do I have to rebuild the shader pack for PKP1.4.2?**
+<a id="rebuild-141"></a>**Do I have to rebuild the shader pack for PKP1.4.3?**
 No, but we recommend it if you use **Prioritize Performance** (the default) or a **3D Resolution**
 below 1280x720. It adds **SGSR 1** and **Catmull-Rom**, and it makes **Bilinear + Sharpening**, the
 default, really sharpen the picture. In the desktop app, open **See Every Step → Shader Pack**,

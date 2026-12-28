@@ -1,4 +1,4 @@
-<!-- i18n source: 01e8a985a859b907032815eb360562f9ee3ceb8c040e7c7ceff4253bae9ec38f -->
+<!-- i18n source: 28dc31a99b3f8bcf559181c7c93a229e7f7dcc8ed7151ada2f035403c8a70956 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -27,7 +27,7 @@ a depuis été réécrit avec son propre code.
   <img alt="L'application PKP2NX sur la Switch, avec des tuiles pour Graphics Settings, Saves, Extras, Something Wrong et App Settings" src="docs/img/switch-home.png">
 </picture>
 
-**Dernière version : [PKP1.4.2](../../releases/latest)** ·
+**Dernière version : [PKP1.4.3](../../releases/latest)** ·
 **Site : [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Signaler un bug](../../issues)**
 
@@ -59,7 +59,22 @@ Rejoignez le Discord NX2NX1 sur [discord.pkp2nx.com](https://discord.pkp2nx.com)
 - **Montre ce que tu as fait :** une capture ou un clip de ton île sous PKP2NX, sur le Discord.
 - **Envoie un résultat de test ou un rapport de bug** ([comment](https://pkp2nx.com/testing)). Chaque rapport améliore la prochaine version.
 
-## Nouveautés de PKP1.4.2
+## Nouveautés de PKP1.4.3
+
+- **Link Play en un seul bouton :** Sur la Switch, ouvrez l'application PKP2NX, allez dans **Extras →
+  Link Play Support**, choisissez **Install** (installer), puis redémarrez la console. Le programme
+  nécessaire à Link Play, **ldn_mitm** de spacemeowx2, est maintenant fourni avec PKP2NX.
+- **Configuration facile de Cloud Islands :** Si vous avez votre propre serveur d'îles, allez dans
+  **Extras → Cloud Islands → Your Island Server** et choisissez **Find It for Me** (le trouver pour
+  moi). Aucun fichier à copier, aucun redémarrage.
+- **Image plus nette avec une 3D Resolution (résolution 3D) plus basse :** Le sol et les murs gardent
+  plus de détails quand le jeu est dessiné en dessous de 1280x720.
+- **Tous les mods sont désactivés au départ pour les nouveaux joueurs :** Choisissez les vôtres dans le
+  jeu, dans **Settings → Mods**. Si vous jouez déjà, vos mods restent tels quels.
+- **Box Tabs fonctionne maintenant :** Ce mod ajoute des pages aux boîtes de rangement. Avant, il ne
+  s'activait jamais.
+
+### Nouveautés de PKP1.4.2
 
 - **Option Ventilateur retirée :** si vous aviez choisi une vitesse dans
   **Extras → Fan**, faites la mise à jour, puis ouvrez l'application PKP2NX une fois.
@@ -116,9 +131,9 @@ Rejoignez le Discord NX2NX1 sur [discord.pkp2nx.com](https://discord.pkp2nx.com)
 </details>
 
 Tous les changements, corrections et problèmes connus sont dans le
-[changelog](CHANGELOG.md#pkp142) (en anglais).
+[changelog](CHANGELOG.md#pkp143) (en anglais).
 
-### Problèmes connus dans PKP1.4.2
+### Problèmes connus dans PKP1.4.3
 
 - **Frame Generation (génération d'images) :** La fonction reste expérimentale. Les boutons
   réagissent un peu plus tard lorsqu'elle est activée.
@@ -134,8 +149,8 @@ Tous les changements, corrections et problèmes connus sont dans le
 
 Ces projets peuvent changer avant la sortie.
 
-<a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
-## Passer à PKP1.4.2
+<a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+## Passer à PKP1.4.3
 
 Votre sauvegarde, vos réglages et votre pack de shaders terminé sont conservés. Faites
 quand même d'abord une copie de votre sauvegarde avec **JKSV**
@@ -143,7 +158,7 @@ quand même d'abord une copie de votre sauvegarde avec **JKSV**
 
 | Vous avez | Faites ceci |
 |---|---|
-| **PKP1.4.1** | Sur la Switch, ouvrez l'application PKP2NX et allez dans **App Settings → Updates**. Si les mises à jour sont désactivées, choisissez d'abord **Turn Updates On / Off**. Choisissez ensuite **Check for Update**. Après la mise à jour, ouvrez l'application une fois. Sur votre ordinateur, ouvrez l'application de bureau et acceptez sa mise à jour. |
+| **PKP1.4.1, PKP1.4.2** | Sur la Switch, ouvrez l'application PKP2NX et allez dans **App Settings → Updates**. Si les mises à jour sont désactivées, choisissez d'abord **Turn Updates On / Off**. Choisissez ensuite **Check for Update**. Après la mise à jour, ouvrez l'application une fois. Sur votre ordinateur, ouvrez l'application de bureau et acceptez sa mise à jour. |
 | **PKP1.4** | Sur la Switch, ouvrez l'application PKP2NX et allez dans **This App → Updates**. Si les mises à jour sont désactivées, choisissez d'abord **Turn Updates On / Off**. Choisissez ensuite **Check for Update**. Sur votre ordinateur, ouvrez l'application de bureau et acceptez sa mise à jour. |
 | **PKP1.3 à PKP1.3.2** | Sur la Switch, ouvrez l'application PKP2NX et allez dans **System → Updates**. Si les mises à jour sont désactivées, choisissez d'abord **Turn Updates On / Off**. Choisissez ensuite **Check for Update**. Sur Mac et Linux, ouvrez l'application de bureau et acceptez sa mise à jour. **Sous Windows, téléchargez la nouvelle application de bureau** depuis la [page des versions](../../releases), cette fois seulement : le bouton de mise à jour des anciennes versions n'y fonctionne pas. |
 | **PKP1.3 à PKP1.3.2, et vous utilisez le Link Play** | Faites l'étape ci-dessus. Ensuite, dans l'application de bureau, sélectionnez **Prepare Pokopia** et **Copy and Install**. Sur la Switch, ouvrez l'application PKP2NX et sélectionnez **Install**. Faites-le sur chaque console avec laquelle vous jouez : une console avec l'ancien titre ne peut pas voir une console avec le nouveau. |
@@ -277,9 +292,9 @@ chmod +x PKP2NX-x86_64.AppImage
 Ouvrez l'application PKP2NX dans le menu homebrew, puis allez dans **App Settings → Updates**
 (**This App** dans PKP1.4, **System** avant cela). Elle installe les mises à jour signées sans
 ordinateur. Si vous venez de PKP1.2.3 ou plus ancien, il vous faut l'application de bureau
-une fois : voir [Passer à PKP1.4.2](#updating-to-pkp142).
+une fois : voir [Passer à PKP1.4.3](#updating-to-pkp143).
 
-<a id="rebuild-141"></a>**Dois-je reconstruire le pack de shaders pour PKP1.4.2 ?**
+<a id="rebuild-141"></a>**Dois-je reconstruire le pack de shaders pour PKP1.4.3 ?**
 Non, mais nous le recommandons si vous utilisez **Prioritize Performance** (le choix par défaut) ou une **3D
 Resolution** inférieure à 1280x720. Cela ajoute **SGSR 1** et **Catmull-Rom**, et **Bilinear + Sharpening**, le
 choix par défaut, rend alors vraiment l'image plus nette. Dans l'application de bureau, ouvrez **See Every Step →

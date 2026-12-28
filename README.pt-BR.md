@@ -1,4 +1,4 @@
-<!-- i18n source: 01e8a985a859b907032815eb360562f9ee3ceb8c040e7c7ceff4253bae9ec38f -->
+<!-- i18n source: 28dc31a99b3f8bcf559181c7c93a229e7f7dcc8ed7151ada2f035403c8a70956 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -26,7 +26,7 @@ traumzip, e desde então foi reescrito com código próprio.
   <img alt="O app PKP2NX no Switch, com blocos para Graphics Settings, Saves, Extras, Something Wrong e App Settings" src="docs/img/switch-home.png">
 </picture>
 
-**Versão mais recente: [PKP1.4.2](../../releases/latest)** ·
+**Versão mais recente: [PKP1.4.3](../../releases/latest)** ·
 **Site: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Relatar um bug](../../issues)**
 
@@ -58,7 +58,22 @@ Entre no Discord NX2NX1 em [discord.pkp2nx.com](https://discord.pkp2nx.com): um 
 - **Mostre o que você fez:** uma captura ou um vídeo da sua ilha rodando no PKP2NX, no Discord.
 - **Envie um resultado de teste ou um relato de erro** ([como](https://pkp2nx.com/testing)). Cada relato melhora a próxima versão.
 
-## Novidades do PKP1.4.2
+## Novidades do PKP1.4.3
+
+- **Link Play com um só botão:** No Switch, abra o app PKP2NX, vá em **Extras → Link Play Support**,
+  escolha **Install** (instalar) e reinicie o console. O programa de que o Link Play precisa,
+  **ldn_mitm**, de spacemeowx2, agora vem com o PKP2NX.
+- **Configuração fácil do Cloud Islands:** Se você tem seu próprio servidor de ilhas, vá em **Extras →
+  Cloud Islands → Your Island Server** e escolha **Find It for Me** (encontrar para mim). Não é preciso
+  copiar arquivos nem reiniciar.
+- **Imagem mais nítida com a 3D Resolution (resolução 3D) mais baixa:** O chão e as paredes mantêm mais
+  detalhes quando o jogo é desenhado abaixo de 1280x720.
+- **Todos os mods começam desligados para novos jogadores:** Escolha os seus no jogo, em **Settings →
+  Mods**. Se você já joga, seus mods continuam como estão.
+- **O Box Tabs agora funciona:** Esse mod dá páginas extras às caixas de armazenamento. Antes, ele nunca
+  ligava.
+
+### Novidades do PKP1.4.2
 
 - **Opção de ventoinha removida:** se você escolheu uma velocidade em **Extras → Fan**,
   atualize e depois abra o app PKP2NX uma vez. [Motivo (em inglês)](CHANGELOG.md#pkp142).
@@ -110,9 +125,9 @@ Entre no Discord NX2NX1 em [discord.pkp2nx.com](https://discord.pkp2nx.com): um 
 </details>
 
 Todas as mudanças, correções e problemas conhecidos estão no
-[changelog](CHANGELOG.md#pkp142) (em inglês).
+[changelog](CHANGELOG.md#pkp143) (em inglês).
 
-### Problemas conhecidos no PKP1.4.2
+### Problemas conhecidos no PKP1.4.3
 
 - **Frame Generation (geração de quadros):** O recurso ainda é experimental. Os botões respondem
   um pouco mais tarde enquanto ele está ligado.
@@ -127,8 +142,8 @@ Todas as mudanças, correções e problemas conhecidos estão no
 
 Os planos podem mudar antes do lançamento.
 
-<a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
-## Atualizar para o PKP1.4.2
+<a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+## Atualizar para o PKP1.4.3
 
 Seu save, suas configurações e o pacote de shaders já pronto são mantidos. Mesmo
 assim, faça antes um backup do save com o **JKSV**
@@ -136,7 +151,7 @@ assim, faça antes um backup do save com o **JKSV**
 
 | Você tem | Faça isto |
 |---|---|
-| **PKP1.4.1** | No Switch, abra o app PKP2NX e vá em **App Settings → Updates**. Se as atualizações estiverem desligadas, escolha primeiro **Turn Updates On / Off**. Depois escolha **Check for Update**. Depois da atualização, abra o app uma vez. No computador, abra o app de desktop e aceite a atualização dele. |
+| **PKP1.4.1, PKP1.4.2** | No Switch, abra o app PKP2NX e vá em **App Settings → Updates**. Se as atualizações estiverem desligadas, escolha primeiro **Turn Updates On / Off**. Depois escolha **Check for Update**. Depois da atualização, abra o app uma vez. No computador, abra o app de desktop e aceite a atualização dele. |
 | **PKP1.4** | No Switch, abra o app PKP2NX e vá em **This App → Updates**. Se as atualizações estiverem desligadas, escolha primeiro **Turn Updates On / Off**. Depois escolha **Check for Update**. No computador, abra o app de desktop e aceite a atualização dele. |
 | **PKP1.3 a PKP1.3.2** | No Switch, abra o app PKP2NX e vá em **System → Updates**. Se as atualizações estiverem desligadas, escolha primeiro **Turn Updates On / Off**. Depois escolha **Check for Update**. No Mac e no Linux, abra o app de desktop e aceite a atualização dele. **No Windows, baixe o novo app de desktop** na [página de versões](../../releases) só desta vez: o botão de atualização das versões anteriores não funciona lá. |
 | **PKP1.3 a PKP1.3.2, e você usa Link Play** | Faça o passo acima. Depois, no app de desktop, selecione **Prepare Pokopia** e **Copy and Install**. No Switch, abra o app PKP2NX e selecione **Install**. Faça isso em todos os consoles com que você joga: um console com o título antigo não enxerga um com o título novo. |
@@ -269,9 +284,9 @@ chmod +x PKP2NX-x86_64.AppImage
 Abra o app PKP2NX no menu de homebrew e vá em **App Settings → Updates**
 (**This App** no PKP1.4, **System** antes disso). Ele instala atualizações assinadas sem
 um computador. Vindo do PKP1.2.3 ou anterior, você precisa do app de desktop uma vez:
-veja [Atualizar para o PKP1.4.2](#updating-to-pkp142).
+veja [Atualizar para o PKP1.4.3](#updating-to-pkp143).
 
-<a id="rebuild-141"></a>**Preciso gerar o pacote de shaders de novo para o PKP1.4.2?**
+<a id="rebuild-141"></a>**Preciso gerar o pacote de shaders de novo para o PKP1.4.3?**
 Não, mas recomendamos se você usa **Prioritize Performance** (a opção padrão) ou uma **3D Resolution** abaixo de
 1280x720. Isso adiciona **SGSR 1** e **Catmull-Rom**, e faz com que **Bilinear + Sharpening**, a opção padrão,
 realmente deixe a imagem mais nítida. No app de desktop, abra **See Every Step → Shader Pack**, selecione **Build

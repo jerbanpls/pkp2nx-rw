@@ -180,7 +180,29 @@ Yes: download `PKP2NX-windows-x86_64.zip` (see the [README](../README.md#getting
 If it gives you trouble, the Linux app in WSL2 is the fallback
 ([README](../README.md#getting-started)).
 
-### What are the known issues in PKP1.4.2, and what is being worked on?
+### How do I set up Link Play?
+
+Link Play connects consoles in the same home. Do this once on every Switch 1 that joins:
+
+1. On the Switch, open the PKP2NX app and go to **Extras → Link Play Support**.
+2. Select **Install**, then restart your console.
+3. Start the game and use Link Play as usual.
+
+This installs **ldn_mitm** by spacemeowx2, which comes with PKP2NX. If you already have ldn_mitm and
+Link Play works, you do not need to change anything.
+
+### How do I set up Cloud Islands?
+
+Cloud Islands need an island server that you or a friend runs at home (`pkp2nx-cloud-server`, latest
+version). When the server is on:
+
+1. On the Switch, open the PKP2NX app and go to **Extras → Cloud Islands → Your Island Server**.
+2. Select **Find It for Me**, then select **Use It**.
+3. Start the game and open Cloud Islands as usual.
+
+There are no files to copy, and you do not need to restart.
+
+### What are the known issues in PKP1.4.3, and what is being worked on?
 
 - **Frame Generation:** It is still experimental and off by default. Buttons react a little later
   while it is on.
@@ -189,7 +211,7 @@ If it gives you trouble, the Linux app in WSL2 is the fallback
   for now. PKP1.4.1 and later already fix the same three game bugs that 3.0.1 does. We are preparing
   PKP2NX for it.
 
-The full list is in the [changelog](../CHANGELOG.md#pkp142). Plans can change before release.
+The full list is in the [changelog](../CHANGELOG.md#pkp143). Plans can change before release.
 
 ### Where did the Fan option go?
 
