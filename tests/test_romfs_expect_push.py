@@ -1,7 +1,6 @@
 """The missing game files check end to end: scripts/sdftp.py copies a small dump's
 romfs folder to a card folder (big files in parts), and the launcher's check
-(src/common/romfs_expect.c, built as the binary given in O2N_ROMFS_EXPECT_BIN or
-private/s12/native/romfs_expect) reads what it wrote.
+(src/common/romfs_expect.c, built here with $CC or cc) reads what it wrote.
 
 Run: python3 -I tests/test_romfs_expect_push.py
 """
@@ -18,7 +17,17 @@ sys.path.insert(0, str(REPO / "scripts"))
 import o2n_card  # noqa: E402
 import sdftp  # noqa: E402
 
-BIN = os.environ.get("O2N_ROMFS_EXPECT_BIN", str(REPO / "private/s12/native/romfs_expect"))
+SOURCES = ("tests/test_romfs_expect.c", "src/common/romfs_expect.c", "src/common/romfs.c", "src/common/util.c")
+BIN = None  # of setUpModule
+
+
+def setUpModule():
+    global BIN
+    folder = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(folder.cleanup)
+    BIN = os.path.join(folder.name, "romfs_expect")
+    subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Iinclude", *SOURCES, "-o", BIN],
+                   cwd=REPO, check=True)
 
 
 def check(folder):
