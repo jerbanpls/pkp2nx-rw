@@ -17,6 +17,9 @@
 #include "nxrt/host.h"
 #include "nxrt/log.h"
 #include "o2n/net_http.h"
+extern "C" {
+#include "o2n/util.h"
+}
 
 namespace nxrt::games::pkp::http {
 
@@ -82,25 +85,6 @@ uint16_t g_connect_port = 8080;
 
 bool have_host() { return g_host && g_host->cloud_host && g_host->cloud_host[0]; }
 
-bool parse_ipv4(const char* s, uint8_t out[4]) {
-    if (!s || !s[0]) return false;
-    for (int part = 0; part < 4; ++part) {
-        if (*s < '0' || *s > '9') return false;
-        unsigned val = 0;
-        while (*s >= '0' && *s <= '9') {
-            val = val * 10 + static_cast<unsigned>(*s - '0');
-            if (val > 255) return false;
-            ++s;
-        }
-        out[part] = static_cast<uint8_t>(val);
-        if (part < 3) {
-            if (*s != '.') return false;
-            ++s;
-        }
-    }
-    return *s == '\0';
-}
-
 bool resolve() {
     if (g_fn.tried) return g_fn.ok;
     g_fn.tried = true;
@@ -146,7 +130,7 @@ void finish(::Ctx* c, bool ok, int64_t now, int64_t off, uint32_t ver, const cha
 bool begin(IslandTimeCb cb, void* user, bool put, int64_t offset) {
     if (g_st != St::Idle || !cb || !have_host()) return false;
     uint8_t ip[4] = {};
-    if (!parse_ipv4(g_host->cloud_host, ip)) {
+    if (!o2n_parse_ipv4(g_host->cloud_host, ip)) {
         NXLOG_W(kTag, "cloud_host = %s is not an IPv4 address such as 192.0.2.10: the island time is not asked for", g_host->cloud_host);
         return false;
     }
@@ -162,7 +146,7 @@ bool begin(IslandTimeCb cb, void* user, bool put, int64_t offset) {
         body[bl++] = '}';
     }
     size_t n = 0;
-    n = put_str(g_req, n, put ? "PUT /api/v1/island-time HTTP/1.1\r\n" : "GET /api/v1/island-time HTTP/1.1\r\n");
+    n = put_str(g_req, n, put ? "PUT /pkp/island-time HTTP/1.1\r\n" : "GET /pkp/island-time HTTP/1.1\r\n");
     n = put_str(g_req, n, "Host: ");
     n = put_str(g_req, n, g_host->cloud_host);
     n = put_str(g_req, n, ":");
