@@ -566,6 +566,7 @@ CopyState::CopyState(const json::Value& state, bool otherCard)
     known  = state.has("copy");
     all    = known && parts.size() > 0;
     starts = known;
+    bool packListed = false;
     for (size_t i = 0; i < parts.size(); i++) {
         const std::string id = parts[i]["id"].str();
         std::string status   = parts[i]["status"].str();
@@ -577,7 +578,15 @@ CopyState::CopyState(const json::Value& state, bool otherCard)
             add(id, status, parts[i]["title"].str());
         } else if (status != "removed") { // what is missing here cannot be sent there either
             add(id, status == "missing" ? status : "never", "");
+            if (status == "missing") {
+                lacking.push_back(parts[i]["title"].str());
+            }
         }
+        packListed = packListed || id == "pack";
+    }
+    // The engine leaves out a shader pack that is gone from here; only the card before has it.
+    if (otherCard && parts.size() > 0 && !packListed) {
+        lacking.push_back("Shader Pack");
     }
 }
 

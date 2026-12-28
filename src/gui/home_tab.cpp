@@ -250,6 +250,12 @@ Now copyNow(const GameState& g)
                     "What is here is on your Switch already, but a part of " + name + " is no longer on this PC. "
                     "See Every Step shows which one to make again.",
                     details(folder));
+    if (!g.copy.lacking.empty() && parts)
+        return next("Put " + name + " on Your Switch",
+                    "This is not the SD card you last copied to. No longer on this PC: " +
+                        joinAnd(g.copy.lacking) + ". Copy the rest now; PKP2NX then makes what is missing again.",
+                    {g.copy.title ? "Copy and Install" : "Copy", [folder] { startCopy(folder, "copy", false); }},
+                    details(folder));
     const std::string say = !g.copy.any ? "Everything is ready."
                             : std::to_string(parts) + (parts == 1 ? " part" : " parts") +
                                   (g.copy.stale.empty() ? " still to copy. It goes on where it stopped."
@@ -333,6 +339,10 @@ Now prepareNow(const GameState& g, const std::string& step)
         return next("Make " + g.name() + "'s Title Again",
                     "PKP2NX or the icon changed since it was made. This takes about a minute.",
                     {"Make the Title", go.act}, details(folder));
+    if (step == "movies")
+        return next("Make " + g.name() + "'s Movie Pack",
+                    "The rest is ready. PKP2NX makes the game's movies ready for your Switch.",
+                    {"Make the Movie Pack", go.act}, details(folder));
     return next("Prepare " + g.name(),
                 "PKP2NX makes the files your Switch needs from your dump. The first time can take hours; you can "
                 "stop and go on later.",

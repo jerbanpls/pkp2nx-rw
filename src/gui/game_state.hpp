@@ -113,6 +113,7 @@ struct CopyState
     bool title   = false; // the title is one a copy would send
     int sendable = 0;     // the other parts it would send now
     Strings stale;        // parts to copy again, by name
+    Strings lacking;      // parts that are gone from here and that another card does not have
 
     // otherCard: the notes are about another SD card than the one that is there now.
     CopyState(const json::Value& state, bool otherCard);

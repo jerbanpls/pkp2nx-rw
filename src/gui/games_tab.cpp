@@ -1698,7 +1698,7 @@ class CopyStep : public GameStep
         }
         if (run.ended) {
             l.note = run.is("remove:")       ? removedText(run.task)
-                     : onOtherCard(g.folder) ? "This is another SD card than the one copied to last."
+                     : onOtherCard(g.folder) ? "This is not the SD card you last copied to."
                                              : copiedText(g, run.key);
         }
     }
