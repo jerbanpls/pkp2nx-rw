@@ -76,8 +76,12 @@ fetch "$SPIRV_URL" "$SPIRV_COMMIT" "$SPIRV_SRC"
 fetch "$DXBC_URL" "$DXBC_COMMIT" "$DXBC_SRC"
 fetch "$VULKAN_URL" "$VULKAN_COMMIT" "$VULKAN_SRC"
 
-# shellcheck source=scripts/mesa-flags.sh
-. "$ROOT/scripts/mesa-flags.sh"
+# Mesa's part of uam brings its own strndup for Windows. MinGW's newer headers have one
+# too, and the two do not compile together: where the system has it, Mesa's header is
+# told that it was already read. (o2n-uam is built as strict C++, which hides the system's.)
+if [ -n "$EXE" ] && echo '#include <string.h>' | c++ -x c++ -E - | grep -E '[ *]strndup *\(' >/dev/null; then
+    export CXXFLAGS="${CXXFLAGS:-} -include string.h -DSTRNDUP_H"
+fi
 [ "$FORCE" = 1 ] && rm -rf "$BUILD"
 cmake -S "$ROOT/tools/lsfg" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DUAM_ROOT="$UAM_SRC" -DLSFG_SPIRV_CROSS_ROOT="$SPIRV_SRC" \

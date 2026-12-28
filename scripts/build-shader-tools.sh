@@ -116,8 +116,6 @@ configure_uam() {
         # Only so does GCC take its thread library into the program as well.
         options=(-Dc_link_args=-static -Dcpp_link_args=-static)
     fi
-    # shellcheck source=scripts/mesa-flags.sh
-    . scripts/mesa-flags.sh
     # Quiet unless it fails; meson has its errors on stdout.
     said=$(meson setup --buildtype=release ${options[@]+"${options[@]}"} \
         "$uam_source/$uam_build" "$uam_source" 2>&1) || {
