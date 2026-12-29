@@ -174,7 +174,9 @@ static uint64_t uptime_ms(void)
 static void focus_changed(int focus)
 {
     uint32_t op;
-    o2n_nvn_lsfg_background(focus == FOCUS_BACKGROUND);
+    if (focus == FOCUS_BACKGROUND) {
+        o2n_nvn_lsfg_background();
+    }
     if (focus != FOCUS_BACKGROUND || !o2n_gfx_service_handle() || o2n_gfx_busy(&op)) {
         return;
     }
