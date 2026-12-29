@@ -28,6 +28,7 @@ SLOWEST = 500_000   # for the bytes of a file, this many a second on top
 TURNS = "", ".2", ".3"      # in the names of a half file, see _put
 TAKEN = 16 << 20            # a copy that got this far had no trouble with its name
 OWN_JOB = 0x01000000        # CREATE_BREAKAWAY_FROM_JOB
+QUIET = 15          # seconds without a byte until the player is asked to look at the console
 NO_ANSWER = "0x80070079"    # what Windows says when a console's USB app no longer answers
 OPEN_AGAIN = "Close the USB file transfer app on the console, open it again, and try again"
 
@@ -94,11 +95,12 @@ class WindowsWay(WholeFileWay):
                     raise
         return None
 
-    def ask(self, operation, *args, absent_ok=False, size=0, sent=None):
+    def ask(self, operation, *args, absent_ok=False, size=0, sent=None, quiet=None):
         """The helper's answer, a list of dicts; None for "not there" with
         absent_ok. size: the bytes that move, for how long it may take. A
         console that sleeps answers no more, and Windows does not say so.
-        sent(bytes so far) is called while a file goes."""
+        sent(bytes so far) is called while a file goes, quiet() once each time
+        nothing went for QUIET seconds."""
         def failed(why, kind=CardError):
             return kind("Windows MTP %s: %s" % (operation, why))
         until = time.monotonic() + ANSWER_IN + size / SLOWEST
@@ -119,8 +121,17 @@ class WindowsWay(WholeFileWay):
         reader.start()
         listener.start()
         answer = []
+
+        def next_line():
+            left = max(until - time.monotonic(), 0)
+            if quiet and left > QUIET:
+                with contextlib.suppress(queue.Empty):
+                    return lines.get(timeout=QUIET)
+                quiet()
+                left = max(until - time.monotonic(), 0)
+            return lines.get(timeout=left)
         try:
-            while (line := lines.get(timeout=max(until - time.monotonic(), 0))) is not None:
+            while (line := next_line()) is not None:
                 if not line.strip():
                     continue
                 row = json.loads(line)
@@ -271,7 +282,7 @@ class WindowsWay(WholeFileWay):
         if size:
             progress(0)  # names the file: the first bytes may take a while
         self.ask_about("put", self.owned(part), os.fspath(local),
-                       "--offset", str(base), "--length", str(size), size=size, sent=sent)
+                       "--offset", str(base), "--length", str(size), size=size, sent=sent, quiet=progress.quiet)
         if self.moved < size or not size:  # nothing to tell, or an older helper
             sent(size)
 

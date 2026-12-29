@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -474,6 +475,26 @@ class Writing(WindowsUsb):
         card, _ = self.ready()
         progress = mock.Mock()
         card.send(self.local(b"12345678"), 0, 8, ROOT_NEW + "/a.part", progress)
+        self.assertEqual([c.args[0] for c in progress.call_args_list], [0, 4, 4])
+
+    def test_a_console_that_takes_nothing_is_told_early(self):
+        card, _ = self.ready()
+        start = card.start
+
+        def slow(words):
+            helper = start(words)
+            lines = list(helper.stdout)
+
+            def later():
+                for line in lines:
+                    time.sleep(0.15)
+                    yield line
+            helper.stdout = later()
+            return helper
+        progress = mock.Mock()
+        with mock.patch.object(card, "start", slow), mock.patch.object(card_winmtp, "QUIET", 0.05):
+            card.send(self.local(b"12345678"), 0, 8, ROOT_NEW + "/a.part", progress)
+        self.assertGreaterEqual(progress.quiet.call_count, 1)
         self.assertEqual([c.args[0] for c in progress.call_args_list], [0, 4, 4])
 
     def test_an_empty_file(self):
