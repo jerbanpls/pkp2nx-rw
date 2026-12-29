@@ -9,6 +9,9 @@ released.
 **Bug fixes for both apps.** The desktop app can now update itself on Windows, USB copies on Windows
 are more reliable, and your Switch can make its own frame generation files.
 
+**Sorry for all the updates.** This is the fifth version in a few days, and part of that is our fault: we
+missed bugs such as the Windows update button. Thank you for your patience and your bug reports.
+
 You must own the game and supply your own dump. No game data is included.
 
 ### How to Update
