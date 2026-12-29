@@ -105,10 +105,9 @@ bool gui::cardLocked() { return consoleReach() == Reach::Bad && g_last.locked; }
 
 std::string& gui::lastCardFolder()
 {
-    static std::string folder;
     if (connectionWay() == "folder")
-        folder = settings().via;
-    return folder;
+        settings().cardFolder = settings().via;
+    return settings().cardFolder;
 }
 
 std::string gui::reachText()

@@ -53,6 +53,7 @@ struct Settings
 
     // How the console is reached.
     std::string via;
+    std::string cardFolder; // kept while another way is chosen
     std::string host;
     std::string port;
     std::string user;

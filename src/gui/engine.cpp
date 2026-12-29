@@ -480,6 +480,7 @@ constexpr struct
     {"python", &Settings::python},
     {"adopt_from", &Settings::adoptFrom},
     {"via", &Settings::via},
+    {"card_folder", &Settings::cardFolder},
     {"host", &Settings::host},
     {"port", &Settings::port},
     {"user", &Settings::user, true},
