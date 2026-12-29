@@ -4,6 +4,28 @@ What is new in each version. The text of a release on GitHub is made from the
 list here (`scripts/release-notes.sh`), so a version without one cannot be
 released.
 
+## PKP1.5-pre1
+
+A test build. Back up your save first: in the PKP2NX app, go to **Saves → Back Up Now**.
+
+You must own the game and supply your own dump. No game data is included.
+
+### What's New
+
+- **The Time tab goes on to 2027 (game version 3.0.0):** five more events, from the game's own calendar.
+  The Hide-and-Sneak Contest in January and Swirlix's Sweet Heart Swap in February come first. That
+  event's name is ours, not the game's.
+- **Cheaters Chest (Testing tab, off):** the shop sells an extra Storage Box for 500 Life Coins. It has
+  120 slots, and the same items are in it in every town. Turn it off, and its items wait in your save.
+- **Go Home When Stuck (Testing tab, off):** hold L + R + ZL + ZR for 3 seconds to go home in the town
+  you are in.
+
+### Fixed
+
+- **USB copies on Windows:** when the Switch takes nothing for 15 seconds, the app now asks you to look
+  at the console's USB app. Before, the bar stood still for a minute and a half.
+- **NUP files on Windows:** if a file's path is too long for Windows, the app says so and tells you what to do.
+
 ## PKP1.4.4
 
 **Bug fixes for both apps, and sorry for all the updates.** This is the fifth version in a few days, and
