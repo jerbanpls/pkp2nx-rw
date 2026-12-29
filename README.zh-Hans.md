@@ -1,4 +1,4 @@
-<!-- i18n source: e051de29076c724c89534f243d8deec1dc5c191139c0cfdc04329bed9cf58947 -->
+<!-- i18n source: 01f936b1d2d123632bb63118e36483cce600db3bc4e83449400d4d02832aa5f6 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -25,7 +25,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
   <img alt="Switch 上的 PKP2NX 应用，有 Graphics Settings、Saves、Extras、Something Wrong 和 App Settings 几个方块" src="docs/img/switch-home.png">
 </picture>
 
-**最新版本：[PKP1.5](../../releases/latest)** ·
+**最新版本：[PKP1.4.4](../../releases/latest)** ·
 **网站：[pkp2nx.com](https://pkp2nx.com/)** ·
 **[报告问题](../../issues)**
 
@@ -56,9 +56,9 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
 - **分享你的成果**:在 Discord 发一张你在 PKP2NX 上运行的岛屿截图或视频。
 - **提交测试结果或错误报告**([方法](https://pkp2nx.com/testing))。每份报告都会让下一个版本更好。
 
-## PKP1.5 新内容
+## PKP1.4.4 新内容
 
-- **Windows 桌面应用更新**：**Update Now** 按钮从此版本开始可以使用。你现在的应用还不能用它，所以请再[手动下载一次新应用](#updating-to-pkp15)。
+- **Windows 桌面应用更新**：**Update Now** 按钮从此版本开始可以使用。你现在的应用还不能用它，所以请再[手动下载一次新应用](#updating-to-pkp144)。
 - **在 Switch 上制作 Frame Generation 文件**：现在 PKP2NX 应用也能制作这些文件，无需电脑应用。你仍然需要自己的 Lossless Scaling 中的 Lossless.dll。[步骤（英文）](docs/settings.md#experimental-frame-generation-lsfg)。
 - **关闭应用时的错误**：如果从 HOME 菜单上的专用图标打开 PKP2NX 应用，关闭时有时会出现错误。此问题已修复。
 - **USB 鼠标瞄准**：以前标记的方块不在光标处。现在应该就在光标下方。
@@ -108,9 +108,9 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
 
 </details>
 
-所有改动、修复和已知问题都在[更新日志](CHANGELOG.md#pkp15)（英文）中。
+所有改动、修复和已知问题都在[更新日志](CHANGELOG.md#pkp144)（英文）中。
 
-### PKP1.5 的已知问题
+### PKP1.4.4 的已知问题
 
 - **Frame Generation（帧生成）：** 此功能仍处于实验阶段。开启时，按键反应会稍慢一点。
 - **USB 鼠标：** 只用 Razer Naga Trinity 试过，而且是在修复瞄准之前。其他鼠标没有测试过。如果你的鼠标无法使用，请告诉我们是哪一款。
@@ -123,17 +123,17 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
 
 发布前计划可能会有变化。
 
-<a id="updating-to-pkp15"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
-## 更新到 PKP1.5
+<a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+## 更新到 PKP1.4.4
 
 你的存档、设置和已完成的着色器包都会保留。但还是请先用 **JKSV** 备份存档
 （homebrew 菜单 → JKSV → Pokopia → Back Up）。
 
 | 你使用的是 | 这样做 |
 |---|---|
-| **PKP1.4.1, PKP1.4.2, PKP1.4.3** | 在 Switch 上打开 PKP2NX 应用，进入 **App Settings → Updates**。如果更新已关闭，请先选择 **Turn Updates On / Off**，再选择 **Check for Update**。更新后请打开一次应用。在 Mac 和 Linux 上打开桌面应用并接受更新。**在 Windows 上，请从**[发布页面](../../releases)**下载新的桌面应用**，并解压到新的文件夹。从 PKP1.5 开始，**Update Now** 按钮可以在 Windows 上使用。 |
-| **PKP1.4** | 在 Switch 上打开 PKP2NX 应用，进入 **This App → Updates**。如果更新已关闭，请先选择 **Turn Updates On / Off**，再选择 **Check for Update**。在 Mac 和 Linux 上打开桌面应用并接受更新。**在 Windows 上，请从**[发布页面](../../releases)**下载新的桌面应用**，并解压到新的文件夹。从 PKP1.5 开始，**Update Now** 按钮可以在 Windows 上使用。 |
-| **PKP1.3 到 PKP1.3.2** | 在 Switch 上打开 PKP2NX 应用，进入 **System → Updates**。如果更新已关闭，请先选择 **Turn Updates On / Off**，再选择 **Check for Update**。在 Mac 和 Linux 上打开桌面应用并接受更新。**在 Windows 上，请从**[发布页面](../../releases)**下载新的桌面应用**，并解压到新的文件夹。从 PKP1.5 开始，**Update Now** 按钮可以在 Windows 上使用。 |
+| **PKP1.4.1, PKP1.4.2, PKP1.4.3** | 在 Switch 上打开 PKP2NX 应用，进入 **App Settings → Updates**。如果更新已关闭，请先选择 **Turn Updates On / Off**，再选择 **Check for Update**。更新后请打开一次应用。在 Mac 和 Linux 上打开桌面应用并接受更新。**在 Windows 上，请从**[发布页面](../../releases)**下载新的桌面应用**，并解压到新的文件夹。从 PKP1.4.4 开始，**Update Now** 按钮可以在 Windows 上使用。 |
+| **PKP1.4** | 在 Switch 上打开 PKP2NX 应用，进入 **This App → Updates**。如果更新已关闭，请先选择 **Turn Updates On / Off**，再选择 **Check for Update**。在 Mac 和 Linux 上打开桌面应用并接受更新。**在 Windows 上，请从**[发布页面](../../releases)**下载新的桌面应用**，并解压到新的文件夹。从 PKP1.4.4 开始，**Update Now** 按钮可以在 Windows 上使用。 |
+| **PKP1.3 到 PKP1.3.2** | 在 Switch 上打开 PKP2NX 应用，进入 **System → Updates**。如果更新已关闭，请先选择 **Turn Updates On / Off**，再选择 **Check for Update**。在 Mac 和 Linux 上打开桌面应用并接受更新。**在 Windows 上，请从**[发布页面](../../releases)**下载新的桌面应用**，并解压到新的文件夹。从 PKP1.4.4 开始，**Update Now** 按钮可以在 Windows 上使用。 |
 | **PKP1.3 到 PKP1.3.2，并且使用 Link Play** | 先完成上一行的步骤。然后在桌面应用中选择 **Prepare Pokopia** 和 **Copy and Install**。在 Switch 上打开 PKP2NX 应用，选择 **Install**。一起游玩的每台主机都要这样做：装有旧标题的主机看不到装有新标题的主机。 |
 | **PKP1.2.3 或更早版本** | <a id="updating-to-pkp13"></a>请先按 [PKP1.3 的步骤](https://pkp2nx.com/install#update-13)操作一次。这些步骤会重新构建标题，让你的存档能超过 64 MiB。 |
 | **游戏版本 2.0.1a** | 更新桌面应用，然后把游戏重新复制到主机。在主机上直接更新需要游戏版本 3.0.0。 |
@@ -253,9 +253,9 @@ chmod +x PKP2NX-x86_64.AppImage
 **怎样更新 PKP2NX？**
 在 homebrew 菜单中打开 PKP2NX 应用，然后进入 **App Settings → Updates**（PKP1.4 中是 **This App**，
 更早的版本中是 **System**）。它无需电脑就能安装已签名的更新。如果你是从 PKP1.2.3 或更早版本升级，
-需要用一次桌面应用：见[更新到 PKP1.5](#updating-to-pkp15)。
+需要用一次桌面应用：见[更新到 PKP1.4.4](#updating-to-pkp144)。
 
-<a id="rebuild-141"></a>**PKP1.5 需要重新构建着色器包吗？**
+<a id="rebuild-141"></a>**PKP1.4.4 需要重新构建着色器包吗？**
 不需要，但如果你使用 **Prioritize Performance**（默认）或低于 1280x720 的 **3D Resolution**，我们推荐这样做。
 这会加入 **SGSR 1** 和 **Catmull-Rom**，并让默认的 **Bilinear + Sharpening** 真正锐化画面。
 在桌面应用中打开 **See Every Step → Shader Pack**，选择 **Build Again**（重新构建），然后回到第一页并选择

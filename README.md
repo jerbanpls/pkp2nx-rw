@@ -22,7 +22,7 @@ rewritten as its own code.
   <img alt="The PKP2NX app on the Switch, with tiles for Graphics Settings, Saves, Extras, Something Wrong, and App Settings" src="docs/img/switch-home.png">
 </picture>
 
-**Latest release: [PKP1.5](../../releases/latest)** ·
+**Latest release: [PKP1.4.4](../../releases/latest)** ·
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Report a bug](../../issues)**
 
@@ -63,10 +63,10 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 | [Language Packs](docs/language-packs.md) | Using a community fan translation (not tested by PKP2NX, not included) |
 | [FAQ](docs/faq.md) | Common questions and problems |
 
-## What's New in PKP1.5
+## What's New in PKP1.4.4
 
 - **Desktop App Updates on Windows:** The **Update Now** button works from this version on. The app
-  you have now can't use it yet, so [download the new one](#updating-to-pkp15) one more time.
+  you have now can't use it yet, so [download the new one](#updating-to-pkp144) one more time.
 - **Frame Generation Files on Your Switch:** The PKP2NX app can now make them too, without a
   computer app. You still need the Lossless.dll from your own copy of Lossless Scaling.
   [Steps](docs/settings.md#experimental-frame-generation-lsfg).
@@ -131,9 +131,9 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 
 </details>
 
-Every change, fix, and known issue is in the [changelog](CHANGELOG.md#pkp15).
+Every change, fix, and known issue is in the [changelog](CHANGELOG.md#pkp144).
 
-### Known Issues in PKP1.5
+### Known Issues in PKP1.4.4
 
 - **Frame Generation:** It is still experimental. Buttons react a little later while it is on.
 - **USB Mouse:** Tried with a Razer Naga Trinity only, and before the aiming fix. Other mice are not
@@ -148,16 +148,16 @@ Every change, fix, and known issue is in the [changelog](CHANGELOG.md#pkp15).
 Plans can change before release.
 
 <a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
-## Updating to PKP1.5
+## Updating to PKP1.4.4
 
 Your save, settings, and finished shader pack are kept. Back up your save with **JKSV** first anyway
 (Homebrew Menu → JKSV → Pokopia → Back Up).
 
 | You Have | Do This |
 |---|---|
-| **PKP1.4.1 to PKP1.4.3** | On the Switch, open the PKP2NX app and go to **App Settings → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. Open the app once after the update. On Mac and Linux, open the desktop app and accept its update. **On Windows, download the new desktop app** from the [release page](../../releases) and extract it to a new folder. The **Update Now** button works on Windows from PKP1.5 on. |
-| **PKP1.4** | On the Switch, open the PKP2NX app and go to **This App → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. On Mac and Linux, open the desktop app and accept its update. **On Windows, download the new desktop app** from the [release page](../../releases) and extract it to a new folder. The **Update Now** button works on Windows from PKP1.5 on. |
-| **PKP1.3 to PKP1.3.2** | On the Switch, open the PKP2NX app and go to **System → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. On Mac and Linux, open the desktop app and accept its update. **On Windows, download the new desktop app** from the [release page](../../releases) and extract it to a new folder. The **Update Now** button works on Windows from PKP1.5 on. |
+| **PKP1.4.1 to PKP1.4.3** | On the Switch, open the PKP2NX app and go to **App Settings → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. Open the app once after the update. On Mac and Linux, open the desktop app and accept its update. **On Windows, download the new desktop app** from the [release page](../../releases) and extract it to a new folder. The **Update Now** button works on Windows from PKP1.4.4 on. |
+| **PKP1.4** | On the Switch, open the PKP2NX app and go to **This App → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. On Mac and Linux, open the desktop app and accept its update. **On Windows, download the new desktop app** from the [release page](../../releases) and extract it to a new folder. The **Update Now** button works on Windows from PKP1.4.4 on. |
+| **PKP1.3 to PKP1.3.2** | On the Switch, open the PKP2NX app and go to **System → Updates**. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**. On Mac and Linux, open the desktop app and accept its update. **On Windows, download the new desktop app** from the [release page](../../releases) and extract it to a new folder. The **Update Now** button works on Windows from PKP1.4.4 on. |
 | **PKP1.3 to PKP1.3.2, and you use Link Play** | Do the step above. Then, in the desktop app, select **Prepare Pokopia** and **Copy and Install**. On the Switch, open the PKP2NX app and select **Install**. Do this on every console you play with: a console with the old title cannot see one with the new title. |
 | **PKP1.2.3 or older** | <a id="updating-to-pkp13"></a>Follow the [PKP1.3 steps](https://pkp2nx.com/install#update-13) once first. They rebuild the title so that your save can grow past 64 MiB. |
 | **Game version 2.0.1a** | Update the desktop app, then copy the game to the console again. Updates on the console need game version 3.0.0. |
@@ -460,9 +460,9 @@ These pictures come from the apps running on a computer with a test SD card, not
 **How do I update PKP2NX?**
 Open the PKP2NX app in the Homebrew Menu, then go to **App Settings → Updates** (**This App** in
 PKP1.4, **System** before that). It installs signed updates without a computer. Coming from PKP1.2.3 or older, you
-need the desktop app once: see [Updating to PKP1.5](#updating-to-pkp15).
+need the desktop app once: see [Updating to PKP1.4.4](#updating-to-pkp144).
 
-<a id="rebuild-141"></a>**Do I have to rebuild the shader pack for PKP1.5?**
+<a id="rebuild-141"></a>**Do I have to rebuild the shader pack for PKP1.4.4?**
 No, but we recommend it if you use **Prioritize Performance** (the default) or a **3D Resolution**
 below 1280x720. It adds **SGSR 1** and **Catmull-Rom**, and it makes **Bilinear + Sharpening**, the
 default, really sharpen the picture. In the desktop app, open **See Every Step → Shader Pack**,

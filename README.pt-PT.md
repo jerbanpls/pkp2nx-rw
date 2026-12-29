@@ -1,4 +1,4 @@
-<!-- i18n source: e051de29076c724c89534f243d8deec1dc5c191139c0cfdc04329bed9cf58947 -->
+<!-- i18n source: 01f936b1d2d123632bb63118e36483cce600db3bc4e83449400d4d02832aa5f6 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -26,7 +26,7 @@ traumzip, e entretanto foi reescrito com código próprio.
   <img alt="A aplicação PKP2NX na Switch, com mosaicos para Graphics Settings, Saves, Extras, Something Wrong e App Settings" src="docs/img/switch-home.png">
 </picture>
 
-**Versão mais recente: [PKP1.5](../../releases/latest)** ·
+**Versão mais recente: [PKP1.4.4](../../releases/latest)** ·
 **Site: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Reportar um erro](../../issues)**
 
@@ -58,11 +58,11 @@ Junta-te ao Discord NX2NX1 em [discord.pkp2nx.com](https://discord.pkp2nx.com): 
 - **Mostra o que fizeste:** uma captura ou um vídeo da tua ilha a correr no PKP2NX, no Discord.
 - **Envia um resultado de teste ou um relato de erro** ([como](https://pkp2nx.com/testing)). Cada relato melhora a próxima versão.
 
-## Novidades do PKP1.5
+## Novidades do PKP1.4.4
 
 - **Atualizações da aplicação de computador no Windows:** O botão **Update Now** funciona a partir
   desta versão. A aplicação que tens agora ainda não o consegue usar, por isso [transfere a
-  nova](#updating-to-pkp15) mais uma vez.
+  nova](#updating-to-pkp144) mais uma vez.
 - **Ficheiros de Frame Generation na Switch:** A aplicação PKP2NX já os consegue criar, sem uma
   aplicação no computador. Continuas a precisar do Lossless.dll da tua própria cópia do Lossless
   Scaling. [Passos (em inglês)](docs/settings.md#experimental-frame-generation-lsfg).
@@ -140,9 +140,9 @@ Junta-te ao Discord NX2NX1 em [discord.pkp2nx.com](https://discord.pkp2nx.com): 
 </details>
 
 Todas as alterações, correções e problemas conhecidos estão no
-[changelog](CHANGELOG.md#pkp15) (em inglês).
+[changelog](CHANGELOG.md#pkp144) (em inglês).
 
-### Problemas conhecidos no PKP1.5
+### Problemas conhecidos no PKP1.4.4
 
 - **Frame Generation (geração de fotogramas):** A função continua a ser experimental. Os botões
   respondem um pouco mais tarde enquanto está ligada.
@@ -157,8 +157,8 @@ Todas as alterações, correções e problemas conhecidos estão no
 
 Os planos podem mudar antes do lançamento.
 
-<a id="updating-to-pkp15"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
-## Atualizar para o PKP1.5
+<a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+## Atualizar para o PKP1.4.4
 
 O teu save, as tuas definições e o pacote de shaders já pronto são mantidos. Mesmo
 assim, faz primeiro uma cópia de segurança do save com o **JKSV**
@@ -166,9 +166,9 @@ assim, faz primeiro uma cópia de segurança do save com o **JKSV**
 
 | Tens | Faz isto |
 |---|---|
-| **PKP1.4.1, PKP1.4.2, PKP1.4.3** | Na Switch, abre a aplicação PKP2NX e vai a **App Settings → Updates**. Se as atualizações estiverem desligadas, escolhe primeiro **Turn Updates On / Off**. Depois escolhe **Check for Update**. Depois da atualização, abre a aplicação uma vez. No Mac e no Linux, abre a aplicação de computador e aceita a atualização. **No Windows, transfere a nova aplicação de computador** a partir da [página de versões](../../releases) e extrai-a para uma pasta nova. O botão **Update Now** funciona no Windows a partir do PKP1.5. |
-| **PKP1.4** | Na Switch, abre a aplicação PKP2NX e vai a **This App → Updates**. Se as atualizações estiverem desligadas, escolhe primeiro **Turn Updates On / Off**. Depois escolhe **Check for Update**. No Mac e no Linux, abre a aplicação de computador e aceita a atualização. **No Windows, transfere a nova aplicação de computador** a partir da [página de versões](../../releases) e extrai-a para uma pasta nova. O botão **Update Now** funciona no Windows a partir do PKP1.5. |
-| **PKP1.3 a PKP1.3.2** | Na Switch, abre a aplicação PKP2NX e vai a **System → Updates**. Se as atualizações estiverem desligadas, escolhe primeiro **Turn Updates On / Off**. Depois escolhe **Check for Update**. No Mac e no Linux, abre a aplicação de computador e aceita a atualização. **No Windows, transfere a nova aplicação de computador** a partir da [página de versões](../../releases) e extrai-a para uma pasta nova. O botão **Update Now** funciona no Windows a partir do PKP1.5. |
+| **PKP1.4.1, PKP1.4.2, PKP1.4.3** | Na Switch, abre a aplicação PKP2NX e vai a **App Settings → Updates**. Se as atualizações estiverem desligadas, escolhe primeiro **Turn Updates On / Off**. Depois escolhe **Check for Update**. Depois da atualização, abre a aplicação uma vez. No Mac e no Linux, abre a aplicação de computador e aceita a atualização. **No Windows, transfere a nova aplicação de computador** a partir da [página de versões](../../releases) e extrai-a para uma pasta nova. O botão **Update Now** funciona no Windows a partir do PKP1.4.4. |
+| **PKP1.4** | Na Switch, abre a aplicação PKP2NX e vai a **This App → Updates**. Se as atualizações estiverem desligadas, escolhe primeiro **Turn Updates On / Off**. Depois escolhe **Check for Update**. No Mac e no Linux, abre a aplicação de computador e aceita a atualização. **No Windows, transfere a nova aplicação de computador** a partir da [página de versões](../../releases) e extrai-a para uma pasta nova. O botão **Update Now** funciona no Windows a partir do PKP1.4.4. |
+| **PKP1.3 a PKP1.3.2** | Na Switch, abre a aplicação PKP2NX e vai a **System → Updates**. Se as atualizações estiverem desligadas, escolhe primeiro **Turn Updates On / Off**. Depois escolhe **Check for Update**. No Mac e no Linux, abre a aplicação de computador e aceita a atualização. **No Windows, transfere a nova aplicação de computador** a partir da [página de versões](../../releases) e extrai-a para uma pasta nova. O botão **Update Now** funciona no Windows a partir do PKP1.4.4. |
 | **PKP1.3 a PKP1.3.2, e usas Link Play** | Faz o passo acima. Depois, na aplicação de computador, seleciona **Prepare Pokopia** e **Copy and Install**. Na Switch, abre a aplicação PKP2NX e seleciona **Install**. Faz isto em todas as consolas com que jogas: uma consola com o título antigo não consegue ver uma com o título novo. |
 | **PKP1.2.3 ou anterior** | <a id="updating-to-pkp13"></a>Segue primeiro, uma vez, os [passos do PKP1.3](https://pkp2nx.com/install#update-13). Geram o título outra vez para que o teu save possa passar dos 64 MiB. |
 | **Versão 2.0.1a do jogo** | Atualiza a aplicação de computador e copia o jogo outra vez para a consola. As atualizações na consola precisam da versão 3.0.0 do jogo. |
@@ -300,9 +300,9 @@ chmod +x PKP2NX-x86_64.AppImage
 Abre a aplicação PKP2NX no menu de homebrew e vai a **App Settings → Updates**
 (**This App** no PKP1.4, **System** antes disso). Instala atualizações assinadas sem um
 computador. Se vens do PKP1.2.3 ou anterior, precisas da aplicação de computador uma
-vez: vê [Atualizar para o PKP1.5](#updating-to-pkp15).
+vez: vê [Atualizar para o PKP1.4.4](#updating-to-pkp144).
 
-<a id="rebuild-141"></a>**Tenho de gerar o pacote de shaders outra vez para o PKP1.5?**
+<a id="rebuild-141"></a>**Tenho de gerar o pacote de shaders outra vez para o PKP1.4.4?**
 Não, mas recomendamos se usas **Prioritize Performance** (a opção predefinida) ou uma **3D Resolution** abaixo de
 1280x720. Acrescenta **SGSR 1** e **Catmull-Rom**, e faz com que **Bilinear + Sharpening**, a opção predefinida,
 torne mesmo a imagem mais nítida. Na aplicação de computador, abre **See Every Step → Shader Pack**, seleciona

@@ -4,7 +4,7 @@ What is new in each version. The text of a release on GitHub is made from the
 list here (`scripts/release-notes.sh`), so a version without one cannot be
 released.
 
-## PKP1.5
+## PKP1.4.4
 
 **Bug fixes for both apps.** The desktop app can now update itself on Windows, USB copies on Windows
 are more reliable, and your Switch can make its own frame generation files.
@@ -77,9 +77,9 @@ Back up your save first: in the PKP2NX app, go to **Saves → Back Up Now**.
 1. On your Switch, open the PKP2NX app and go to **App Settings → Updates**.
 2. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**.
 3. **On Linux:** Open the desktop app and accept its update.
-   **On a Mac:** This version has no Mac app. A fix is planned for PKP1.5.
+   **On a Mac:** This version has no Mac app. A fix is planned for PKP1.4.4.
    **On Windows:** Download the new desktop app below and extract it to a new folder. The app's
-   **Update Now** button does not work on Windows yet. A fix is planned for PKP1.5.
+   **Update Now** button does not work on Windows yet. A fix is planned for PKP1.4.4.
 
 For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
 [PKP1.4.2](../../releases/tag/vPKP1.4.2) first. This version does not need a new shader pack.

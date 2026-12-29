@@ -1,4 +1,4 @@
-<!-- i18n source: e051de29076c724c89534f243d8deec1dc5c191139c0cfdc04329bed9cf58947 -->
+<!-- i18n source: 01f936b1d2d123632bb63118e36483cce600db3bc4e83449400d4d02832aa5f6 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -26,7 +26,7 @@ PKP2NX는 traumzip의 [Ounce2NX](https://github.com/traumzip/Ounce2NX)에서 시
   <img alt="Switch의 PKP2NX 앱. Graphics Settings, Saves, Extras, Something Wrong, App Settings 타일이 있음" src="docs/img/switch-home.png">
 </picture>
 
-**최신 릴리스: [PKP1.5](../../releases/latest)** ·
+**최신 릴리스: [PKP1.4.4](../../releases/latest)** ·
 **웹사이트: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[버그 신고](../../issues)**
 
@@ -58,9 +58,9 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 - **만든 것을 보여 주세요**: PKP2NX에서 돌아가는 섬의 스크린샷이나 영상을 Discord에 올려 주세요.
 - **테스트 결과나 버그 신고를 보내 주세요** ([방법](https://pkp2nx.com/testing)). 신고 하나하나가 다음 버전을 더 좋게 만듭니다.
 
-## PKP1.5의 새로운 점
+## PKP1.4.4의 새로운 점
 
-- **Windows에서 데스크톱 앱 업데이트**: **Update Now** 버튼이 이 버전부터 작동합니다. 지금 쓰는 앱에서는 아직 쓸 수 없으니 [새 앱을 한 번 더 내려받으세요](#updating-to-pkp15).
+- **Windows에서 데스크톱 앱 업데이트**: **Update Now** 버튼이 이 버전부터 작동합니다. 지금 쓰는 앱에서는 아직 쓸 수 없으니 [새 앱을 한 번 더 내려받으세요](#updating-to-pkp144).
 - **Switch에서 Frame Generation 파일 만들기**: 이제 컴퓨터 앱 없이 PKP2NX 앱에서도 만들 수 있습니다. 직접 구입한 Lossless Scaling의 Lossless.dll은 여전히 필요합니다. [방법(영어)](docs/settings.md#experimental-frame-generation-lsfg).
 - **앱을 닫을 때의 오류**: HOME 메뉴의 전용 아이콘으로 PKP2NX 앱을 열었을 때, 닫으면 가끔 오류가 나타났습니다. 이제 수정되었습니다.
 - **USB 마우스 조준**: 표시된 블록이 커서와 떨어져 있었습니다. 이제 커서 바로 아래에 있어야 합니다.
@@ -118,9 +118,9 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 
 </details>
 
-모든 변경 사항, 수정, 알려진 문제는 [변경 기록](CHANGELOG.md#pkp15)(영어)에 있습니다.
+모든 변경 사항, 수정, 알려진 문제는 [변경 기록](CHANGELOG.md#pkp144)(영어)에 있습니다.
 
-### PKP1.5의 알려진 문제
+### PKP1.4.4의 알려진 문제
 
 - **Frame Generation(프레임 생성):** 아직 실험적인 기능입니다. 켜져 있는 동안에는 버튼 반응이 조금 늦어집니다.
 - **USB 마우스:** Razer Naga Trinity로만 써 봤고, 조준을 수정하기 전이었습니다. 다른 마우스는 테스트하지 않았습니다. 작동하지 않으면 어떤 마우스를 쓰는지 알려 주세요.
@@ -133,17 +133,17 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 
 출시 전에 계획이 바뀔 수 있습니다.
 
-<a id="updating-to-pkp15"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
-## PKP1.5로 업데이트
+<a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+## PKP1.4.4로 업데이트
 
 세이브, 설정, 완성된 셰이더 팩은 그대로 유지됩니다. 그래도 먼저 **JKSV**로 세이브를
 백업하세요(홈브루 메뉴 → JKSV → Pokopia → Back Up).
 
 | 사용 중인 것 | 할 일 |
 |---|---|
-| **PKP1.4.1, PKP1.4.2, PKP1.4.3** | Switch에서 PKP2NX 앱을 열고 **App Settings → Updates**로 갑니다. 업데이트가 꺼져 있으면 먼저 **Turn Updates On / Off**를 선택합니다. 그런 다음 **Check for Update**를 선택합니다. 업데이트한 뒤 앱을 한 번 엽니다. Mac과 Linux에서는 데스크톱 앱을 열고 업데이트를 수락합니다. **Windows에서는 새 데스크톱 앱을** [릴리스 페이지](../../releases)에서 내려받아 새 폴더에 압축을 푸세요. **Update Now** 버튼은 PKP1.5부터 Windows에서 작동합니다. |
-| **PKP1.4** | Switch에서 PKP2NX 앱을 열고 **This App → Updates**로 갑니다. 업데이트가 꺼져 있으면 먼저 **Turn Updates On / Off**를 선택합니다. 그런 다음 **Check for Update**를 선택합니다. Mac과 Linux에서는 데스크톱 앱을 열고 업데이트를 수락합니다. **Windows에서는 새 데스크톱 앱을** [릴리스 페이지](../../releases)에서 내려받아 새 폴더에 압축을 푸세요. **Update Now** 버튼은 PKP1.5부터 Windows에서 작동합니다. |
-| **PKP1.3~PKP1.3.2** | Switch에서 PKP2NX 앱을 열고 **System → Updates**로 갑니다. 업데이트가 꺼져 있으면 먼저 **Turn Updates On / Off**를 선택합니다. 그런 다음 **Check for Update**를 선택합니다. Mac과 Linux에서는 데스크톱 앱을 열고 업데이트를 수락합니다. **Windows에서는 새 데스크톱 앱을** [릴리스 페이지](../../releases)에서 내려받아 새 폴더에 압축을 푸세요. **Update Now** 버튼은 PKP1.5부터 Windows에서 작동합니다. |
+| **PKP1.4.1, PKP1.4.2, PKP1.4.3** | Switch에서 PKP2NX 앱을 열고 **App Settings → Updates**로 갑니다. 업데이트가 꺼져 있으면 먼저 **Turn Updates On / Off**를 선택합니다. 그런 다음 **Check for Update**를 선택합니다. 업데이트한 뒤 앱을 한 번 엽니다. Mac과 Linux에서는 데스크톱 앱을 열고 업데이트를 수락합니다. **Windows에서는 새 데스크톱 앱을** [릴리스 페이지](../../releases)에서 내려받아 새 폴더에 압축을 푸세요. **Update Now** 버튼은 PKP1.4.4부터 Windows에서 작동합니다. |
+| **PKP1.4** | Switch에서 PKP2NX 앱을 열고 **This App → Updates**로 갑니다. 업데이트가 꺼져 있으면 먼저 **Turn Updates On / Off**를 선택합니다. 그런 다음 **Check for Update**를 선택합니다. Mac과 Linux에서는 데스크톱 앱을 열고 업데이트를 수락합니다. **Windows에서는 새 데스크톱 앱을** [릴리스 페이지](../../releases)에서 내려받아 새 폴더에 압축을 푸세요. **Update Now** 버튼은 PKP1.4.4부터 Windows에서 작동합니다. |
+| **PKP1.3~PKP1.3.2** | Switch에서 PKP2NX 앱을 열고 **System → Updates**로 갑니다. 업데이트가 꺼져 있으면 먼저 **Turn Updates On / Off**를 선택합니다. 그런 다음 **Check for Update**를 선택합니다. Mac과 Linux에서는 데스크톱 앱을 열고 업데이트를 수락합니다. **Windows에서는 새 데스크톱 앱을** [릴리스 페이지](../../releases)에서 내려받아 새 폴더에 압축을 푸세요. **Update Now** 버튼은 PKP1.4.4부터 Windows에서 작동합니다. |
 | **PKP1.3~PKP1.3.2이고 Link Play를 사용** | 위 단계를 먼저 하세요. 그런 다음 데스크톱 앱에서 **Prepare Pokopia**와 **Copy and Install**을 선택합니다. Switch에서 PKP2NX 앱을 열고 **Install**을 선택합니다. 함께 플레이하는 모든 본체에서 하세요. 이전 타이틀이 설치된 본체에서는 새 타이틀이 설치된 본체가 보이지 않습니다. |
 | **PKP1.2.3 이하** | <a id="updating-to-pkp13"></a>먼저 [PKP1.3 단계](https://pkp2nx.com/install#update-13)를 한 번 진행하세요. 세이브가 64 MiB를 넘을 수 있도록 타이틀을 다시 빌드하는 단계입니다. |
 | **게임 버전 2.0.1a** | 데스크톱 앱을 업데이트한 다음 게임을 본체에 다시 복사합니다. 본체에서 하는 업데이트에는 게임 버전 3.0.0이 필요합니다. |
@@ -268,9 +268,9 @@ chmod +x PKP2NX-x86_64.AppImage
 홈브루 메뉴에서 PKP2NX 앱을 열고 **App Settings → Updates**(PKP1.4에서는 **This App**, 그
 이전에는 **System**)로 갑니다. 서명된 업데이트를 PC 없이 설치합니다. PKP1.2.3 이하에서
 올라오는 경우 데스크톱 앱이 한 번 필요합니다.
-[PKP1.5로 업데이트](#updating-to-pkp15)를 보세요.
+[PKP1.4.4로 업데이트](#updating-to-pkp144)를 보세요.
 
-<a id="rebuild-141"></a>**PKP1.5를 쓰려면 셰이더 팩을 다시 빌드해야 하나요?**
+<a id="rebuild-141"></a>**PKP1.4.4를 쓰려면 셰이더 팩을 다시 빌드해야 하나요?**
 아니요. 하지만 **Prioritize Performance**(기본값)나 1280x720보다 낮은 **3D Resolution**을 쓴다면 권장합니다.
 **SGSR 1**과 **Catmull-Rom**이 추가되고, 기본값인 **Bilinear + Sharpening**이 실제로 화면을 선명하게 만듭니다.
 데스크톱 앱에서 **See Every Step → Shader Pack**을 열고 **Build Again**(다시 빌드)을 선택한 다음, 첫 페이지로

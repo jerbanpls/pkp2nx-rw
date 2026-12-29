@@ -202,7 +202,7 @@ version). When the server is on:
 
 There are no files to copy, and you do not need to restart.
 
-### What are the known issues in PKP1.5, and what is being worked on?
+### What are the known issues in PKP1.4.4, and what is being worked on?
 
 - **Frame Generation:** It is still experimental and off by default. Buttons react a little later
   while it is on.
@@ -212,7 +212,7 @@ There are no files to copy, and you do not need to restart.
   for now. PKP1.4.1 and later already fix the same three game bugs that 3.0.1 does. We are preparing
   PKP2NX for it.
 
-The full list is in the [changelog](../CHANGELOG.md#pkp15). Plans can change before release.
+The full list is in the [changelog](../CHANGELOG.md#pkp144). Plans can change before release.
 
 ### Where did the Fan option go?
 
@@ -241,7 +241,7 @@ desktop app, select **Build Again**, then **Copy and Install** on the first page
 ### Can I use a mouse?
 
 Yes, as an experiment. Put the console in its dock, connect a USB mouse, and detach both Joy-Con.
-The mouse then moves the game's pointer. We tried it with a Razer Naga Trinity only, before PKP1.5
+The mouse then moves the game's pointer. We tried it with a Razer Naga Trinity only, before PKP1.4.4
 corrected the aiming. Other mice are not tested, so please tell us how yours works.
 
 ### Where is the save editor?
