@@ -149,7 +149,7 @@ if(PLATFORM_DESKTOP)
 endif()
 
 # --- on the console: updates, the Rescue app, the .nro files --------------------------
-target_sources(o2n-settings PRIVATE platform_switch.c platform_switch_fan.c platform_switch_saves.c titles_switch.c
+target_sources(o2n-settings PRIVATE exit_switch.c platform_switch.c platform_switch_fan.c platform_switch_saves.c titles_switch.c
     "${BOREALIS_LIBRARY}/lib/platforms/switch/switch_wrapper.c"
     rescue.cpp update.cpp update_http.cpp update_ui.cpp version_check.cpp)
 
@@ -175,14 +175,14 @@ set(O2N_VERIFY "${MONO}/monocypher.c" "${MONO}/optional/monocypher-ed25519.c")
 target_sources(o2n-settings PRIVATE ${O2N_VERIFY})
 target_include_directories(o2n-settings PRIVATE "${SWUPD_DIR}" "${MONO}")
 target_compile_definitions(o2n-settings PRIVATE PKP_SWITCH_UPDATE=1)
-target_link_options(o2n-settings PRIVATE -Wl,--wrap=romfsUnmount)
+target_link_options(o2n-settings PRIVATE -Wl,--wrap=romfsUnmount,--wrap=__nx_exit)
 
-add_executable(pkp-rescue rescue_main.cpp rescue.cpp installed_game.cpp repair_flow.cpp repair_view.cpp
+add_executable(pkp-rescue exit_switch.c rescue_main.cpp rescue.cpp installed_game.cpp repair_flow.cpp repair_view.cpp
     ${O2N_VERIFY})
 target_include_directories(pkp-rescue PRIVATE "${SWUPD_DIR}" "${MONO}" "${O2N_ROOT}/include"
     "${O2N_ROOT}/external/borealis/library/include/borealis/extern/nanovg") # stb_truetype.h
 target_compile_options(pkp-rescue PRIVATE -ffunction-sections -fdata-sections -Wall)
-target_link_options(pkp-rescue PRIVATE -Wl,--gc-sections,-Map=pkp-rescue.map)
+target_link_options(pkp-rescue PRIVATE -Wl,--gc-sections,-Map=pkp-rescue.map,--wrap=__nx_exit)
 target_link_libraries(pkp-rescue PRIVATE o2n_common nx)
 
 set(O2N_ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg")

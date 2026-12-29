@@ -20,6 +20,7 @@ AddressSanitizer on Linux and macOS), to look at the pages without a console.
 ## Files
 
 - `main.cpp`: starts borealis with the system font and our style.
+- `exit_switch.c`: the last step of this app and of Rescue, before the loader goes on.
 - `kit.*`: the look and the building blocks (palette, cards, setting rows with
   their note, buttons, dialogs) and `Page`, which keeps scrolling with Up and
   Down below the last button.
