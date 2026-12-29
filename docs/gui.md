@@ -119,7 +119,9 @@ Open a game and go through its steps:
    **Stop** it whenever you want; **Continue** goes on from there. When an
    update of the app brings a shader compiler that does some of them
    differently, the step opens again and does just these. It checks a pack
-   that you chose yourself in the same way.
+   that you chose yourself in the same way. **Make Smaller** shows when your pack
+   is still in the older, larger form. It writes the same shaders into about a
+   quarter of the space. It takes minutes and builds nothing again.
 5. **Copy to the Console**. Shows what is on the console and what is newer here.
    **Copy What Changed** copies the difference.
 

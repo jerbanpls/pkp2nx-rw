@@ -92,6 +92,18 @@ shows each click for Windows, Linux and Mac.
 Is the shader pack on the console? Without it the game runs, but nothing can be
 drawn. Build it in the desktop app and copy it.
 
+Did you go back to PKP1.4.4 or older? Those versions cannot read the smaller shader
+pack of PKP1.5. Update again, or [change the pack back](usage.md#shader-pack).
+
+### Can the shader pack be smaller?
+
+Yes, from PKP1.5. In the desktop app, go to **See Every Step → Shader Pack** and
+select **Make Smaller**. The pack shrinks to about a quarter of its size, with every
+shader still in it. New packs are made that way from the start.
+
+Update your Switch and start the game once before you copy the smaller pack. Until
+then, the app leaves the old one on the console and tells you why.
+
 ### The game shows a black screen and goes back to the HOME menu.
 
 The game files on the SD card may be incomplete, for example after a copy

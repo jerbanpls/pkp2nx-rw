@@ -102,6 +102,17 @@ the checkout for it.
        --pack <pack dir>/shaders.pack <extract dir> <work dir>
    ```
 
+From PKP1.5 the pack is written in a smaller form, about a quarter of the size.
+Versions before that cannot read it: with one of them, nothing is drawn. A pack
+changes from one form to the other in minutes, without building a shader:
+
+```bash
+external/shader-venv/bin/python3 -I tools/host/o2n_shpack.py --make-small <pack dir>/shaders.pack
+external/shader-venv/bin/python3 -I tools/host/o2n_shpack.py --make-plain <pack dir>/shaders.pack
+```
+
+Use the second before you go back to PKP1.4.4 or older, then copy the pack again.
+
    You can stop this and start it again. Shaders that failed are named
    in `<work dir>/failed.txt`. Some options:
 

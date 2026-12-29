@@ -4,6 +4,19 @@ What is new in each version. The text of a release on GitHub is made from the
 list here (`scripts/release-notes.sh`), so a version without one cannot be
 released.
 
+## PKP1.5-pre1
+
+A test build. Back up your save first: in the PKP2NX app, go to **Saves → Back Up Now**.
+
+You must own the game and supply your own dump. No game data is included.
+
+### What's New
+
+- **Smaller shader pack:** about a quarter of the size, with every shader still in it. A full pack went
+  from 4.15 GB to 0.97 GB. In the desktop app, go to **See Every Step → Shader Pack** and select
+  **Make Smaller**. It takes minutes, not hours. Update your Switch and start the game once before you
+  copy it.
+
 ## PKP1.4.4
 
 **Bug fixes for both apps, and sorry for all the updates.** This is the fifth version in a few days, and
