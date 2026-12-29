@@ -17,7 +17,7 @@ int main()
         {"/people/ann/x", "/people/ann/", "~/x"},
         {"/people/a+b/x", "/people/a+b", "~/x"},
         {"/root/x", "/root", "/root/x"},
-        {"/var/home/ann/x and /home/ann/x", "/home/ann", "~/x and ~/x"},
+        {"/var/people/ann/x and /people/ann/x", "/people/ann", "~/x and ~/x"},
         {"/x", "/", "/x"},
         {"/x", "", "/x"},
         {"C:\\Users\\J\xc3\xb6rg\\x", "C:\\Users\\J\xc3\xb6rg", "~\\x"},
