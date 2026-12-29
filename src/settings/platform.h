@@ -96,6 +96,13 @@ uint64_t o2n_ui_card_room(void);
 /* Has the card write down what it was told so far. */
 void o2n_ui_card_flush(void);
 
+/* ---- Long work beside the screen (platform_switch_work.c) ---- */
+
+/* How much memory the app can still get. */
+uint64_t o2n_ui_memory_room(void);
+/* The thread that calls works on another core than the one that draws, and makes way for others. */
+void o2n_ui_work_behind(void);
+
 #ifdef __cplusplus
 }
 #endif

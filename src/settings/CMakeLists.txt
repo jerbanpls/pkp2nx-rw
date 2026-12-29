@@ -106,7 +106,9 @@ if(PLATFORM_DESKTOP)
 endif()
 
 set(O2N_LICENSE_PARTS settings)
-if(PLATFORM_DESKTOP AND MINGW)
+if(PLATFORM_SWITCH)
+    list(APPEND O2N_LICENSE_PARTS settings-switch)
+elseif(MINGW)
     list(APPEND O2N_LICENSE_PARTS windows-mingw)
 endif()
 file(GLOB_RECURSE O2N_OWN_RES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/*")
@@ -121,7 +123,7 @@ set(O2N_SAVE_EDITOR container jksv_zip save_fields stage tables_build tables ses
 list(TRANSFORM O2N_SAVE_EDITOR REPLACE "^(.+)$" "${O2N_ROOT}/src/save_editor/\\1.cpp")
 add_executable(o2n-settings
     main.cpp kit.cpp drawings.cpp tiles.cpp
-    fan.cpp link_play.cpp cloud_islands.cpp cloud_page.cpp games.cpp home.cpp install.cpp install_page.cpp game_tab.cpp langpack.cpp mods_file.cpp console_tab.cpp remove_page.cpp # the pages
+    fan.cpp link_play.cpp cloud_islands.cpp cloud_page.cpp games.cpp home.cpp install.cpp install_page.cpp work_view.cpp lsfg_make.cpp lsfg_page.cpp game_tab.cpp langpack.cpp mods_file.cpp console_tab.cpp remove_page.cpp # the pages
     saves_page.cpp saves.cpp saves_restore.cpp save_steps.cpp save_tab.cpp installed_game.cpp
     editor_pages.cpp editor_rows.cpp editor_bag.cpp editor_villagers.cpp editor_moves.cpp editor_upgrades.cpp
     editor_catalog.cpp
@@ -138,7 +140,7 @@ o2n_precompile(o2n-settings)
 
 # --- on the PC: nothing more to do than its name on Windows -------------------------
 if(PLATFORM_DESKTOP)
-    target_sources(o2n-settings PRIVATE platform_desktop.c platform_desktop_saves.c titles_desktop.c)
+    target_sources(o2n-settings PRIVATE platform_desktop.c platform_desktop_saves.c titles_desktop.c lsfg_engine_desktop.cpp)
     target_compile_definitions(o2n-settings PRIVATE O2N_UI_DESKTOP=1)
     if(WIN32)
         set_property(TARGET o2n-settings PROPERTY OUTPUT_NAME PKP2NX)
@@ -149,7 +151,7 @@ if(PLATFORM_DESKTOP)
 endif()
 
 # --- on the console: updates, the Rescue app, the .nro files --------------------------
-target_sources(o2n-settings PRIVATE exit_switch.c platform_switch.c platform_switch_fan.c platform_switch_saves.c titles_switch.c
+target_sources(o2n-settings PRIVATE exit_switch.c platform_switch.c platform_switch_fan.c platform_switch_saves.c platform_switch_work.c titles_switch.c
     "${BOREALIS_LIBRARY}/lib/platforms/switch/switch_wrapper.c"
     rescue.cpp update.cpp update_http.cpp update_ui.cpp version_check.cpp)
 
@@ -176,6 +178,14 @@ target_sources(o2n-settings PRIVATE ${O2N_VERIFY})
 target_include_directories(o2n-settings PRIVATE "${SWUPD_DIR}" "${MONO}")
 target_compile_definitions(o2n-settings PRIVATE PKP_SWITCH_UPDATE=1)
 target_link_options(o2n-settings PRIVATE -Wl,--wrap=romfsUnmount,--wrap=__nx_exit)
+
+# Frame generation files from the player's own Lossless.dll, as the PC program makes them
+include("${O2N_ROOT}/tools/lsfg/Lsfg.cmake")
+add_library(o2n_lsfg_engine STATIC lsfg_engine.cpp)
+set_target_properties(o2n_lsfg_engine PROPERTIES CXX_STANDARD 20)
+target_compile_options(o2n_lsfg_engine PRIVATE -ffunction-sections -fdata-sections -Wall)
+target_link_libraries(o2n_lsfg_engine PRIVATE lsfg)
+target_link_libraries(o2n-settings PRIVATE o2n_lsfg_engine)
 
 add_executable(pkp-rescue exit_switch.c rescue_main.cpp rescue.cpp installed_game.cpp repair_flow.cpp repair_view.cpp
     ${O2N_VERIFY})

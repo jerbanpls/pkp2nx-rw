@@ -75,3 +75,13 @@ uint32_t o2n_ui_atmosphere(void)
 void o2n_ui_fan_stop(void)
 {
 }
+
+/* In MB; without an answer there is plenty. */
+uint64_t o2n_ui_memory_room(void)
+{
+    return strtoull(told("O2N_UI_MEMORY", "3000"), NULL, 10) << 20;
+}
+
+void o2n_ui_work_behind(void)
+{
+}

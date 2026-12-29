@@ -35,7 +35,7 @@ for. The others are kept in [`third_party/licenses/`](../third_party/licenses/RE
   copy from NetherSX2_nx (`third_party/lsfg-deko3d/SOURCE.txt` lists our
   changes), of which the runtime has the parts that work on the console. The shaders it
   needs are **not** in any download. You make them from your own
-  `Lossless.dll` with the desktop app
+  `Lossless.dll` with the desktop app or the settings app
 
 **The settings app**:
 
@@ -80,7 +80,8 @@ made from `Raikaru/pokopia-cloud-server`, has a repository of its own
 - of hacBrewPack: `hacbrewpack-source-<commit>.zip`, a file of each release that
   the AppImage has as well. Mbed TLS and the script that builds it are in it
 - of o2n-lsfg-prep: here, and for the parts of others at the addresses and
-  commits in `scripts/build-lsfg-prep.sh`, which fetches them
+  commits in `scripts/fetch-lsfg-prep.sh`, which fetches them. The settings app has
+  the same parts
 - of the AppImage runtime and libfuse: `usr/share/ounce2nx/source/` in the
   AppImage
 

@@ -214,6 +214,15 @@ are included.
    If the cache fails to load, generation switches off for that run.
    To stop testing, turn the option off and restart.
 
+The PKP2NX app can also make the files on the Switch, without the desktop app:
+
+1. Copy `Lossless.dll` into the folder `switch/pkp2nx/lsfg` on the SD card. The
+   app also finds it in `config/lsfg`, where some other Switch projects have it.
+2. Close the game. Open PKP2NX from the homebrew menu that appears when you hold **R** while you
+   start any game): from the Album it may not get enough memory.
+3. Select **Extras → Experimental → Make the Files** and keep the app open until
+   it is done. Files from before stay in use until the new ones are complete.
+
 ### Sending Logs to a Private Receiver
 
 Sending is optional. No receiver is configured by default. The Switch button

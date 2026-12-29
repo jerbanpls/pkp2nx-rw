@@ -758,8 +758,24 @@ class GameTab : public Page
         addSwitch("Frame Generation (LSFG)", &O2nConfig::frame_gen,
                   always("Shows one computed picture between two real ones, which looks smoother. The game itself "
                          "does not run faster, and buttons react a little later. Needs FPS Limit at 30 and files "
-                         "you make on a PC from your own Lossless.dll"));
-        brls::Label* const status = note("LSFG status: " + buildLsfgStatus(game, cfg.frame_gen));
+                         "made from your own Lossless.dll, here or with the PC app"));
+        auto* cell = new brls::DetailCell();
+        cell->setText("Make the Files");
+        cell->setDetailText("Start");
+        cell->registerClickAction([this](brls::View*) {
+            makeLsfgFiles([this, alive = alive] {
+                if (*alive)
+                    showAll();
+            });
+            return true;
+        });
+        addSetting(cell, [](bool) {},
+                   always("Copy Lossless.dll from your own Lossless Scaling to the folder lsfg in the PKP2NX "
+                          "folder on the SD card first"));
+        brls::Label* const status = note("");
+        shown.push_back([this, status] {
+            status->setText("LSFG status: " + buildLsfgStatus(game, cfg.frame_gen));
+        });
         status->setMargins(14.0f, INSET, 0.0f, INSET); // in line with the notes above
         add({status});
     }

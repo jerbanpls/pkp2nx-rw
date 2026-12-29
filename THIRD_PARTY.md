@@ -51,7 +51,7 @@ checksums, and the matching source code is in `third_party/ldn_mitm/source`.
 at commit 7538df52. Its [GPL-3.0-or-later license](third_party/lsfg-deko3d/LICENSE.md)
 and individual file notices apply. The build scripts and UAM integration
 carry their own notices. The desktop app's program for it, `o2n-lsfg-prep`,
-also contains [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross)
+and the settings app on the Switch also contain [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross)
 (Apache-2.0), PalindromicBreadLoaf's version of
 [uam](https://github.com/PalindromicBreadLoaf/uam) (fincs' zlib-style license;
 Mesa parts MIT), the shader translator of

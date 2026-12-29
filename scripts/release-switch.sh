@@ -21,6 +21,7 @@ export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=$PW
 # uam goes first: the runtime also builds without ours, but with no upscalers.
 scripts/build-shader-tools.sh --uam-only
 scripts/fetch-borealis.sh
+scripts/fetch-lsfg-prep.sh
 make app
 
 [ -f "$elf" ] || refuse "$elf is not there"
