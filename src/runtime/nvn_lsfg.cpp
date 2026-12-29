@@ -112,6 +112,7 @@ Session *gp = nullptr;
 #define g (*gp)
 Mutex g_st_lock;
 Mutex g_st_file_lock; /* taken before g_st_lock */
+bool g_background; /* the game is in the background (o2n_nvn_lsfg_background) */
 
 struct StatusLock {
     StatusLock() { mutexLock(&g_st_lock); }
@@ -185,14 +186,16 @@ void note_status(o2n_lsfg_state_t state, const char *reason, bool partial)
 }
 
 /* Writes the file when the record changed; with `aged` also when its counts
-   are a minute old. g_st_file_lock is held, so that the newest record is
+   are a minute old, or not the last ones while the game is in the background.
+   g_st_file_lock is held, so that the newest record is
    written last. Nobody waits for the card with g_st_lock. */
 void write_status_locked(bool aged)
 {
     o2n_lsfg_status_t st;
     {
         const StatusLock lock;
-        if (!g.st_dirty && !(aged && g.runs - g.st_runs >= kRecordEvery)) {
+        const uint32_t every = __atomic_load_n(&g_background, __ATOMIC_ACQUIRE) ? 1 : kRecordEvery;
+        if (!g.st_dirty && !(aged && g.runs - g.st_runs >= every)) {
             return;
         }
         g.st_dirty = false;
@@ -729,8 +732,15 @@ extern "C" void o2n_lsfg_off(void)
     write_status_now();
 }
 
-/* The status thread (boot_run.c), so that the file is not written on the
-   thread that presents: counts that are a minute old are written again, for a
+/* From the game's thread that learns it, so no file is written here. Most
+   players close the game on the HOME Menu, and nothing sees that end. */
+extern "C" void o2n_nvn_lsfg_background(bool yes)
+{
+    __atomic_store_n(&g_background, yes, __ATOMIC_RELEASE);
+}
+
+/* The status thread (boot_run.c) each round, so that the file is not written
+   on the thread that presents: counts that are old are written again, for a
    run whose end nothing sees. ended: the game has ended by itself. */
 extern "C" void o2n_nvn_lsfg_status(bool ended)
 {
