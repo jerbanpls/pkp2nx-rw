@@ -23,6 +23,9 @@ class GameModsTest(unittest.TestCase):
     def test_craft_range_and_refill_pp(self):
         self.run_program(ROOT / "tests/game_mods.cpp", MODS / "mods/pkp_craft_range.cpp")
 
+    def test_mouse_aim(self):
+        self.run_program(ROOT / "tests/mouse_aim.cpp", MODS / "input/pkp_usb_mouse.cpp")
+
     def test_settings_tabs(self):
         self.run_program(ROOT / "tests/skip_build_settings.cpp", MODS / "pkp_settings.cpp", MODS / "ui/pkp_options_mods.cpp",
                          MODS / "ui/pkp_options_items.cpp")
