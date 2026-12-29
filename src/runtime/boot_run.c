@@ -214,7 +214,6 @@ static void status(void)
                  LU(dropped));
     }
     status_memory(false);
-    o2n_nvn_lsfg_status(false);
 }
 
 /* --- the rounds -------------------------------------------------------------- */
@@ -295,6 +294,8 @@ static void rounds(Handle game_thread)
             o2n_stall_tick();
             boot_vib_flag_keep();
         }
+        g_o2n_step = "frame generation's record";
+        o2n_nvn_lsfg_status(false);
         g_o2n_step = "log";
         o2n_logfile_pump();
         g_o2n_step = "waiting";
