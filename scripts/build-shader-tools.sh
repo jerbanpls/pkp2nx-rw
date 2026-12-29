@@ -117,7 +117,11 @@ configure_uam() {
         # And paths as UTF-8: the player's name can be in them.
         mkdir -p build
         windres tools/lsfg/utf8.rc -o build/uam-utf8.o
-        options=(-Dc_link_args=-static "-Dcpp_link_args=-static,$top/build/uam-utf8.o")
+        # A list, as meson does not split at a comma. The path is a Windows one
+        # already, and MSYS2 leaves the option alone.
+        export MSYS2_ARG_CONV_EXCL=-Dcpp_link_args=
+        options=(-Dc_link_args=-static
+            "-Dcpp_link_args=['-static','$(cygpath -m "$top/build/uam-utf8.o")']")
     fi
     # Quiet unless it fails; meson has its errors on stdout.
     said=$(meson setup --buildtype=release ${options[@]+"${options[@]}"} \
