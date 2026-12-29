@@ -1,4 +1,4 @@
-<!-- i18n source: ab07a4a27459b539033d96d1da8aecb302f5ba683815cd27d2bb31804c4c70da -->
+<!-- i18n source: e051de29076c724c89534f243d8deec1dc5c191139c0cfdc04329bed9cf58947 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -26,7 +26,7 @@ riscritto con codice proprio.
   <img alt="L'app PKP2NX sulla Switch, con i riquadri Graphics Settings (impostazioni grafiche), Saves (salvataggi), Extras (extra), Something Wrong (qualcosa non va) e App Settings (impostazioni dell'app)" src="docs/img/switch-home.png">
 </picture>
 
-**Ultima versione: [PKP1.4.3](../../releases/latest)** ·
+**Ultima versione: [PKP1.5](../../releases/latest)** ·
 **Sito: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Segnala un bug](../../issues)**
 
@@ -58,7 +58,20 @@ Unisciti al Discord NX2NX1 su [discord.pkp2nx.com](https://discord.pkp2nx.com): 
 - **Mostra cosa hai fatto:** uno screenshot o una clip della tua isola con PKP2NX, nel Discord.
 - **Invia un risultato di test o una segnalazione di errore** ([come](https://pkp2nx.com/testing)). Ogni segnalazione migliora la prossima versione.
 
-## Novità di PKP1.4.3
+## Novità di PKP1.5
+
+- **Aggiornamenti dell'app desktop su Windows:** Il pulsante **Update Now** funziona a partire da
+  questa versione. L'app che hai ora non può ancora usarlo: [scarica quella
+  nuova](#updating-to-pkp15) ancora una volta.
+- **File di Frame Generation sulla Switch:** Ora anche l'app PKP2NX può crearli, senza un'app sul
+  computer. Ti serve sempre il file Lossless.dll della tua copia di Lossless Scaling. [Passaggi (in
+  inglese)](docs/settings.md#experimental-frame-generation-lsfg).
+- **Errore alla chiusura dell'app:** Se aprivi l'app PKP2NX dalla sua icona nel menu HOME, a volte
+  alla chiusura appariva un errore. Ora è corretto.
+- **Mira con il mouse USB:** Il blocco evidenziato era lontano dal cursore. Ora dovrebbe trovarsi
+  proprio sotto.
+
+### Novità di PKP1.4.3
 
 - **Link Play con un solo pulsante:** Sulla Switch, apri l'app PKP2NX, vai su **Extras → Link Play
   Support**, scegli **Install** (installa) e riavvia la console. Il programma necessario a Link Play,
@@ -94,7 +107,7 @@ Unisciti al Discord NX2NX1 su [discord.pkp2nx.com](https://discord.pkp2nx.com): 
   Settings**, **Steady Speed** diventa **Prioritize Performance** (priorità alle prestazioni) e
   **Always Sharp** diventa **Prioritize Graphics** (priorità alla grafica).
 - **Mouse USB (sperimentale):** usa un mouse USB come puntatore del gioco con la console nella dock.
-  Prima stacca entrambi i Joy-Con dalla console. Non lo abbiamo ancora provato con un mouse vero.
+  Prima stacca entrambi i Joy-Con dalla console.
 - **Custom resta selezionato:** l'app non mostra più un'altra opzione dopo che hai selezionato
   **Custom**.
 - **Corretti tre bug del gioco:** puoi cucinare subito nella pentola della festa dei fiocchi di neve,
@@ -125,18 +138,15 @@ Unisciti al Discord NX2NX1 su [discord.pkp2nx.com](https://discord.pkp2nx.com): 
 
 </details>
 
-Tutte le modifiche, le correzioni e i problemi noti sono nel [changelog](CHANGELOG.md#pkp143) (in
+Tutte le modifiche, le correzioni e i problemi noti sono nel [changelog](CHANGELOG.md#pkp15) (in
 inglese).
 
-### Problemi noti in PKP1.4.3
+### Problemi noti in PKP1.5
 
-- **Aggiornare l'app desktop su Windows:** Il pulsante **Update Now** non funziona ancora: l'app si
-  chiude e resta alla versione precedente. Scarica invece la nuova app desktop dalla
-  [pagina delle versioni](../../releases). La correzione è prevista per PKP1.5.
 - **Frame Generation (generazione di fotogrammi):** La funzione è ancora sperimentale. Quando è
   attiva, i pulsanti rispondono un po' più tardi.
-- **Mouse USB:** Non ancora provato con un mouse vero. Se il tuo non funziona, facci sapere quale
-  mouse hai.
+- **Mouse USB:** Provato solo con un Razer Naga Trinity, e prima della correzione della mira. Altri
+  mouse non sono testati. Se il tuo non funziona, facci sapere quale mouse hai.
 - **Versione del gioco 3.0.1:** Non ancora supportata. Per ora resta alla 3.0.0.
 
 ### In lavorazione
@@ -146,17 +156,17 @@ inglese).
 
 I piani possono cambiare prima dell'uscita.
 
-<a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
-## Aggiornare a PKP1.4.3
+<a id="updating-to-pkp15"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+## Aggiornare a PKP1.5
 
 Il tuo salvataggio, le impostazioni e il pacchetto shader già pronto restano. Fai comunque prima un
 backup del salvataggio con **JKSV** (menu homebrew → JKSV → Pokopia → Back Up).
 
 | Hai | Fai così |
 |---|---|
-| **PKP1.4.1, PKP1.4.2** | Sulla Switch, apri l'app PKP2NX e vai su **App Settings → Updates**. Se gli aggiornamenti sono disattivati, scegli prima **Turn Updates On / Off**. Poi scegli **Check for Update**. Dopo l'aggiornamento, apri l'app una volta. Su Mac e Linux, apri l'app desktop e accetta il suo aggiornamento. **Su Windows, scarica la nuova app desktop** dalla [pagina delle versioni](../../releases) ed estraila in una nuova cartella. Il pulsante **Update Now** non funziona ancora su Windows. |
-| **PKP1.4** | Sulla Switch, apri l'app PKP2NX e vai su **This App → Updates**. Se gli aggiornamenti sono disattivati, scegli prima **Turn Updates On / Off**. Poi scegli **Check for Update**. Su Mac e Linux, apri l'app desktop e accetta il suo aggiornamento. **Su Windows, scarica la nuova app desktop** dalla [pagina delle versioni](../../releases) ed estraila in una nuova cartella. Il pulsante **Update Now** non funziona ancora su Windows. |
-| **Da PKP1.3 a PKP1.3.2** | Sulla Switch, apri l'app PKP2NX e vai su **System → Updates**. Se gli aggiornamenti sono disattivati, scegli prima **Turn Updates On / Off**. Poi scegli **Check for Update**. Su Mac e Linux, apri l'app desktop e accetta il suo aggiornamento. **Su Windows, scarica la nuova app desktop** dalla [pagina delle versioni](../../releases) ed estraila in una nuova cartella. Il pulsante **Update Now** non funziona ancora su Windows. |
+| **PKP1.4.1, PKP1.4.2, PKP1.4.3** | Sulla Switch, apri l'app PKP2NX e vai su **App Settings → Updates**. Se gli aggiornamenti sono disattivati, scegli prima **Turn Updates On / Off**. Poi scegli **Check for Update**. Dopo l'aggiornamento, apri l'app una volta. Su Mac e Linux, apri l'app desktop e accetta il suo aggiornamento. **Su Windows, scarica la nuova app desktop** dalla [pagina delle versioni](../../releases) ed estraila in una nuova cartella. Il pulsante **Update Now** funziona su Windows a partire da PKP1.5. |
+| **PKP1.4** | Sulla Switch, apri l'app PKP2NX e vai su **This App → Updates**. Se gli aggiornamenti sono disattivati, scegli prima **Turn Updates On / Off**. Poi scegli **Check for Update**. Su Mac e Linux, apri l'app desktop e accetta il suo aggiornamento. **Su Windows, scarica la nuova app desktop** dalla [pagina delle versioni](../../releases) ed estraila in una nuova cartella. Il pulsante **Update Now** funziona su Windows a partire da PKP1.5. |
+| **Da PKP1.3 a PKP1.3.2** | Sulla Switch, apri l'app PKP2NX e vai su **System → Updates**. Se gli aggiornamenti sono disattivati, scegli prima **Turn Updates On / Off**. Poi scegli **Check for Update**. Su Mac e Linux, apri l'app desktop e accetta il suo aggiornamento. **Su Windows, scarica la nuova app desktop** dalla [pagina delle versioni](../../releases) ed estraila in una nuova cartella. Il pulsante **Update Now** funziona su Windows a partire da PKP1.5. |
 | **Da PKP1.3 a PKP1.3.2, e usi il Link Play** | Fai il passo qui sopra. Poi, nell'app desktop, seleziona **Prepare Pokopia** (prepara Pokopia) e **Copy and Install** (copia e installa). Sulla Switch, apri l'app PKP2NX e seleziona **Install** (installa). Fallo su ogni console con cui giochi: una console con il vecchio titolo non può vederne una con il nuovo titolo. |
 | **PKP1.2.3 o precedente** | <a id="updating-to-pkp13"></a>Segui prima, una volta, i [passaggi di PKP1.3](https://pkp2nx.com/install#update-13). Ricreano il titolo, così il tuo salvataggio può superare i 64 MiB. |
 | **Versione del gioco 2.0.1a** | Aggiorna l'app desktop, poi copia di nuovo il gioco sulla console. Gli aggiornamenti dalla console richiedono la versione 3.0.0 del gioco. |
@@ -288,9 +298,9 @@ chmod +x PKP2NX-x86_64.AppImage
 Apri l'app PKP2NX nel menu homebrew, poi vai su **App Settings → Updates** (**This App** in PKP1.4,
 **System** nelle versioni precedenti). Installa aggiornamenti firmati senza un computer. Se arrivi da
 PKP1.2.3 o precedente, ti serve una volta l'app desktop: vedi
-[Aggiornare a PKP1.4.3](#updating-to-pkp143).
+[Aggiornare a PKP1.5](#updating-to-pkp15).
 
-<a id="rebuild-141"></a>**Devo ricreare il pacchetto shader per PKP1.4.3?**
+<a id="rebuild-141"></a>**Devo ricreare il pacchetto shader per PKP1.5?**
 No, ma lo consigliamo se usi **Prioritize Performance** (l'opzione predefinita) o una **3D Resolution** inferiore a
 1280x720. Aggiunge **SGSR 1** e **Catmull-Rom**, e fa sì che **Bilinear + Sharpening**, l'opzione predefinita, renda
 davvero più nitida l'immagine. Nell'app desktop, apri **See Every Step → Shader Pack**, seleziona **Build Again**

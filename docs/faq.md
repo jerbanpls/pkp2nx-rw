@@ -202,19 +202,17 @@ version). When the server is on:
 
 There are no files to copy, and you do not need to restart.
 
-### What are the known issues in PKP1.4.3, and what is being worked on?
+### What are the known issues in PKP1.5, and what is being worked on?
 
-- **Updating the Desktop App on Windows:** The app's **Update Now** button does not work yet: the app
-  closes and stays on the old version. Download the new desktop app from the
-  [release page](../../../releases/latest) instead. A fix is planned for PKP1.5.
 - **Frame Generation:** It is still experimental and off by default. Buttons react a little later
   while it is on.
-- **USB Mouse:** Not yet tested with a real mouse.
+- **USB Mouse:** Tried with a Razer Naga Trinity only, and before the aiming fix. Other mice are not
+  tested.
 - **Game Version 3.0.1 and Newer:** Not supported yet, and you do not need it. Stay on 3.0.0
   for now. PKP1.4.1 and later already fix the same three game bugs that 3.0.1 does. We are preparing
   PKP2NX for it.
 
-The full list is in the [changelog](../CHANGELOG.md#pkp143). Plans can change before release.
+The full list is in the [changelog](../CHANGELOG.md#pkp15). Plans can change before release.
 
 ### Where did the Fan option go?
 
@@ -243,8 +241,8 @@ desktop app, select **Build Again**, then **Copy and Install** on the first page
 ### Can I use a mouse?
 
 Yes, as an experiment. Put the console in its dock, connect a USB mouse, and detach both Joy-Con.
-The mouse then moves the game's pointer. We have not tested this with a real mouse yet, so please
-tell us how it went.
+The mouse then moves the game's pointer. We tried it with a Razer Naga Trinity only, before PKP1.5
+corrected the aiming. Other mice are not tested, so please tell us how yours works.
 
 ### Where is the save editor?
 

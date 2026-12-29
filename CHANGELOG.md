@@ -4,6 +4,62 @@ What is new in each version. The text of a release on GitHub is made from the
 list here (`scripts/release-notes.sh`), so a version without one cannot be
 released.
 
+## PKP1.5
+
+**Bug fixes for both apps.** The desktop app can now update itself on Windows, USB copies on Windows
+are more reliable, and your Switch can make its own frame generation files.
+
+You must own the game and supply your own dump. No game data is included.
+
+### How to Update
+
+Back up your save first: in the PKP2NX app, go to **Saves → Back Up Now**.
+
+1. On your Switch, open the PKP2NX app and go to **App Settings → Updates**.
+2. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**.
+3. **On Linux:** Open the desktop app and accept its update.
+   **On Windows and Mac:** Download the new desktop app below. On Windows, extract it to a new folder.
+   The Windows app you have now can't update itself. This one can, from the next version on.
+
+For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
+[PKP1.4.2](../../releases/tag/vPKP1.4.2) first. This version does not need a new shader pack.
+
+### What's New
+
+- **Frame Generation Files on Your Switch:** Copy the Lossless.dll from your own copy of Lossless
+  Scaling to the SD card, then select **Extras → Experimental → Make the Files**. It took about 25
+  seconds on our Switch V2. [Steps](docs/settings.md#experimental-frame-generation-lsfg).
+
+### Fixed in the Desktop App
+
+- **Update Now on Windows:** The button now installs the update and shows its progress.
+- **USB Copies on Windows:** After you stop a copy, the next one now usually works without reopening
+  the USB app on your Switch. It can take about 30 seconds to start. If it gets stuck, the app tells
+  you what to do. You also see progress inside large files.
+- **Updated Shader Packs:** A remade pack of the same size was skipped when you copied it to your
+  Switch.
+- **A Different SD Card:** The app now says when a card has nothing on it yet, and it remembers the
+  SD card folder you chose.
+- **Saves:** Backups show as soon as the app is open.
+- **Mods and Cheats Tabs:** Hiding or showing them from the desktop app always failed. It works now.
+- **Clearer Messages:** For a wrong IP address or port, a write-protected SD card, a wrong
+  Lossless.dll, or an older pack.
+
+### Fixed in the Switch App and the Game
+
+- **Error When Closing the App:** If you opened the app from its own icon on the HOME Menu, closing it
+  with **+** sometimes showed an error.
+- **App Settings Open Faster:** With an update waiting for **Keep This Update**, the page took up to 16
+  seconds on our Switch V1. It now takes about 2.
+- **USB Mouse Aiming:** The marked block was away from the cursor. It should now be under it. We tried
+  a Razer Naga Trinity before this fix. Other mice are not tested.
+- **Frame Generation Status:** After a short game, the app showed far too few generated frames.
+- **Missing Upscaling Choices:** If **SGSR 1** and **Catmull-Rom** are missing, the app now tells you
+  how to get them: copy the game from your computer once more.
+- **Island Server Search:** Pressing a button during the search could leave a window that never closed.
+- **Link Play Support:** The page now also notices when ldn_mitm is on the SD card but does not start.
+- **Rescue App:** It is now updated together with the PKP2NX app.
+
 ## PKP1.4.3
 
 **Link Play and Cloud Islands are now easy to set up, right on your Switch.** The save editor also

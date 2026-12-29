@@ -1,4 +1,4 @@
-<!-- i18n source: ab07a4a27459b539033d96d1da8aecb302f5ba683815cd27d2bb31804c4c70da -->
+<!-- i18n source: e051de29076c724c89534f243d8deec1dc5c191139c0cfdc04329bed9cf58947 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -25,7 +25,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
   <img alt="Switch 上的 PKP2NX 應用程式，有 Graphics Settings、Saves、Extras、Something Wrong 和 App Settings 幾個方塊" src="docs/img/switch-home.png">
 </picture>
 
-**最新版本：[PKP1.4.3](../../releases/latest)** ·
+**最新版本：[PKP1.5](../../releases/latest)** ·
 **網站：[pkp2nx.com](https://pkp2nx.com/)** ·
 **[回報問題](../../issues)**
 
@@ -56,7 +56,14 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
 - **分享你的成果**:在 Discord 發一張你在 PKP2NX 上執行的島嶼截圖或影片。
 - **提交測試結果或錯誤回報**([方法](https://pkp2nx.com/testing))。每份回報都會讓下一個版本更好。
 
-## PKP1.4.3 新內容
+## PKP1.5 新內容
+
+- **Windows 桌面應用程式更新**：**Update Now** 按鈕從此版本開始可以使用。你現在的應用程式還不能用它，所以請再[手動下載一次新的應用程式](#updating-to-pkp15)。
+- **在 Switch 上製作 Frame Generation 檔案**：現在 PKP2NX 應用程式也能製作這些檔案，不需要電腦應用程式。你仍然需要自己的 Lossless Scaling 中的 Lossless.dll。[步驟（英文）](docs/settings.md#experimental-frame-generation-lsfg)。
+- **關閉應用程式時的錯誤**：如果從 HOME 選單上的專用圖示開啟 PKP2NX 應用程式，關閉時有時會出現錯誤。此問題已修正。
+- **USB 滑鼠瞄準**：以前標記的方塊不在游標處。現在應該就在游標下方。
+
+### PKP1.4.3 新內容
 
 - **一鍵支援 Link Play**：在 Switch 上開啟 PKP2NX 應用程式，進入 **Extras → Link Play Support**，選擇 **Install**（安裝），然後重新啟動主機。Link Play 所需的程式，也就是 spacemeowx2 的 **ldn_mitm**，現在已隨 PKP2NX 提供。
 - **輕鬆設定 Cloud Islands**：如果你有自己的島嶼伺服器，進入 **Extras → Cloud Islands → Your Island Server**，選擇 **Find It for Me**（幫我尋找）。不需要複製檔案，也不需要重新啟動。
@@ -79,7 +86,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
   招式、升級和收藏，每項變更都能復原。它會先備份你的存檔，還可以替你把變更放進遊戲。
 - **更清楚的名稱**：**Picture** 現在叫 **Graphics Settings**，**This App** 叫 **App Settings**，
   **Steady Speed** 叫 **Prioritize Performance**，**Always Sharp** 叫 **Prioritize Graphics**。
-- **USB 滑鼠（實驗性）**：主機插入底座時，可以用 USB 滑鼠作為遊戲中的指標。請先把兩個 Joy-Con 從主機上取下。我們還沒有用真正的滑鼠試過。
+- **USB 滑鼠（實驗性）**：主機插入底座時，可以用 USB 滑鼠作為遊戲中的指標。請先把兩個 Joy-Con 從主機上取下。
 - **Custom 保持選取**：選擇 **Custom** 後，應用程式不再顯示成其他選項。
 - **修正三個遊戲錯誤**：雪花派對的烹飪鍋現在可以馬上使用，巨蔓藤博士的飾品可以再次取下，100,000 分的拍照挑戰在英文版中會顯示正確的數字。
 
@@ -101,13 +108,12 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
 
 </details>
 
-所有變更、修正和已知問題都在[更新日誌](CHANGELOG.md#pkp143)（英文）中。
+所有變更、修正和已知問題都在[更新日誌](CHANGELOG.md#pkp15)（英文）中。
 
-### PKP1.4.3 的已知問題
+### PKP1.5 的已知問題
 
-- **在 Windows 上更新桌面應用程式：** **Update Now** 按鈕目前無法使用：應用程式會關閉，但仍是舊版本。請改為從[發布頁面](../../releases)下載新的桌面應用程式。修正預計在 PKP1.5 中提供。
 - **Frame Generation（畫格生成）：** 此功能仍在實驗階段。開啟時，按鍵反應會稍慢一點。
-- **USB 滑鼠：** 尚未用真正的滑鼠測試。如果你的滑鼠無法使用，請告訴我們是哪一款。
+- **USB 滑鼠：** 只用 Razer Naga Trinity 試過，而且是在修正瞄準之前。其他滑鼠沒有測試過。如果你的滑鼠無法使用，請告訴我們是哪一款。
 - **遊戲版本 3.0.1：** 尚不支援。目前請繼續使用 3.0.0。
 
 ### 正在進行的工作
@@ -117,17 +123,17 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
 
 發布前計畫可能會有變動。
 
-<a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
-## 更新到 PKP1.4.3
+<a id="updating-to-pkp15"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+## 更新到 PKP1.5
 
 你的存檔、設定和已完成的著色器包都會保留。但還是請先用 **JKSV** 備份存檔
 （homebrew 選單 → JKSV → Pokopia → Back Up）。
 
 | 你使用的是 | 這樣做 |
 |---|---|
-| **PKP1.4.1, PKP1.4.2** | 在 Switch 上開啟 PKP2NX 應用程式，進入 **App Settings → Updates**。如果更新已關閉，請先選擇 **Turn Updates On / Off**，再選擇 **Check for Update**。更新後請開啟一次應用程式。在 Mac 和 Linux 上開啟桌面應用程式並接受更新。**在 Windows 上，請從**[發布頁面](../../releases)**下載新的桌面應用程式**，並解壓縮到新的資料夾。**Update Now** 按鈕目前在 Windows 上無法使用。 |
-| **PKP1.4** | 在 Switch 上開啟 PKP2NX 應用程式，進入 **This App → Updates**。如果更新已關閉，請先選擇 **Turn Updates On / Off**，再選擇 **Check for Update**。在 Mac 和 Linux 上開啟桌面應用程式並接受更新。**在 Windows 上，請從**[發布頁面](../../releases)**下載新的桌面應用程式**，並解壓縮到新的資料夾。**Update Now** 按鈕目前在 Windows 上無法使用。 |
-| **PKP1.3 到 PKP1.3.2** | 在 Switch 上開啟 PKP2NX 應用程式，進入 **System → Updates**。如果更新已關閉，請先選擇 **Turn Updates On / Off**，再選擇 **Check for Update**。在 Mac 和 Linux 上開啟桌面應用程式並接受更新。**在 Windows 上，請從**[發布頁面](../../releases)**下載新的桌面應用程式**，並解壓縮到新的資料夾。**Update Now** 按鈕目前在 Windows 上無法使用。 |
+| **PKP1.4.1, PKP1.4.2, PKP1.4.3** | 在 Switch 上開啟 PKP2NX 應用程式，進入 **App Settings → Updates**。如果更新已關閉，請先選擇 **Turn Updates On / Off**，再選擇 **Check for Update**。更新後請開啟一次應用程式。在 Mac 和 Linux 上開啟桌面應用程式並接受更新。**在 Windows 上，請從**[發布頁面](../../releases)**下載新的桌面應用程式**，並解壓縮到新的資料夾。從 PKP1.5 開始，**Update Now** 按鈕可以在 Windows 上使用。 |
+| **PKP1.4** | 在 Switch 上開啟 PKP2NX 應用程式，進入 **This App → Updates**。如果更新已關閉，請先選擇 **Turn Updates On / Off**，再選擇 **Check for Update**。在 Mac 和 Linux 上開啟桌面應用程式並接受更新。**在 Windows 上，請從**[發布頁面](../../releases)**下載新的桌面應用程式**，並解壓縮到新的資料夾。從 PKP1.5 開始，**Update Now** 按鈕可以在 Windows 上使用。 |
+| **PKP1.3 到 PKP1.3.2** | 在 Switch 上開啟 PKP2NX 應用程式，進入 **System → Updates**。如果更新已關閉，請先選擇 **Turn Updates On / Off**，再選擇 **Check for Update**。在 Mac 和 Linux 上開啟桌面應用程式並接受更新。**在 Windows 上，請從**[發布頁面](../../releases)**下載新的桌面應用程式**，並解壓縮到新的資料夾。從 PKP1.5 開始，**Update Now** 按鈕可以在 Windows 上使用。 |
 | **PKP1.3 到 PKP1.3.2，並且使用 Link Play** | 先完成上一列的步驟。然後在桌面應用程式中選擇 **Prepare Pokopia** 和 **Copy and Install**。在 Switch 上開啟 PKP2NX 應用程式，選擇 **Install**。一起遊玩的每台主機都要這樣做：裝有舊標題的主機看不到裝有新標題的主機。 |
 | **PKP1.2.3 或更早版本** | <a id="updating-to-pkp13"></a>請先照 [PKP1.3 的步驟](https://pkp2nx.com/install#update-13)操作一次。這些步驟會重新建置標題，讓你的存檔能超過 64 MiB。 |
 | **遊戲版本 2.0.1a** | 更新桌面應用程式，然後把遊戲重新複製到主機。在主機上直接更新需要遊戲版本 3.0.0。 |
@@ -247,9 +253,9 @@ chmod +x PKP2NX-x86_64.AppImage
 **怎麼更新 PKP2NX？**
 在 homebrew 選單中開啟 PKP2NX 應用程式，然後進入 **App Settings → Updates**（PKP1.4 中是
 **This App**，更早的版本中是 **System**）。它不需電腦就能安裝已簽章的更新。如果你是從 PKP1.2.3
-或更早版本升級，需要用一次桌面應用程式：見[更新到 PKP1.4.3](#updating-to-pkp143)。
+或更早版本升級，需要用一次桌面應用程式：見[更新到 PKP1.5](#updating-to-pkp15)。
 
-<a id="rebuild-141"></a>**PKP1.4.3 需要重新建置著色器包嗎？**
+<a id="rebuild-141"></a>**PKP1.5 需要重新建置著色器包嗎？**
 不需要，但如果你使用 **Prioritize Performance**（預設）或低於 1280x720 的 **3D Resolution**，我們建議這樣做。
 這會加入 **SGSR 1** 和 **Catmull-Rom**，並讓預設的 **Bilinear + Sharpening** 真正銳化畫面。
 在桌面應用程式中開啟 **See Every Step → Shader Pack**，選擇 **Build Again**（重新建置），然後回到第一頁並選擇

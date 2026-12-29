@@ -1,4 +1,4 @@
-<!-- i18n source: ab07a4a27459b539033d96d1da8aecb302f5ba683815cd27d2bb31804c4c70da -->
+<!-- i18n source: e051de29076c724c89534f243d8deec1dc5c191139c0cfdc04329bed9cf58947 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -26,7 +26,7 @@ PKP2NX は traumzip 氏の [Ounce2NX](https://github.com/traumzip/Ounce2NX) を�
   <img alt="Switch の PKP2NX アプリ。Graphics Settings、Saves、Extras、Something Wrong、App Settings のタイルが並んでいる" src="docs/img/switch-home.png">
 </picture>
 
-**最新リリース：[PKP1.4.3](../../releases/latest)** ·
+**最新リリース：[PKP1.5](../../releases/latest)** ·
 **ウェブサイト：[pkp2nx.com](https://pkp2nx.com/)** ·
 **[バグを報告](../../issues)**
 
@@ -58,7 +58,14 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 - **作ったものを見せる**:PKP2NX で動く島のスクリーンショットや動画を Discord に投稿してください。
 - **テスト結果やバグ報告を送る**([方法](https://pkp2nx.com/testing))。報告のたびに次のバージョンが良くなります。
 
-## PKP1.4.3 の新機能
+## PKP1.5 の新機能
+
+- **Windows でのデスクトップアプリの更新**：**Update Now** ボタンは、このバージョンから動作します。今お使いのアプリではまだ使えないため、もう一度だけ[新しいアプリをダウンロード](#updating-to-pkp15)してください。
+- **Switch で Frame Generation のファイルを作成**：PKP2NX アプリだけでも作れるようになりました。パソコンのアプリは不要です。お持ちの Lossless Scaling の Lossless.dll は引き続き必要です。[手順（英語）](docs/settings.md#experimental-frame-generation-lsfg)。
+- **アプリを閉じるときのエラー**：HOME メニューの専用アイコンから PKP2NX アプリを開いた場合、閉じるときにエラーが出ることがありました。修正しました。
+- **USB マウスの照準**：選ばれるブロックがカーソルからずれていました。カーソルの真下になるように修正しました。
+
+### PKP1.4.3 の新機能
 
 - **ボタン 1 つで Link Play に対応**：Switch で PKP2NX アプリを開き、**Extras → Link Play Support** で **Install**（インストール）を選び、本体を再起動します。Link Play に必要なプログラム、spacemeowx2 氏の **ldn_mitm** が PKP2NX に付属するようになりました。
 - **Cloud Islands の設定が簡単に**：自分の島サーバーがある場合は、**Extras → Cloud Islands → Your Island Server** で **Find It for Me**（自動で探す）を選びます。ファイルのコピーも再起動もいりません。
@@ -85,7 +92,7 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 - **わかりやすい名前**：**Picture** は **Graphics Settings** に、**This App** は **App Settings** に、
   **Steady Speed** は **Prioritize Performance** に、**Always Sharp** は **Prioritize Graphics** に
   変わりました。
-- **USB マウス（試験的）**：本体をドックに置いた状態で、USB マウスをゲームのポインターとして使えます。先に両方の Joy-Con を本体から取り外してください。実物のマウスではまだ試していません。
+- **USB マウス（試験的）**：本体をドックに置いた状態で、USB マウスをゲームのポインターとして使えます。先に両方の Joy-Con を本体から取り外してください。
 - **Custom の選択がそのまま残る**：**Custom** を選んだ後に、アプリが別の選択肢を表示することは
   なくなりました。
 - **ゲームのバグを 3 つ修正**：雪の結晶パーティーの料理用の鍋ですぐに料理できます。モジャンボはかせのアクセサリーも、また外せるようになりました。また、100,000 点の
@@ -116,13 +123,12 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 
 </details>
 
-すべての変更、修正、既知の問題は[変更履歴](CHANGELOG.md#pkp143)（英語）にあります。
+すべての変更、修正、既知の問題は[変更履歴](CHANGELOG.md#pkp15)（英語）にあります。
 
-### PKP1.4.3 の既知の問題
+### PKP1.5 の既知の問題
 
-- **Windows でのデスクトップアプリの更新：** **Update Now** ボタンはまだ動作しません。アプリが閉じ、古いバージョンのままになります。代わりに、新しいデスクトップアプリを[リリースページ](../../releases)からダウンロードしてください。修正は PKP1.5 で予定しています。
 - **Frame Generation（フレーム生成）：** まだ試験的な機能です。オンにしている間は、ボタンの反応が少し遅くなります。
-- **USB マウス：** 実物のマウスではまだテストしていません。動作しない場合は、お使いのマウスの機種を教えてください。
+- **USB マウス：** 試したのは Razer Naga Trinity だけで、照準の修正前です。ほかのマウスはテストしていません。動作しない場合は、お使いのマウスの機種を教えてください。
 - **ゲームのバージョン 3.0.1：** まだ対応していません。今のところ 3.0.0 のままにしてください。
 
 ### 作業中
@@ -132,17 +138,17 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 
 リリースまでに予定が変わることがあります。
 
-<a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
-## PKP1.4.3 へのアップデート
+<a id="updating-to-pkp15"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+## PKP1.5 へのアップデート
 
 セーブデータ、設定、完成したシェーダーパックはそのまま残ります。念のため、先に **JKSV** で
 セーブデータをバックアップしてください（ホームブリューメニュー → JKSV → Pokopia → Back Up）。
 
 | 使っているもの | やること |
 |---|---|
-| **PKP1.4.1, PKP1.4.2** | Switch で PKP2NX アプリを開き、**App Settings → Updates** を選びます。アップデートがオフの場合は、先に **Turn Updates On / Off** を選びます。次に **Check for Update** を選びます。アップデート後に、アプリを一度開きます。Mac と Linux では、デスクトップアプリを開いてアップデートを受け入れます。**Windows では、新しいデスクトップアプリを**[リリースページ](../../releases)からダウンロードし、新しいフォルダーに展開してください。**Update Now** ボタンは、Windows ではまだ動作しません。 |
-| **PKP1.4** | Switch で PKP2NX アプリを開き、**This App → Updates** を選びます。アップデートがオフの場合は、先に **Turn Updates On / Off** を選びます。次に **Check for Update** を選びます。Mac と Linux では、デスクトップアプリを開いてアップデートを受け入れます。**Windows では、新しいデスクトップアプリを**[リリースページ](../../releases)からダウンロードし、新しいフォルダーに展開してください。**Update Now** ボタンは、Windows ではまだ動作しません。 |
-| **PKP1.3 から PKP1.3.2** | Switch で PKP2NX アプリを開き、**System → Updates** を選びます。アップデートがオフの場合は、先に **Turn Updates On / Off** を選びます。次に **Check for Update** を選びます。Mac と Linux では、デスクトップアプリを開いてアップデートを受け入れます。**Windows では、新しいデスクトップアプリを**[リリースページ](../../releases)からダウンロードし、新しいフォルダーに展開してください。**Update Now** ボタンは、Windows ではまだ動作しません。 |
+| **PKP1.4.1, PKP1.4.2, PKP1.4.3** | Switch で PKP2NX アプリを開き、**App Settings → Updates** を選びます。アップデートがオフの場合は、先に **Turn Updates On / Off** を選びます。次に **Check for Update** を選びます。アップデート後に、アプリを一度開きます。Mac と Linux では、デスクトップアプリを開いてアップデートを受け入れます。**Windows では、新しいデスクトップアプリを**[リリースページ](../../releases)からダウンロードし、新しいフォルダーに展開してください。**Update Now** ボタンは、Windows では PKP1.5 から動作します。 |
+| **PKP1.4** | Switch で PKP2NX アプリを開き、**This App → Updates** を選びます。アップデートがオフの場合は、先に **Turn Updates On / Off** を選びます。次に **Check for Update** を選びます。Mac と Linux では、デスクトップアプリを開いてアップデートを受け入れます。**Windows では、新しいデスクトップアプリを**[リリースページ](../../releases)からダウンロードし、新しいフォルダーに展開してください。**Update Now** ボタンは、Windows では PKP1.5 から動作します。 |
+| **PKP1.3 から PKP1.3.2** | Switch で PKP2NX アプリを開き、**System → Updates** を選びます。アップデートがオフの場合は、先に **Turn Updates On / Off** を選びます。次に **Check for Update** を選びます。Mac と Linux では、デスクトップアプリを開いてアップデートを受け入れます。**Windows では、新しいデスクトップアプリを**[リリースページ](../../releases)からダウンロードし、新しいフォルダーに展開してください。**Update Now** ボタンは、Windows では PKP1.5 から動作します。 |
 | **PKP1.3 から PKP1.3.2 で、Link Play を使う** | 上の手順を行います。次に、デスクトップアプリで **Prepare Pokopia** と **Copy and Install** を選びます。Switch で PKP2NX アプリを開き、**Install** を選びます。一緒に遊ぶすべての本体で行ってください。古いタイトルの本体からは、新しいタイトルの本体が見えません。 |
 | **PKP1.2.3 以前** | <a id="updating-to-pkp13"></a>先に [PKP1.3 の手順](https://pkp2nx.com/install#update-13)を一度行ってください。タイトルをビルドし直して、セーブデータが 64 MiB を超えられるようにします。 |
 | **ゲームのバージョン 2.0.1a** | デスクトップアプリをアップデートしてから、ゲームをもう一度本体にコピーします。本体上でのアップデートには、ゲームのバージョン 3.0.0 が必要です。 |
@@ -274,9 +280,9 @@ chmod +x PKP2NX-x86_64.AppImage
 ホームブリューメニューで PKP2NX アプリを開き、**App Settings → Updates**（PKP1.4 では
 **This App**、それより前は **System**）を選びます。署名済みのアップデートを PC なしで
 インストールします。PKP1.2.3 以前からの場合は、デスクトップアプリが一度だけ必要です。
-[PKP1.4.3 へのアップデート](#updating-to-pkp143)を見てください。
+[PKP1.5 へのアップデート](#updating-to-pkp15)を見てください。
 
-<a id="rebuild-141"></a>**PKP1.4.3 のためにシェーダーパックをビルドし直す必要はありますか？**
+<a id="rebuild-141"></a>**PKP1.5 のためにシェーダーパックをビルドし直す必要はありますか？**
 いいえ。ただし、**Prioritize Performance**（初期設定）か、1280x720 未満の **3D Resolution** を使っている場合は、
 おすすめします。**SGSR 1** と **Catmull-Rom** が使えるようになり、初期設定の **Bilinear + Sharpening** が
 実際に映像をくっきりさせるようになります。デスクトップアプリで **See Every Step → Shader Pack** を開き、

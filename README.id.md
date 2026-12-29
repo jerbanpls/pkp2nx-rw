@@ -1,4 +1,4 @@
-<!-- i18n source: ab07a4a27459b539033d96d1da8aecb302f5ba683815cd27d2bb31804c4c70da -->
+<!-- i18n source: e051de29076c724c89534f243d8deec1dc5c191139c0cfdc04329bed9cf58947 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -26,7 +26,7 @@ sudah ditulis ulang menjadi kodenya sendiri.
   <img alt="Aplikasi PKP2NX di Switch, dengan kotak Graphics Settings (pengaturan grafis), Saves (save), Extras (ekstra), Something Wrong (ada masalah), dan App Settings (pengaturan aplikasi)" src="docs/img/switch-home.png">
 </picture>
 
-**Rilis terbaru: [PKP1.4.3](../../releases/latest)** ·
+**Rilis terbaru: [PKP1.5](../../releases/latest)** ·
 **Situs: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Laporkan bug](../../issues)**
 
@@ -58,7 +58,20 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
 - **Tunjukkan buatanmu:** tangkapan layar atau klip pulaumu yang berjalan di PKP2NX, di Discord.
 - **Kirim hasil tes atau laporan bug** ([caranya](https://pkp2nx.com/testing)). Setiap laporan membuat versi berikutnya lebih baik.
 
-## Yang baru di PKP1.4.3
+## Yang baru di PKP1.5
+
+- **Pembaruan Aplikasi Desktop di Windows:** Tombol **Update Now** berfungsi mulai versi ini.
+  Aplikasi yang kamu punya sekarang belum bisa memakainya, jadi [unduh yang
+  baru](#updating-to-pkp15) sekali lagi.
+- **File Frame Generation di Switch:** Aplikasi PKP2NX kini juga bisa membuatnya, tanpa aplikasi di
+  komputer. Kamu tetap memerlukan Lossless.dll dari Lossless Scaling milikmu sendiri.
+  [Langkah-langkah (bahasa Inggris)](docs/settings.md#experimental-frame-generation-lsfg).
+- **Error Saat Menutup Aplikasi:** Jika aplikasi PKP2NX dibuka dari ikonnya sendiri di Menu HOME,
+  kadang muncul error saat ditutup. Ini sudah diperbaiki.
+- **Bidikan dengan Mouse USB:** Blok yang ditandai tidak berada di bawah kursor. Sekarang seharusnya
+  sudah tepat.
+
+### Yang baru di PKP1.4.3
 
 - **Link Play dengan Satu Tombol:** Di Switch, buka aplikasi PKP2NX, masuk ke **Extras → Link Play
   Support**, pilih **Install** (pasang), lalu mulai ulang konsol. Program yang dibutuhkan Link Play,
@@ -95,7 +108,7 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
   **App Settings**, **Steady Speed** menjadi **Prioritize Performance** (utamakan performa), dan
   **Always Sharp** menjadi **Prioritize Graphics** (utamakan grafis).
 - **Mouse USB (eksperimental):** Pakai mouse USB sebagai penunjuk di dalam game saat konsol berada
-  di dock. Lepaskan dulu kedua Joy-Con dari konsol. Kami belum mencobanya dengan mouse sungguhan.
+  di dock. Lepaskan dulu kedua Joy-Con dari konsol.
 - **Custom tetap terpilih:** Aplikasi tidak lagi menampilkan pilihan lain setelah kamu memilih
   **Custom**.
 - **Tiga bug game diperbaiki:** Kamu bisa langsung memasak di panci pesta kepingan salju, bisa melepas
@@ -124,18 +137,15 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
 
 </details>
 
-Semua perubahan, perbaikan, dan masalah yang diketahui ada di [changelog](CHANGELOG.md#pkp143)
+Semua perubahan, perbaikan, dan masalah yang diketahui ada di [changelog](CHANGELOG.md#pkp15)
 (bahasa Inggris).
 
-### Masalah yang Diketahui di PKP1.4.3
+### Masalah yang Diketahui di PKP1.5
 
-- **Memperbarui aplikasi desktop di Windows:** Tombol **Update Now** belum berfungsi: aplikasi menutup
-  dan tetap di versi lama. Unduh aplikasi desktop yang baru dari [halaman rilis](../../releases).
-  Perbaikannya direncanakan untuk PKP1.5.
 - **Frame Generation (pembuatan frame tambahan):** Fitur ini masih eksperimental. Tombol bereaksi
   sedikit lebih lambat saat fitur ini aktif.
-- **Mouse USB:** Belum diuji dengan mouse sungguhan. Jika tidak berfungsi, tolong beri tahu kami mouse
-  apa yang kamu pakai.
+- **Mouse USB:** Baru dicoba dengan Razer Naga Trinity, dan itu sebelum perbaikan bidikan. Mouse
+  lain belum diuji. Jika mouse-mu tidak berfungsi, tolong beri tahu kami mereknya.
 - **Versi game 3.0.1:** Belum didukung. Untuk sekarang, tetaplah di 3.0.0.
 
 ### Sedang Dikerjakan
@@ -145,17 +155,17 @@ Semua perubahan, perbaikan, dan masalah yang diketahui ada di [changelog](CHANGE
 
 Rencana dapat berubah sebelum rilis.
 
-<a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
-## Memperbarui ke PKP1.4.3
+<a id="updating-to-pkp15"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+## Memperbarui ke PKP1.5
 
 Save, pengaturan, dan paket shader yang sudah jadi tetap aman. Tetap cadangkan save-mu dengan
 **JKSV** dulu (menu homebrew → JKSV → Pokopia → Back Up).
 
 | Kamu punya | Lakukan ini |
 |---|---|
-| **PKP1.4.1, PKP1.4.2** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **App Settings → Updates**. Jika pembaruan nonaktif, pilih **Turn Updates On / Off** dulu. Lalu pilih **Check for Update**. Setelah pembaruan, buka aplikasi sekali. Di Mac dan Linux, buka aplikasi desktop dan terima pembaruannya. **Di Windows, unduh aplikasi desktop yang baru** dari [halaman rilis](../../releases) lalu ekstrak ke folder baru. Tombol **Update Now** belum berfungsi di Windows. |
-| **PKP1.4** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **This App → Updates**. Jika pembaruan nonaktif, pilih **Turn Updates On / Off** dulu. Lalu pilih **Check for Update**. Di Mac dan Linux, buka aplikasi desktop dan terima pembaruannya. **Di Windows, unduh aplikasi desktop yang baru** dari [halaman rilis](../../releases) lalu ekstrak ke folder baru. Tombol **Update Now** belum berfungsi di Windows. |
-| **PKP1.3 sampai PKP1.3.2** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **System → Updates**. Jika pembaruan nonaktif, pilih **Turn Updates On / Off** dulu. Lalu pilih **Check for Update**. Di Mac dan Linux, buka aplikasi desktop dan terima pembaruannya. **Di Windows, unduh aplikasi desktop yang baru** dari [halaman rilis](../../releases) lalu ekstrak ke folder baru. Tombol **Update Now** belum berfungsi di Windows. |
+| **PKP1.4.1, PKP1.4.2, PKP1.4.3** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **App Settings → Updates**. Jika pembaruan nonaktif, pilih **Turn Updates On / Off** dulu. Lalu pilih **Check for Update**. Setelah pembaruan, buka aplikasi sekali. Di Mac dan Linux, buka aplikasi desktop dan terima pembaruannya. **Di Windows, unduh aplikasi desktop yang baru** dari [halaman rilis](../../releases) lalu ekstrak ke folder baru. Tombol **Update Now** berfungsi di Windows mulai PKP1.5. |
+| **PKP1.4** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **This App → Updates**. Jika pembaruan nonaktif, pilih **Turn Updates On / Off** dulu. Lalu pilih **Check for Update**. Di Mac dan Linux, buka aplikasi desktop dan terima pembaruannya. **Di Windows, unduh aplikasi desktop yang baru** dari [halaman rilis](../../releases) lalu ekstrak ke folder baru. Tombol **Update Now** berfungsi di Windows mulai PKP1.5. |
+| **PKP1.3 sampai PKP1.3.2** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **System → Updates**. Jika pembaruan nonaktif, pilih **Turn Updates On / Off** dulu. Lalu pilih **Check for Update**. Di Mac dan Linux, buka aplikasi desktop dan terima pembaruannya. **Di Windows, unduh aplikasi desktop yang baru** dari [halaman rilis](../../releases) lalu ekstrak ke folder baru. Tombol **Update Now** berfungsi di Windows mulai PKP1.5. |
 | **PKP1.3 sampai PKP1.3.2, dan kamu memakai Link Play** | Lakukan langkah di atas. Lalu, di aplikasi desktop, pilih **Prepare Pokopia** (siapkan Pokopia) dan **Copy and Install** (salin dan pasang). Di Switch, buka aplikasi PKP2NX dan pilih **Install** (pasang). Lakukan ini di setiap konsol yang kamu pakai bermain bersama: konsol dengan title lama tidak bisa melihat konsol dengan title baru. |
 | **PKP1.2.3 atau lebih lama** | <a id="updating-to-pkp13"></a>Ikuti dulu [langkah PKP1.3](https://pkp2nx.com/install#update-13) sekali. Langkah itu mem-build ulang title agar save-mu bisa melewati 64 MiB. |
 | **Versi game 2.0.1a** | Perbarui aplikasi desktop, lalu salin lagi game ke konsol. Pembaruan langsung dari konsol memerlukan versi game 3.0.0. |
@@ -283,9 +293,9 @@ chmod +x PKP2NX-x86_64.AppImage
 Buka aplikasi PKP2NX di menu homebrew, lalu masuk ke **App Settings → Updates** (**This App** di
 PKP1.4, **System** di versi sebelumnya). Aplikasi ini memasang pembaruan bertanda tangan tanpa
 komputer. Jika kamu datang dari PKP1.2.3 atau lebih lama, kamu perlu aplikasi desktop sekali: lihat
-[Memperbarui ke PKP1.4.3](#updating-to-pkp143).
+[Memperbarui ke PKP1.5](#updating-to-pkp15).
 
-<a id="rebuild-141"></a>**Apakah saya harus mem-build ulang paket shader untuk PKP1.4.3?**
+<a id="rebuild-141"></a>**Apakah saya harus mem-build ulang paket shader untuk PKP1.5?**
 Tidak, tetapi kami menyarankannya jika kamu memakai **Prioritize Performance** (bawaan) atau **3D Resolution** di
 bawah 1280x720. Ini menambahkan **SGSR 1** dan **Catmull-Rom**, dan membuat **Bilinear + Sharpening**, pilihan
 bawaan, benar-benar mempertajam gambar. Di aplikasi desktop, buka **See Every Step → Shader Pack**, pilih **Build
