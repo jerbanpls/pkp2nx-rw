@@ -254,6 +254,8 @@ void o2n_gate_lazy_setup(uint64_t base, uint64_t b, uint64_t cap,
 uint32_t o2n_gate_commit(uint64_t addr, uint64_t size);
 /* Keeps two ranges in use while a call of ours works on them. */
 void o2n_gate_hold(uint64_t a, uint64_t a_size, uint64_t b, uint64_t b_size);
+/* The same for the buffer of the request that this thread is in, while it is answered here; size 0: no more. */
+void o2n_gate_keep_buffer(uint64_t addr, uint64_t size);
 /* The ranges calls in flight use: fn gets each and whose it is; false if the list is not
    complete, and o2n_gate_inflight_why() has the O2N_GATE_REFUSED_* bits. */
 bool o2n_gate_inflight(O2nGateRangeFn fn, void *ctx);

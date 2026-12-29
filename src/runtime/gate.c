@@ -991,6 +991,7 @@ static void check_unmapped(uint32_t n, const uint64_t *in, uint32_t rc)
 typedef struct {
     uint64_t owner; /* the thread's TLS address; 0: free */
     uint64_t in[8]; /* the registers as the game gave them */
+    uint64_t kept, kept_size; /* o2n_gate_keep_buffer; size 0: nothing */
     uint32_t svc;
     uint32_t whole;
 } Flight;
@@ -1014,6 +1015,7 @@ static Flight *flight_begin(uint32_t svc, const uint64_t *in)
         Flight *e = &g_flight[(first + i) % O2N_GATE_MAX_THREADS];
         if (flight_take(e, tls)) {
             e->svc = svc;
+            e->kept_size = 0;
             o2n_memcpy(e->in, in, sizeof(e->in));
             __atomic_store_n(&e->whole, 1, __ATOMIC_RELEASE);
             return e;
@@ -1032,6 +1034,23 @@ static void flight_end(Flight *e)
     }
     __atomic_store_n(&e->whole, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&e->owner, 0, __ATOMIC_RELEASE);
+}
+
+/* A request that is answered here reads the SD card with the thread's own message
+   buffer, so the game's message, and the name of its buffer with it, is gone from
+   there before the kernel has filled that buffer. */
+void o2n_gate_keep_buffer(uint64_t addr, uint64_t size)
+{
+    const uint64_t tls = tls_base(), first = tls >> 9;
+    for (uint32_t i = 0; i < O2N_GATE_MAX_THREADS; i++) {
+        Flight *e = &g_flight[(first + i) % O2N_GATE_MAX_THREADS];
+        if (get64(&e->owner) == tls) {
+            __atomic_store_n(&e->kept_size, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&e->kept, addr, __ATOMIC_RELEASE);
+            __atomic_store_n(&e->kept_size, size, __ATOMIC_RELEASE);
+            return;
+        }
+    }
 }
 
 void o2n_gate_inflight_slots(uint32_t *taken, uint32_t *without)
@@ -1135,7 +1154,11 @@ static bool walk_message(Walk *w, uint64_t msg, uint64_t cap)
 static bool walk_flight(Walk *w, const Flight *e)
 {
     const uint64_t *r = e->in;
+    const uint64_t kept = __atomic_load_n(&e->kept_size, __ATOMIC_ACQUIRE);
     w->svc = e->svc;
+    if (kept) {
+        walk_name(w, O2N_GATE_NAMED_BUF, get64(&e->kept), kept);
+    }
     /* Map- and UnmapPhysicalMemory: what they change must not be given back
        meanwhile. Not in k_mem_args, or the gate would map it before the call. */
     if (e->svc == 0x2C || e->svc == 0x2D) {

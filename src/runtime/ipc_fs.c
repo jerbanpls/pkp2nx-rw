@@ -6,6 +6,7 @@
 
 #include "ipc_priv.h"
 
+#include "o2n/gate.h"
 #include "o2n/spin.h"
 
 #define LU(x) ((unsigned long)(x))
@@ -427,7 +428,9 @@ bool ipc_rom_command(const O2nIpcCall *c, uint32_t cmd, const O2nIpcMsg *m, uint
     } else if (off > rom->size || n > rom->size - off) {
         *result = O2N_FS_RC_OUT_OF_RANGE;
     } else if (n) {
+        o2n_gate_keep_buffer(to, n); /* the read takes its name out of the message */
         *result = rom->read(rom->slot, off, to, n);
+        o2n_gate_keep_buffer(0, 0);
     }
     if (ipc_few(&lines, 16) || *result) {
         O2N_INFO("ipc %s.%u RomFS read at 0x%lx, 0x%lx bytes to 0x%lx (room for 0x%lx, buffer "
