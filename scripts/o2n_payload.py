@@ -26,7 +26,7 @@ def inventory(folder):
 
 def verify(folder):
     if inventory(folder) != json.loads((folder / INDEX).read_text()):
-        raise ValueError("Mixed Switch builds. Rebuild or fetch the complete toolkit.")
+        raise ValueError("The Switch files are from different builds.")
 
 
 if __name__ == "__main__":
