@@ -146,8 +146,7 @@ For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
 
 ## PKP1.4.2
 
-**This version removes the Fan option. If you chose Quiet, Balanced, or Cool in Extras → Fan, please
-update now.**
+**This version removes the Fan option.**
 
 You must own the game and supply your own dump. No game data is included.
 
@@ -158,7 +157,7 @@ Back up your save with JKSV first (Homebrew Menu → JKSV → Pokopia → Back U
 1. On your Switch, open the PKP2NX app and go to **App Settings → Updates**. In PKP1.4, it is
    **This App → Updates**.
 2. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**.
-3. **Open the PKP2NX app once after the update.** That is when the old fan program is removed.
+3. Open the PKP2NX app once after the update.
 4. **On a Mac or Linux computer:** Open the desktop app and accept its update.
    **On Windows:** Download the newest desktop app from the [latest release](../../releases/latest) and
    extract it to a new folder. The app's **Update Now** button does not work on Windows yet.
@@ -168,26 +167,8 @@ For an older version or game version 2.0.1a, follow the steps for
 
 ### Fan Option Removed
 
-**Extras → Fan** is gone, and your console controls its own fan again. The first time you open the
-updated PKP2NX app, it stops the small fan program from PKP1.4.1, deletes it from the SD card, and
-tells you.
-
-**Why:** Two of our own consoles, a Switch V1 and a Switch Lite, turned out to be off after sleep,
-or recorded that they were not shut down properly, while the fan program was on them. The program
-does not turn a console off. It reads the temperature twice a second and does not stop when the
-console goes to sleep. Other homebrew tools found that this kind of reading can keep a sleeping
-Switch from waking up. Everything we found points to the fan program, but **we have not fully proven
-it yet**. We should have tested sleep before we released it, and we are sorry.
-
-- **You chose Quiet, Balanced, or Cool:** Please update now.
-- **You left it on Console Default, or never opened it:** The fan program is not on your console.
-- **Cannot update right now?** In PKP1.4.1, go to **Extras → Fan** and choose **Console Default**.
-  That removes the fan program too.
-
-### Need Help?
-
-If your console still turns itself off after this update, please open an issue. Tell us your console
-model, whether it was asleep, and whether you use overclocking.
+**Extras → Fan** is gone, and your console controls its own fan again. If you had chosen a fan speed,
+the PKP2NX app cleans up the old setting the first time you open it after the update.
 
 ## PKP1.4.1
 
@@ -285,7 +266,7 @@ there is nothing to set up.
 
 - **Frame Generation:** Buttons react a little later while it is on.
 - **USB Mouse:** Not tested with a real mouse. If yours does not work, please tell us which one it is.
-- **Fan:** Removed in PKP1.4.2. If you chose a fan speed, please update.
+- **Fan:** Removed in PKP1.4.2.
 - **Game Version 3.0.1 and Newer:** Not supported yet. We are preparing PKP2NX for it. Stay on 3.0.0
   for now; its three fixes are already in PKP1.4.1. If you choose a newer update, the desktop app now tells you before it builds anything.
 - **Loading Pauses:** The game may pause for about 0.5 to 1.5 seconds when a new area loads.

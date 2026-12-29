@@ -1,4 +1,4 @@
-<!-- i18n source: 01f936b1d2d123632bb63118e36483cce600db3bc4e83449400d4d02832aa5f6 -->
+<!-- i18n source: d019b0efb95f6502ecf39d3f9706e227e71d5dacf221f9ab344d337b8a74bdf0 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -87,12 +87,6 @@ Rejoignez le Discord NX2NX1 sur [discord.pkp2nx.com](https://discord.pkp2nx.com)
   jeu, dans **Settings → Mods**. Si vous jouez déjà, vos mods restent tels quels.
 - **Box Tabs fonctionne maintenant :** Ce mod ajoute des pages aux boîtes de rangement. Avant, il ne
   s'activait jamais.
-
-### Nouveautés de PKP1.4.2
-
-- **Option Ventilateur retirée :** si vous aviez choisi une vitesse dans
-  **Extras → Fan**, faites la mise à jour, puis ouvrez l'application PKP2NX une fois.
-  [Pourquoi (en anglais)](CHANGELOG.md#pkp142).
 
 ### Nouveautés de PKP1.4.1
 

@@ -1,4 +1,4 @@
-<!-- i18n source: 01f936b1d2d123632bb63118e36483cce600db3bc4e83449400d4d02832aa5f6 -->
+<!-- i18n source: d019b0efb95f6502ecf39d3f9706e227e71d5dacf221f9ab344d337b8a74bdf0 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -72,10 +72,6 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 - **低い 3D Resolution（3D 解像度）でもよりはっきりした画面に**：1280x720 より小さく描画するときも、地面や壁の細かい部分がより多く残ります。
 - **新しいプレイヤーはすべての Mod がオフで始まります**：使いたいものをゲーム内の **Settings → Mods** で選んでください。すでに遊んでいる場合、Mod の設定は変わりません。
 - **Box Tabs が動くようになりました**：収納ボックスにページを追加する Mod です。これまでは一度もオンになりませんでした。
-
-### PKP1.4.2 の新機能
-
-- **ファンの設定を削除しました**：**Extras → Fan** でファンの速さを選んだ場合は、アップデートしてから PKP2NX アプリを一度開いてください。[理由（英語）](CHANGELOG.md#pkp142)。
 
 ### PKP1.4.1 の新機能
 

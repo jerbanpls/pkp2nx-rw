@@ -1,4 +1,4 @@
-<!-- i18n source: 01f936b1d2d123632bb63118e36483cce600db3bc4e83449400d4d02832aa5f6 -->
+<!-- i18n source: d019b0efb95f6502ecf39d3f9706e227e71d5dacf221f9ab344d337b8a74bdf0 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -84,11 +84,6 @@ Unisciti al Discord NX2NX1 su [discord.pkp2nx.com](https://discord.pkp2nx.com): 
 - **Per i nuovi giocatori tutte le mod partono disattivate:** Scegli le tue nel gioco, in **Settings →
   Mods**. Se giochi già, le tue mod restano come sono.
 - **Box Tabs ora funziona:** Questa mod aggiunge pagine alle scatole. Prima non si attivava mai.
-
-### Novità di PKP1.4.2
-
-- **Opzione ventola rimossa:** se hai scelto una velocità in **Extras → Fan**,
-  aggiorna e poi apri l'app PKP2NX una volta. [Perché (in inglese)](CHANGELOG.md#pkp142).
 
 ### Novità di PKP1.4.1
 

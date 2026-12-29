@@ -1,4 +1,4 @@
-<!-- i18n source: 01f936b1d2d123632bb63118e36483cce600db3bc4e83449400d4d02832aa5f6 -->
+<!-- i18n source: d019b0efb95f6502ecf39d3f9706e227e71d5dacf221f9ab344d337b8a74bdf0 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -84,12 +84,6 @@ Tritt dem NX2NX1-Discord unter [discord.pkp2nx.com](https://discord.pkp2nx.com) 
 - **Für neue Spieler sind alle Mods zuerst aus:** Wähle deine Mods im Spiel unter **Settings → Mods**.
   Wenn du schon spielst, bleiben deine Mods, wie sie sind.
 - **Box Tabs funktioniert jetzt:** Dieser Mod gibt Lagerkisten zusätzliche Seiten. Vorher ging er nie an.
-
-### Neu in PKP1.4.2
-
-- **Lüfter-Option entfernt:** Wenn du unter **Extras → Fan** eine Stufe gewählt hast,
-  mach bitte das Update und öffne danach die PKP2NX-App einmal.
-  [Warum (auf Englisch)](CHANGELOG.md#pkp142).
 
 ### Neu in PKP1.4.1
 

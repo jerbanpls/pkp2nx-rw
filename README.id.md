@@ -1,4 +1,4 @@
-<!-- i18n source: 01f936b1d2d123632bb63118e36483cce600db3bc4e83449400d4d02832aa5f6 -->
+<!-- i18n source: d019b0efb95f6502ecf39d3f9706e227e71d5dacf221f9ab344d337b8a74bdf0 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -85,11 +85,6 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
   Mods**. Jika kamu sudah bermain, mod kamu tetap seperti semula.
 - **Box Tabs Kini Berfungsi:** Mod ini memberi kotak penyimpanan halaman tambahan. Sebelumnya, mod ini
   tidak pernah aktif.
-
-### Yang baru di PKP1.4.2
-
-- **Opsi kipas dihapus:** Jika kamu memilih kecepatan kipas di **Extras → Fan**, perbarui
-  lalu buka aplikasi PKP2NX sekali. [Alasannya (bahasa Inggris)](CHANGELOG.md#pkp142).
 
 ### Yang baru di PKP1.4.1
 

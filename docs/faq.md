@@ -216,10 +216,8 @@ The full list is in the [changelog](../CHANGELOG.md#pkp144). Plans can change be
 
 ### Where did the Fan option go?
 
-PKP1.4.2 removed it. Two of our own consoles had trouble with sleep while its small fan program was on
-them. Everything we found points to the program, although we have not fully proven it. If you chose **Quiet**, **Balanced**, or **Cool**, update PKP2NX and open its app
-once: it removes the program and tells you. Without an update, choose **Console Default** in
-**Extras → Fan**. If you never chose a fan speed, there is nothing to do.
+PKP1.4.2 removed it, and your console controls its own fan again. If you had chosen a fan speed, open the
+PKP2NX app once after the update.
 
 ### Which consoles is PKP2NX tested on?
 

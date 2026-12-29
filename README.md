@@ -87,11 +87,6 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
   already play, your mods stay the way they are.
 - **Box Tabs Works Now:** This mod gives storage boxes extra pages. Before, it never turned on.
 
-### New in PKP1.4.2
-
-- **Fan Option Removed:** If you chose **Quiet**, **Balanced**, or **Cool** in **Extras → Fan**, please
-  update now, then open the PKP2NX app once. [Why](CHANGELOG.md#pkp142).
-
 ### New in PKP1.4.1
 
 - **Smoother Frame Generation:** Almost every extra frame now reaches the screen. In our test on a

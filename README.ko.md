@@ -1,4 +1,4 @@
-<!-- i18n source: 01f936b1d2d123632bb63118e36483cce600db3bc4e83449400d4d02832aa5f6 -->
+<!-- i18n source: d019b0efb95f6502ecf39d3f9706e227e71d5dacf221f9ab344d337b8a74bdf0 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -72,10 +72,6 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 - **낮은 3D Resolution(3D 해상도)에서 더 선명한 화면**: 게임을 1280x720보다 작게 그릴 때도 땅과 벽의 세부 묘사가 더 많이 유지됩니다.
 - **새 플레이어는 모든 모드가 꺼진 상태로 시작**: 게임의 **Settings → Mods**에서 원하는 모드를 고르세요. 이미 플레이하고 있다면 모드 설정은 그대로입니다.
 - **이제 작동하는 Box Tabs**: 보관 상자에 페이지를 더해 주는 모드입니다. 전에는 한 번도 켜지지 않았습니다.
-
-### PKP1.4.2의 새로운 점
-
-- **팬 옵션 제거**: **Extras → Fan**에서 팬 속도를 골랐다면 업데이트한 뒤 PKP2NX 앱을 한 번 여세요. [이유(영어)](CHANGELOG.md#pkp142).
 
 ### PKP1.4.1의 새로운 점
 

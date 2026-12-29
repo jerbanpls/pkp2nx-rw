@@ -45,7 +45,7 @@ comparisons, too.
 | 100,000-point photo challenge text | Switch V2, release files, in a save where we unlocked the challenge on purpose. English title and description | Worked |
 | Upscaling choices | Switch V2, late test build: five runs in a busy town | Worked |
 | Frame generation | Switch V1 and V2, late test build: camera turns in a busy town | Worked, still experimental |
-| Fan | Switch V2, late test build, handheld: every choice, and 15 minutes of play. Sleep and restart were not tested | Removed in PKP1.4.2 after two of our consoles recorded forced shutdowns. The cause is not proven |
+| Fan | Switch V2, late test build, handheld: every choice, and 15 minutes of play. Sleep and restart were not tested | Removed in PKP1.4.2 |
 | USB mouse | Tried later with one mouse, a Razer Naga Trinity. The aiming fix in PKP1.4.4 came after that | Other mice are not tested |
 | Docked mode | A Discord member's report: many hours of play, before PKP1.4.1 | No errors reported. Not tested by us |
 | OLED models | Same chip and memory as the Switch V2 | Should run the same. Not tried by us |

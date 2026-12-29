@@ -1,4 +1,4 @@
-<!-- i18n source: 01f936b1d2d123632bb63118e36483cce600db3bc4e83449400d4d02832aa5f6 -->
+<!-- i18n source: d019b0efb95f6502ecf39d3f9706e227e71d5dacf221f9ab344d337b8a74bdf0 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -85,11 +85,6 @@ Pokopia a encontrar PKP2NX.
   **Settings → Mods**. Si ya juegas, tus mods se quedan como están.
 - **Box Tabs ya funciona:** Este mod les da páginas extra a las cajas de almacenamiento. Antes nunca se
   activaba.
-
-### Novedades de PKP1.4.2
-
-- **Opción de ventilador eliminada:** si elegiste una velocidad en **Extras → Fan**,
-  actualiza y luego abre la app PKP2NX una vez. [Motivo (en inglés)](CHANGELOG.md#pkp142).
 
 ### Novedades de PKP1.4.1
 

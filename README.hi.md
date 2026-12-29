@@ -1,4 +1,4 @@
-<!-- i18n source: 01f936b1d2d123632bb63118e36483cce600db3bc4e83449400d4d02832aa5f6 -->
+<!-- i18n source: d019b0efb95f6502ecf39d3f9706e227e71d5dacf221f9ab344d337b8a74bdf0 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -81,11 +81,6 @@ NX2NX1 Discord से जुड़ें: [discord.pkp2nx.com](https://discord.p
 - **नए खिलाड़ियों के लिए सभी मॉड शुरू में बंद:** अपने मॉड गेम में **Settings → Mods** से चुनें। अगर आप पहले से खेल
   रहे हैं, तो आपके मॉड वैसे ही रहेंगे।
 - **Box Tabs अब काम करता है:** यह मॉड स्टोरेज बॉक्स में अतिरिक्त पेज जोड़ता है। पहले यह कभी चालू ही नहीं होता था।
-
-### PKP1.4.2 में नया क्या है
-
-- **पंखे का विकल्प हटाया गया:** अगर आपने **Extras → Fan** में पंखे की गति चुनी थी, तो अपडेट करें
-  और फिर PKP2NX ऐप एक बार खोलें। [कारण (अंग्रेज़ी में)](CHANGELOG.md#pkp142)।
 
 ### PKP1.4.1 में नया क्या है
 
