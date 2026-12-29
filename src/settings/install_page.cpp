@@ -9,13 +9,11 @@
 #include "kit.hpp"
 #include "screens.hpp"
 #include "tiles.hpp"
+#include "work_view.hpp"
 
-#include <algorithm>
-#include <atomic>
 #include <cstdio>
 #include <functional>
 #include <string>
-#include <thread>
 #include <utility>
 
 extern "C" {
@@ -56,127 +54,45 @@ std::string inWords(install::Stage stage)
     return "";
 }
 
-// The whole screen: how far it is, then how it ended. The install has a thread of its own, which
-// ends before this view does.
-class InstallView : public brls::Box
+// The screen while it installs.
+class InstallView : public WorkView
 {
   public:
-    InstallView(const install::Wanted& of, std::function<void()> then)
-        : brls::Box(brls::Axis::COLUMN), title(of), after(std::move(then))
+    InstallView(const install::Wanted& of, std::function<void()> then) : WorkView(std::move(then)), title(of)
     {
-        setAlignItems(brls::AlignItems::STRETCH);
-        setBackgroundColor(color.background);
-        setPadding(40.0f, EDGE, 40.0f, EDGE);
-
-        fill = new brls::Box();
-        fill->setHeight(10.0f);
-        fill->setCornerRadius(5.0f);
-        fill->setBackgroundColor(color.action);
-        fill->setWidthPercentage(0.0f);
-        brls::Box* const track = column({fill});
-        track->setCornerRadius(5.0f);
-        track->setBackgroundColor(color.main.soft);
-        place(color.main, Scene::Hills, "Installing " + title.shown, inWords(install::Stage::Checking),
-             "Cancel", spaced(20.0f, track));
-
-        const auto pressed = [this](brls::View*) {
-            press();
-            return true;
-        };
-        registerAction("", brls::BUTTON_B, pressed, true);
-        registerAction("", brls::BUTTON_START, pressed, true); // not out of the app in between
-
-        stayAwake(true);
-        worker = std::thread([this] {
-            outcome = install::run(title, progress);
-            ended   = true;
-        });
-        timer.setCallback([this] { refresh(); });
-        timer.start(100);
+        begin("Installing " + title.shown, inWords(install::Stage::Checking), "Cancel",
+              [this] { outcome = install::run(title, progress); });
     }
 
     ~InstallView() override
     {
-        timer.stop();
         progress.cancel = true;
-        if (worker.joinable())
-            endWork();
+        finish();
     }
 
   private:
     const install::Wanted title;
-    const std::function<void()> after;
     install::Progress progress;
     install::Outcome outcome{};
-    std::atomic_bool ended{false};
-    std::thread worker;
-    brls::RepeatingTimer timer;
 
-    brls::Box* fill          = nullptr;
-    brls::Label* line        = nullptr;
-    brls::Button* theButton  = nullptr;
-
-    void endWork()
+    void refresh() override
     {
-        worker.join();
-        stayAwake(false);
-    }
-
-    // Puts another surface in the place of the one that is there.
-    void place(const Surface& on, Scene scene, const std::string& words, const std::string& below,
-              const std::string& label, brls::View* more)
-    {
-        brls::View* const old = getChildren().empty() ? nullptr : getChildren().front();
-        brls::Box* const all  = column();
-        all->setBackgroundColor(on.fill);
-        all->setCornerRadius(26.0f);
-        all->setPadding(44.0f, 52.0f, 40.0f, 52.0f);
-        all->setGrow(1.0f);
-        line      = spaced(12.0f, wrapped(below, 22.0f, on.soft));
-        theButton = button(label, ButtonKind::Primary, [this] { press(); }, 260.0f);
-        all->addView(new ConsolePicture(300.0f, scene));
-        all->addView(gapFiller());
-        all->addView(headline(words, 42.0f, on.ink));
-        all->addView(line);
-        if (more)
-            all->addView(more);
-        all->addView(spaced(28.0f, row({theButton})));
-        addView(all);
-        if (!old)
-            return;
-        brls::Application::giveFocus(theButton);
-        removeView(old);
-    }
-
-    void refresh()
-    {
-        if (!worker.joinable())
-            return;
-        if (ended)
-        {
-            endWork();
-            timer.stop();
-            const bool good = outcome.ending != install::Ending::Failed;
-            place(good ? color.main : color.warm, good ? Scene::Hills : Scene::Question, outcome.title,
-                 outcome.text, good ? "Done" : "Close", nullptr);
-            return;
-        }
-        const uint64_t total       = progress.total;
         const install::Stage stage = progress.stage;
-        if (total > 0)
-            fill->setWidthPercentage(100.0f * static_cast<float>(std::min<uint64_t>(progress.done, total)) /
-                                     static_cast<float>(total));
+        setPart(progress.done, progress.total);
         line->setText(progress.cancel ? "Canceling" : inWords(stage));
         if (stage == install::Stage::Finishing)
             theButton->setState(brls::ButtonState::DISABLED);
     }
 
-    void press()
+    void pressed() override
     {
-        if (!worker.joinable())
-            brls::Application::popActivity(brls::TransitionAnimation::FADE, after);
-        else if (progress.stage != install::Stage::Finishing)
+        if (progress.stage != install::Stage::Finishing)
             progress.cancel = true;
+    }
+
+    void ended() override
+    {
+        show(outcome.ending != install::Ending::Failed, outcome.title, outcome.text);
     }
 };
 

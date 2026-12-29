@@ -20,6 +20,9 @@ The added part needs LSFG_DXBC_ROOT, DXVK's shader translator (zlib license),
 from thirdparty/dxbc of https://github.com/ducvd89/bloodframe at commit
 2eff8c871a7dadc59dc42afd2ebaac9b6c4def79. It is not copied here either.
 
+tools/lsfg/Lsfg.cmake builds all of it, for the PC program o2n-lsfg-prep and
+for the settings app on the console; scripts/fetch-lsfg-prep.sh fetches the rest.
+
 Dependencies the library's build names (not copied here). The library's own
 CMakeLists.txt takes them as LSFG_SPIRV_CROSS_ROOT and UAM_ROOT; the pins are
 in NetherSX2_nx at commit 7538df52, source/deko3d/compiler/:

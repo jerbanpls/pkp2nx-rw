@@ -1,13 +1,13 @@
 # Copyright 2026 Dolphin Emulator Project
 # Copyright 2026 PalindromicBreadLoaf (palindromicbreadloaf@tuta.com)
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Modified for pkp2nx: fetch step and Switch symbol isolation removed (host build); also for Windows.
+# Modified for pkp2nx: fetch step removed; the symbols are only hidden for the Switch; also for Windows.
 
-# UAM_ROOT is given by the caller (scripts/build-lsfg-prep.sh clones the pinned commit).
+# UAM_ROOT is given by the caller (scripts/fetch-lsfg-prep.sh clones the pinned commit).
 if(NOT EXISTS "${UAM_ROOT}/source/compiler_iface.cpp")
   message(FATAL_ERROR
     "uam sources not found at ${UAM_ROOT}.\n"
-    "Run scripts/build-lsfg-prep.sh.")
+    "Run scripts/fetch-lsfg-prep.sh.")
 endif()
 
 find_program(UAM_BISON NAMES bison)
@@ -288,7 +288,7 @@ target_compile_definitions(uam_objects PRIVATE
 if(NOT WIN32)
   target_compile_definitions(uam_objects PRIVATE HAVE_POSIX_MEMALIGN)
 endif()
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux") # Mesa then takes glibc's strchrnul, which the others lack
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR PLATFORM_SWITCH) # Mesa then takes the system's strchrnul, which the others lack
   target_compile_definitions(uam_objects PRIVATE _GNU_SOURCE)
 endif()
 
@@ -305,4 +305,23 @@ set_source_files_properties("${UAM_ROOT}/source/compiler_iface.cpp" PROPERTIES
   COMPILE_DEFINITIONS "glsl_frontend_init=UamFrontendInitOnce;glsl_frontend_exit=UamFrontendExitOnce")
 
 add_library(uam INTERFACE)
-target_link_libraries(uam INTERFACE uam_objects)
+if(NOT PLATFORM_SWITCH)
+  target_link_libraries(uam INTERFACE uam_objects)
+  return()
+endif()
+
+# In an app that draws with deko3d, all of it becomes one object that shows only the bridge's function.
+set(_uam_isolated "${_uam_gen}/uam_isolated.o")
+add_custom_command(
+  OUTPUT "${_uam_isolated}"
+  COMMAND "${CMAKE_LINKER}" -r --force-group-allocation
+          --whole-archive "$<TARGET_FILE:uam_objects>" --no-whole-archive
+          -o "${_uam_isolated}.tmp"
+  COMMAND "${CMAKE_OBJCOPY}" --keep-global-symbol=UamCompileGlsl "${_uam_isolated}.tmp"
+          "${_uam_isolated}"
+  COMMAND "${CMAKE_COMMAND}" -E rm -f "${_uam_isolated}.tmp"
+  DEPENDS uam_objects
+  COMMENT "Hiding the names inside uam")
+add_custom_target(uam_isolate DEPENDS "${_uam_isolated}")
+add_dependencies(uam uam_isolate)
+target_link_libraries(uam INTERFACE "${_uam_isolated}")

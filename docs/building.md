@@ -26,7 +26,8 @@ Elsewhere the names differ a little. What each is for:
 | For | Needed |
 |---|---|
 | everything | `git`, `make`, `cmake`, `ninja`, `patch`, `curl`, `sha256sum`, a C and a C++ compiler, `python3` with `venv` |
-| the shader tools | `meson`, `bison`, `flex`, Python's `mako`, and the .NET 10 SDK, which comes from Microsoft |
+| the settings app | `bison`, `flex`, and Python's `mako`, for the shader compiler in it |
+| the shader tools | the same, `meson`, and the .NET 10 SDK, which comes from Microsoft |
 | the desktop app | a compiler that knows C++17, and SDL2 with its headers |
 
 ## First setup
@@ -76,8 +77,8 @@ ccache`): it is used by itself, and what was compiled before then takes seconds,
 even after `make clean`. [BUILD_OPT_LOG.md](../BUILD_OPT_LOG.md) has the numbers.
 
 The scripts put what they download into `external/`, always the same versions:
-borealis, hacBrewPack, uam, Mbed TLS 2.16.12, portable-file-dialogs, the IBM
-Plex fonts, .NET packages for the translator, and the Python packages named in
+borealis, hacBrewPack, uam, what makes the frame generation files, Mbed TLS
+2.16.12, portable-file-dialogs, the IBM Plex fonts, .NET packages for the translator, and the Python packages named in
 `tools/shaders/requirements.txt`. None of it is from a game or a console.
 
 ## Release builds
@@ -87,6 +88,7 @@ computer what it does for Linux:
 
 ```bash
 ./scripts/fetch-borealis.sh
+./scripts/fetch-lsfg-prep.sh
 ./scripts/build-shader-tools.sh --uam-only
 make app
 ./scripts/build-hacbrewpack.sh

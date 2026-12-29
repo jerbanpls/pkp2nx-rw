@@ -9,6 +9,7 @@ usage: scripts/collect-licenses.py BUILD... --out DIR [--gui-build DIR] [--pytho
 BUILD is one or more of:
 
   settings, runtime    the two Switch programs, PKP2NX.nro and pkp2nx-game.nso
+  settings-switch      what PKP2NX.nro has besides, but not its desktop build
   gui                  the desktop app
   tools                the toolkit: hacBrewPack, npdmtool, nacptool, uam and
                        the shader translator
@@ -45,7 +46,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PARTS_FILE = ROOT / "scripts" / "licences.ini"
 TEXTS = ROOT / "third_party" / "licenses"
 BUILDS = {
-    "settings", "runtime", "gui", "tools", "appimage", "bundled-sdl2",
+    "settings", "settings-switch", "runtime", "gui", "tools", "appimage", "bundled-sdl2",
     "windows-mingw", "windows-switch-tools", "windows-mtp", "windows-ffmpeg", "windows-bundle",
     "macos-switch-tools", "macos-bundle",
 }

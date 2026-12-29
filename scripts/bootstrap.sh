@@ -45,13 +45,16 @@ part -f portlibs/switch/include/glm/vec2.hpp \
 printf '  %-10s %s\n' devkitA64: "$("$DEVKITPRO/$gcc" -dumpversion)" libnx: "$DEVKITPRO/libnx"
 
 # --- the PC's programs ---
-# cmake and ninja: the settings app. patch: our changes to deko3d.
-for program in make git cc cmake ninja patch; do
+# cmake and ninja: the settings app, and for the shader compiler in it bison, flex and mako.
+# patch: our changes to deko3d.
+for program in make git cc cmake ninja bison flex python3 patch; do
     installed "$program" || fail "missing host tool: $program"
 done
+python3 -c 'import mako' 2>/dev/null || fail "missing Python package: mako"
 
 # --- what we fetch and build ---
 ./scripts/fetch-borealis.sh || fail "could not fetch borealis (the settings app's UI library)"
+./scripts/fetch-lsfg-prep.sh || fail "could not fetch what makes the frame generation files"
 if [ ! -f .env ]; then
     cp .env.example .env
     echo "  note: .env is new; put the place of your keys and your console's address there"
@@ -62,7 +65,7 @@ if [ "$system" = Linux ] || [ "$windows" = yes ]; then
 fi
 
 lacking=()
-for program in dotnet meson ninja bison flex; do
+for program in dotnet meson; do
     installed "$program" || lacking+=("$program")
 done
 if [ "${#lacking[@]}" -gt 0 ]; then
