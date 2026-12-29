@@ -34,7 +34,7 @@ class GameModsTest(unittest.TestCase):
         self.run_program(ROOT / "tests/time_tab.cpp", MODS / "pkp_settings.cpp", MODS / "ui/pkp_options_time.cpp", MODS / "ui/pkp_time.cpp")
 
     def test_options_tabs(self):
-        self.run_program(ROOT / "tests/options_tabs.cpp")
+        self.run_program(ROOT / "tests/options_tabs.cpp", MODS / "pkp_settings.cpp")
 
 
 if __name__ == "__main__":
