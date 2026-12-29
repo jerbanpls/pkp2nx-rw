@@ -293,6 +293,60 @@ string modsNote() {
          "The game runs without them.";
 }
 
+// Both read whole programs from the SD card first, which takes some seconds.
+static void afterCheck(void (*ask)()) {
+  if (busy())
+    return;
+  toast("Checking the installed files...");
+  brls::delay(300, [ask] {
+    if (!busy())
+      ask();
+  });
+}
+
+static void askKeep() {
+  bool pending = false;
+  try {
+    pending = canKeep(paths);
+  } catch (const std::exception &) {
+  }
+  if (!pending) {
+    alert("Keep", "No installed update to keep.");
+    return;
+  }
+  confirm("Keep the installed update? This page can then no longer undo it. PKP2NX Rescue can still "
+          "go back until the next update.",
+          "Keep", [] {
+            try {
+              keep(paths);
+              prepareFolder();
+              refresh();
+              alert("Keep", folderNote.empty() ? "Update kept." : "Update kept. " + folderNote);
+            } catch (const std::exception &e) {
+              alert("Keep", e.what());
+            }
+          });
+}
+
+static void askUndo() {
+  if (!look(paths).canUndo) {
+    alert("Undo", "There is no update to go back to.");
+    return;
+  }
+  confirm("Restore previous files? Damaged files will be moved aside.", "Restore", [] {
+    if (busy())
+      return;
+    try {
+      idle();
+      require(paths.active && canUndo(paths), "No recoverable update found here.");
+      exitUndo = true;
+      brls::Application::quit();
+    } catch (const std::exception &e) {
+      alert("Undo", e.what());
+    }
+  });
+}
+
 brls::Box *controls() {
   auto view = Controls::shown = new Controls();
   auto box = view->inside;
@@ -399,54 +453,8 @@ brls::Box *controls() {
     fn->setMarginTop(10);
     box->addView(fn);
   }
-  keepBtn = addBtn("Keep This Update", ButtonKind::Plain, [] {
-    if (busy())
-      return;
-    bool pending = false;
-    try {
-      pending = canKeep(paths);
-    } catch (const std::exception &) {
-    }
-    if (!pending) {
-      alert("Keep", "No installed update to keep.");
-      return;
-    }
-    confirm("Keep the installed update? Undo and PKP2NX Rescue will no longer "
-            "go back to the version before it.",
-            "Keep", [] {
-              try {
-                keep(paths);
-                prepareFolder();
-                refresh();
-                alert("Keep", folderNote.empty() ? "Update kept." : "Update kept. " + folderNote);
-              } catch (const std::exception &e) {
-                alert("Keep", e.what());
-              }
-            });
-  });
-  undoBtn = addBtn("Undo Last Update", ButtonKind::Danger, [] {
-    if (busy())
-      return;
-    if (!look(paths).canUndo) {
-      alert("Undo", "There is no update to go back to.");
-      return;
-    }
-    confirm(
-        "Restore previous files? Damaged files will be moved aside.", "Restore",
-        [] {
-          if (busy())
-            return;
-          try {
-            idle();
-            require(paths.active && canUndo(paths),
-                    "No recoverable update found here.");
-            exitUndo = true;
-            brls::Application::quit();
-          } catch (const std::exception &e) {
-            alert("Undo", e.what());
-          }
-        });
-  });
+  keepBtn = addBtn("Keep This Update", ButtonKind::Plain, [] { afterCheck(askKeep); });
+  undoBtn = addBtn("Undo Last Update", ButtonKind::Danger, [] { afterCheck(askUndo); });
   refresh();
   return view;
 }

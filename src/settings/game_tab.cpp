@@ -82,6 +82,8 @@ std::string buildLsfgStatus(const Game& game, bool frameGenOn)
     o2n_lsfg_cache_key(O2N_LSFG_CACHE_DIR, cacheKey, sizeof(cacheKey));
 
     char line[256] = {};
+    if (runningGame())
+        st.partial = false; // it has not ended yet
     o2n_lsfg_status_format(&st, build, attempt, cacheKey, frameGenOn, line, sizeof(line));
     return line;
 }

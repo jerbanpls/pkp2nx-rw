@@ -52,6 +52,7 @@ brls::View* startPage(Editor& editor)
     };
     const auto last = static_cast<Topic>(editor.place[Topic::Start]); // the topic that was open
     brls::Box* const topics = column();
+    std::vector<Tile*> above; // the line before
     const auto tiles = [&](std::vector<std::pair<Topic, Tile*>> side) {
         brls::Box* const line = row();
         for (size_t i = 0; i < side.size(); ++i)
@@ -65,6 +66,18 @@ brls::View* startPage(Editor& editor)
                 topics->setDefaultFocusedIndex(static_cast<int>(topics->getChildren().size()));
             }
         }
+        // Up and down go to the nearest one; borealis would go to the start of the other line.
+        std::vector<Tile*> these;
+        for (const auto& [topic, one] : side)
+            these.push_back(one);
+        const auto route = [](const std::vector<Tile*>& from, const std::vector<Tile*>& to,
+                              brls::FocusDirection way) {
+            for (size_t i = 0; i < from.size() && !to.empty(); ++i)
+                from[i]->setCustomNavigationRoute(way, to[(2 * i + 1) * to.size() / (2 * from.size())]);
+        };
+        route(above, these, brls::FocusDirection::DOWN);
+        route(these, above, brls::FocusDirection::UP);
+        above = these;
         line->setAlignItems(brls::AlignItems::STRETCH);
         line->setGrow(1.0f);
         line->setHeight(0.0f);
