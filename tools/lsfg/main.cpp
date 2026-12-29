@@ -2,8 +2,10 @@
 // o2n-lsfg-prep --dll PATH --out DIR
 // Runs the lsfg-deko3d prepare step on the user's own Lossless.dll and writes
 // the shader cache (.dksh modules + manifest) with the library's cache writer.
-// Fixed options: 2x, flow scale 0.25, performance on, fp32, hdr off.
+// Fixed options (options.hpp): 2x, flow scale 0.25, performance on, fp32, hdr off.
 // Never prints shader or DLL contents.
+
+#include "options.hpp"
 
 #include <lsfg/common/cache_format.hpp>
 #include <lsfg/common/cache_store.hpp>
@@ -38,19 +40,11 @@ int main(int argc, char** argv) {
         if (!f) { std::fprintf(stderr, "cannot read the DLL\n"); return 1; }
         dll.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
     }
-    if (dll.empty() || dll.size() > 256u * 1024 * 1024) { std::fprintf(stderr, "bad DLL size\n"); return 1; }
-
-    lsfg::prepare::Options options;
-    options.precision = lsfg::shaders::Precision::high;      // fp32 (Switch 1)
-    options.graph.performance = true;
-    options.graph.hdr = false;
-    options.graph.generated_frames = 1;                      // 2x
-    options.graph.flow_numerator = 1;                        // flow scale 0.25
-    options.graph.flow_denominator = 4;
+    if (dll.empty() || dll.size() > o2n::lsfg::DLL_MOST) { std::fprintf(stderr, "bad DLL size\n"); return 1; }
 
     lsfg::prepare::Result prepared;
     unsigned done = 0;
-    auto status = lsfg::prepare::run(dll, options, prepared, [&](const lsfg::prepare::ModuleReport&) {
+    auto status = lsfg::prepare::run(dll, o2n::lsfg::options(), prepared, [&](const lsfg::prepare::ModuleReport&) {
         ++done;
         if (done % 10 == 0) std::fprintf(stderr, "compiled %u modules\n", done);
     });
