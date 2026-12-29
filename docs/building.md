@@ -10,7 +10,7 @@ setup, and, for a title, the keyset of your own console.
 to get `dkp-pacman`. Then:
 
 ```bash
-sudo dkp-pacman -S devkitA64 libnx deko3d uam switch-glm switch-tools
+sudo dkp-pacman -S devkitA64 libnx deko3d uam switch-glm switch-libzstd switch-tools
 ```
 
 **Packages of your Linux distribution.** On Ubuntu and Debian this is all of them:

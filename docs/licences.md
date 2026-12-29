@@ -27,6 +27,7 @@ for. The others are kept in [`third_party/licenses/`](../third_party/licenses/RE
 - libnx (ISC), newlib (BSD and similar), libgcc (GPL with the GCC Runtime
   Library Exception)
 - deko3d (zlib), for the graphics
+- Zstandard (BSD-3-Clause), to unpack shaders
 - libvpx (BSD-3-Clause), for movies, with nxnative's decoder protocol (MIT)
 - AMD's FSR 1 shaders (MIT)
 - Qualcomm's Snapdragon Game Super Resolution 1 shader (BSD-3-Clause)

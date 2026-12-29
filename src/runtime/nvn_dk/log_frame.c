@@ -443,10 +443,13 @@ static void fp_prefetch_log(void)
     if (g_pf.reads) {
         const uint64_t queued = armTicksToNs(g_pf.queue_ticks) / g_pf.reads / 1000u;
         const uint64_t reading = armTicksToNs(g_pf.read_ticks) / g_pf.reads / 1000u;
+        const uint64_t unpack = armTicksToNs(g_pf.unpack_ticks) / g_pf.reads / 1000u;
         O2N_INFO("frame pacing: the thread that reads ahead has read %lu shaders since the start; "
-                 "on average one waited %lu.%03lu ms for its turn, and its read took %lu.%03lu ms",
+                 "on average one waited %lu.%03lu ms for its turn, and its read took %lu.%03lu ms, "
+                 "%lu.%03lu of them to unpack it. Loads that read themselves unpacked for %lu ms",
                  UL(g_pf.reads), UL(queued / 1000), UL(queued % 1000), UL(reading / 1000),
-                 UL(reading % 1000));
+                 UL(reading % 1000), UL(unpack / 1000), UL(unpack % 1000),
+                 fp_ms(g_loads.unpack_ticks));
     }
     O2N_INFO("frame pacing: how long before its first load a shader was registered: %lu under 50 "
              "ms, %lu under 1 s, %lu under 10 s, %lu longer, and %lu not at all",

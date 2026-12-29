@@ -55,6 +55,7 @@
 #include "o2n/dither.h"
 #include "o2n/nvn_fmt.h"
 #include "o2n/nvn_pack.h"
+#include "o2n/smallpack.h"
 #include "o2n/nvn_vmap.h"
 #include "o2n/texkeep.h"
 

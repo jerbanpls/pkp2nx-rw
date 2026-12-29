@@ -155,7 +155,7 @@ WRAPPED  := __libnx_exception_entry nvioctlChannel_KickoffPb nvGpuChannelAppendE
 LDFLAGS   = -specs=$(LIBNX)/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) \
             $(addprefix -Wl$(comma)--wrap=,$(WRAPPED))
 comma    := ,
-LIBS     := -lo2nvpx -ldeko3d -lm -lnx
+LIBS     := -lo2nvpx -ldeko3d -lzstd -lm -lnx
 LIBPATHS := $(foreach folder,$(LIBDIRS),-L$(folder)/lib) -L$(BUILD)
 
 # --- flags of single files -----------------------------------------------------------------------------

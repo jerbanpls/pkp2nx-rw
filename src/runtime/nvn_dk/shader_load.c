@@ -8,6 +8,7 @@
 static struct {
     uint64_t n, reused;         /* loads, and those of a shader that was kept */
     uint64_t ticks, read_ticks; /* the service thread's in loads; of them in pack reads */
+    uint64_t unpack_ticks;      /* of those, to unpack what it had to read itself */
 } g_loads;
 
 static uint32_t g_shaders_loaded;
@@ -175,17 +176,13 @@ static const O2nPackIndex *load_find(uint64_t key, uint64_t *src, PackPart **par
 static bool g_load_passing;
 
 /* The bytes of a pack entry, read ahead or now. */
-static uint8_t *load_read(uint64_t src, const O2nPackIndex *ix, FILE *f)
+static uint8_t *load_read(uint64_t src, const O2nPackIndex *ix, const PackPart *part, uint32_t *size)
 {
+    static O2nUnpacker *unpacker;
     const uint64_t start = armGetSystemTick();
-    uint8_t *buf = pf_take(src, ix->size);
+    uint8_t *buf = pf_take(src, size);
     if (!buf) {
-        buf = malloc(ix->size);
-        if (buf && (fseek(f, (long)ix->off, SEEK_SET) != 0 ||
-                    fread(buf, 1, ix->size, f) != ix->size)) {
-            free(buf);
-            buf = NULL;
-        }
+        buf = pack_read(part, ix, part->f, &unpacker, size, &g_loads.unpack_ticks);
     }
     g_loads.read_ticks += armGetSystemTick() - start;
     g_load_passing |= !buf;
@@ -201,9 +198,7 @@ static uint8_t *entry_module(uint8_t *buf, uint32_t size)
         e->nsbuf > 16 || e->nc2tex > NVN_SH_MAX_BIND) {
         return NULL;
     }
-    const uint32_t binds = (uint32_t)e->ncbuf + e->ntex + e->nimg + e->nsbuf;
-    const size_t lists = binds * sizeof(NvnBind) + e->nc2tex * sizeof(O2nPackC2Tex);
-    const size_t at = (sizeof(*e) + lists + 7) & ~(size_t)7;
+    const uint32_t at = o2n_pack_module_at(e);
     if (size < at + sizeof(O2nDkshHeader)) {
         return NULL;
     }
@@ -381,12 +376,13 @@ static NvnShader *load_shader(uint64_t key)
     if (!ix) {
         return NULL;
     }
-    uint8_t *buf = load_read(src, ix, part->f);
+    uint32_t size;
+    uint8_t *buf = load_read(src, ix, part, &size);
     if (!buf) {
         O2N_ERR("NVN: shader %016lx: pack read failed", LU(key));
         return NULL;
     }
-    s = load_make(key, buf, ix->size);
+    s = load_make(key, buf, size);
     free(buf);
     if (!s) {
         return NULL;

@@ -136,20 +136,24 @@ static void lists_flush(void)
     }
 }
 
-/* Packs and the storage slot table begin alike: a header, then its count of
-   records, `least` to `most` of them and `each` bytes long. Returns those, from
-   malloc, and the header in *h. NULL: *h is not of this kind (its count is 0
-   then), or the records are not all there. */
-static void *pack_table(FILE *f, const char *magic, uint32_t least, uint32_t most, size_t each,
-                        O2nPackHeader *h)
+/* Packs and the storage slot table begin alike: a header, then their records.
+   False: *h does not count `least` to `most` of them, or is no header. */
+static bool pack_head(FILE *f, uint32_t least, uint32_t most, O2nPackHeader *h)
 {
-    if (fread(h, sizeof(*h), 1, f) != 1 || memcmp(h->magic, magic, sizeof(h->magic)) != 0 ||
-        h->count < least || h->count > most) {
-        h->count = 0;
-        return NULL;
-    }
-    void *recs = malloc(h->count * each + 1); /* no NULL for an empty table */
-    if (recs && fread(recs, each, h->count, f) != h->count) {
+    return fread(h, sizeof(*h), 1, f) == 1 && h->count >= least && h->count <= most;
+}
+
+static bool pack_is(const O2nPackHeader *h, const char *magic)
+{
+    return memcmp(h->magic, magic, sizeof(h->magic)) == 0;
+}
+
+/* The next n records of `each` bytes, from malloc. NULL: they are not all
+   there. */
+static void *pack_records(FILE *f, uint32_t n, size_t each)
+{
+    void *recs = malloc(n * each + 1); /* no NULL for an empty table */
+    if (recs && fread(recs, each, n, f) != n) {
         free(recs);
         recs = NULL;
     }
@@ -162,6 +166,8 @@ typedef struct {
     FILE *f;             /* the service thread's */
     char *path;          /* the prefetch thread opens its own */
     O2nPackIndex *index; /* sorted by key */
+    O2nPackDict *shared; /* of a small pack */
+    bool small;          /* its shaders have to be unpacked */
     uint32_t count;
     uint32_t scratch;    /* what its graphics shaders need at most, per warp */
 } PackPart;
@@ -172,6 +178,27 @@ static bool g_fix_open; /* the first of them is the fix pack */
 static bool from_fix(const PackPart *part)
 {
     return g_fix_open && part == g_packs;
+}
+
+/* The shared words of a small pack, whose header was just read. False: they are
+   not there as they should be. */
+static bool pack_shared(FILE *f, O2nPackDict **shared)
+{
+    O2nPackShared at;
+    *shared = NULL;
+    if (fread(&at, sizeof(at), 1, f) != 1 || at.size > O2N_PACK_SHARED_MAX) {
+        return false;
+    }
+    if (!at.size) {
+        return true;
+    }
+    const long index = ftell(f);
+    void *const words = fseek(f, (long)at.off, SEEK_SET) == 0 ? pack_records(f, 1, at.size) : NULL;
+    if (words) {
+        *shared = o2n_pack_dict(words, at.size);
+        free(words);
+    }
+    return *shared && fseek(f, index, SEEK_SET) == 0;
 }
 
 /* Opens a pack as the next of g_packs. Only the first part has to exist;
@@ -186,15 +213,21 @@ static bool pack_open_part(const char *path, bool required)
         return false;
     }
     O2nPackHeader head;
-    O2nPackIndex *const index =
-        pack_table(f, O2N_PACK_MAGIC, 1, O2N_PACK_MAX, sizeof(*index), &head);
+    const bool counted = pack_head(f, 1, O2N_PACK_MAX, &head);
+    const bool small = counted && pack_is(&head, O2N_PACK_MAGIC_SMALL);
+    if (!small && !(counted && pack_is(&head, O2N_PACK_MAGIC))) {
+        O2N_ERR("NVN: %s is not a shader pack this version of PKP2NX can use", path);
+        fclose(f);
+        return false;
+    }
+    O2nPackDict *shared = NULL;
+    O2nPackIndex *const index = small && !pack_shared(f, &shared)
+                                    ? NULL
+                                    : pack_records(f, head.count, sizeof(*index));
     if (!index) {
-        if (head.count) {
-            O2N_ERR("NVN: could not read the index of shader pack %s (%u entries)", path,
-                    head.count);
-        } else {
-            O2N_ERR("NVN: %s is not a shader pack this version of PKP2NX can use", path);
-        }
+        O2N_ERR("NVN: could not read the index of shader pack %s (%u entries%s)", path, head.count,
+                !small ? "" : shared ? ", small" : ", small; its shared words failed");
+        o2n_pack_dict_free(shared);
         fclose(f);
         return false;
     }
@@ -202,14 +235,15 @@ static bool pack_open_part(const char *path, bool required)
     const uint32_t scratch =
         told ? head.gfx_scratch & ~O2N_PACK_SCRATCH_SET : QUEUE_SCRATCH_DEFAULT;
     g_packs[g_npacks++] = (PackPart){.f = f, .path = strdup(path), .index = index,
-                                     .count = head.count, .scratch = scratch};
+                                     .shared = shared, .small = small, .count = head.count,
+                                     .scratch = scratch};
     if (!told) {
         O2N_INFO("NVN: %s holds %u shaders; the pack is of an older kind, so 0x%x per warp is "
                  "assumed as graphics scratch",
                  path, head.count, scratch);
     } else {
-        O2N_INFO("NVN: %s holds %u shaders, which need up to 0x%x of graphics scratch per warp",
-                 path, head.count, scratch);
+        O2N_INFO("NVN: %s holds %u shaders%s, which need up to 0x%x of graphics scratch per warp",
+                 path, head.count, small ? " in small form" : "", scratch);
     }
     return true;
 }
@@ -226,6 +260,41 @@ static const O2nPackIndex *pack_find(uint64_t key, PackPart **part)
         }
     }
     return NULL;
+}
+
+/* What an entry takes in memory at most, by a guess for a small pack: most
+   shaders shrink to a quarter or a third. */
+static uint32_t pack_room(const PackPart *part, const O2nPackIndex *ix)
+{
+    return part->small && ix->size < O2N_PACK_SHADER_MAX ? 8 * ix->size : ix->size;
+}
+
+/* The shader that part has at ix, from malloc, *size bytes. f is the caller's
+   opened file of the part and *unpacker the caller's own, as two threads read.
+   *unpack_ticks grows by the time that unpacking took. NULL: the card did not
+   give the bytes, there was no memory, or they are damaged. */
+static uint8_t *pack_read(const PackPart *part, const O2nPackIndex *ix, FILE *f,
+                          O2nUnpacker **unpacker, uint32_t *size, uint64_t *unpack_ticks)
+{
+    uint8_t *const buf = malloc(ix->size);
+    if (!buf || fseek(f, (long)ix->off, SEEK_SET) != 0 || fread(buf, 1, ix->size, f) != ix->size) {
+        free(buf);
+        return NULL;
+    }
+    *size = ix->size;
+    if (!part->small) {
+        return buf;
+    }
+    const uint64_t start = armGetSystemTick();
+    uint8_t *const shader = o2n_pack_unpack(unpacker, part->shared, buf, ix->size, size);
+    *unpack_ticks += armGetSystemTick() - start;
+    free(buf);
+    if (!shader) {
+        O2N_ERR("NVN: shader %016lx cannot be unpacked: its %u bytes at 0x%x of %s are damaged, or "
+                "memory is short",
+                LU(ix->key), ix->size, ix->off, part->path ? part->path : "the pack");
+    }
+    return shader;
 }
 
 /* The pack may come with corrections of its storage buffer slots, sorted by
@@ -246,7 +315,9 @@ static void sbuf_fix_open(void)
         return;
     }
     O2nPackHeader head;
-    g_sbuf_fix = pack_table(f, O2N_SBUF_MAGIC, 0, O2N_SBUF_MAX, sizeof(*g_sbuf_fix), &head);
+    if (pack_head(f, 0, O2N_SBUF_MAX, &head) && pack_is(&head, O2N_SBUF_MAGIC)) {
+        g_sbuf_fix = pack_records(f, head.count, sizeof(*g_sbuf_fix));
+    }
     fclose(f);
     if (g_sbuf_fix) {
         g_sbuf_nfix = head.count;

@@ -42,6 +42,9 @@ part -x "tools/bin/uam$exe" \
 # For borealis on the console. The PC's own glm is of no use to this compiler.
 part -f portlibs/switch/include/glm/vec2.hpp \
     "glm not found under $DEVKITPRO/portlibs/switch (install the devkitPro package switch-glm)"
+# The runtime unpacks shaders with it.
+part -f portlibs/switch/lib/libzstd.a \
+    "zstd not found under $DEVKITPRO/portlibs/switch (install the devkitPro package switch-libzstd)"
 printf '  %-10s %s\n' devkitA64: "$("$DEVKITPRO/$gcc" -dumpversion)" libnx: "$DEVKITPRO/libnx"
 
 # --- the PC's programs ---

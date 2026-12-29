@@ -15,6 +15,7 @@
 
 extern "C" {
 #include "o2n/config.h"
+#include "o2n/nvn_pack.h"
 #include "o2n/version.h"
 }
 
@@ -230,7 +231,8 @@ void preflight(const Paths &p) {
   require(!game.module.empty() && game.data,
           "PC needed. Game files are missing: copy the game to the console "
           "again with the desktop app.");
-  require(first(p.root + "/games/pokopia/shaders.pack", 0, 8) == "O2NSHPK1",
+  const auto pack = first(p.root + "/games/pokopia/shaders.pack", 0, 8);
+  require(pack == O2N_PACK_MAGIC || pack == O2N_PACK_MAGIC_SMALL,
           "PC needed. The shader pack is missing: build it and copy it with "
           "the desktop app.");
   require(game.module == updateModule, otherVersion());

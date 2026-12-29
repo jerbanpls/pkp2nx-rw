@@ -37,6 +37,7 @@ static struct {
     bool up, failed; /* the thread runs; it could not be started */
     Thread thread;
     FILE *f[sizeof(g_packs) / sizeof(g_packs[0])]; /* its own, one for each of g_packs */
+    O2nUnpacker *unpacker;                         /* and this */
     /* All below under the lock. */
     Mutex lock;
     CondVar work, done;         /* a request came; a read ended */
@@ -48,6 +49,7 @@ static struct {
     uint64_t asked, dropped, evicted;           /* requests, without a place, read in vain */
     uint64_t found, waited, wait_ticks, own;    /* loads: from here, after a wait, read there */
     uint64_t reads, queue_ticks, read_ticks;    /* the thread's */
+    uint64_t unpack_ticks;                      /* of read_ticks */
     uint64_t failed_reads, heap_skips;          /* and those of them without a result */
 } g_pf = {.todo = TAILQ_HEAD_INITIALIZER(g_pf.todo),
           .ready = TAILQ_HEAD_INITIALIZER(g_pf.ready)};
@@ -232,7 +234,7 @@ static bool pf_heap_room(uint32_t size)
 
 /* The thread's read of the entry it has, without the lock: e->size is of no use
    to others before e->buf is set. NULL: failed, or *no_room. */
-static uint8_t *pf_read(PfEnt *e, bool *no_room)
+static uint8_t *pf_read(PfEnt *e, bool *no_room, uint64_t *unpack_ticks)
 {
     PackPart *part;
     const O2nPackIndex *ix = pack_find(e->key, &part);
@@ -246,14 +248,8 @@ static uint8_t *pf_read(PfEnt *e, bool *no_room)
     if (!*f) {
         return NULL;
     }
-    e->size = ix->size;
-    *no_room = !pf_heap_room(ix->size);
-    uint8_t *buf = *no_room ? NULL : malloc(ix->size);
-    if (buf && fseek(*f, (long)ix->off, SEEK_SET) == 0 && fread(buf, 1, ix->size, *f) == ix->size) {
-        return buf;
-    }
-    free(buf);
-    return NULL;
+    *no_room = !pf_heap_room(pack_room(part, ix));
+    return *no_room ? NULL : pack_read(part, ix, *f, &g_pf.unpacker, &e->size, unpack_ticks);
 }
 
 /* The oldest request, which is the thread's from now on. Waits for one. */
@@ -296,11 +292,13 @@ static void pf_main(void *arg)
 
         mutexUnlock(&g_pf.lock);
         bool no_room = false;
-        uint8_t *const buf = pf_read(e, &no_room);
+        uint64_t unpack_ticks = 0;
+        uint8_t *const buf = pf_read(e, &no_room, &unpack_ticks);
         mutexLock(&g_pf.lock);
 
         g_pf.reads++;
         g_pf.read_ticks += armGetSystemTick() - begun;
+        g_pf.unpack_ticks += unpack_ticks;
         g_pf.heap_skips += !buf && no_room;
         g_pf.failed_reads += !buf && !no_room;
         pf_ended(e, buf);
@@ -396,17 +394,16 @@ static PfEnt *pf_settled(uint64_t key, uint64_t since, bool *waited)
     return e;
 }
 
-/* What a load of size bytes gets of entry e: what was read, the caller's from
-   now on, or NULL, and then the load reads it itself. */
-static uint8_t *pf_claim(PfEnt *e, uint32_t size)
+/* What a load gets of entry e: what was read, *size bytes that are the caller's
+   from now on, or NULL, and then the load reads it itself. */
+static uint8_t *pf_claim(PfEnt *e, uint32_t *size)
 {
     uint8_t *buf = NULL;
     if (e->buf) {
-        if (e->size == size) {
-            g_pf.found++;
-            buf = e->buf;
-            e->buf = NULL;
-        }
+        g_pf.found++;
+        buf = e->buf;
+        *size = e->size;
+        e->buf = NULL;
         pf_drop(e);
         return buf;
     }
@@ -419,9 +416,9 @@ static uint8_t *pf_claim(PfEnt *e, uint32_t size)
 }
 
 /* For a load: the pack entry of key if the thread has read it (the caller
-   frees it), after waiting for a read that has begun. NULL: the caller
+   frees it; *size bytes), after waiting for a read that has begun. NULL: the caller
    reads. */
-static uint8_t *pf_take(uint64_t key, uint32_t size)
+static uint8_t *pf_take(uint64_t key, uint32_t *size)
 {
     if (!g_pf.up) {
         return NULL;

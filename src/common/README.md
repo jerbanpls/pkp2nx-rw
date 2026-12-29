@@ -26,6 +26,7 @@ settings app all build from it, and so do the tests on the PC.
 | | `yuv.c` | frame size of VP8 and VP9 key frames; I420, NV12 and RGBA conversion (NEON on the console) |
 | Basics | `commit.c` | which chunks of the lazy heap have memory, their holes and zero scans |
 | | `codec.c` | LZ4 blocks and SHA-256 (in hardware on the console) |
+| | `smallpack.c` | shaders of a small pack, unpacked with zstd |
 | | `log.c` | a log ring without locks: all threads write, one empties it |
 | | `util.c` | strings and formatting without a C library, and the yield of spinlocks |
 

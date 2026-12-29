@@ -60,7 +60,7 @@ jobs:
           apt-get install -y --no-install-recommends \
             bison ca-certificates cmake flex g++ git make meson ninja-build patch python3-mako
           lacking=""
-          for package in deko3d uam switch-glm; do
+          for package in deko3d uam switch-glm switch-libzstd; do
             dkp-pacman -Q "$package" >/dev/null 2>&1 || lacking="$lacking $package"
           done
           [ -z "$lacking" ] || dkp-pacman -Sy --noconfirm $lacking

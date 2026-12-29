@@ -18,13 +18,33 @@
 #define O2N_PACK_PARTS    8         /* files at most, without the fix pack */
 #define O2N_PACK_MAX      (1u << 20) /* shaders in a file; more means that it is damaged */
 
+/* A small pack takes about a quarter of the space. Behind the head comes O2nPackShared, then
+   the index. Shaders that are the same byte for byte are in the file once, so entries of the
+   index may name the same place. Each is a zstd frame with its size and a checksum, made with
+   the shared words as a raw dictionary, and its code is in another order: for the whole groups
+   of O2N_PACK_CODE_GROUP bytes, which are a scheduling word and three instructions of 8 bytes,
+   first all scheduling words, then the low 2 bytes of all instructions (their registers), then
+   the other 6 of each. What does not fill a group stays behind them. src/common/smallpack.c
+   unpacks it. */
+#define O2N_PACK_MAGIC_SMALL "PKPSHPK2"
+#define O2N_PACK_CODE_GROUP  32u
+#define O2N_PACK_SHADER_MAX  (16u << 20) /* unpacked; more means that it is damaged */
+#define O2N_PACK_SHARED_MAX  (4u << 20)
+
 /* The pack starts with this, the index follows, sorted by key. */
 typedef struct {
-    char magic[8];              /* O2N_PACK_MAGIC */
+    char magic[8];              /* O2N_PACK_MAGIC or O2N_PACK_MAGIC_SMALL */
     uint32_t count;             /* shaders */
     uint32_t gfx_scratch;       /* scratch per warp of graphics stages */
 } O2nPackHeader;
 _Static_assert(sizeof(O2nPackHeader) == 16, "the head of a pack");
+
+/* A small pack's shared words: shaders as they are packed, one behind the other. */
+typedef struct {
+    uint32_t off;               /* from the file's start */
+    uint32_t size;              /* 0: none */
+} O2nPackShared;
+_Static_assert(sizeof(O2nPackShared) == 8, "the place of a small pack's shared words");
 
 /* set in gfx_scratch when the pack states it */
 #define O2N_PACK_SCRATCH_SET (1u << 31)
@@ -32,7 +52,7 @@ _Static_assert(sizeof(O2nPackHeader) == 16, "the head of a pack");
 typedef struct {
     uint64_t key;               /* of the game's shader */
     uint32_t off;               /* the entry, from the file's start */
-    uint32_t size;
+    uint32_t size;              /* in the file */
 } O2nPackIndex;
 _Static_assert(sizeof(O2nPackIndex) == 16, "an index entry of a pack");
 
@@ -125,3 +145,11 @@ typedef struct {
     uint32_t program_count;     /* 1 in a pack */
 } O2nDkshHeader;
 _Static_assert(sizeof(O2nDkshHeader) == 24, "the head of a DKSH file");
+
+/* Where the DKSH file of an entry begins: behind its lists, on 8 bytes. */
+static inline uint32_t o2n_pack_module_at(const O2nPackEntry *e)
+{
+    const uint32_t binds = (uint32_t)e->ncbuf + e->ntex + e->nimg + e->nsbuf;
+    const uint32_t lists = 2 * binds + (uint32_t)(e->nc2tex * sizeof(O2nPackC2Tex));
+    return ((uint32_t)sizeof(*e) + lists + 7) & ~7u;
+}
