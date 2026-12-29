@@ -18,7 +18,7 @@ class GameModsTest(unittest.TestCase):
             subprocess.run(["cc", "-std=gnu11", "-I", ROOT / "include", "-c", *C_FILES], cwd=root, check=True)
             subprocess.run(["c++", "-std=c++20", "-Wall", "-Wextra", "-Wno-unused-parameter", "-I", ROOT / "include", "-I", MODS,
                             *sources, *root.glob("*.o"), "-o", root / "mods"], check=True)
-            subprocess.run([root / "mods", root / "settings"], cwd=root, check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([root / "mods", root / "settings"], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
 
     def test_craft_range_and_refill_pp(self):
         self.run_program(ROOT / "tests/game_mods.cpp", MODS / "mods/pkp_craft_range.cpp")
@@ -29,6 +29,12 @@ class GameModsTest(unittest.TestCase):
     def test_settings_tabs(self):
         self.run_program(ROOT / "tests/skip_build_settings.cpp", MODS / "pkp_settings.cpp", MODS / "ui/pkp_options_mods.cpp",
                          MODS / "ui/pkp_options_items.cpp")
+
+    def test_time_tab(self):
+        self.run_program(ROOT / "tests/time_tab.cpp", MODS / "pkp_settings.cpp", MODS / "ui/pkp_options_time.cpp", MODS / "ui/pkp_time.cpp")
+
+    def test_options_tabs(self):
+        self.run_program(ROOT / "tests/options_tabs.cpp")
 
 
 if __name__ == "__main__":

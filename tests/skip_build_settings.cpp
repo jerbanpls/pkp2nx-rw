@@ -354,7 +354,8 @@ int main(int argc, char** argv) {
     };
     auto value_in = [&](TabModel& m, int k) { static char b[64]; return std::string(m.value_text(k, m.cur[k], b, sizeof b)); };
 
-    // Mods without the Testing rows: 9 rows, 11 with Box tabs on, both without a Page row (11 fit).
+    // Mods without the Testing rows: 9 rows on one page. Box tabs on makes 11, more than kMaxRows (10): two pages, and the switch and the
+    // two rows it shows stay together on the page on screen.
     {
         tab.open(nullptr);
         assert(std::strcmp(tab.label(0), "Page") && tab.count() == 9);
@@ -364,7 +365,10 @@ int main(int argc, char** argv) {
         tab.cur[bt] = 1;
         tab.store();
         options_detail::pick_keep(tab, bt, 1);
-        assert(std::strcmp(tab.label(0), "Page") && tab.count() == 11);
+        assert(!std::strcmp(tab.label(0), "Page") && tab.shape(0).hi == 1 && tab.cur[0] == 0 && tab.count() == 10);
+        assert(!std::strcmp(tab.label(bt + 1), "Box tabs") && !std::strcmp(tab.label(bt + 2), "Box tab pages") &&
+               !std::strcmp(tab.label(bt + 3), "Big box tabs") && tab.cur[bt + 1] == 1);
+        assert(find("Crafting range") == 1 && find("Skip the title") == 2 && tab.count() == 3);
         assert(find("Finish crafting now") < 0 && find("Auto-stack") < 0 && find("Building time skip") < 0);   // Testing tab
         tab.revert();
         tab.open(nullptr);
@@ -901,9 +905,9 @@ int main(int argc, char** argv) {
             cj.revert();
             tj.open(c); check(tj, "Testing");
             flip(tj, "Testing features", 1); tj.shown(c); check(tj, "Testing");
-            assert(tj.count() == (pass ? 11 : 9));   // page 1: Page, 7 rows, then Item list, Item to add, Add count (or one "why" row)
-            tj.store(); tj.pick(0, 1); check(tj, "Testing");   // page 2: Page, 7 rows, the add rows
-            assert(tj.count() == (pass ? 11 : 9));
+            assert(tj.count() == (pass ? 10 : 8));   // page 1: Page, 6 rows, then Item list, Item to add, Add count (or one "why" row)
+            tj.store(); tj.pick(0, 1); check(tj, "Testing");   // page 2: Page, 6 rows, the add rows
+            assert(tj.count() == (pass ? 10 : 8));
             tj.store(); tj.pick(0, 0);
             flip(tj, "Testing features", 0); check(tj, "Testing");
             assert(tj.count() == 1);

@@ -83,16 +83,18 @@ constexpr uint8_t kFirstId = 0x25;
 // (V1, 2026-12-18: the Time tab's Time zone row sat there and was missing). That slot is the screen's dirty slot, never a row; a
 // model's rows never use it. Slots 1 and 2 (ids 0x26 and 0x27) are the game's handy bag and graphics quality options: the screen
 // takes their texts (kDescFixed) and the handy bag switch's shown value from the game's own settings, not from the value vector
-// (the Cheats tab's Item editor switch, then row 2, stayed "Off" while on; issue #1). No row uses them either:
-// a model's rows 0..10 (kMaxRows) use slots 0, 3..5 and 7..13 (row_of_slot / slot_of_row).
+// (the Cheats tab's Item editor switch, then row 2, stayed "Off" while on; issue #1). No row uses them either: a model's rows
+// (kMaxRows) use the slots left, in order (row_of_slot / slot_of_row).
 constexpr int kScreenDirty = 6;
 // Slot 5 (id 0x2a) shows as a row, but the screen leaves it out of its value vector (3.0.0 0x1120210) and draws the game's own value
 // for it (0x1123f18): its value lives in the model alone (hook_store, hook_shown_value). Lite, 2026-12-22: auto-sort never saved.
 constexpr int kNoVector = 5;
-// Slot 1 (id 0x26, the handy bag switch) is the game's own row, shown once the player has a handy bag: its record, value and texts
-// stay the game's.
-constexpr int kGameSlot = 1;
-constexpr bool screen_slot(int slot) { return slot == 1 || slot == 2 || slot == kScreenDirty; }
+// The game's own rows: their records, values and texts stay the game's. Slot 1 (id 0x26) is the handy bag switch, shown once the player
+// has a handy bag. On 3.0.0 slots 2 and 3 (ids 0x27 and 0x28) are its Screen tab, Graphics and Lighting: our slots, older than that
+// version, had taken both, so the tab had no rows and was left out.
+constexpr bool kScreenTab = V300(true, false);
+constexpr bool game_slot(int slot) { return slot == 1 || (kScreenTab && (slot == 2 || slot == 3)); }
+constexpr bool screen_slot(int slot) { return game_slot(slot) || slot == 2 || slot == kScreenDirty; }
 constexpr int row_of_slot(int slot) {
     if (slot < 0 || slot >= kSlots || screen_slot(slot)) return -1;
     int row = 0;
@@ -104,22 +106,17 @@ constexpr int slot_of_row(int row) {
         if (row_of_slot(s) == row) return s;
     return -1;
 }
-static_assert(row_of_slot(0) == 0 && row_of_slot(1) == -1 && row_of_slot(2) == -1 && row_of_slot(3) == 1 &&
-              row_of_slot(6) == -1 && row_of_slot(7) == 4 && row_of_slot(kSlots - 1) == kMaxRows - 1);
-static_assert(slot_of_row(kMaxRows - 1) == kSlots - 1 && slot_of_row(1) == 3 && slot_of_row(kMaxRows) == -1);
+static_assert(row_of_slot(0) == 0 && row_of_slot(1) == -1 && row_of_slot(2) == -1 && row_of_slot(3) == (kScreenTab ? -1 : 1) &&
+              row_of_slot(6) == -1 && row_of_slot(7) == (kScreenTab ? 3 : 4) && row_of_slot(kSlots - 1) == kMaxRows - 1);
+static_assert(slot_of_row(kMaxRows - 1) == kSlots - 1 && slot_of_row(1) == (kScreenTab ? 4 : 3) && slot_of_row(kMaxRows) == -1);
 constexpr uint8_t kNoGroup = 0xee;            // a slot not used by the current tab
 constexpr uint8_t kFirstOrder = 40;           // after the game's own rows of the tab
 constexpr uint8_t kCellClass = 0x49;
 constexpr uint32_t kFirstCell = 0x62b;        // the bar's cell widgets, 16 of them
 constexpr uint32_t kGameOn = 0x88, kGameOff = 0x87, kOnSlot = 5, kOffSlot = 6;   // the Game tab's icon pair (our cells show it)
-constexpr int kGameTabs = 3;
-// 3.0.0 has a fourth tab of its own, Screen, before Sound (groups 1, 2, 4, 3; titles 32, 33, 77, 34); its one row is option 0x27, a slot
-// of ours. We show Game, Camera and Sound: the bar gets Sound's title and icon for our third tab, and its loop over kBarGameTabs cells
-// the Game tab's pair for the first of ours.
-constexpr int kBarGameTabs = V300(4, 3);
-constexpr int kSoundTab = 2, kBarSound = kBarGameTabs - 1;
-constexpr uint8_t kSoundTitle = 34;
-constexpr uint64_t kBarIconPairs = V300(0x2949e82ull, 0ull);   // the loop's table: {u16 on, u16 off} per tab, x20 = the current pair + 2
+// The game's own tabs, first in our list and in the game's order: Game, Camera, Screen (3.0.0 only), Sound. The bar gives them their
+// titles and icons.
+constexpr int kGameTabs = V300(4, 3);
 constexpr int kMaxTabs = 16;
 
 // ---- tabs ------------------------------------------------------------------------------------------------------------------------
@@ -130,7 +127,7 @@ struct Tab {
     TabModel* model;        // nullptr: none of our rows
 };
 
-// Filled when the feature installs (the models are functions of their files). Groups 1..3 are the game's; 13 is its Notes: ours 14..17.
+// Filled when the feature installs (the models are functions of their files). Groups 1..4 are the game's; 13 is its Notes: ours 14..17.
 Tab g_tab_list[kMaxTabs];
 int g_tabs = kGameTabs;
 
@@ -219,7 +216,7 @@ template <class F> void each_slot_element(F&& f) {
     for (uint64_t i = 0; i < n; ++i) {
         const uint64_t e = ptr + i * 12;
         const uint8_t id = rd<uint8_t>(e);
-        if (id >= kFirstId && id < kFirstId + kSlots && id != kFirstId + kGameSlot) f(id - kFirstId, e);
+        if (id >= kFirstId && id < kFirstId + kSlots && !game_slot(id - kFirstId)) f(id - kFirstId, e);
     }
 }
 
@@ -230,13 +227,16 @@ void vector_to_store() {
     m->store();
 }
 
-void store_to_vector() {
+// A change the vector does not show (another tab's) must still count when the game looks for changes, or leaving the screen would drop
+// it: the last slot then holds an original value that no row has. Not one of the slots the screen keeps: they are the game's own rows or
+// not in the vector. signal = false before the game commits or discards, which copies the original values into the rows.
+void store_to_vector(bool signal = true) {
     const bool other_tabs = has_changes(g.tab);
     const int *cur = cur_of(g.tab), *orig = orig_of(g.tab);
-    each_slot_element([other_tabs, cur, orig](int slot, uint64_t e) {
+    each_slot_element([other_tabs, signal, cur, orig](int slot, uint64_t e) {
         const int ri = row_of_slot(slot);
         wr<int>(e + 4, ri < 0 ? 0 : cur[ri]);
-        wr<int>(e + 8, ri < 0 ? (other_tabs ? 1 : 0) : orig[ri]);
+        wr<int>(e + 8, signal && other_tabs && slot == kSlots - 1 ? -1 : ri < 0 ? 0 : orig[ri]);
     });
     if (other_tabs) wr<uint8_t>(g.child + kDirty, 1);
 }
@@ -249,14 +249,12 @@ bool find_records(::Ctx* c) {
     if (t) t = call(c, rd<uint64_t>(rd<uint64_t>(t) + 0x38), t);
     if (!t) return false;
     for (int s = 0; s < kSlots; ++s) {
-        if (s == kGameSlot) continue;
+        if (game_slot(s)) continue;
         const uint64_t entry = call(c, rd<uint64_t>(rd<uint64_t>(t) + 0x30), t, kFirstId + s);
         const uint64_t rec = entry ? rd<uint64_t>(entry + 8) : 0;
         if (!rec || !mem::is_mapped(rec, 24)) return false;
         g.rec[s] = reinterpret_cast<uint8_t*>(rec);
     }
-    // The game's own graphics mode (0x27) and second Screen row (0x28) lose their records to our slots: what they were.
-    NXLOG_I(kTag, "the game's rows 0x27 and 0x28: tab group %u and %u, order %u and %u", g.rec[2][0x12], g.rec[3][0x12], g.rec[2][0x15], g.rec[3][0x15]);
     return true;
 }
 
@@ -285,7 +283,7 @@ int hook_open(::Ctx* c, uint64_t, void*) {
 
 int hook_option(::Ctx* c, uint64_t, void*) {
     const uint32_t id = c->x[1] & 0xff;
-    if (!g.active || id < kFirstId || id >= kFirstId + kSlots || id == kFirstId + kGameSlot) return 0;
+    if (!g.active || id < kFirstId || id >= kFirstId + kSlots || game_slot(static_cast<int>(id - kFirstId))) return 0;
     const int ri = row_of_slot(static_cast<int>(id - kFirstId));
     if (static_cast<uint32_t>(c->x[2]) == 1) wr<int>(c->x[3] + kItemValue, ri < 0 ? 0 : cur_of(g.tab)[ri]);
     return 1;                                        // mode 2 and 3: hook_commit applies every tab at once
@@ -318,7 +316,7 @@ int hook_commit(::Ctx* c, uint64_t, void*) {
         for (int t = 0; t < g_tabs; ++t)
             if (g_tab_list[t].model) g_tab_list[t].model->revert();
     }
-    store_to_vector();
+    store_to_vector(false);
     return 0;                                        // the game commits its own rows
 }
 
@@ -442,7 +440,7 @@ void hook_bar_list(::Ctx* c, uint64_t, void*) {
     if (!g.bar_extended) return;
     const uint64_t list = rd<uint64_t>(c->x[0] + 8);
     if (!list) return;
-    for (uint64_t i = kBarGameTabs; i < static_cast<uint64_t>(g_tabs); ++i) {   // the list's {ptr, size, capacity} of {u64 (index << 32 | 0x2f), u32 0}
+    for (uint64_t i = kGameTabs; i < static_cast<uint64_t>(g_tabs); ++i) {   // the list's {ptr, size, capacity} of {u64 (index << 32 | 0x2f), u32 0}
         const uint64_t size = rd<uint64_t>(list + 8);
         if (size == rd<uint64_t>(list + 0x10)) break;
         const uint64_t e = rd<uint64_t>(list) + size * 12;
@@ -455,16 +453,12 @@ void hook_bar_list(::Ctx* c, uint64_t, void*) {
 void hook_bar_state(::Ctx* c, uint64_t, void*) {
     if (!g.bar_extended) return;
     wr<uint8_t>(c->x[21] + 0xa4, static_cast<uint8_t>(g_tabs));
-    c->x[1] = rd<uint32_t>(c->x[9] + (g_tabs - 1) * 4);   // the game masks this index to its three tabs; its 16 entries are 17 - the tab count
+    c->x[1] = rd<uint32_t>(c->x[9] + (g_tabs - 1) * 4);   // the game masks this index to its own tabs; its 16 entries are 17 - the tab count
 }
 
-// The game sets the icons of its own three cells after this; our cells get the Game tab's pair (Switch port: no icon art of our own).
+// The game sets the icons of its own cells after this; our cells get the Game tab's pair (Switch port: no icon art of our own).
 void hook_bar_icons(::Ctx* c, uint64_t, void*) {
     if (!g.bar_extended) return;
-    if constexpr (kBarGameTabs > kGameTabs) {   // this runs before each cell (x27)
-        const int cell = static_cast<int>(c->x[27]);
-        if (cell >= kSoundTab) c->x[20] = g.base + kBarIconPairs + 4 * (cell == kSoundTab ? kBarSound : 0);
-    }
     const uint64_t bar = c->x[21];
     const uint64_t sp = guest::scratch(c, 0x100);   // Switch port: the class buffer and the calls' stack are in the scratch stack
     const uint64_t cls = sp + 0x10;
@@ -483,7 +477,6 @@ int hook_bar_title(::Ctx* c, uint64_t, void*) {
     const uint64_t ret = c->x[30] - g.base;
     if (!g.bar_extended || (ret != kBarTitleBuild && ret != kBarTitleChange && ret != kBarTitleChangeAlt)) return 0;
     const int tab = rd<int>(c->x[19] + 0xac);
-    if (tab == kSoundTab) c->x[1] = kSoundTitle;
     if (tab < kGameTabs || tab >= g_tabs) return 0;
     set_text(c, c->x[0], kTitleSlot, g_tab_list[tab].title);
     return 1;
@@ -570,6 +563,7 @@ void install(const FeatureInstall& in) {
     const auto tab = [](const Tab& t) { g_tab_list[g_tabs++] = t; };
     tab({nullptr, 1, nullptr});   // Game
     tab({nullptr, 2, nullptr});   // Camera
+    if (kScreenTab) tab({nullptr, 4, nullptr});   // Screen
     tab({nullptr, 3, nullptr});   // Sound
     if (all) tab({"Mods", 14, &mods_tab()});
     if (all) tab({"Cheats", 15, &cheats_tab()});   // the cheats and the item editor (was the Items tab's group)

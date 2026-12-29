@@ -50,6 +50,8 @@ For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
 
 ### Fixed in the Switch App and the Game
 
+- **The Game's Own Graphics Settings Are Back:** On game version 3.0.0, the game's **Settings** has its
+  **Screen** tab again, with Graphics Quality and Lighting Range. Our tabs were hiding it.
 - **Rare Crash While Loading:** Your Switch could take back memory that the game was just reading a file
   into, and the game closed.
 - **Error When Closing the App:** If you opened the app from its own icon on the HOME Menu, closing it

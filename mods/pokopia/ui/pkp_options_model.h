@@ -8,14 +8,15 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "core/pkp_game_version.h"
 #include "nxrt/ctx.h"
 
 namespace nxrt::games::pkp::options_detail {
 
 constexpr int kSlots = 14;                // free option ids (0x25..0x32) the tabs share
 constexpr int kDirtySlot = kSlots - 1;    // never shown: the game's dirty scan sees only the vector (see pkp_options.cpp)
-// Rows a tab can show: the 14 slots less the three the screen keeps for itself (ids 0x26, 0x27 and 0x2b; pkp_options.cpp).
-constexpr int kMaxRows = kSlots - 3;
+// Rows a tab can show: the 14 slots less those the game keeps for itself (ids 0x26, 0x27, 0x2b and, on 3.0.0, 0x28; pkp_options.cpp).
+constexpr int kMaxRows = kSlots - V300(4, 3);
 
 // The hook's Ctx while the screen draws a row's text (set around value_text by pkp_options.cpp), else null: a model that names items
 // reads the game's names with it. Game thread only.

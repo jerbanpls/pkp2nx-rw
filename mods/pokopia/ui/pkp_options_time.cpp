@@ -4,7 +4,7 @@
 // In-game Options, the Time tab (pkp_options_model.h). Switch port ("straightforward and easy to use"), events first:
 //   Back to real time   a button while the clock is shifted or a travel is pending ("Traveled" or "Picked" | "Use now"), else "Already real time"
 //   Game clock          read-only: "Console time" or "Travel to Dec 26, 2026, 12:00"; its note says to close Settings to apply
-//   Event page          only when the events need more than one page
+//   Page                only when the events and the date do not fit together: the events first, the date rows on the last page
 //   <events>            one button per built-in event (pkp_time.cpp builtin_events(), in parse_events' order); its value is its dates,
 //                       "Now" while it runs on the shown clock, "Picked" once chosen; picking sets its first day at 12:00 local
 //   Year .. Minute      a custom date: moving one means travelling there
@@ -44,7 +44,7 @@ constexpr int kCustom = 6;                    // Year, Month, Day, Hour, Minute,
 constexpr int kEventHour = 12;                // the hour of the day an event row sets (local, in the time zone)
 constexpr int kEventTurn = 5;                 // events run from 05:00 local on the first day to 04:59 on the last (official notices)
 constexpr int kMaxEvents = 12;
-constexpr int kPerPage = kMaxRows - kTop - kCustom - 1;   // event rows beside the Page row
+constexpr int kPerPage = kMaxRows - kTop - 1;   // event rows on a page, under the Page row
 constexpr int kDescLen = 200;
 constexpr int64_t kMinShift = 60;             // a smaller change of the offset is not worth a reload
 
@@ -81,7 +81,7 @@ class TimeTab final : public TabModel {
 public:
     constexpr TimeTab() = default;
 
-    int count() const override { return custom_first() + kCustom; }
+    int count() const override { return custom_first() + (date_shown() ? kCustom : 0); }
     Shape shape(int i) const override {
         if (i == 0) return something_to_reset() ? Shape{2, 0, 1, Use::Rows} : Shape{2, 0, 1, Use::ReadOnly};
         if (i == 1) return Shape{2, 0, 1, Use::ReadOnly};
@@ -93,7 +93,7 @@ public:
     const char* label(int i) const override {
         if (i == 0) return "Back to real time";
         if (i == 1) return "Game clock";
-        if (is_page(i)) return "Event page";
+        if (is_page(i)) return "Page";
         if (is_event(i)) return g_events[event_of(i)].name;
         return kCustomLabels[i - custom_first()];
     }
@@ -111,7 +111,7 @@ public:
                 return note;
             }
             if (!changed_clock()) {
-                if (!now_.travel) return "The game follows the console's date and time. Pick an event below, or set a custom date at the bottom.";
+                if (!now_.travel) return "The game follows the console's date and time. Pick an event below, or set a date of your own (on the last page, if there are pages).";
                 char* e = put_str(note, end, "The game runs on a time-travel clock (shown in ");
                 e = zone_into(e, end, now_.zone);
                 put_str(e, end, "). Back to real time, above, undoes it.");
@@ -123,7 +123,7 @@ public:
             put_str(e, end, ".");
             return note;
         }
-        if (is_page(i)) return "Move left or right to see the other events.";
+        if (is_page(i)) return "Move left or right to see the other events. The last page sets a date of your own.";
         if (is_event(i)) {
             const int k = event_of(i);
             if (k == now_.picked) {
@@ -332,6 +332,7 @@ private:
         if (paged()) cur[kTop] = orig[kTop] = page_;
         const int f = custom_first();
         const int v[kCustom] = {now_.year, now_.month, now_.day, now_.hour, now_.minute, now_.zone};
+        if (!date_shown()) return;
         for (int k = 0; k < kCustom; ++k) cur[f + k] = orig[f + k] = v[k];
     }
     // "Dec 26, 2026, 12:00" (+ " UTC-5" in target_into).
@@ -391,7 +392,8 @@ private:
         return v[0] * 10000 + v[1] * 100 + v[2];
     }
     static bool paged() { return g_event_n > kMaxRows - kTop - kCustom; }
-    static int pages() { return paged() ? (g_event_n + kPerPage - 1) / kPerPage : 1; }
+    static int pages() { return paged() ? (g_event_n + kPerPage - 1) / kPerPage + 1 : 1; }
+    bool date_shown() const { return !paged() || page_ == pages() - 1; }
     int page_rows() const {
         if (!paged()) return g_event_n;
         const int left = g_event_n - page_ * kPerPage;
