@@ -54,6 +54,8 @@ PROGRESS = (
      "shaders", "Part 3 of 3, second version: translating"),
     (_step_pattern(r"o2n_shbuild: second version: compiled (\d+) of (\d+)"), "compile",
      "sources", "Part 3 of 3, second version: compiling"),
+    (re.compile(r"o2n_shpack: packed (\d+) of (\d+)"), "pack", "shaders",
+     "Writing the shader pack"),
 )
 
 
@@ -336,9 +338,11 @@ def _build(folder, info):
     if _shaders_found(extract_dir) <= 0:
         raise core.Failure("no_shaders", "The extractor found no shaders in the dump.",
                            "Is it a whole dump of this game? Choose or extract it again.")
-    builder = tool_paths()[1]
+    _extractor, builder, python = tool_paths()
+    if not os.path.isfile(python):  # without its zstd the pack comes out plain
+        python = sys.executable
     run_tool(folder, "build", core.python_argv(
-        sys.executable, builder, "--profile", profiles.profile_dir(folder), "--pack", pack,
+        python, builder, "--profile", profiles.profile_dir(folder), "--pack", pack,
         *build_options(), extract_dir, build_dir), good=(0, PACK_WITHOUT_SOME))
     failed = _count_failed(build_dir)
     dumps.choose_pack(folder, "shader_pack", pack)
@@ -385,6 +389,46 @@ def cmd_job_run(args):
         raise
     finally:
         lock.release()
+
+
+def cmd_shrink_pack(args):
+    """Writes the game's finished pack again in its small form. No shader is
+    built. Stopped or failed, it leaves the pack as it was."""
+    core.usage(args, 1, "usage: shrink-pack <folder>")
+    folder = args[0]
+    info = profiles.game_info(folder)
+    pack = profiles.local_path(info, "shader_pack")
+    if not (pack and os.path.isfile(pack)):
+        raise core.Failure("no_pack", "There is no shader pack here to make smaller.",
+                           "Build the shader pack.")
+    python = tools.shader_python()
+    good, detail = tools.shader_python_problem(python)
+    if not good:
+        raise core.Failure("no_python", detail, tools.fix_for("shader_python"))
+    lock = work.JobLock(work.job_dir(folder))
+    os.makedirs(work.job_dir(folder), exist_ok=True)
+    if not lock.acquire(wait=LOCK_WAIT):  # a build would write the same file
+        raise core.Failure("running", _ALREADY)
+    try:
+        before = _pack_bytes(pack)
+        program = core.Running(core.python_argv(
+            python, core.repo_path("tools", "host", "o2n_shpack.py"), "--make-small", pack))
+        last = ""
+        for last in program:
+            now = _progress_of(last)
+            if now:
+                core.progress(*now[0], **now[1])
+            else:
+                core.say(last)
+        if program.code:
+            raise core.Failure("tool_failed", core.redact(last), core.SEE_ACTIVITY)
+        return {"pack": pack, "before": before, "after": _pack_bytes(pack)}
+    finally:
+        lock.release()
+
+
+def _pack_bytes(pack):
+    return sum(os.path.getsize(path) for path in core.sdftp().pack_parts(pack))
 
 
 # --- following and stopping it -------------------------------------------------------

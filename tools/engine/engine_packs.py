@@ -7,6 +7,7 @@ import sys
 
 import engine_copied as record
 import engine_core as core
+import engine_dumps as dumps
 import engine_profiles as profiles
 import engine_work as work
 
@@ -114,6 +115,16 @@ def chosen_pack_advice(folder, pack):
         return None
     return "Built before a shader compiler fix (%d shader%s): build it again." % (
         count, "s" if count != 1 else "")
+
+
+def can_shrink(info):
+    """Whether the game's pack is still in the plain form, four times the size."""
+    pack = profiles.local_path(info, "shader_pack")
+    try:
+        with open(pack or "", "rb") as f:
+            return f.read(8) == dumps.PLAIN_PACK
+    except OSError:
+        return False
 
 
 def pack_state(info, folder):

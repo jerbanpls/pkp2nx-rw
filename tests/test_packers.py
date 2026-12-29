@@ -13,12 +13,13 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/host"))
 import o2n_romfs_pack as romfs  # noqa: E402
+import o2n_packfile as packfile  # noqa: E402
 import o2n_shpack as shpack  # noqa: E402
 
 
 def module(fill):
     """A DKSH module: header, a program record at 24, code."""
-    head = struct.pack("<6I", shpack.DKSH_MAGIC, 24, 64, 64, 24, 1)
+    head = struct.pack("<6I", packfile.DKSH_MAGIC, 24, 64, 64, 24, 1)
     return head + bytes(24) + bytes([fill]) * (64 + 64 - 48)
 
 
@@ -44,9 +45,9 @@ class Packers(unittest.TestCase):
             whole = Path(pack).read_bytes()
             keep(keys[:1], 2)
             shpack.make_pack(pack, [str(self.dir)], 1 << 20, None, True)
-        self.assertEqual(sorted(shpack.all_shaders(pack)), keys)
+        self.assertEqual(sorted(packfile.all_shaders(pack)), keys)
         self.assertEqual(Path(pack).read_bytes(), whole)
-        fix = shpack.all_shaders(str(self.dir / shpack.FIX_NAME))
+        fix = packfile.all_shaders(str(self.dir / shpack.FIX_NAME))
         self.assertEqual(list(fix), keys[:1])
 
     def test_the_files_of_a_pack_change_together(self):
@@ -56,18 +57,18 @@ class Packers(unittest.TestCase):
         pack = str(self.dir / "shaders.pack")
         second = self.dir / "shaders.1.pack"
         with contextlib.redirect_stdout(io.StringIO()):
-            shpack.write_whole(pack, shaders(1), 7000)
+            packfile.write_whole(pack, shaders(1), 7000)
             before = {p.name: p.read_bytes() for p in self.dir.iterdir()}
             self.assertGreater(len(before), 1)
             # Stopped in the second file, cut at another shader, by a full drive.
             second.with_name(second.name + ".tmp").mkdir()
             with self.assertRaises(OSError):
-                shpack.write_whole(pack, shaders(2), 5000)
+                packfile.write_whole(pack, shaders(2), 5000)
             second.with_name(second.name + ".tmp").rmdir()
             self.assertEqual({p.name: p.read_bytes() for p in self.dir.iterdir()}, before)
-            shpack.write_whole(pack, shaders(2), 1 << 20)
+            packfile.write_whole(pack, shaders(2), 1 << 20)
         self.assertEqual([p.name for p in self.dir.iterdir()], ["shaders.pack"])
-        self.assertEqual(len(shpack.all_shaders(pack)), 20)
+        self.assertEqual(len(packfile.all_shaders(pack)), 20)
 
     def test_romfs_pack(self):
         src, out = self.dir / "romfs", self.dir / "pack"

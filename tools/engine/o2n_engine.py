@@ -163,6 +163,7 @@ COMMANDS = {
     "adopt-local": engine_dumps.cmd_adopt_local,
     "setup-python": engine_tools.cmd_setup_python,
     "shaders": engine_shaders.cmd_shaders,
+    "shrink-pack": engine_shaders.cmd_shrink_pack,
     "job-run": engine_shaders.cmd_job_run,
     "job-status": engine_shaders.cmd_job_status,
     "job-watch": engine_shaders.cmd_job_watch,

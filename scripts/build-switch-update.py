@@ -140,7 +140,7 @@ def reviewed_profile(dst, c, sk, meta, game, evidence, kit):
             start = stream.read(4096)
             stream.seek(max(0, size - 4096))
             end = stream.read(4096)
-        require(i >= 9 or start[:8] == b"O2NSHPK1", "Unexpected shader pack")
+        require(i >= 9 or start[:8] in (b"O2NSHPK1", b"PKPSHPK2"), "Unexpected shader pack")
         lines.append(f"{size} " + hashlib.sha256(start + end).hexdigest())
     body = ("\n".join(lines) + "\n").encode()
     dst.mkdir(exist_ok=True, parents=True)

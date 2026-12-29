@@ -132,6 +132,7 @@ def cmd_state(args):
     shaders = steps.add("shaders", "Build the shader pack", good, detail,
                         shader_job.BUILD_NEEDS)
     shaders["failed"] = failed
+    shaders["can_shrink"] = packs.can_shrink(info)
     shaders["waits"] = ["modules"] if modules_missing else []  # shaders refuses without
     upcoming = steps.next()
     movies = movie.movies_state(info, folder)

@@ -232,20 +232,22 @@ def _requested(pm, pairs):
     return wanted
 
 
-PACKS = {"shader_pack": (b"O2NSHPK1", "a shader pack"), "movie_pack": (b"O2NROVL1", "a movie pack")}
+PLAIN_PACK, SMALL_PACK = b"O2NSHPK1", b"PKPSHPK2"  # include/o2n/nvn_pack.h
+PACKS = {"shader_pack": ((PLAIN_PACK, SMALL_PACK), "a shader pack"),
+         "movie_pack": ((b"O2NROVL1",), "a movie pack")}
 
 
 def _check_pack(key, path):
     """Any file can be chosen in the dialog; only a pack may be kept."""
-    magic, what = PACKS[key]
+    magics, what = PACKS[key]
     if not path or not os.path.isfile(path):
         return  # none, or on a drive that is not connected now
     try:
         with open(path, "rb") as f:
-            head = f.read(len(magic))
+            head = f.read(len(magics[0]))
     except OSError as e:
         raise core.Failure("bad_pack", "cannot read %s (%s)" % (path, e.strerror))
-    if head != magic:
+    if head not in magics:
         raise core.Failure("bad_pack", "%s is not %s." % (os.path.basename(path), what),
                            "Choose the .pack file that PKP2NX built.")
 
