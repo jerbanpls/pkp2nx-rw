@@ -28,6 +28,8 @@ PKP_FEATURE(kItemEditFeature)
 PKP_FEATURE(kCraftFeature)
 PKP_FEATURE(kBoxTabsFeature)
 PKP_FEATURE(kCraftRangeFeature)
+PKP_FEATURE(kCheatersChestFeature)
+PKP_FEATURE(kRescueFeature)
 PKP_FEATURE(kCheatsFeature)
 PKP_FEATURE(kOptionsFeature)
 PKP_FEATURE(kLinkInteractFeature)
@@ -57,7 +59,7 @@ constexpr uint8_t kMain300[16] = {0x24, 0xb7, 0xf2, 0x79, 0x35, 0x53, 0xd9, 0xd2
 // sort: both hook the bag's screen, and the box tabs look at the game's own code there first.
 const Feature* const kFeatures[] = {
     &key_guide::kKeyGuideFeature, &kJumpFeature, &kAimFeature, &kBoxTabsFeature, &kSortFeature, &kSaveNowFeature, &kItemEditFeature,
-    &kCraftFeature, &kCraftRangeFeature, &kCheatsFeature, &kLinkInteractFeature, &kNetBannerFeature, &kHttpFeature, &skip_build::kSkipBuildFeature, &finish_craft::kFinishCraftFeature, &title_continue::kTitleContinueFeature, &text_speed::kTextSpeedFeature, &kWalkSpeedFeature, &day_length::kDayLengthFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
+    &kCraftFeature, &kCraftRangeFeature, &kCheatersChestFeature, &kRescueFeature, &kCheatsFeature, &kLinkInteractFeature, &kNetBannerFeature, &kHttpFeature, &skip_build::kSkipBuildFeature, &finish_craft::kFinishCraftFeature, &title_continue::kTitleContinueFeature, &text_speed::kTextSpeedFeature, &kWalkSpeedFeature, &day_length::kDayLengthFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
 };
 constexpr size_t kCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
 

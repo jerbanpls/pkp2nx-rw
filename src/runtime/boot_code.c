@@ -817,6 +817,7 @@ static bool change_code(void)
     const O2nModuleLayout *main_module = module_named("main");
     if (main_module) {
         o2n_mods_boot(boot_image(main_module), text_size(main_module), module_addr(main_module),
+                      main_module->hdr.seg[1].mem_off, main_module->hdr.seg[1].size,
                       main_module->hdr.module_id, g_boot.dir, &g_t);
     }
     vibration_mode();

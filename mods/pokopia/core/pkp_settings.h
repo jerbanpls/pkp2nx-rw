@@ -33,6 +33,8 @@ enum class Key : uint8_t {
     DayLength,           // Longer days (Testing tab): the in-game day's length in percent of a normal one, 100 = the game's own
     TitleSkip,           // the first title screen after the start continues the save with no press
     SaveNowAtOnce,       // the Save prompt saves with no question first
+    CheatersChest,       // Testing tab: a storage box from the shop with the same items in every town
+    GoHome,              // Testing tab: L + R + ZL + ZR held goes home, for a player who is stuck
     HideModTabs,         // no Mods, Cheats and Testing tabs in the game's Settings; set outside the game (no row), read at the start
     Count,
 };

@@ -36,6 +36,7 @@ static struct {
     uint64_t addr;
     O2nRewriteTarget *t;
     uint32_t failed;
+    uint32_t ro_off, ro_size;
 } g_boot;
 
 static Thread g_bg;
@@ -214,6 +215,20 @@ static uint32_t host_main_word(uint32_t off) {
     return o2n_rd32(g_boot.img + off);
 }
 
+static bool host_data(uint32_t off, const void *was, const void *now, uint32_t size, const char *name) {
+    if (!g_boot.img || off < g_boot.ro_off || size > g_boot.ro_size || off - g_boot.ro_off > g_boot.ro_size - size) {
+        O2N_ERR("mods: %s main+0x%x: not in main's read-only data", name, off);
+        return false;
+    }
+    if (memcmp(g_boot.img + off, was, size) != 0) {
+        O2N_ERR("mods: %s main+0x%x: other bytes than expected there: left out", name, off);
+        return false;
+    }
+    memcpy(g_boot.img + off, now, size);
+    O2N_INFO("mods: %s main+0x%x: %u bytes of data set", name, off, size);
+    return true;
+}
+
 static bool host_hook(uint32_t off, uint32_t word, O2nModHandler fn, void *user, const char *name) {
     const char *what = name ? name : "hook";
     if (g_nmods >= O2N_MOD_HOOK_MAX) {
@@ -272,9 +287,12 @@ void o2n_mods_set_cloud(const char *host, uint16_t port) {
 }
 
 int o2n_mods_boot(uint8_t *img, uint64_t text_size, uint64_t img_addr,
+                  uint32_t ro_off, uint32_t ro_size,
                   const uint8_t *build_id, const char *game_dir,
                   O2nRewriteTarget *t) {
     g_boot.img = img;
+    g_boot.ro_off = ro_off;
+    g_boot.ro_size = ro_size;
     g_boot.text = text_size;
     g_boot.addr = img_addr;
     g_boot.t = t;
@@ -290,6 +308,7 @@ int o2n_mods_boot(uint8_t *img, uint64_t text_size, uint64_t img_addr,
     host.readable = host_readable;
     host.pad_buttons = host_pad_buttons;
     host.main_word = host_main_word;
+    host.data = host_data;
     host.clock_offset = o2n_s2_clock_offset;
     host.set_clock_offset = o2n_s2_set_clock_offset;
     host.console_time = o2n_s2_console_now;
