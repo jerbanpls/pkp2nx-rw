@@ -385,6 +385,34 @@ class Writing(WindowsUsb):
                     self.put(card, self.local(b"new"), ROOT_NEW + "/a.bin")
                 self.assertEqual({p.name: p.read_bytes() for p in here.iterdir()}, {"a.bin": b"new"})
 
+    def test_a_file_stuck_at_its_first_byte_has_one_more_try(self):
+        card, here = self.ready()
+        stuck = FAILED, "", "cannot write the file on the device (0x80070079)"
+        for times, moved, words, tries in ((1, 0, None, 2), (2, 0, "stopped answering. Close the", 2),
+                                           (1, 4, "stopped answering. Close the", 1)):
+            answers, ask = [stuck] * times, card.ask
+            self.helper.asked.clear()
+
+            def once(operation, *args, answers=answers, ask=ask, moved=moved, **options):
+                if operation != "put" or not answers:
+                    return ask(operation, *args, **options)
+                if moved:
+                    options["sent"](moved)
+                self.helper.instead["put"] = answers.pop()
+                try:
+                    return ask(operation, *args, **options)
+                finally:
+                    self.helper.instead.pop("put", None)
+            with self.subTest(times=times, moved=moved), mock.patch.object(card, "ask", once):
+                data = b"new" * (times + moved)
+                if words:
+                    with self.refuses(words):
+                        self.put(card, self.local(data), ROOT_NEW + "/a.bin")
+                else:
+                    self.put(card, self.local(data), ROOT_NEW + "/a.bin")
+                    self.assertEqual([p.name for p in here.iterdir()], ["a.bin"])
+                self.assertEqual(self.helper.operations().count("put"), tries)
+
     def test_what_cut_copies_left_goes(self):
         card, here = self.ready()
         for name in "a.bin", "a.bin.part", "a.bin.2.part", "a.bin.old", "b.bin.part":

@@ -36,6 +36,10 @@ class PutFailed(CardError):
     """The console did not take a file."""
 
 
+class PutStuck(PutFailed):
+    """The console took the name of a file and then nothing more."""
+
+
 def win_mtp_helper(repo=None):
     """Where the helper is, in this checkout or in `repo`."""
     if not repo:
@@ -144,7 +148,8 @@ class WindowsWay(WholeFileWay):
         if status:
             why = "".join(said).strip() or "helper exited %s" % status
             if NO_ANSWER in why:
-                raise failed("the console's USB app stopped answering. %s" % OPEN_AGAIN)
+                raise failed("the console's USB app stopped answering. %s" % OPEN_AGAIN,
+                             PutStuck if operation == "put" else CardError)
             raise failed(why,
                          PutFailed if operation == "put" and status == 1 else CardError)
         return answer
@@ -227,8 +232,10 @@ class WindowsWay(WholeFileWay):
     def _put(self, local, path, *rest):
         """Under another name when the console refuses the half file's: its USB
         app may still hold the one of a copy that was stopped, and does not
-        list it."""
+        list it. A file that got stuck before its first byte has one more try:
+        Windows takes a minute and a half to give up on each."""
         path = self.owned(path)
+        stuck = False
         try:
             for turn in TURNS:
                 self.turn, self.moved = turn, 0
@@ -238,6 +245,12 @@ class WindowsWay(WholeFileWay):
                     self.names.pop(posixpath.dirname(path), None)
                     if self.moved >= TAKEN:
                         raise
+                    if isinstance(e, PutStuck):
+                        if stuck or self.moved or turn == TURNS[-1]:
+                            raise
+                        stuck = True
+                        print("  the console's USB app took no data; trying once more", flush=True)
+                        continue
                     if turn == TURNS[-1]:
                         raise CardError("%s. %s" % (str(e).rstrip("."), OPEN_AGAIN)) from e
                     print("  %s; trying another name" % e, flush=True)
