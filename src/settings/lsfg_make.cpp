@@ -41,11 +41,16 @@ bool there(const fs::path& path)
     return fs::exists(path, e);
 }
 
-bool clear(const fs::path& path)
+// A file or a folder with all in it. remove_all alone leaves a file where it is on the console.
+bool clear(const fs::path& path, const Say& say)
 {
     std::error_code e;
-    fs::remove_all(path, e);
-    return !there(path);
+    if (!fs::remove(path, e))
+        fs::remove_all(path, e);
+    if (!there(path))
+        return true;
+    say(path.string() + " could not be deleted: " + e.message());
+    return false;
 }
 
 bool shift(const fs::path& from, const fs::path& to)
@@ -80,16 +85,16 @@ void putRight(const Around& at, const Say& say)
         return;
     const bool keep = complete(at.now);
     say(keep ? "a swap was cut off: the new files stay" : "a swap was cut off: the old files come back");
-    if (keep ? clear(at.old) : !there(at.old) || (clear(at.now) && shift(at.old, at.now)))
-        clear(at.journal);
+    if (keep ? clear(at.old, say) : !there(at.old) || (clear(at.now, say) && shift(at.old, at.now)))
+        clear(at.journal, say);
 }
 
 // The new files take the place of the old ones, or everything is as before.
-bool swapIn(const Around& at)
+bool swapIn(const Around& at, const Say& say)
 {
     if (!there(at.now))
         return shift(at.fresh, at.now);
-    std::FILE* const note = clear(at.old) ? std::fopen(at.journal.string().c_str(), "wb") : nullptr;
+    std::FILE* const note = clear(at.old, say) ? std::fopen(at.journal.string().c_str(), "wb") : nullptr;
     if (!note)
         return false;
     std::fputs("promoting\n", note);
@@ -103,8 +108,8 @@ bool swapIn(const Around& at)
             return false; // the journal stays, for putRight
     }
     o2n_ui_card_flush();
-    clear(at.old);
-    clear(at.journal);
+    clear(at.old, say);
+    clear(at.journal, say);
     return good;
 }
 
@@ -192,7 +197,7 @@ Failure work(const std::vector<std::string>& dlls, const Around& at, Progress& p
         detail = "it cannot be read";
         return Failure::WrongFile;
     }
-    if (!clear(at.fresh))
+    if (!clear(at.fresh, say))
     {
         detail = "old " + at.fresh.string() + " stays";
         return Failure::Write;
@@ -202,7 +207,7 @@ Failure work(const std::vector<std::string>& dlls, const Around& at, Progress& p
         return failure;
     if (progress.cancel)
         return Failure::Cancelled;
-    if (swapIn(at))
+    if (swapIn(at, say))
         return Failure::None;
     detail = "the folders could not change places";
     return Failure::Write;
@@ -244,7 +249,7 @@ Outcome o2n::lsfg::make(const Places& places, Progress& progress, const Say& say
                       folderWords(places.dlls.front()) + " on the SD card, then try again.");
     }
     if (failure != Failure::None)
-        clear(at.fresh);
+        clear(at.fresh, say);
     const std::chrono::duration<double> took = std::chrono::steady_clock::now() - begun;
     char numbers[96];
     std::snprintf(numbers, sizeof(numbers), "%u shaders, %.1f seconds, least free memory %llu MB",
