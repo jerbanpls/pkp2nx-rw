@@ -549,6 +549,23 @@ void gui::checkMovies(const GameState& g)
     }
 }
 
+// What a game needs copied depends on the card that is there: its state is read anew.
+void gui::testConnection()
+{
+    startTask("card", { "card" }, [](const Task& t) {
+        std::set<std::string> games;
+        for (const auto& part : t.result["dropped"].members()) {
+            games.insert(part.first);
+        }
+        for (const json::Value& other : t.result["other_card"].list()) {
+            games.insert(other.str());
+        }
+        for (const std::string& folder : games) {
+            refreshGame(folder);
+        }
+    });
+}
+
 bool gui::onOtherCard(const std::string& folder)
 {
     const Task& card = task("card");

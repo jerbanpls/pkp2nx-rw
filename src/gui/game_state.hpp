@@ -125,6 +125,9 @@ struct CopyState
 // Whether the connection test, since the last copy, found a card that got none of it from here.
 bool onOtherCard(const std::string& folder);
 
+// Asks the engine whether the console answers, and which card it has.
+void testConnection();
+
 struct GameState
 {
     std::string folder;

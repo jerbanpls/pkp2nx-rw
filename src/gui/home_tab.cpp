@@ -187,7 +187,7 @@ Now notAnswering(const std::string& folder)
         if (again)
             startCopy(folder, "copy", false);
         else
-            startTask("card", {"card"});
+            testConnection();
     };
     Now now = wrong(cardLocked()                  ? "Your SD Card Is Locked"
                     : connectionWay() == "folder" ? "Your SD Card Isn't There"
@@ -258,7 +258,7 @@ Now copyNow(const GameState& g)
                     details(folder));
     const std::string say = !g.copy.any ? "Everything is ready."
                             : std::to_string(parts) + (parts == 1 ? " part" : " parts") +
-                                  (g.copy.stale.empty() ? " still to copy. It goes on where it stopped."
+                                  (g.copy.stale.empty() ? " still to copy. What your Switch has already is not sent again."
                                                         : " changed since the last copy.");
     return next("Put " + name + " on Your Switch", say,
                 {g.copy.title ? "Copy and Install" : "Copy",

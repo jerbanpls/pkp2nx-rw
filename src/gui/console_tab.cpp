@@ -4,6 +4,7 @@
 #include "connection.hpp"
 #include "desk.hpp"
 #include "engine.hpp"
+#include "game_state.hpp"
 #include "paths.hpp"
 #include "pick.hpp"
 #include "screens.hpp"
@@ -235,13 +236,7 @@ class ConsoleTab : public brls::Box
         auto* actRow = desk::hbox();
         actRow->setMarginTop(desk::gap::m);
         actRow->setMarginLeft(112.0f);
-        testBtn = desk::button("Test the Connection", desk::Kind::Primary, []() {
-            startTask("card", {"card"}, [](const Task& t) {
-                const auto& dropped = t.result["dropped"];
-                for (const auto& part : dropped.members())
-                    refreshGame(part.first);
-            });
-        });
+        testBtn = desk::button("Test the Connection", desk::Kind::Primary, testConnection);
         actRow->addView(testBtn);
         p->addView(actRow);
 
