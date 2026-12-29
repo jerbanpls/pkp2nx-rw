@@ -22,8 +22,9 @@ namespace
 
 constexpr uint64_t MB       = 1u << 20;
 constexpr uint64_t DLL_MOST = 256 * MB; // as DLL_MOST of tools/lsfg/options.hpp
-// Beside the DLL itself. A guess until it was measured on a console: watchMemory logs what was left.
-constexpr uint64_t MEMORY_NEEDED = 192 * MB;
+// Beside the DLL itself. On a console all of it took about 18 MB, with the DLL. The rest is for peaks
+// that watchMemory does not see: the compiler ends the app when it gets no memory.
+constexpr uint64_t MEMORY_NEEDED = 64 * MB;
 constexpr uint64_t ROOM_NEEDED   = 8 * MB; // on the card; the files are less than 1 MB
 
 // The names that the PC app uses too (_paths in scripts/o2n_lsfg_stage.py): either one puts

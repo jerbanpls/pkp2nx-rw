@@ -129,10 +129,15 @@ int main(int, char** argv)
 
     begin("little memory");
     writeCache(now, "old");
-    setenv("O2N_UI_MEMORY", "150", 1);
+    setenv("O2N_UI_MEMORY", "50", 1);
     CHECK(run().title == "Not Enough Memory");
     stands("old");
     CHECK(dllBytes == 0);
+
+    begin("as much memory as the Album gives");
+    setenv("O2N_UI_MEMORY", "200", 1);
+    CHECK(run().good);
+    stands("new");
 
     begin("a full card");
     writeCache(now, "old");
