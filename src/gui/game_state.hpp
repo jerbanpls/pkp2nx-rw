@@ -66,6 +66,7 @@ void fetchModules(const std::string& folder);
 void buildTitle(const std::string& folder);
 void encodeMovies(const std::string& folder);
 void buildPack(const std::string& folder); // the shader pack
+void shrinkPack(const std::string& folder); // the finished one, written again in its small form
 // Why the last Stop did not end the shader build, "" if it did or there was none.
 std::string buildGoesOn(const std::string& folder);
 void setWorkFolder(const std::string& path); // empty: the default. Not while shaders build

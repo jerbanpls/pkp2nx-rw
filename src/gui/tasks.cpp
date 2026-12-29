@@ -181,6 +181,7 @@ constexpr Work WORK[] = {
     {"remove-local:", "Removing files", false},
     {"nsp:", "A title build", false},
     {"movies:", "Re-encoding movies", false},
+    {"shrink:", "Making a shader pack smaller", false},
     {"nup:", "Extracting a NUP", false},
     {"build-app", "The build of PKP2NX", false},
     {"app-update", "Downloading the update", false},

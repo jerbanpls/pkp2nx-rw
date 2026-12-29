@@ -255,6 +255,11 @@ void gui::buildPack(const std::string& folder)
     }
 }
 
+void gui::shrinkPack(const std::string& folder)
+{
+    startTask("shrink:" + folder, { "shrink-pack", folder }, readAgain(folder));
+}
+
 std::string gui::buildGoesOn(const std::string& folder)
 {
     const Task& halt = task("stop:" + folder);
@@ -496,6 +501,12 @@ std::string gui::copiedText(const GameState& g, const std::string& key)
                     : " Install " + g.nsp() + (said("first_title") ? "" : " again") +
                           " on the console (from /switch/pkp2nx/install; /switch/ounce2nx/install on "
                           "older setups).";
+    }
+    if (said("pack_waits")) {
+        // The last copy's word counts: it may have sent what the one before it left.
+        const json::Value& from = result["pack_waits"].truthy() ? result : *before;
+        text += " The smaller shader pack was not sent; the one on the console goes on working. " +
+                from["pack_waits"].str();
     }
     if (said("icon_changed")) {
         text += " Icon changed: empty the icon cache (settings app, System), then restart the "

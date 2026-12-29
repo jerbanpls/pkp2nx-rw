@@ -1284,7 +1284,13 @@ class ShaderStep : public EngineStep
     std::string shownTask(const GameState&) const override
     {
         const std::string choice = choiceTask("shader_pack"), start = "shaders:" + folder;
-        return !choice.empty() ? choice : speaksFirst(start) ? start : ownTask;
+        if (!choice.empty()) {
+            return choice;
+        }
+        if (speaksFirst(start)) {
+            return start;
+        }
+        return latest({ ownTask, shrinkKey() });
     }
 
     void addActions() override
@@ -1297,6 +1303,7 @@ class ShaderStep : public EngineStep
                  [folder](const std::string& path) { picked(folder, "shader_pack", path); },
                  { "Shader Pack", "*.pack" });
         });
+        addAction("Make Smaller", Kind::Secondary, [folder = folder] { shrinkPack(folder); });
         // A build needs a drive with much room.
         workFolder = button("Work Folder…", Kind::Secondary, [folder = folder] {
             // The folder of all games: "work" is this game's own, deeper in it.
@@ -1323,6 +1330,13 @@ class ShaderStep : public EngineStep
                                                                      : "Build the Pack");
         actions[0]->setEnabled(!run.busy && !l.blocked && !l.rebuildWaits && !noModules);
         actions[1]->setEnabled(!run.busy); // a finished pack needs no tools
+        // A copy reads the pack, which would be another halfway.
+        l.want[2] = l.done && step["can_shrink"].truthy();
+        actions[2]->setEnabled(!run.busy && !buildingShaders() && !CopyKeys(folder).anyRunning());
+        if (run.ended && run.is("shrink:")) {
+            l.note = "Made smaller: " + decimalBytes(run.task.result["before"].num()) + " before, " +
+                     decimalBytes(run.task.result["after"].num()) + " now.";
+        }
         workFolder->setEnabled(!run.busy && !buildingShaders());
         if (noModules) {
             l.main = -1;
@@ -1357,12 +1371,14 @@ class ShaderStep : public EngineStep
                         " not in the pack after a failed build. build/failed.txt in the "
                         "work folder lists " + (lost == 1 ? "it." : "them.");
         }
-        if (run.busy) {
+        if (run.busy && !run.is("shrink:")) {
             lookAtBuild(l);
         }
     }
 
   private:
+    std::string shrinkKey() const { return "shrink:" + folder; }
+
     void lookAtBuild(Look& l) const
     {
         const Task& start = task("shaders:" + folder);
@@ -1681,12 +1697,16 @@ class CopyStep : public GameStep
         if (!l.blocked && card && !run.busy) {
             l.waits = "SD card busy.";
         }
+        const bool shrinks = running("shrink:" + folder);
+        if (!l.blocked && shrinks) {
+            l.waits = "The shader pack is being made smaller.";
+        }
         fillParts(g);
 
         // A changed pack or game.ini can go without a title. With all of it
         // copied the button stays on, for another SD card: the engine finds
         // out which one is in.
-        const bool free = !card && !l.blocked;
+        const bool free = !card && !l.blocked && !shrinks;
         actions[0]->setLabel(copy.any ? "Copy What Changed" : "Copy to the Console");
         actions[0]->setEnabled(free && copy.known && (title || copy.any || copy.sendable > 0));
         actions[1]->setEnabled(free && title && dump);
