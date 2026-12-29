@@ -17,6 +17,7 @@ PACK_FIX_NAME = "shaders.fix.pack"
 SBUF_NAME = "shaders.sbuf"
 GSFOLD_NAME = "shaders.gsfold"
 WARM_NAME = "shaders-warm.txt"
+RUNTIME_VERSION_NAME = "runtime-version.txt"  # in logs/ (include/o2n/version.h)
 MOVIES_NAME = "movies.pack"
 MODULE_DIR = "modules"
 DRAWDUMP_NAME = "drawdump.txt"

@@ -29,6 +29,7 @@ from card_ftp import FtpWay, connect_from_env  # noqa: E402
 from ftp_fixture import FtpCard  # noqa: E402
 from o2n_card import LocalCard  # noqa: E402
 from sdftp_edit import SETTINGS_KEYS  # noqa: E402
+from sdftp_game import SMALL_MAGIC  # noqa: E402
 from sdftp_remove import rm_allowed  # noqa: E402
 
 HOME = "/switch/pkp2nx"
@@ -402,6 +403,54 @@ class Folder(Case):
         self.write("repo/pack", new)
         card.put(str(local), HOME + "/pack", quiet=True, remade=True)
         self.assertEqual((self.sd / "switch/pkp2nx/pack").read_bytes(), new)
+
+    def small_pack(self, version, undo=False, runs=b"new"):
+        """What is on a card with a plain pack after a copy of a small one."""
+        game = "card%s/games/demo/" % HOME
+        code = "card/atmosphere/contents/0100000000abc000/exefs/main"
+        self.write(game + "shaders.pack", b"O2NSHPK1" + b"plain" * 9)
+        self.write(game + "shaders.1.pack", b"O2NSHPK1" + b"more" * 9)
+        self.write(code, b"\0" * 0x40 + runs.ljust(32, b"\0"))
+        if undo:
+            self.write(code + ".prev", b"before")
+        if version:
+            self.write(game + "logs/runtime-version.txt",
+                       "%s %s\n" % (version, b"new".ljust(8, b"\0").hex()))
+        with open(self.profile, "a") as f:
+            f.write("shader_pack = %s\n" % self.write("work/shaders.pack", SMALL_MAGIC + b"small" * 9))
+        code, said = self.sdftp("--via", self.sd, "push-pack", self.profile)
+        self.assertEqual(code, 0, said)
+        there = (self.on_card(HOME + "/games/demo/shaders.pack"),
+                 self.on_card(HOME + "/games/demo/shaders.1.pack"))
+        return there, said
+
+    def keeps(self, told, *args, **named):
+        there, said = self.small_pack(*args, **named)
+        self.assertEqual([p and p[:8] for p in there], [b"O2NSHPK1"] * 2, said)
+        self.assertIn(told, said)
+
+    def test_a_small_pack_goes_to_a_version_that_reads_it(self):
+        there, said = self.small_pack("PKP1.5-pre1")
+        self.assertEqual(there, (SMALL_MAGIC + b"small" * 9, None), said)
+
+    def test_a_small_pack_waits_for_a_newer_version(self):
+        self.keeps("from before PKP1.5", "PKP1.4.4")
+
+    def test_a_small_pack_waits_for_the_first_start(self):
+        self.keeps("start the game once", None)
+
+    def test_a_small_pack_waits_while_the_update_can_be_undone(self):
+        self.keeps("Keep This Update", "PKP1.5", undo=True)
+
+    def test_a_small_pack_waits_until_the_copied_version_has_run(self):
+        self.keeps("has not run yet", "PKP1.5", runs=b"newer")
+
+    def test_a_card_without_a_pack_gets_a_small_one_at_once(self):
+        with open(self.profile, "a") as f:
+            f.write("shader_pack = %s\n" % self.write("work/shaders.pack", SMALL_MAGIC + b"small"))
+        code, said = self.sdftp("--via", self.sd, "push-pack", self.profile)
+        self.assertEqual((code, self.on_card(HOME + "/games/demo/shaders.pack")),
+                         (0, SMALL_MAGIC + b"small"), said)
 
     def test_nothing_outside_the_folder(self):
         self.write("card/secret.txt", b"mine")

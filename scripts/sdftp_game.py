@@ -17,13 +17,15 @@ import o2n_profile
 import sdftp_checks as checks
 from card_core import CardError, digest, work_folder
 from sdftp_common import (GSFOLD_NAME, MOVIES_NAME, PACK_FIX_NAME, PACK_NAME, PACK_PART_FMT,
-                          PACK_PARTS, PARKED, RECEIPT_SUFFIX, SBUF_NAME, die, game_folder, local_path,
-                          read_profile)
+                          PACK_PARTS, PARKED, RECEIPT_SUFFIX, RUNTIME_VERSION_NAME, SBUF_NAME, die,
+                          game_folder, local_path, read_profile)
 
 # An ExeFS: what the runtime loads, in the order it goes.
 MODULES = ["main.npdm", "rtld", "main", *("subsdk%d" % n for n in range(10)), "sdk"]
 
 PACK_MAGIC = b"O2NSHPK1"
+SMALL_MAGIC = b"PKPSHPK2"  # a small pack (include/o2n/nvn_pack.h)
+SMALL_SINCE = (1, 5)       # the first version of the console's part that reads them
 MOVIES_MAGIC = b"O2NROVL1"
 
 
@@ -137,19 +139,23 @@ def pack_parts(pack):
 
 
 def need_pack(path):
+    """Whether the pack is a small one; stops for a file that is no pack."""
     with open(path, "rb") as f:
-        if f.read(len(PACK_MAGIC)) != PACK_MAGIC:
-            die("%s is not a shader pack" % path)
+        magic = f.read(len(PACK_MAGIC))
+    if magic not in (PACK_MAGIC, SMALL_MAGIC):
+        die("%s is not a shader pack" % path)
+    return magic == SMALL_MAGIC
 
 
 def pack_keys(path):
     """The shaders in a pack, by the keys of its index (nvn_pack.h): 16 bytes
-    each after a head of 16, the key first."""
+    each after a head of 16 (24 in a small pack), the key first."""
+    behind = 24 if need_pack(path) else 16
     with open(path, "rb") as f:
-        head = f.read(16)
-        if len(head) < 16 or not head.startswith(PACK_MAGIC):
-            die("%s is not a shader pack" % path)
-        count, = struct.unpack("<8xI4x", head)
+        head = f.read(behind)
+        if len(head) < behind:
+            die("%s is cut short: it ends inside its head" % path)
+        count, = struct.unpack_from("<8xI", head)
         index = f.read(count * 16)
     if len(index) < count * 16:
         die("%s is cut short: it ends inside its index" % path)
@@ -238,12 +244,43 @@ def push_fix(card, prof, required=False):
         print("  removed  %s (this computer has none)" % target)
 
 
+def small_pack_waits(card, prof):
+    """Why this card should keep its shader pack for now, or None. A version of
+    the console's part from before small packs draws nothing with one, and what
+    runs is known only from its last start. So the card gets a small pack once
+    a version that reads it has run, and cannot be undone any more. A card
+    without a pack gets it at once: the title comes with the same copy."""
+    folder = game_folder(card, prof)
+    if card.size("%s/%s" % (folder, PACK_NAME)) is None:
+        return None
+    first = "PKP%d.%d" % SMALL_SINCE
+    start = "Install the new version on the console, start the game once, then copy again."
+    said = (card.read(folder + "/logs/" + RUNTIME_VERSION_NAME) or b"").decode("utf-8", "replace")
+    found = re.fullmatch(r"\D*(\d+)\.(\d+)\S* ([0-9a-f]{16})\s*", said)
+    if not found or (int(found[1]), int(found[2])) < SMALL_SINCE:
+        return "The game on the console last ran with a version from before %s. %s" % (first, start)
+    code = "/atmosphere/contents/%016x/exefs/main" % prof["title_id"]
+    if card.size(code + ".prev") is not None or card.size(card.home + "/PKP2NX.nro.prev") is not None:
+        return ("The last update on the console can still be undone, and the version before may not "
+                "read the new pack. Select Keep This Update there (App Settings, Updates), then "
+                "copy again.")
+    module = card.read(code)
+    if module is not None and module[0x40:0x48].hex() != found[3]:
+        return "The version on the console has not run yet. " + start
+    return None
+
+
 def push_pack(card, prof, remade=False):
     """The shader pack with all that belongs to it. remade: not the one copied
     before. A shader made again can leave its size and most bytes as they were."""
     parts = pack_parts(os.path.expanduser(local_path(prof, "shader_pack")))
     names = [PACK_NAME] + [PACK_PART_FMT % n for n in range(1, PACK_PARTS)]
     folder = game_folder(card, prof)
+    if any([need_pack(path) for path in parts]):
+        card.pack_waits = small_pack_waits(card, prof)
+        if card.pack_waits:
+            print("  kept     %s/%s, which goes on working. %s" % (folder, PACK_NAME, card.pack_waits))
+            return
     for path, name in zip(parts, names):
         need_pack(path)
         card.put(path, "%s/%s" % (folder, name), remade=remade)

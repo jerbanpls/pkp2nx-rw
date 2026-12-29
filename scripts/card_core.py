@@ -172,6 +172,7 @@ class Card:
 
     label = ""
     verb = "copied"
+    pack_waits = None  # why the last copy left the card's shader pack (sdftp_game.py)
     checks = ("size + sampled sha256", "sha256")  # what a quick and a full check are called
 
     def locked(self):

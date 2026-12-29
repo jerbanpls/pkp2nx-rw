@@ -202,6 +202,7 @@ class _Push:
         self.before = record.read_copied(folder)
         # The title as copied before its file was removed on the card.
         self.removed_title = record.read_copied_doc(folder).get("removed_title")
+        self.pack_waits = None  # why the shader pack did not go
         self.sent = []  # card paths really sent, not found the same already
         self.todo = self.changed() if what == "changed" else [what]
         if what == "game" and any(p["id"] == "movies" and p["status"] == "removed"
@@ -271,9 +272,13 @@ class _Push:
             words = [self.place]
             if push in ("game", "pack") and self.pack_remade():
                 words.append("--remade")
+            card.pack_waits = None
             getattr(sd, PUSH[push])(card, words)
+            self.pack_waits = card.pack_waits or self.pack_waits
             dump = record.copied_dump(self.info)
-            record.write_copied(self.folder, now, PUSH_RECORDS[push],
+            # A pack that waits stays "changed": the next copy asks again.
+            parts = [part for part in PUSH_RECORDS[push] if part != "pack" or not card.pack_waits]
+            record.write_copied(self.folder, now, parts,
                                 {"title": {"icon": icon, "receipt": True}, "pack": {"dump": dump},
                                  "movies": {"dump": dump}})
         # The settings app goes with every copy (push game sends it itself):
@@ -293,6 +298,7 @@ class _Push:
         missing = [p["id"] for p in self.state() if p["status"] == "missing"]
         app = any(posixpath_base(path).startswith("PKP2NX.nro") for path in self.sent)
         return {"pushed": self.todo, "game": self.folder, "missing": missing,
+                "pack_waits": self.pack_waits or "",
                 "reinstall": title and not same, "settings_app": app,
                 "first_title": title and old is None,
                 # The settings app on the console can install the title.
