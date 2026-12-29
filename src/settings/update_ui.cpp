@@ -567,7 +567,8 @@ void tick() {
     alert("PC Needed", offer.reason);
   else
     confirm(string(offerTesting ? "Test build " : "Full release ") + offer.version +
-                (!offerTesting && string(O2N_VERSION).find("-pre") != string::npos ? " (replaces your test build)" : "") +
+                (olderVersion(offer.version, O2N_VERSION) ? " (older than your " O2N_VERSION ")"
+                 : !offerTesting && string(O2N_VERSION).find("-pre") != string::npos ? " (replaces your test build)" : "") +
                 "\n" + (offer.notes == offer.version ? "" : offer.notes + "\n") +
                 std::to_string((offer.app.size + offer.runtime.size + 1023) /
                                1024) +

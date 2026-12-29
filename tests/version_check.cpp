@@ -79,5 +79,10 @@ int main(int argc, char **argv) {
   ran(b);
   put(file, "PKP1.4 " + b + "\n");
   assert(note().empty());
+
+  // An offer that is older than the app says so.
+  assert(olderVersion("PKP1.4.3", app) && olderVersion("PKP1.2.1.1", "PKP1.2.2") && olderVersion("PKP1.9", "PKP1.10"));
+  assert(olderVersion("PKP1.5-pre2", app) && !olderVersion(app, "PKP1.5-pre2") && olderVersion(app, "PKP1.5.1-pre"));
+  assert(!olderVersion(app, app) && !olderVersion("PKP1.5.1", app) && !olderVersion("PKP2", app));
   std::cout << "VERSION_CHECK_PASS" << std::endl;
 }

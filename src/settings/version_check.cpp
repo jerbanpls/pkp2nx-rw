@@ -3,9 +3,12 @@
 
 #include "version_check.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <sys/stat.h>
+#include <vector>
 
 extern "C" {
 #include "o2n/version.h"
@@ -44,7 +47,23 @@ string buildOf(const string &nso) {
   return id;
 }
 
+// The numbers of a version, and last a 0 for a test build, a 1 for a release.
+std::vector<unsigned long> numbersOf(const string &version) {
+  std::vector<unsigned long> n;
+  const char *at = version.c_str() + std::min(version.find_first_of("0123456789"), version.size());
+  while (*at >= '0' && *at <= '9') {
+    char *end;
+    n.push_back(strtoul(at, &end, 10));
+    at = end + (*end == '.');
+  }
+  n.resize(6);
+  n.push_back(version.find("-pre") == string::npos);
+  return n;
+}
+
 } // namespace
+
+bool olderVersion(const string &a, const string &b) { return numbersOf(a) < numbersOf(b); }
 
 VersionCheck checkVersions(const Paths &p, const string &app) {
   VersionCheck r;

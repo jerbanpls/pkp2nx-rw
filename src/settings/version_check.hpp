@@ -21,4 +21,7 @@ VersionCheck checkVersions(const Paths &, const string &app);
 // is the one that releases are made for).
 string versionNote(const VersionCheck &, const string &app, bool updates);
 
+// Whether `a` came before `b` by its numbers: PKP1.4.3 before PKP1.5, and PKP1.5-pre2 before PKP1.5.
+bool olderVersion(const string &a, const string &b);
+
 } // namespace swupd
