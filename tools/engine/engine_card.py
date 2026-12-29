@@ -178,8 +178,6 @@ def changed_pushes(parts):
     todo = [push for part, push in _CHANGED_ORDER if status.get(part) in ("never", "changed")]
     if status.get("movies") == "removed":
         todo.append("unmovies")
-    if not todo and status.get("title") == "missing":
-        raise core.Failure("no_nsp", "The title is not built yet.", "Build the title first.")
     return todo
 
 
@@ -231,6 +229,15 @@ class _Push:
             self.todo = self.changed()
         if changed and "nsp" not in self.todo and self.receipt_missing(sd, card):
             self.todo.append("nsp")  # the title itself is found the same and not sent
+        # Only now: another card needs what the card before already has.
+        if changed and not self.todo and \
+                any(p["id"] == "title" and p["status"] == "missing" for p in self.state()):
+            raise core.Failure("no_nsp", "The title is not built yet.", "Build the title first.")
+        self.check_dump()
+
+    def check_dump(self):
+        if any(name in ("game", "code", "romfs") for name in self.todo):
+            profiles.refuse_wrong_dump(self.info)
 
     def receipt_missing(self, sd, card):
         """Whether the copied title is without its receipt: copied by an older
@@ -299,8 +306,7 @@ def cmd_push(args, via):
     if len(args) != 2 or args[1] not in (*PUSH, "changed"):
         raise core.Failure("usage", "usage: push <folder> <%s|changed>" % "|".join(PUSH))
     push = _Push(*args)
-    if any(name in ("game", "code", "romfs") for name in push.todo):
-        profiles.refuse_wrong_dump(push.info)
+    push.check_dump()
     with_card(via, push.copy)
     return push.answer()
 

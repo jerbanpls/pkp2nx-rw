@@ -167,6 +167,15 @@ class Changed(Case):
         shutil.rmtree(self.sd / "switch")
         self.assertEqual(self.run_engine("card")["other_card"], ["demo"])
 
+    def test_another_card_without_a_built_title(self):
+        (self.repo / "build/games/Demo.nsp").unlink()
+        self.assertEqual(self.run_engine("push", "demo", "changed", expect=False)["code"], "no_nsp")
+        shutil.rmtree(self.sd / "switch")
+        self.assertNotIn("nsp", self.run_engine("push", "demo", "changed")["pushed"])
+        self.assertEqual(self.run_engine("card")["other_card"], [])
+        copied = json.loads((self.repo / "games/demo/copied.json").read_text())
+        self.assertNotIn("title", copied["parts"])  # that one is on the card before
+
     def test_a_receipt_alone_is_no_title(self):
         (self.sd / INSTALL / "Demo.nsp").unlink()
         self.assertEqual(self.run_engine("card")["dropped"], {"demo": ["title"]})
