@@ -27,8 +27,9 @@ For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
 ### What's New
 
 - **Frame Generation Files on Your Switch:** Copy the Lossless.dll from your own copy of Lossless
-  Scaling to the SD card, then select **Extras → Experimental → Make the Files**. It took about 25
-  seconds on our Switch V2. [Steps](docs/settings.md#experimental-frame-generation-lsfg).
+  Scaling to the SD card, then select **Extras → Experimental → Make the Files**. Tested on our
+  Switch V1 and V2; on the V2 it took about 25 seconds.
+  [Steps](docs/settings.md#experimental-frame-generation-lsfg).
 
 ### Fixed in the Desktop App
 
