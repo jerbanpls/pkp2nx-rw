@@ -44,6 +44,9 @@ const O2nUiApp& runningApp();
 // The game that runs, or null: none, an app, or not known.
 const Game* runningGame();
 
+// How a game's last-summary.txt begins after it was closed on the HOME Menu (src/runtime/boot.c).
+inline constexpr char NO_LAST_WORD[] = "Game entered but the runtime did not write a final report";
+
 // ---- The SD card and the logs ----
 
 // A path in the PKP2NX folder.

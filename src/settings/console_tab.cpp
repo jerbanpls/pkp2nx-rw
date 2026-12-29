@@ -129,7 +129,7 @@ class SystemPage : public Page
         const bool any = lastRun(summary, dir) && !summary.empty();
         // What boot.c leaves behind before the game takes over. Closing it from the HOME Menu, as
         // most players do, ends that way too.
-        const std::string left = "Game entered but the runtime did not write a final report";
+        const std::string left = NO_LAST_WORD;
         if (!summary.compare(0, left.size(), left))
         {
             // What follows its last words stays: notes of the run (o2n_summary_note), the build.

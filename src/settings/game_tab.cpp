@@ -82,8 +82,10 @@ std::string buildLsfgStatus(const Game& game, bool frameGenOn)
     o2n_lsfg_cache_key(O2N_LSFG_CACHE_DIR, cacheKey, sizeof(cacheKey));
 
     char line[256] = {};
-    if (runningGame())
-        st.partial = false; // it has not ended yet
+    // The game writes no last word while it is open, nor when it is closed on the HOME Menu, as
+    // most players do. Neither is a run that went wrong.
+    if (runningGame() || summary.rfind(NO_LAST_WORD, 0) == 0)
+        st.partial = false;
     o2n_lsfg_status_format(&st, build, attempt, cacheKey, frameGenOn, line, sizeof(line));
     return line;
 }
