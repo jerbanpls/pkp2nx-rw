@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 //
-// Auto-Run (Key::AutoRun, Testing tab): press the left stick in, and the player keeps going forward as if the stick was held up.
+// Auto-Run (Key::AutoRun, Testing tab): press the left stick in shortly, and the player keeps going forward as if the stick was held up.
+// It starts as the button is let go: held for longer, the press is Hide Screen Info's (pkp_hide_info.cpp).
 //
 // The game (main 3.0.0) moves the player from the stick in one place, 0x789a94, a virtual of the player's own controller (x19):
 //  * It first asks the game's own input lock (0x78abf4: screens, talks, events, loading). Locked, it leaves with no direction and the
@@ -30,11 +31,13 @@ constexpr uint64_t kRest = 127, kUp = 0;
 constexpr uint64_t kStickClick = 1ull << 4;
 // What starts a talk, a tool, a screen or a menu: A, X, Y, L, ZL, ZR, Plus, Minus. Not B and R: run and jump, either way round.
 constexpr uint64_t kOther = 1ull << 0 | 1ull << 2 | 1ull << 3 | 1ull << 6 | 1ull << 8 | 1ull << 9 | 1ull << 10 | 1ull << 11;
+constexpr uint32_t kShortPress = 15;           // frames; Hide Screen Info answers at 30
 constexpr uint32_t kLostFrames = 10;           // the game may skip its movement for a frame or two
 
 struct State {
     uint64_t base = 0, buttons = 0;
     uint32_t since_read = kLostFrames;         // frames since the game last read the stick for the player
+    uint32_t held = 0;                         // frames the stick is held in; kShortPress: this press does nothing more
     bool on = false;
     bool rested = false;                       // the stick was let go since the start: from then on moving it ends the run
 } g;
@@ -60,14 +63,16 @@ int hook_stick(::Ctx* c, uint64_t, void*) {
 void frame(::Ctx* c) {
     const uint64_t buttons = pkp_pad_buttons(), pressed = buttons & ~g.buttons;
     g.buttons = buttons;
+    const bool let_go = !(buttons & kStickClick) && g.held > 0 && g.held < kShortPress;
+    g.held = !(buttons & kStickClick) ? 0 : g.held < kShortPress ? g.held + 1 : g.held;
     if (g.since_read < kLostFrames) ++g.since_read;
     const bool control = g.since_read < kLostFrames;
     if (g.on) {
         if (!control) stop("the player is not in control");
-        else if (pressed & (kStickClick | kOther)) stop("a button was pressed");
+        else if (pressed & (kStickClick | kOther)) stop("a button was pressed"), g.held = kShortPress;
         return;
     }
-    if (!(pressed & kStickClick) || !control || !settings::get_bool(settings::Key::AutoRun) || !settings::get_bool(settings::Key::Testing) ||
+    if (!let_go || !control || !settings::get_bool(settings::Key::AutoRun) || !settings::get_bool(settings::Key::Testing) ||
         (guest::call(c, g.base + layout::kIsOnline, 0) & 1))
         return;
     g.on = true;

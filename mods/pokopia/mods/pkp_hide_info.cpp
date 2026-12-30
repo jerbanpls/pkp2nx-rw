@@ -31,7 +31,7 @@ void frame(::Ctx* c) {
     if (!hidden && !pressed) return;
 
     const uint64_t state = guest::deref(g_base + layout::kGameState);
-    const bool allowed = settings::get_bool(settings::Key::HideInfo) && !(reasons & layout::kHudHiding & ~(1u << kReason)) && state &&
+    const bool allowed = settings::get_bool(settings::Key::HideInfo) && settings::get_bool(settings::Key::Testing) && !(reasons & layout::kHudHiding & ~(1u << kReason)) && state &&
                          guest::rd<uint32_t>(state + layout::kTripRecord) >= layout::kStageRecordReady &&   // no town is loading
                          !(guest::call(c, g_base + layout::kIsOnline, 0) & 1);
     if (hidden ? allowed && !pressed : !allowed) return;

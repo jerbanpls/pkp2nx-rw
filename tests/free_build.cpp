@@ -23,7 +23,7 @@ struct Kit {
 };
 Kit *g_kit, g_before;
 nxrt::SiteHookFn g_hook;
-bool g_on, g_online;
+bool g_on, g_testing = true, g_online;
 int g_lines;
 
 template <class T> T& at(uint8_t* p, uint64_t off) { return *reinterpret_cast<T*>(p + off); }
@@ -66,7 +66,7 @@ uint32_t hook_add_mid(uint64_t a, SiteHookFn fn, void*) { assert(a == kBase + 0x
 bool hook_remove(uint32_t) { return true; }
 }  // namespace nxrt
 namespace nxrt::games::pkp {
-bool settings::get_bool(Key k) { assert(k == Key::FreeBuild); return g_on; }
+bool settings::get_bool(Key k) { assert(k == Key::FreeBuild || k == Key::Testing); return k == Key::Testing ? g_testing : g_on; }
 uint64_t guest::scratch_top() { return 0; }
 }  // namespace nxrt::games::pkp
 extern "C" void pkp_native_call(Ctx* c, uint64_t fn, uint64_t) {
@@ -88,7 +88,10 @@ int main() {
     g_on = g_online = true;
     open_kit(0, 3, 1);
     assert(untouched() && g_lines == 0);
-    g_online = false;
+    g_online = g_testing = false;
+    open_kit(0, 3, 1);
+    assert(untouched() && g_lines == 0);
+    g_testing = true;
 
     // On: no materials, and the builder alone, wherever the game listed it.
     for (int builder = 0; builder < 3; ++builder) {

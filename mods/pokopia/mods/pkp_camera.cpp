@@ -71,7 +71,7 @@ int hook_placement(::Ctx* c, uint64_t, void*) {
     if (!tuning) return 0;
     const auto tuned = [tuning](uint64_t at) { return static_cast<float>(guest::rd<int32_t>(tuning + at)); };
     const uint8_t mode = guest::rd<uint8_t>(cam + kCamMode);
-    const float height = tuned(kTuningHeight) / 100.f * 100.f;   // as 0x8ca44 works it out
+    const float height = tuned(kTuningHeight);
     const bool on = wanted && mode < 3 && !guest::rd<uint8_t>(c->x[23] + layout::kWorldIndoorFlagOff) &&
                     !(guest::call(c, g.base + layout::kIsOnline, 0) & 1);
     const bool building = on && build && (in_range(c->x[0] + kHeldBlock, 0x7ff) || in_range(c->x[0] + kHeldPart, 0xfff));

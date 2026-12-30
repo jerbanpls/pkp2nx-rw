@@ -26,7 +26,7 @@ uint64_t state() { return base() + 0x5000000; }
 template <class T> T& at(uint64_t a) { return *reinterpret_cast<T*>(a); }
 uint32_t& reasons() { return at<uint32_t>(owner() + 0x1294); }
 
-bool g_on, g_online, g_hud = true;
+bool g_on, g_testing = true, g_online, g_hud = true;
 uint64_t g_buttons;
 int g_calls;
 
@@ -50,7 +50,7 @@ void hold(int n = 30) { g_buttons = 0; frames(1); g_buttons = 1 << 4; frames(n);
 
 namespace nxrt { const O2nModHost* g_host = &g_test_host; }
 namespace nxrt::games::pkp {
-bool settings::get_bool(Key k) { assert(k == Key::HideInfo); return g_on; }
+bool settings::get_bool(Key k) { assert(k == Key::HideInfo || k == Key::Testing); return k == Key::Testing ? g_testing : g_on; }
 uint64_t guest::scratch_top() { return 0; }
 }  // namespace nxrt::games::pkp
 extern "C" uint64_t pkp_pad_buttons(void) { return g_buttons; }
@@ -75,7 +75,10 @@ int main() {
     hold();   // off
     assert(g_calls == 0 && hooks.size() == 0);
 
-    g_on = true;   // a held stick acts once, a short press never
+    g_on = true, g_testing = false;
+    hold();   // Testing off
+    assert(g_calls == 0);
+    g_testing = true;   // a held stick acts once, a short press never
     hold(29);
     assert(g_hud && g_calls == 0);
     hold(300);

@@ -127,6 +127,7 @@ bool hook_remove(uint32_t) { return true; }
 }  // namespace nxrt
 namespace nxrt::games::pkp {
 bool settings::get_bool(Key) { return true; }
+int settings::get_int(Key) { return 1; }
 uint64_t guest::scratch_top() { return 0; }
 void item_edit::name_of(::Ctx*, uint32_t, char* out, size_t) { *out = 0; }
 bool item_edit::is_recipe(::Ctx*, uint32_t) { return false; }

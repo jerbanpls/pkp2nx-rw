@@ -156,35 +156,31 @@ only the short list of changes.
   in the game's own Settings. On by default. Mods that are on stay on when the
   tabs are hidden. The desktop app has the same choice under **Settings**, **Open
   Setup**. Pokopia 3.0.0 only: 2.0.1a has no such tabs.
-- **Skip Movies** (in the game: **Settings → Testing**) skips the two story movies. Off by default.
-- **Auto-Run** (in the game's own Settings, *Testing* tab, off by default): press the
-  left stick in to keep going forward, and turn with the camera. It stops when you move
-  the stick, press it again, or use another button, except B, R, the right stick, and
-  the D-pad. It also stops when a talk, an event, or a loading screen takes over. Not
-  in Link Play.
-- **Hide Screen Info** (in the game: **Settings → Testing**) hides or shows all on-screen info when
-  you hold the left stick in for a second. A menu or a talk brings it back. Off by default.
 
 ### In the Game's Testing Tab
 
-Off by default, single player, Pokopia 3.0.0 only. Turn on **Testing features** there first.
+For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open **Settings**, go to the
+**Testing** tab, and turn on **Testing features** first.
 
-- **Free Crafting** (cheat) lets you craft with no materials and takes none.
-- **Achievements** is a row of the *Testing* tab in the game's own Settings. Off by default. It
-  counts 20 goals from your save, and from the game's next start a tab of its own shows them and your play
-  time. Single player only. Goals wait while a cheat is on, and one that a cheat reaches does not count.
-- **Camera Distance** and **Building Camera**, in the game's *Testing* tab, move the outdoor
-  camera farther away, always or only while you hold a block or furniture. Both are off by
-  default and off in Link Play. More of the town is in view, so the game can run slower.
-- **Pokedex Teleport** is in the game's own Settings, on the *Testing* tab. Off by default. Press
-  Minus on a Pokedex entry, then close the menus to stand beside that resident. Not in Link Play.
-- **Gathering Boost**, in the game's *Testing* tab, makes breaking and picking natural things give 2, 3, or 5 times
-  as much. Off by default; things you placed give the normal amount. Single player only.
-- **Legendary Tracker** is a row in the game's own **Testing** tab, off by default. Turn it on and read its
-  description: it says which legendaries can appear on your next Dream Island trip, and with which doll.
-  "Can appear" is a chance, and some also wait for your story progress, which it does not check. Single player only.
-- **Free Building**, in the game's *Testing* tab, starts a building with no materials and one
-  helper, the builder. Off by default. Items you already put in a kit are used up as always.
+- **Free Crafting** (cheat): crafting needs no materials and takes none.
+- **Gathering Boost** (cheat): breaking and picking natural things gives 2, 3, or 5 times as much. Things
+  you placed give the normal amount.
+- **Free Building** (cheat): a building needs no materials and one helper, the builder. Items you already
+  put in a kit are used up as always.
+- **Auto-Run:** press the left stick in shortly to keep going forward, and turn with the camera. It stops
+  when you move the stick, press it in again, or use another button, except B, R, the right stick, and the
+  D-pad. It also stops when a talk, an event, or a loading screen takes over.
+- **Camera Distance** and **Building Camera:** the outdoor camera stays farther away, always or only while
+  you hold a block or furniture. More of the town is in view, so the game can run slower.
+- **Skip Movies:** skips the two story movies.
+- **Hide Screen Info:** hold the left stick in for a second to hide all on-screen info, and again to show
+  it. A menu or a talk brings it back too.
+- **Pokedex Teleport:** press Minus on a Pokedex entry, then close the menus to stand beside that resident.
+- **Legendary Tracker:** the row's text says which legendaries can appear on your next Dream Island trip,
+  and with which doll. "Can appear" is a chance, and some also wait for your story progress, which it does
+  not check.
+- **Achievements:** 20 goals counted from your save. From the game's next start, a tab of its own shows them
+  and your play time. Goals wait while a cheat is on, and one that a cheat reaches does not count.
 
 ## Saves
 

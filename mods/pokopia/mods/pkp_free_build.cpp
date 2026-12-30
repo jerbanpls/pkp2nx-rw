@@ -62,7 +62,7 @@ bool only_builder(uint64_t screen) {
 }
 
 int hook_helpers_listed(::Ctx* c, uint64_t, void*) {
-    if (!settings::get_bool(settings::Key::FreeBuild) || guest::call(c, g_base + layout::kIsOnline, 0) & 1) return 0;
+    if (!settings::get_bool(settings::Key::FreeBuild) || !settings::get_bool(settings::Key::Testing) || guest::call(c, g_base + layout::kIsOnline, 0) & 1) return 0;
     const uint64_t screen = c->x[19];
     if (!ok(screen, kHelpersAsked + 4)) return 0;
     const uint8_t type = rd<uint8_t>(screen + kOrderType);

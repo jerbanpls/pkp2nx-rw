@@ -52,9 +52,9 @@ bool stands(Move m) { return m.x == 0 && m.y == 0; }
 Move press(uint64_t buttons) {
     g_buttons = 0, frame();
     g_buttons = buttons;
-    const Move m = frame();
+    frame();
     g_buttons = 0;
-    return m;
+    return frame();
 }
 }  // namespace
 
@@ -80,11 +80,16 @@ int main() {
     assert(stands(press(kL3)) && stands(frame()));
     g_online = false;
 
-    // On until the button again; a held button is one press.
+    // On until the button again, which ends it as it goes down, however short. A long press does not start it.
     assert(runs(press(kL3)) && runs(frame()));
-    assert(stands(press(kL3)) && stands(frame()));
     g_buttons = kL3;
-    for (int i = 0; i < 100; ++i) assert(runs(frame()));
+    assert(stands(frame()));
+    g_buttons = 0;
+    assert(stands(frame()) && stands(frame()));
+    g_buttons = kL3;
+    for (int i = 0; i < 30; ++i) assert(stands(frame()));
+    g_buttons = 0;
+    assert(stands(frame()) && runs(press(kL3)));
 
     // Moving the stick ends it, at once and for good; a stick inside the dead zone does not. The second player's is not touched.
     g_buttons = 0;
@@ -93,9 +98,9 @@ int main() {
     assert(m.x == 128 && m.y == 0 && stands(frame()));
 
     // Pressed while the stick is held: the stick leads until it is let go, then forward, then moving it ends it.
-    g_buttons = kL3;
-    for (int i = 0; i < 50; ++i) { m = frame(127, 255); assert(m.x == 0 && m.y == 128); }
+    g_buttons = kL3, frame(127, 255);
     g_buttons = 0;
+    for (int i = 0; i < 50; ++i) { m = frame(127, 255); assert(m.x == 0 && m.y == 128); }
     assert(runs(frame()) && frame(127, 255).y == 128 && stands(frame()));
 
     // Run, jump and the camera's distance keep it; a talk's, a tool's or a menu's button ends it.

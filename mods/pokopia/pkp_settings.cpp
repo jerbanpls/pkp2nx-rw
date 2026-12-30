@@ -42,7 +42,7 @@ constexpr Row kRows[] = {
     {"cheaters_chest", true, 0, 0, 1, true, "Testing: the shop sells a Storage Box for 500 Life Coins that has the same 120 slots in every town. Off keeps its items. Not in Link Play."},
     {"go_home", true, 0, 0, 1, true, "Testing: stuck? Hold L + R + ZL + ZR for 3 seconds to go home in the town you are in. Not in Link Play."},
     {"skip_movies", true, 0, 0, 1, true, "Testing: skips the two story movies. Not in Link Play."},
-    {"auto_run", true, 0, 0, 1, true, "Testing: press the left stick in to keep going forward. Move the stick or press it again to stop. Not in Link Play."},
+    {"auto_run", true, 0, 0, 1, true, "Testing: press the left stick in shortly to keep going forward. Move the stick or press it again to stop. Not in Link Play."},
     {"hide_info", true, 0, 0, 1, true, "Testing: hold the left stick in for a second to hide or show all on-screen info. Menus and talks bring it back. Not in Link Play."},
     {"free_craft", true, 0, 0, 1, true, "Testing cheat: crafting needs no materials and takes none. The amounts shown stay your own. Not in Link Play."},
     {"achievements", true, 0, 0, 1, true, "Testing: goals read from your save. Its own tab in Settings, after the game's next start, shows them and your play time. Single player."},

@@ -201,7 +201,12 @@ const Feature kCheatsFeature = {.name = "cheats", .install = &install, .game_fra
 
 namespace cheats {
 
-bool any_on() { return enabled() || settings::get_bool(settings::Key::ItemEditor) || g_weather; }
+bool any_on() {
+    using settings::Key;
+    const bool testing = settings::get_bool(Key::Testing) &&
+                         (settings::get_bool(Key::FreeCraft) || settings::get_bool(Key::FreeBuild) || settings::get_int(Key::GatheringBoost) > 1);
+    return enabled() || settings::get_bool(Key::ItemEditor) || g_weather || testing;
+}
 bool take_used() { return std::exchange(g_used, false); }
 
 bool add_coins(::Ctx* c, uint32_t amount) {

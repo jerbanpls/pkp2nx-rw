@@ -17,7 +17,7 @@ namespace cheats {
 
 // A world is loaded and no Link Play session is open.
 bool offline_now();
-// A cheat is on: the Cheats or the Item editor switch, or a weather held. A new cheat's switch is added here.
+// A cheat is on: the Cheats or the Item editor switch, a weather held, or a cheat of the Testing tab with a switch. A new cheat's switch is added here.
 bool any_on();
 // Whether an action below ran since the last call.
 bool take_used();

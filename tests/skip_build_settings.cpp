@@ -4,6 +4,7 @@
 // mods/pokopia/{pkp_settings.cpp,ui/pkp_options_mods.cpp,ui/pkp_options_items.cpp}.
 #include "core/pkp_settings.h"
 #include "mods/pkp_cheats.h"
+#include "mods/pkp_legendary.h"
 #include "mods/pkp_day_length.h"
 #include "mods/pkp_finish_craft.h"
 #include "mods/pkp_skip_build.h"
@@ -20,6 +21,11 @@
 namespace nxrt {
 const O2nModHost* g_host = nullptr;
 }
+namespace nxrt::games::pkp::legendary {
+const char* g_status = nullptr;
+const char* status() { return g_status; }
+}
+
 namespace nxrt::games::pkp::cheats {
 uint32_t g_coins_added = 0;
 int g_coin_calls = 0;
@@ -227,21 +233,22 @@ int main(int argc, char** argv) {
     assert(!settings::get_bool(Key::Testing) && te.count() == 1 && !std::strcmp(te.label(0), "Testing features"));
     assert(te.shape(0).use == options_detail::Use::Rows && std::strlen(settings::row(Key::Testing).note) < 160);
     assert(!options_detail::mods_testing_on());
-    // Testing on: 19 rows, so the tab pages (7 a page, room left for the item editor's 3 add rows) and the switch keeps the cursor.
-    assert(set_testing(1) == 1 && !std::strcmp(te.label(0), "Page") && te.shape(0).hi == 3 && options_detail::mods_testing_on());
+    // Testing on: 29 rows, so the tab pages (7 a page, room left for the item editor's 3 add rows) and the switch keeps the cursor.
+    assert(set_testing(1) == 1 && !std::strcmp(te.label(0), "Page") && te.shape(0).hi == 4 && options_detail::mods_testing_on());
     {
-        const char* want[] = {"Testing features", "Finish crafting now", "Auto-stack", "Weather",
-                              "Text speed", "Time of day", "Faster walking", "Auto-Run", "Complete item list", "Learn all moves", "Max friendship",
+        const char* want[] = {"Testing features", "Finish crafting now", "Free Crafting", "Gathering Boost", "Free Building", "Auto-stack", "Weather",
+                              "Text speed", "Time of day", "Faster walking", "Auto-Run", "Camera Distance", "Building Camera", "Complete item list", "Learn all moves", "Max friendship",
                               "Unlock emotes and photo styles", "Learn all recipes", "Complete the Pokedex", "Complete the habitats",
-                              "Complete the cooking list", "Cheaters Chest", "Go home when stuck", "Skip Movies", "Longer days"};
+                              "Complete the cooking list", "Cheaters Chest", "Go home when stuck", "Skip Movies", "Hide Screen Info", "Pokedex Teleport",
+                              "Legendary Tracker", "Achievements", "Longer days"};
         int k = 0;
-        for (int pg = 0; pg < 4; ++pg) {
+        for (int pg = 0; pg < 5; ++pg) {
             te.store();
             te.pick(0, pg);
             assert(te.count() <= options_detail::kMaxRows - 3);   // the add rows still fit after this page's rows
             for (int r = 1; r < te.count(); ++r) assert(!std::strcmp(te.label(r), want[k++]));
         }
-        assert(k == 19);
+        assert(k == 29);
         te.store();
         te.pick(0, 0);
     }
@@ -791,6 +798,43 @@ int main(int argc, char** argv) {
         te.accept();
         assert(!settings::get_bool(Key::Testing) && te.count() == 1 && g_move_calls == 2);
     }
+    {   // Gathering Boost: Off, 2x, 3x, 5x, off by default, set on commit
+        te.open(nullptr);
+        set_testing(1);
+        te.commit(nullptr);
+        te.accept();
+        const int gb = find_in(te, "Gathering Boost");
+        assert(gb > 0 && te.shape(gb).use == Use::Value && te.shape(gb).hi == 3 && te.cur[gb] == 0 && te.def(gb) == 0);
+        assert(settings::get_int(Key::GatheringBoost) == 1 && std::strlen(te.desc(gb)) < 160 && std::strlen(settings::row(Key::GatheringBoost).note) < 160);
+        const char* want[] = {"Off", "2x", "3x", "5x"};
+        const int times[] = {1, 2, 3, 5};
+        for (int p = 3; p >= 0; --p) {
+            char b[32];
+            assert(!std::strcmp(te.value_text(gb, p, b, sizeof b), want[p]));
+            te.cur[gb] = p;
+            te.commit(nullptr);
+            te.accept();
+            assert(settings::get_int(Key::GatheringBoost) == times[p]);
+        }
+        set_testing(0);
+        te.commit(nullptr);
+        te.accept();
+    }
+    {   // Legendary Tracker: off by default; on, its description is what it found, or its note while it has nothing to say
+        te.open(nullptr);
+        set_testing(1);
+        const int lt = find_in(te, "Legendary Tracker");
+        const char* note = settings::row(Key::LegendaryTracker).note;
+        assert(lt > 0 && te.def(lt) == 0 && te.cur[lt] == 0 && settings::row(Key::LegendaryTracker).opt_in && std::strlen(note) < 160);
+        legendary::g_status = "found";
+        assert(te.desc(lt) == note);
+        te.cur[lt] = 1;
+        assert(te.desc(lt) == legendary::g_status);
+        legendary::g_status = nullptr;
+        assert(te.desc(lt) == note);
+        te.cur[lt] = 0;
+        set_testing(0);
+    }
     {   // Longer days (PKP1.3-pre2): a Testing slider, Game's own then 1.5x / 2x / 3x, off by default, set on commit
         te.open(nullptr);
         set_testing(1);
@@ -798,7 +842,7 @@ int main(int argc, char** argv) {
         te.accept();
         const int dl = find_in(te, "Longer days");
         char b[32];
-        assert(dl == te.count() - 1);   // the last Testing row
+        assert(dl == te.count() - 1);   // the last row of its page
         assert(te.shape(dl).use == Use::Value && te.shape(dl).lo == 0 && te.shape(dl).hi == 3);
         assert(settings::get_int(Key::DayLength) == 100 && settings::row(Key::DayLength).opt_in && te.def(dl) == 0 && te.cur[dl] == 0);
         assert(!std::strncmp(te.desc(dl), "Testing.", 8) && std::strstr(te.desc(dl), "Link Play") && std::strlen(te.desc(dl)) < 160);

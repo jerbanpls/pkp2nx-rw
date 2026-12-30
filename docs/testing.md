@@ -224,7 +224,6 @@ test also needs the log steps above.
   save you play every day: several rows change your save for good. In the game,
   open Settings → the **Testing** tab (the last one) and set **Testing
   features** to On. The tab has several pages (the **Page** row at the top). Use
-  features** to On. The tab has four pages (the **Page** row at the top). Use
   single player for the cheats: they do nothing in Link Play or at the title
   screen. If the tab is missing, turn on **Extras → Mods and Cheats Tabs** in the
   PKP2NX app and start the game again.
