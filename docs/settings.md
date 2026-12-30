@@ -173,6 +173,9 @@ Off by default, single player, Pokopia 3.0.0 only. Turn on **Testing features** 
 - **Achievements** is a row of the *Testing* tab in the game's own Settings. Off by default. It
   counts 20 goals from your save, and from the game's next start a tab of its own shows them and your play
   time. Single player only. Goals wait while a cheat is on, and one that a cheat reaches does not count.
+- **Camera Distance** and **Building Camera**, in the game's *Testing* tab, move the outdoor
+  camera farther away, always or only while you hold a block or furniture. Both are off by
+  default and off in Link Play. More of the town is in view, so the game can run slower.
 
 ## Saves
 

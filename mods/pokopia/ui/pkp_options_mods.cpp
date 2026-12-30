@@ -99,7 +99,7 @@ constexpr int kWeatherHi = 4;                 // 0 (the game's own), then weathe
                                               // Lite, 2026-12-20: kWeatherId follows each id; 3 shows rain, 1, 2 and 4 no weather
 constexpr int kHourHi = 24, kHourFirst = 6;   // 0 (the game's own), then 24 hours from 6:00 (the developer's list starts in the morning)
 int hour_of(int pos) { return (pos - 1 + kHourFirst) % 24; }
-constexpr int kSpeedBase = 100, kSpeedStep = 25, kSpeedHi = 4;   // Faster walking: 100 (the game's own), 125, 150, 175, 200 %
+constexpr int kSpeedBase = 100, kSpeedStep = 25, kSpeedHi = 4;   // Faster walking, Camera Distance: 100 (the game's own), 125, 150, 175, 200 %
 constexpr int kDayPercent[] = {100, 150, 200, 300};                 // Longer days: the game's own, then 1.5x, 2x, 3x as long
 constexpr const char* kDayNames[] = {"Game's own", "1.5x", "2x", "3x"};
 constexpr int kDaysHi = static_cast<int>(sizeof kDayPercent / sizeof kDayPercent[0]) - 1;
@@ -187,6 +187,9 @@ constexpr Def kTestingDefs[] = {
     {"Go home when stuck", Kind::Bool, Key::GoHome, Key::Testing, nullptr, nullptr},
     {"Skip Movies", Kind::Bool, Key::SkipMovies, Key::Testing, nullptr, nullptr},
     {"Hide Screen Info", Kind::Bool, Key::HideInfo, Key::Testing, nullptr, nullptr},
+    {"Camera Distance", Kind::Speed, Key::CameraDistance, Key::Testing, nullptr,
+     "Testing. The outdoor camera stays farther away: the game's own distance, or 125 to 200%. Set when you leave Settings. Off in Link Play."},
+    {"Building Camera", Kind::Bool, Key::BuildingCamera, Key::Testing, nullptr, nullptr},
     {"Longer days", Kind::Days, Key::DayLength, Key::Testing, nullptr,
      "Testing. The in-game clock runs slower; days last 1.5x to 3x (builds too). Off keeps the time reached. Off in Link Play."},
     {"Achievements", Kind::Bool, Key::Achievements, Key::Testing, nullptr, nullptr},

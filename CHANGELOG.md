@@ -35,6 +35,8 @@ You must own the game and supply your own dump. No game data is included.
 - **Achievements (Testing tab, off):** 20 goals read from your save, such as items found and habitats
   discovered. From the game's next start, an **Achievements** tab in the game's Settings shows them and your
   play time. Goals wait while a cheat is on.
+- **Camera Distance and Building Camera (Testing tab, off):** keep the outdoor camera farther away, up to
+  twice the game's own distance. Or let it move up and back only while you hold a block or furniture.
 
 ### Fixed
 
