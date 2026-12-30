@@ -9,7 +9,7 @@ the movie pack, and copies the game to your Switch. The phone app never asks for
 ## What You Need
 
 - A phone with Android 11 or newer, a 64-bit ARM chip, and about 22 GB of free space while it works
-- Its charger, and several hours. You can use the phone meanwhile, turn the screen off, or stop and go on later
+- Its charger, and a whole night. You can use the phone meanwhile, turn the screen off, or stop and go on later
 - Your own dump of Pokopia 2.0.1a or 3.0.0, extracted: a folder with `exefs` and `romfs` in it. A `.nup` file does not
   work here
 - PKP1.5 or newer on your Switch. Older versions cannot read the pack that the phone makes. That includes an older
