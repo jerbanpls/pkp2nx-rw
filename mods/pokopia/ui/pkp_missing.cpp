@@ -146,7 +146,7 @@ private:
         const uint32_t tab = ask(dex ? layout::kDexShownTab : layout::kHabitatShownTab, id) & 0xff;
         if (number < 1 || tab < 1 || tab > 4 || (tab > 2 && !(byte(layout::kSaveListTabs + tab - 3) & 2))) return 0;
         if (!(ask(layout::kPackOpen, ask(dex ? layout::kDexShownPack : layout::kHabitatShownPack, id) & 0xff) & 1)) return 0;
-        *had = dex ? ask(layout::kDexKnown, id) & 1 : byte(layout::kHabitatHistory + id * layout::kHabitatHistorySize) & 3;
+        *had = dex ? ask(layout::kDexKnown, id) & 1 : byte(layout::kHabitatHistory + id * layout::kHabitatHistorySize) & 2;   // bit 0 alone: only a hint of it
         return tab << 26 | static_cast<uint32_t>(number) << 13 | id;
     }
 

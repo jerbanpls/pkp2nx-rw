@@ -172,7 +172,7 @@ int main(int, char** argv) {
     g_habitat[4] = {12, 1, 0, text("tall grass")}, g_habitat[5] = {3, 1, 0, text("short grass")}, g_habitat[6] = {0, 1, 0, text("no number")};
     g_habitat[7] = {1, 3, 0, text("third tab")}, g_habitat[8] = {1, 4, 0, text("fourth tab")}, g_habitat[9] = {1, 5, 0, text("fifth tab")};
     g_habitat[10] = {13, 1, 0, 0}, g_habitat[11] = {14, 2, 0, text("found")}, g_habitat[12] = {1, 2, 0, text("event place")};
-    at<uint8_t>(save() + kHabitats + 11 * 0xc) = 1;
+    at<uint8_t>(save() + kHabitats + 11 * 0xc) = 2, at<uint8_t>(save() + kHabitats + 5 * 0xc) = 1;   // 5: only a hint
     // Creatures: 1 met, 2 seen, 1023 the last id, 30 a DLC's; -1 not listed.
     g_creature[1] = {1, 1, 0, text("met")}, g_creature[2] = {2, 1, 0, text("seen")}, g_creature[3] = {3, 1, 0, text("Aaa")};
     g_creature[1023] = {3, 1, 0, text("Aaa")}, g_creature[30] = {4, 1, 2, text("Dlc")}, g_creature[31] = {-1, 1, 0, text("Hidden")};
