@@ -30,7 +30,7 @@ constexpr uint64_t kRest = 127, kUp = 0;
 // The player's input component (0x340000 to 0x352000) reads no action of this button; the photo camera (0x94510)
 // does, and the player walks there too: no start in photo mode.
 constexpr uint64_t kStickClick = 1ull << 4;
-constexpr uint64_t kPhotoCamera = M(0x3396e50);   // its table of functions
+constexpr uint64_t kPhotoCamera = M(0x3396e60);   // its table of functions, as 0x93e50 stores it
 // What starts a talk, a tool, a screen or a menu: A, X, Y, L, ZL, ZR, Plus, Minus. Not B and R: run and jump, either way round.
 constexpr uint64_t kOther = 1ull << 0 | 1ull << 2 | 1ull << 3 | 1ull << 6 | 1ull << 8 | 1ull << 9 | 1ull << 10 | 1ull << 11;
 constexpr uint32_t kShortPress = 15;           // frames; Hide Screen Info answers at 30

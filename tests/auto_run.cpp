@@ -80,7 +80,7 @@ int main() {
     g_manager = static_cast<uint8_t*>(heap);
     std::memcpy(reinterpret_cast<void*>(kBase + pkp::layout::kCameraManager), &g_manager, 8);
     uint64_t* const functions = reinterpret_cast<uint64_t*>(g_manager + 0x1000);   // of each camera: its table
-    functions[0] = 0x1234, functions[1] = kBase + 0x3396e50;
+    functions[0] = 0x1234, functions[1] = kBase + 0x3396e60;
     const uint64_t* const cameras[2] = {&functions[0], &functions[1]};
     std::memcpy(g_manager + 0xc98, cameras, sizeof cameras);
     pkp::HookSet hooks;
