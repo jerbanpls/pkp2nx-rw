@@ -156,6 +156,7 @@ only the short list of changes.
   in the game's own Settings. On by default. Mods that are on stay on when the
   tabs are hidden. The desktop app has the same choice under **Settings**, **Open
   Setup**. Pokopia 3.0.0 only: 2.0.1a has no such tabs.
+- **Skip Movies** (in the game: **Settings → Testing**) skips the two story movies. Off by default.
 
 ## Saves
 

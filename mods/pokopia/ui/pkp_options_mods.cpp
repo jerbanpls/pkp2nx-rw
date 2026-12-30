@@ -183,6 +183,7 @@ constexpr Def kTestingDefs[] = {
      "Testing cheat. Use now marks every real dish as cooked. Shows Done or No change. Keep a save backup."},
     {"Cheaters Chest", Kind::Bool, Key::CheatersChest, Key::Testing, nullptr, nullptr},
     {"Go home when stuck", Kind::Bool, Key::GoHome, Key::Testing, nullptr, nullptr},
+    {"Skip Movies", Kind::Bool, Key::SkipMovies, Key::Testing, nullptr, nullptr},
     {"Longer days", Kind::Days, Key::DayLength, Key::Testing, nullptr,
      "Testing. The in-game clock runs slower; days last 1.5x to 3x (builds too). Off keeps the time reached. Off in Link Play."},
 };

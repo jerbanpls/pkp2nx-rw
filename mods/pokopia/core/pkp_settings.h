@@ -35,6 +35,7 @@ enum class Key : uint8_t {
     SaveNowAtOnce,       // the Save prompt saves with no question first
     CheatersChest,       // Testing tab: a storage box from the shop with the same items in every town
     GoHome,              // Testing tab: L + R + ZL + ZR held goes home, for a player who is stuck
+    SkipMovies,          // Testing tab: the game's movies end about a second after they are called for
     HideModTabs,         // no Mods, Cheats and Testing tabs in the game's Settings; set outside the game (no row), read at the start
     Vanilla,             // Vanilla Mode: only features marked in_vanilla are installed; set outside the game (no row), read at the start
     Count,

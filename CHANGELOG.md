@@ -27,6 +27,7 @@ You must own the game and supply your own dump. No game data is included.
   Take out what you put in while it is off before you turn it on again.
 - **Go Home When Stuck (Testing tab, off):** hold L + R + ZL + ZR for 3 seconds to go home in the town
   you are in.
+- **Skip Movies (Testing tab, off):** skips the two story movies. Each one ends after about a second.
 
 ### Fixed
 

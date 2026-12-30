@@ -223,7 +223,7 @@ test also needs the log steps above.
 - **Setup:** **back up your save with JKSV first, every time**, above all the
   save you play every day: several rows change your save for good. In the game,
   open Settings → the **Testing** tab (the last one) and set **Testing
-  features** to On. The tab has three pages (the **Page** row at the top). Use
+  features** to On. The tab has several pages (the **Page** row at the top). Use
   single player for the cheats: they do nothing in Link Play or at the title
   screen. If the tab is missing, turn on **Extras → Mods and Cheats Tabs** in the
   PKP2NX app and start the game again.
@@ -241,6 +241,8 @@ test also needs the log steps above.
     and look: the same items are in it. Save, restart, and look again.
   - **Go home when stuck** (PKP1.5): hold L + R + ZL + ZR for 3 seconds, also with a
     menu open. You arrive at home in the same town.
+  - **Skip Movies** (PKP1.5): turn it on, then play to a story movie.
+    The game goes on after about a second, with its sound and controls as usual.
   - **Faster walking** (pre2): try 150% and 200%, walk and run along walls and
     ledges, then set Game's own again.
   - **Text speed** (pre2): try Fast, Faster and Instant in a few talks, including
