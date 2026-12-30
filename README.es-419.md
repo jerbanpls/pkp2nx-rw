@@ -1,4 +1,4 @@
-<!-- i18n source: d019b0efb95f6502ecf39d3f9706e227e71d5dacf221f9ab344d337b8a74bdf0 -->
+<!-- i18n source: 0f30b8cb7807e445d811a122aa18983f68df440ac256983586d5a113017a5f03 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -26,7 +26,7 @@ y desde entonces se reescribió con código propio.
   <img alt="La app PKP2NX en la Switch, con mosaicos para Graphics Settings, Saves, Extras, Something Wrong y App Settings" src="docs/img/switch-home.png">
 </picture>
 
-**Versión más reciente: [PKP1.4.4](../../releases/latest)** ·
+**Versión más reciente: [PKP1.5](../../releases/latest)** ·
 **Sitio web: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Reportar un error](../../issues)**
 
@@ -58,7 +58,36 @@ Pokopia a encontrar PKP2NX.
 - **Muestra lo que hiciste:** una captura o un clip de tu isla corriendo en PKP2NX, en el Discord.
 - **Envía un resultado de prueba o un reporte de error** ([cómo](https://pkp2nx.com/testing)). Cada reporte mejora la próxima versión.
 
-## Novedades de PKP1.4.4
+## Novedades de PKP1.5
+
+- **Paquete de shaders mucho más pequeño:** cerca de un cuarto del tamaño, con todos los shaders. Un paquete completo pasó de 4.15 GB a 0.97 GB. Los paquetes nuevos ya son pequeños. Si tienes uno anterior, la app de escritorio lo reduce la próxima vez que copies a tu Switch. [Detalles (en inglés)](docs/faq.md#can-the-shader-pack-be-smaller).
+- **Lighter Shaders hace más:** la iluminación y la imagen final ahora le dan menos trabajo al chip gráfico. Está activado para jugadores nuevos. Si ya juegas, queda como lo tenías. [Qué hace y por qué (en inglés)](docs/settings.md#lighter-shaders).
+- **Vanilla Mode (modo original):** juega Pokopia tal como vino, sin mods, trucos ni pestañas extra. Actívalo en **Extras**, o en la app de escritorio en **Settings → Open Setup**.
+- **Paquetes de shaders en tu teléfono Android (beta):** ¿no tienes computadora para el paso largo? La nueva app PKP2NX para teléfono crea el paquete a partir de tu propio dump. No tiene acceso a internet y nunca pide las claves de la consola.
+- **Eventos hasta fines de 2027:** cinco eventos más del calendario del propio juego están en la pestaña **Time**. El primero es el Hide-and-Sneak Contest de enero.
+- **Actualizaciones más seguras en Windows:** la app ya no se detiene a la mitad cuando un antivirus retiene un archivo.
+- **Correcciones menores:** las copias por USB avisan antes cuando la Switch no recibe nada, las copias con la versión 2.0.1a del juego ya no se detienen, y Extra Memory es más seguro en consolas de 8 GB.
+
+### Nuevos mods para probar
+
+Todos están desactivados hasta que los actives en el juego en **Settings → Testing**. Necesitan la versión 3.0.0 del juego. [Qué hace cada uno (en inglés)](docs/settings.md).
+
+| Para | Mods |
+|---|---|
+| **Construir** | Building Camera, Free Building, Undo Last Block, Look-At Info |
+| **Moverse** | Auto-Run, Minimap, Resident Finder, Pokedex Teleport, Go Home When Stuck |
+| **Llevar la cuenta** | Daily Checklist, Achievements, What's Missing, Item Finder, Legendary Tracker |
+| **Guardar** | Cheaters Chest, Bigger Portal Pod, Bigger Stacks |
+| **Imágenes y colores** | Free Photo Camera, Hide Screen Info, Camera Distance, Color Presets, Colorblind Assist |
+| **Diversión** | Play as a Resident, Resident Battle, Your Own Music |
+| **Trucos** | Free Crafting, Gathering Boost, Longer Food Power-Ups |
+
+**Bigger Stacks:** desactívalo y revisa que ninguna pila pase de 99 antes de usar Link Play o de usar la partida sin PKP2NX. El propio juego recorta a 99 las pilas más grandes.
+
+<details>
+<summary><b>Novedades de PKP1.4.1 a PKP1.4.4</b></summary>
+
+#### PKP1.4.4
 
 - **Actualizaciones de la app de escritorio en Windows:** El botón **Update Now** funciona a partir
   de esta versión. La app que tienes ahora todavía no puede usarlo, así que [descarga la
@@ -71,7 +100,7 @@ Pokopia a encontrar PKP2NX.
 - **Puntería con mouse USB:** El bloque marcado quedaba lejos del cursor. Ahora debería quedar justo
   debajo.
 
-### Novedades de PKP1.4.3
+#### PKP1.4.3
 
 - **Link Play con un solo botón:** En la Switch, abre la app PKP2NX, entra a **Extras → Link Play
   Support**, elige **Install** (instalar) y reinicia la consola. El programa que Link Play necesita,
@@ -86,7 +115,7 @@ Pokopia a encontrar PKP2NX.
 - **Box Tabs ya funciona:** Este mod les da páginas extra a las cajas de almacenamiento. Antes nunca se
   activaba.
 
-### Novedades de PKP1.4.1
+#### PKP1.4.1
 
 - **Frame Generation (generación de cuadros) más fluida:** casi todos los cuadros adicionales
   llegan ahora a la pantalla. En nuestra prueba en una Switch V1, antes se perdía la mitad. Sigue
@@ -108,6 +137,8 @@ Pokopia a encontrar PKP2NX.
   **Custom**.
 - **Tres errores del juego corregidos:** puedes cocinar de inmediato en la olla de la fiesta de los
   copos de nieve, puedes volver a quitarle los accesorios al profesor Tangrowth, y el desafío de fotos de 100,000 puntos muestra el número correcto en inglés.
+
+</details>
 
 <details>
 <summary><b>Novedades de PKP1.4</b></summary>
@@ -135,14 +166,13 @@ Pokopia a encontrar PKP2NX.
 </details>
 
 Todos los cambios, correcciones y problemas conocidos están en el
-[changelog](CHANGELOG.md#pkp144) (en inglés).
+[changelog](CHANGELOG.md#pkp15) (en inglés).
 
-### Problemas conocidos en PKP1.4.4
+### Problemas conocidos en PKP1.5
 
-- **Frame Generation (generación de cuadros):** Sigue siendo experimental. Los botones responden un
-  poco más tarde mientras está activada.
-- **Mouse USB:** Solo lo probamos con un Razer Naga Trinity, y antes de corregir la puntería. Otros
-  mouse no están probados. Si el tuyo no funciona, cuéntanos cuál es, por favor.
+- **Actualizar desde PKP1.4.4 en Windows:** PKP1.4.4 todavía tiene el actualizador anterior. Si un antivirus retiene un archivo, la actualización puede detenerse a la mitad. En ese caso, [descarga la nueva app](../../releases/latest) y extráela sobre la carpeta de la app.
+- **Paquete de shaders más pequeño:** si actualizas en la propia Switch, puede conservar el paquete grande hasta tu próxima actualización. Mientras **PKP2NX Rescue** pueda recuperar una versión anterior a PKP1.5, esa versión lo necesita.
+- **Nuevos mods:** son nuevos, así que primero respalda tu partida. Cuéntanos qué no funciona.
 - **Versión 3.0.1 del juego:** Todavía no es compatible. Por ahora, quédate en la 3.0.0.
 
 ### En desarrollo
@@ -154,21 +184,21 @@ Todos los cambios, correcciones y problemas conocidos están en el
 Los planes pueden cambiar antes del lanzamiento.
 
 <a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
-## Actualizar a PKP1.4.4
+## Actualizar a PKP1.5
 
-Tu partida, tus ajustes y el paquete de shaders ya terminado se conservan. Aun así, haz
-primero una copia de seguridad de tu partida con **JKSV**
-(menú homebrew → JKSV → Pokopia → Back Up).
+Tu partida, tus ajustes y tus shaders se conservan. Respalda primero tu partida: en la app PKP2NX, ve a **Saves → Back Up Now**.
 
 | Tienes | Haz esto |
 |---|---|
-| **PKP1.4.1, PKP1.4.2, PKP1.4.3** | En la Switch, abre la app PKP2NX y entra a **App Settings → Updates**. Si las actualizaciones están apagadas, elige primero **Turn Updates On / Off**. Después elige **Check for Update**. Después de actualizar, abre la app una vez. En Mac y Linux, abre la app de escritorio y acepta su actualización. **En Windows, descarga la nueva app de escritorio** desde la [página de versiones](../../releases) y extráela en una carpeta nueva. El botón **Update Now** funciona en Windows a partir de PKP1.4.4. |
+| **PKP1.4.4** | En la Switch, abre la app PKP2NX y ve a **App Settings → Updates → Check for Update**. Si las actualizaciones están desactivadas, elige primero **Turn Updates On / Off**. Abre la app una vez después de actualizar. En la computadora, abre la app de escritorio y acepta su actualización. |
+| **PKP1.4.1 a PKP1.4.3** | Lo mismo. **En Windows, descarga la nueva app de escritorio** desde la [página de versiones](../../releases) y extráela en una carpeta nueva. El botón **Update Now** funciona en Windows a partir de PKP1.4.4. |
 | **PKP1.4** | En la Switch, abre la app PKP2NX y entra a **This App → Updates**. Si las actualizaciones están apagadas, elige primero **Turn Updates On / Off**. Después elige **Check for Update**. En Mac y Linux, abre la app de escritorio y acepta su actualización. **En Windows, descarga la nueva app de escritorio** desde la [página de versiones](../../releases) y extráela en una carpeta nueva. El botón **Update Now** funciona en Windows a partir de PKP1.4.4. |
 | **PKP1.3 a PKP1.3.2** | En la Switch, abre la app PKP2NX y entra a **System → Updates**. Si las actualizaciones están apagadas, elige primero **Turn Updates On / Off**. Después elige **Check for Update**. En Mac y Linux, abre la app de escritorio y acepta su actualización. **En Windows, descarga la nueva app de escritorio** desde la [página de versiones](../../releases) y extráela en una carpeta nueva. El botón **Update Now** funciona en Windows a partir de PKP1.4.4. |
 | **PKP1.3 a PKP1.3.2, y usas Link Play** | Haz el paso de arriba. Luego, en la app de escritorio, selecciona **Prepare Pokopia** y **Copy and Install**. En la Switch, abre la app PKP2NX y selecciona **Install**. Haz esto en cada consola con la que juegues: una consola con el título viejo no puede ver a una con el título nuevo. |
 | **PKP1.2.3 o anterior** | <a id="updating-to-pkp13"></a>Sigue primero, una vez, los [pasos de PKP1.3](https://pkp2nx.com/install#update-13). Vuelven a generar el título para que tu partida pueda pasar de 64 MiB. |
 | **Versión 2.0.1a del juego** | Actualiza la app de escritorio y luego copia el juego a la consola de nuevo. Las actualizaciones desde la consola necesitan la versión 3.0.0 del juego. |
-| **Cualquiera de estas, después de actualizar** | **Recomendado, no obligatorio:** [vuelve a generar el paquete de shaders](#rebuild-141) para ver una imagen más nítida por debajo de 1280x720. |
+| **Después, para el paquete más pequeño** | Inicia el juego una vez en tu Switch. Luego, en la app de escritorio, elige **Copy and Install**. |
+| **Después, para todo Lighter Shaders** | En la app de escritorio, elige **See Every Step → Shader Pack → Build Again** y luego **Copy and Install**. Tarda unos minutos. |
 | **Nuevo en PKP2NX** | Empieza con el [Inicio rápido](#quick-start). |
 
 La app llama a esta página **App Settings** a partir de PKP1.4.1, **This App** en PKP1.4 y
@@ -296,17 +326,10 @@ chmod +x PKP2NX-x86_64.AppImage
 Abre la app PKP2NX en el menú homebrew y entra a **App Settings → Updates**
 (**This App** en PKP1.4, **System** antes de eso). Instala actualizaciones firmadas sin
 una computadora. Si vienes de PKP1.2.3 o anterior, necesitas la app de escritorio una vez:
-consulta [Actualizar a PKP1.4.4](#updating-to-pkp144).
+consulta [Actualizar a PKP1.5](#updating-to-pkp15).
 
-<a id="rebuild-141"></a>**¿Tengo que volver a generar el paquete de shaders para PKP1.4.4?**
-No, pero lo recomendamos si usas **Prioritize Performance** (la opción predeterminada) o una **3D Resolution**
-menor que 1280x720. Agrega **SGSR 1** y **Catmull-Rom**, y hace que **Bilinear + Sharpening**, la opción
-predeterminada, realmente dé más nitidez a la imagen. En la app de escritorio, abre **See Every Step → Shader
-Pack**, selecciona **Build Again** (volver a generar), regresa a la primera página y selecciona **Copy and
-Install**. Si tu paquete se generó con
-PKP1.4, solo hay tres shaders pequeños nuevos; con uno más antiguo tarda más. Con **Prioritize Graphics** no lo necesitas. Si borraste la
-carpeta de trabajo de shaders, todo se genera de nuevo, lo que puede tardar horas.
-Si ya volviste a generar el paquete con PKP1.4.1, no hace falta repetirlo.
+<a id="rebuild-141"></a>**¿Tengo que volver a crear el paquete de shaders para PKP1.5?**
+No. Pero para tener todo **Lighter Shaders**, agrega los shaders nuevos una vez: en la app de escritorio, abre **See Every Step → Shader Pack** y elige **Build Again** (crear de nuevo), luego vuelve a la primera página y elige **Copy and Install**. Si tu paquete es de PKP1.4 o más nuevo, tarda unos minutos. Uno más antiguo tarda más. Si lo creaste antes de PKP1.4.1, esto también agrega **SGSR 1** y **Catmull-Rom**, y **Bilinear + Sharpening**, la opción predeterminada, hace que la imagen sea realmente más nítida por debajo de 1280x720.
 
 **Mi partida falló con "not enough free storage space".**
 Es el límite de 64 MiB de antes de PKP1.3 ([#5](../../issues/5)). Haz una copia de

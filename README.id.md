@@ -1,4 +1,4 @@
-<!-- i18n source: d019b0efb95f6502ecf39d3f9706e227e71d5dacf221f9ab344d337b8a74bdf0 -->
+<!-- i18n source: 0f30b8cb7807e445d811a122aa18983f68df440ac256983586d5a113017a5f03 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -26,7 +26,7 @@ sudah ditulis ulang menjadi kodenya sendiri.
   <img alt="Aplikasi PKP2NX di Switch, dengan kotak Graphics Settings (pengaturan grafis), Saves (save), Extras (ekstra), Something Wrong (ada masalah), dan App Settings (pengaturan aplikasi)" src="docs/img/switch-home.png">
 </picture>
 
-**Rilis terbaru: [PKP1.4.4](../../releases/latest)** ·
+**Rilis terbaru: [PKP1.5](../../releases/latest)** ·
 **Situs: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Laporkan bug](../../issues)**
 
@@ -58,7 +58,36 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
 - **Tunjukkan buatanmu:** tangkapan layar atau klip pulaumu yang berjalan di PKP2NX, di Discord.
 - **Kirim hasil tes atau laporan bug** ([caranya](https://pkp2nx.com/testing)). Setiap laporan membuat versi berikutnya lebih baik.
 
-## Yang baru di PKP1.4.4
+## Yang baru di PKP1.5
+
+- **Paket Shader Jauh Lebih Kecil:** Sekitar seperempat ukurannya, dan semua shader tetap ada di dalamnya. Paket penuh turun dari 4,15 GB menjadi 0,97 GB. Paket baru langsung dibuat kecil. Jika kamu punya paket lama, aplikasi desktop mengecilkannya saat kamu menyalin ke Switch berikutnya. [Detail (bahasa Inggris)](docs/faq.md#can-the-shader-pack-be-smaller).
+- **Lighter Shaders Berbuat Lebih Banyak:** Pencahayaan dan gambar akhir kini lebih ringan bagi chip grafis. Fitur ini aktif untuk pemain baru. Jika kamu sudah bermain, pengaturanmu tetap seperti semula. [Apa fungsinya dan mengapa (bahasa Inggris)](docs/settings.md#lighter-shaders).
+- **Vanilla Mode (mode asli):** Mainkan Pokopia apa adanya, tanpa mod, cheat, atau tab tambahan. Aktifkan di **Extras**, atau di aplikasi desktop pada **Settings → Open Setup**.
+- **Paket Shader di Ponsel Android Kamu (Beta):** Tidak punya komputer untuk langkah yang lama? Aplikasi ponsel PKP2NX yang baru membuat paket dari dump milikmu sendiri. Aplikasi ini tidak punya akses internet dan tidak pernah meminta kunci konsol.
+- **Acara hingga Akhir 2027:** Lima acara lagi dari kalender game itu sendiri ada di tab **Time**. Yang pertama adalah Hide-and-Sneak Contest pada bulan Januari.
+- **Pembaruan Lebih Aman di Windows:** Aplikasi tidak lagi berhenti di tengah jalan saat antivirus menahan sebuah file.
+- **Perbaikan Kecil:** Penyalinan lewat USB memberi tahu lebih cepat saat Switch tidak menerima apa pun, penyalinan dengan versi game 2.0.1a tidak lagi berhenti, dan Extra Memory lebih aman di konsol 8 GB.
+
+### Mod Baru untuk Dicoba
+
+Semuanya nonaktif sampai kamu mengaktifkannya di **Settings → Testing** di dalam game. Mod ini memerlukan versi game 3.0.0. [Fungsi masing-masing (bahasa Inggris)](docs/settings.md).
+
+| Untuk | Mod |
+|---|---|
+| **Membangun** | Building Camera, Free Building, Undo Last Block, Look-At Info |
+| **Berkeliling** | Auto-Run, Minimap, Resident Finder, Pokedex Teleport, Go Home When Stuck |
+| **Memantau** | Daily Checklist, Achievements, What's Missing, Item Finder, Legendary Tracker |
+| **Penyimpanan** | Cheaters Chest, Bigger Portal Pod, Bigger Stacks |
+| **Gambar dan Warna** | Free Photo Camera, Hide Screen Info, Camera Distance, Color Presets, Colorblind Assist |
+| **Hiburan** | Play as a Resident, Resident Battle, Your Own Music |
+| **Cheat** | Free Crafting, Gathering Boost, Longer Food Power-Ups |
+
+**Bigger Stacks:** nonaktifkan, dan pastikan tidak ada tumpukan di atas 99, sebelum Link Play atau sebelum memakai data simpanan tanpa PKP2NX. Game itu sendiri memotong tumpukan yang lebih besar menjadi 99.
+
+<details>
+<summary><b>Baru di PKP1.4.1 hingga PKP1.4.4</b></summary>
+
+#### PKP1.4.4
 
 - **Pembaruan Aplikasi Desktop di Windows:** Tombol **Update Now** berfungsi mulai versi ini.
   Aplikasi yang kamu punya sekarang belum bisa memakainya, jadi [unduh yang
@@ -71,7 +100,7 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
 - **Bidikan dengan Mouse USB:** Blok yang ditandai tidak berada di bawah kursor. Sekarang seharusnya
   sudah tepat.
 
-### Yang baru di PKP1.4.3
+#### PKP1.4.3
 
 - **Link Play dengan Satu Tombol:** Di Switch, buka aplikasi PKP2NX, masuk ke **Extras → Link Play
   Support**, pilih **Install** (pasang), lalu mulai ulang konsol. Program yang dibutuhkan Link Play,
@@ -86,7 +115,7 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
 - **Box Tabs Kini Berfungsi:** Mod ini memberi kotak penyimpanan halaman tambahan. Sebelumnya, mod ini
   tidak pernah aktif.
 
-### Yang baru di PKP1.4.1
+#### PKP1.4.1
 
 - **Frame Generation (pembuatan frame tambahan) yang lebih mulus:** Hampir semua frame tambahan kini
   sampai ke layar. Dalam pengujian kami di Switch V1, sebelumnya setengahnya hilang. Fitur ini masih
@@ -108,6 +137,8 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
   **Custom**.
 - **Tiga bug game diperbaiki:** Kamu bisa langsung memasak di panci pesta kepingan salju, bisa melepas
   lagi aksesori dari Professor Tangrowth, dan tantangan foto 100.000 poin menampilkan angka yang benar dalam bahasa Inggris.
+
+</details>
 
 <details>
 <summary><b>Yang baru di PKP1.4</b></summary>
@@ -132,15 +163,14 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
 
 </details>
 
-Semua perubahan, perbaikan, dan masalah yang diketahui ada di [changelog](CHANGELOG.md#pkp144)
+Semua perubahan, perbaikan, dan masalah yang diketahui ada di [changelog](CHANGELOG.md#pkp15)
 (bahasa Inggris).
 
-### Masalah yang Diketahui di PKP1.4.4
+### Masalah yang Diketahui di PKP1.5
 
-- **Frame Generation (pembuatan frame tambahan):** Fitur ini masih eksperimental. Tombol bereaksi
-  sedikit lebih lambat saat fitur ini aktif.
-- **Mouse USB:** Baru dicoba dengan Razer Naga Trinity, dan itu sebelum perbaikan bidikan. Mouse
-  lain belum diuji. Jika mouse-mu tidak berfungsi, tolong beri tahu kami mereknya.
+- **Memperbarui dari PKP1.4.4 di Windows:** PKP1.4.4 masih memakai pembaru lama. Jika antivirus menahan sebuah file, pembaruan bisa berhenti di tengah jalan. Jika itu terjadi, [unduh aplikasi baru](../../releases/latest) dan ekstrak menimpa folder aplikasi.
+- **Paket Shader Lebih Kecil:** Jika kamu memperbarui langsung di Switch, konsol bisa tetap memakai paket besar sampai pembaruan berikutnya. Selama **PKP2NX Rescue** masih bisa mengembalikan versi sebelum PKP1.5, versi itu membutuhkannya.
+- **Mod Baru:** Semuanya masih baru, jadi cadangkan data simpananmu dulu. Beri tahu kami apa yang tidak berfungsi.
 - **Versi game 3.0.1:** Belum didukung. Untuk sekarang, tetaplah di 3.0.0.
 
 ### Sedang Dikerjakan
@@ -151,20 +181,21 @@ Semua perubahan, perbaikan, dan masalah yang diketahui ada di [changelog](CHANGE
 Rencana dapat berubah sebelum rilis.
 
 <a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
-## Memperbarui ke PKP1.4.4
+## Memperbarui ke PKP1.5
 
-Save, pengaturan, dan paket shader yang sudah jadi tetap aman. Tetap cadangkan save-mu dengan
-**JKSV** dulu (menu homebrew → JKSV → Pokopia → Back Up).
+Data simpanan, pengaturan, dan shadermu tetap ada. Cadangkan data simpananmu dulu: di aplikasi PKP2NX, buka **Saves → Back Up Now**.
 
 | Kamu punya | Lakukan ini |
 |---|---|
-| **PKP1.4.1, PKP1.4.2, PKP1.4.3** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **App Settings → Updates**. Jika pembaruan nonaktif, pilih **Turn Updates On / Off** dulu. Lalu pilih **Check for Update**. Setelah pembaruan, buka aplikasi sekali. Di Mac dan Linux, buka aplikasi desktop dan terima pembaruannya. **Di Windows, unduh aplikasi desktop yang baru** dari [halaman rilis](../../releases) lalu ekstrak ke folder baru. Tombol **Update Now** berfungsi di Windows mulai PKP1.4.4. |
+| **PKP1.4.4** | Di Switch, buka aplikasi PKP2NX lalu **App Settings → Updates → Check for Update**. Jika pembaruan nonaktif, pilih **Turn Updates On / Off** dulu. Buka aplikasi sekali setelah pembaruan. Di komputer, buka aplikasi desktop dan terima pembaruannya. |
+| **PKP1.4.1 hingga PKP1.4.3** | Sama. **Di Windows, unduh aplikasi desktop baru** dari [halaman rilis](../../releases) dan ekstrak ke folder baru. Tombol **Update Now** berfungsi di Windows mulai PKP1.4.4. |
 | **PKP1.4** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **This App → Updates**. Jika pembaruan nonaktif, pilih **Turn Updates On / Off** dulu. Lalu pilih **Check for Update**. Di Mac dan Linux, buka aplikasi desktop dan terima pembaruannya. **Di Windows, unduh aplikasi desktop yang baru** dari [halaman rilis](../../releases) lalu ekstrak ke folder baru. Tombol **Update Now** berfungsi di Windows mulai PKP1.4.4. |
 | **PKP1.3 sampai PKP1.3.2** | Di Switch, buka aplikasi PKP2NX lalu masuk ke **System → Updates**. Jika pembaruan nonaktif, pilih **Turn Updates On / Off** dulu. Lalu pilih **Check for Update**. Di Mac dan Linux, buka aplikasi desktop dan terima pembaruannya. **Di Windows, unduh aplikasi desktop yang baru** dari [halaman rilis](../../releases) lalu ekstrak ke folder baru. Tombol **Update Now** berfungsi di Windows mulai PKP1.4.4. |
 | **PKP1.3 sampai PKP1.3.2, dan kamu memakai Link Play** | Lakukan langkah di atas. Lalu, di aplikasi desktop, pilih **Prepare Pokopia** (siapkan Pokopia) dan **Copy and Install** (salin dan pasang). Di Switch, buka aplikasi PKP2NX dan pilih **Install** (pasang). Lakukan ini di setiap konsol yang kamu pakai bermain bersama: konsol dengan title lama tidak bisa melihat konsol dengan title baru. |
 | **PKP1.2.3 atau lebih lama** | <a id="updating-to-pkp13"></a>Ikuti dulu [langkah PKP1.3](https://pkp2nx.com/install#update-13) sekali. Langkah itu mem-build ulang title agar save-mu bisa melewati 64 MiB. |
 | **Versi game 2.0.1a** | Perbarui aplikasi desktop, lalu salin lagi game ke konsol. Pembaruan langsung dari konsol memerlukan versi game 3.0.0. |
-| **Versi mana pun di atas, setelah memperbarui** | **Disarankan, tidak wajib:** [build ulang paket shader](#rebuild-141) agar gambar di bawah 1280x720 lebih jernih. |
+| **Setelah itu, untuk paket yang lebih kecil** | Jalankan game sekali di Switch kamu. Lalu, di aplikasi desktop, pilih **Copy and Install**. |
+| **Setelah itu, untuk seluruh Lighter Shaders** | Di aplikasi desktop, pilih **See Every Step → Shader Pack → Build Again**, lalu **Copy and Install**. Perlu beberapa menit. |
 | **Baru memakai PKP2NX** | Mulai dari [Mulai cepat](#quick-start). |
 
 Aplikasi menamai halaman ini **App Settings** mulai PKP1.4.1, **This App** di PKP1.4, dan **System**
@@ -288,16 +319,10 @@ chmod +x PKP2NX-x86_64.AppImage
 Buka aplikasi PKP2NX di menu homebrew, lalu masuk ke **App Settings → Updates** (**This App** di
 PKP1.4, **System** di versi sebelumnya). Aplikasi ini memasang pembaruan bertanda tangan tanpa
 komputer. Jika kamu datang dari PKP1.2.3 atau lebih lama, kamu perlu aplikasi desktop sekali: lihat
-[Memperbarui ke PKP1.4.4](#updating-to-pkp144).
+[Memperbarui ke PKP1.5](#updating-to-pkp15).
 
-<a id="rebuild-141"></a>**Apakah saya harus mem-build ulang paket shader untuk PKP1.4.4?**
-Tidak, tetapi kami menyarankannya jika kamu memakai **Prioritize Performance** (bawaan) atau **3D Resolution** di
-bawah 1280x720. Ini menambahkan **SGSR 1** dan **Catmull-Rom**, dan membuat **Bilinear + Sharpening**, pilihan
-bawaan, benar-benar mempertajam gambar. Di aplikasi desktop, buka **See Every Step → Shader Pack**, pilih **Build
-Again** (build lagi), lalu kembali ke halaman pertama dan pilih **Copy and Install**. Jika paketmu dibuat dengan PKP1.4, hanya tiga shader kecil
-yang baru; paket yang lebih lama butuh waktu lebih banyak. Dengan **Prioritize Graphics**, ini tidak diperlukan. Jika kamu sudah menghapus folder kerja shader, semuanya
-di-build ulang, dan itu bisa memakan waktu berjam-jam.
-Jika kamu sudah mem-build ulang paketnya dengan PKP1.4.1, kamu tidak perlu mengulanginya.
+<a id="rebuild-141"></a>**Apakah saya harus membuat ulang paket shader untuk PKP1.5?**
+Tidak. Namun, untuk seluruh **Lighter Shaders**, tambahkan shader baru sekali: di aplikasi desktop, buka **See Every Step → Shader Pack** dan pilih **Build Again** (buat ulang), lalu kembali ke halaman pertama dan pilih **Copy and Install**. Jika paket kamu dari PKP1.4 atau lebih baru, perlu beberapa menit. Paket yang lebih lama perlu waktu lebih lama. Jika terakhir kali kamu membuatnya sebelum PKP1.4.1, ini juga menambahkan **SGSR 1** dan **Catmull-Rom**, dan **Bilinear + Sharpening**, pilihan bawaan, akan benar-benar mempertajam gambar di bawah 1280x720.
 
 **Penyimpanan gagal dengan pesan "not enough free storage space".**
 Itu batas 64 MiB dari sebelum PKP1.3 ([#5](../../issues/5)). Buat cadangan dengan JKSV, lalu ikuti

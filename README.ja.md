@@ -1,4 +1,4 @@
-<!-- i18n source: d019b0efb95f6502ecf39d3f9706e227e71d5dacf221f9ab344d337b8a74bdf0 -->
+<!-- i18n source: 0f30b8cb7807e445d811a122aa18983f68df440ac256983586d5a113017a5f03 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -26,7 +26,7 @@ PKP2NX は traumzip 氏の [Ounce2NX](https://github.com/traumzip/Ounce2NX) を�
   <img alt="Switch の PKP2NX アプリ。Graphics Settings、Saves、Extras、Something Wrong、App Settings のタイルが並んでいる" src="docs/img/switch-home.png">
 </picture>
 
-**最新リリース：[PKP1.4.4](../../releases/latest)** ·
+**最新リリース：[PKP1.5](../../releases/latest)** ·
 **ウェブサイト：[pkp2nx.com](https://pkp2nx.com/)** ·
 **[バグを報告](../../issues)**
 
@@ -58,14 +58,43 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 - **作ったものを見せる**:PKP2NX で動く島のスクリーンショットや動画を Discord に投稿してください。
 - **テスト結果やバグ報告を送る**([方法](https://pkp2nx.com/testing))。報告のたびに次のバージョンが良くなります。
 
-## PKP1.4.4 の新機能
+## PKP1.5 の新機能
+
+- **シェーダーパックが大幅に小さく：** サイズは約4分の1で、すべてのシェーダーが入ったままです。フルパックは4.15 GBから0.97 GBになりました。新しいパックは最初から小さく作られます。古いパックがある場合は、次にSwitchへコピーするときにデスクトップアプリが小さくします。[詳細（英語）](docs/faq.md#can-the-shader-pack-be-smaller)。
+- **Lighter Shaders（軽いシェーダー）がさらに軽く：** ライティングと最終画面の処理で、グラフィックチップの負担が減りました。新しいプレイヤーは最初からオンです。すでに遊んでいる方の設定は変わりません。[できることと理由（英語）](docs/settings.md#lighter-shaders)。
+- **Vanilla Mode（オリジナルモード）：** Mod、チート、追加のタブなしで、Pokopiaを元のまま遊べます。**Extras** でオンにします。デスクトップアプリでは **Settings → Open Setup** にあります。
+- **Androidスマホでシェーダーパックを作成（ベータ）：** 時間のかかる手順のためのパソコンがない方へ。新しいPKP2NXスマホアプリが、ご自身のダンプからパックを作ります。インターネットには接続せず、本体のキーを求めることもありません。
+- **2027年末までのイベント：** ゲーム内カレンダーのイベント5つを **Time** タブに追加しました。最初は1月のHide-and-Sneak Contestです。
+- **Windowsでの更新がより安全に：** ウイルス対策ソフトがファイルを使用中でも、アプリが途中で止まらなくなりました。
+- **その他の修正：** Switchがデータを受け取っていないとき、USBコピーが早めにお知らせします。ゲームバージョン2.0.1aでのコピーが止まらなくなり、8 GBの本体でExtra Memoryがより安全になりました。
+
+### 試せる新しいMod
+
+ゲームの **Settings → Testing** でオンにするまで、すべてオフです。ゲームバージョン3.0.0が必要です。[それぞれの内容（英語）](docs/settings.md)。
+
+| 目的 | Mod |
+|---|---|
+| **建築** | Building Camera, Free Building, Undo Last Block, Look-At Info |
+| **移動** | Auto-Run, Minimap, Resident Finder, Pokedex Teleport, Go Home When Stuck |
+| **記録** | Daily Checklist, Achievements, What's Missing, Item Finder, Legendary Tracker |
+| **収納** | Cheaters Chest, Bigger Portal Pod, Bigger Stacks |
+| **画面と色** | Free Photo Camera, Hide Screen Info, Camera Distance, Color Presets, Colorblind Assist |
+| **お楽しみ** | Play as a Resident, Resident Battle, Your Own Music |
+| **チート** | Free Crafting, Gathering Boost, Longer Food Power-Ups |
+
+**Bigger Stacks：** Link Playの前や、PKP2NXなしでそのセーブを使う前に、オフにして、99を超えるスタックがないことを確認してください。ゲーム自体が、それより大きいスタックを99に減らします。
+
+<details>
+<summary><b>PKP1.4.1からPKP1.4.4までの新機能</b></summary>
+
+#### PKP1.4.4
 
 - **Windows でのデスクトップアプリの更新**：**Update Now** ボタンは、このバージョンから動作します。今お使いのアプリではまだ使えないため、もう一度だけ[新しいアプリをダウンロード](#updating-to-pkp144)してください。
 - **Switch で Frame Generation のファイルを作成**：PKP2NX アプリだけでも作れるようになりました。パソコンのアプリは不要です。お持ちの Lossless Scaling の Lossless.dll は引き続き必要です。[手順（英語）](docs/settings.md#experimental-frame-generation-lsfg)。
 - **アプリを閉じるときのエラー**：HOME メニューの専用アイコンから PKP2NX アプリを開いた場合、閉じるときにエラーが出ることがありました。修正しました。
 - **USB マウスの照準**：選ばれるブロックがカーソルからずれていました。カーソルの真下になるように修正しました。
 
-### PKP1.4.3 の新機能
+#### PKP1.4.3
 
 - **ボタン 1 つで Link Play に対応**：Switch で PKP2NX アプリを開き、**Extras → Link Play Support** で **Install**（インストール）を選び、本体を再起動します。Link Play に必要なプログラム、spacemeowx2 氏の **ldn_mitm** が PKP2NX に付属するようになりました。
 - **Cloud Islands の設定が簡単に**：自分の島サーバーがある場合は、**Extras → Cloud Islands → Your Island Server** で **Find It for Me**（自動で探す）を選びます。ファイルのコピーも再起動もいりません。
@@ -73,7 +102,7 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 - **新しいプレイヤーはすべての Mod がオフで始まります**：使いたいものをゲーム内の **Settings → Mods** で選んでください。すでに遊んでいる場合、Mod の設定は変わりません。
 - **Box Tabs が動くようになりました**：収納ボックスにページを追加する Mod です。これまでは一度もオンになりませんでした。
 
-### PKP1.4.1 の新機能
+#### PKP1.4.1
 
 - **よりなめらかな Frame Generation（フレーム生成）**：追加フレームのほぼすべてが画面に表示される
   ようになりました。Switch V1 での私たちのテストでは、以前は半分が失われていました。この機能はまだ
@@ -93,6 +122,8 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
   なくなりました。
 - **ゲームのバグを 3 つ修正**：雪の結晶パーティーの料理用の鍋ですぐに料理できます。モジャンボはかせのアクセサリーも、また外せるようになりました。また、100,000 点の
   写真チャレンジが、英語表示で正しい数字を示すようになりました。
+
+</details>
 
 <details>
 <summary><b>PKP1.4 の新機能</b></summary>
@@ -119,12 +150,13 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 
 </details>
 
-すべての変更、修正、既知の問題は[変更履歴](CHANGELOG.md#pkp144)（英語）にあります。
+すべての変更、修正、既知の問題は[変更履歴](CHANGELOG.md#pkp15)（英語）にあります。
 
-### PKP1.4.4 の既知の問題
+### PKP1.5 の既知の問題
 
-- **Frame Generation（フレーム生成）：** まだ試験的な機能です。オンにしている間は、ボタンの反応が少し遅くなります。
-- **USB マウス：** 試したのは Razer Naga Trinity だけで、照準の修正前です。ほかのマウスはテストしていません。動作しない場合は、お使いのマウスの機種を教えてください。
+- **WindowsでPKP1.4.4から更新する場合：** PKP1.4.4の更新プログラムはまだ古いものです。ウイルス対策ソフトがファイルを使用していると、更新が途中で止まることがあります。その場合は[新しいアプリをダウンロード](../../releases/latest)し、アプリのフォルダーに上書きで展開してください。
+- **小さいシェーダーパック：** Switch本体で更新した場合、次の更新まで大きいパックが残ることがあります。**PKP2NX Rescue** でPKP1.5より前のバージョンに戻せる間は、そのバージョンに必要なためです。
+- **新しいMod：** 新しい機能なので、先にセーブをバックアップしてください。うまく動かないものがあれば教えてください。
 - **ゲームのバージョン 3.0.1：** まだ対応していません。今のところ 3.0.0 のままにしてください。
 
 ### 作業中
@@ -135,20 +167,21 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 リリースまでに予定が変わることがあります。
 
 <a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
-## PKP1.4.4 へのアップデート
+## PKP1.5 へのアップデート
 
-セーブデータ、設定、完成したシェーダーパックはそのまま残ります。念のため、先に **JKSV** で
-セーブデータをバックアップしてください（ホームブリューメニュー → JKSV → Pokopia → Back Up）。
+セーブ、設定、シェーダーはそのまま残ります。先にセーブをバックアップしてください。PKP2NXアプリで **Saves → Back Up Now** を開きます。
 
 | 使っているもの | やること |
 |---|---|
-| **PKP1.4.1, PKP1.4.2, PKP1.4.3** | Switch で PKP2NX アプリを開き、**App Settings → Updates** を選びます。アップデートがオフの場合は、先に **Turn Updates On / Off** を選びます。次に **Check for Update** を選びます。アップデート後に、アプリを一度開きます。Mac と Linux では、デスクトップアプリを開いてアップデートを受け入れます。**Windows では、新しいデスクトップアプリを**[リリースページ](../../releases)からダウンロードし、新しいフォルダーに展開してください。**Update Now** ボタンは、Windows では PKP1.4.4 から動作します。 |
+| **PKP1.4.4** | SwitchでPKP2NXアプリを開き、**App Settings → Updates → Check for Update** に進みます。更新がオフの場合は、先に **Turn Updates On / Off** を選びます。更新後にアプリを一度開いてください。パソコンではデスクトップアプリを開き、更新を受け入れます。 |
+| **PKP1.4.1からPKP1.4.3** | 同じ手順です。**Windowsでは、[リリースページ](../../releases)から新しいデスクトップアプリをダウンロード**し、新しいフォルダーに展開してください。**Update Now** ボタンは、WindowsではPKP1.4.4から使えます。 |
 | **PKP1.4** | Switch で PKP2NX アプリを開き、**This App → Updates** を選びます。アップデートがオフの場合は、先に **Turn Updates On / Off** を選びます。次に **Check for Update** を選びます。Mac と Linux では、デスクトップアプリを開いてアップデートを受け入れます。**Windows では、新しいデスクトップアプリを**[リリースページ](../../releases)からダウンロードし、新しいフォルダーに展開してください。**Update Now** ボタンは、Windows では PKP1.4.4 から動作します。 |
 | **PKP1.3 から PKP1.3.2** | Switch で PKP2NX アプリを開き、**System → Updates** を選びます。アップデートがオフの場合は、先に **Turn Updates On / Off** を選びます。次に **Check for Update** を選びます。Mac と Linux では、デスクトップアプリを開いてアップデートを受け入れます。**Windows では、新しいデスクトップアプリを**[リリースページ](../../releases)からダウンロードし、新しいフォルダーに展開してください。**Update Now** ボタンは、Windows では PKP1.4.4 から動作します。 |
 | **PKP1.3 から PKP1.3.2 で、Link Play を使う** | 上の手順を行います。次に、デスクトップアプリで **Prepare Pokopia** と **Copy and Install** を選びます。Switch で PKP2NX アプリを開き、**Install** を選びます。一緒に遊ぶすべての本体で行ってください。古いタイトルの本体からは、新しいタイトルの本体が見えません。 |
 | **PKP1.2.3 以前** | <a id="updating-to-pkp13"></a>先に [PKP1.3 の手順](https://pkp2nx.com/install#update-13)を一度行ってください。タイトルをビルドし直して、セーブデータが 64 MiB を超えられるようにします。 |
 | **ゲームのバージョン 2.0.1a** | デスクトップアプリをアップデートしてから、ゲームをもう一度本体にコピーします。本体上でのアップデートには、ゲームのバージョン 3.0.0 が必要です。 |
-| **上のどのバージョンでも、アップデート後** | **おすすめ（必須ではありません）：** [シェーダーパックをビルドし直す](#rebuild-141)と、1280x720 未満の映像がくっきりします。 |
+| **更新後、小さいパックにするには** | Switchでゲームを一度起動します。その後、デスクトップアプリで **Copy and Install** を選びます。 |
+| **更新後、Lighter Shadersをすべて使うには** | デスクトップアプリで **See Every Step → Shader Pack → Build Again** を選び、次に **Copy and Install** を選びます。数分で終わります。 |
 | **PKP2NX を初めて使う** | [クイックスタート](#quick-start)から始めてください。 |
 
 このページの名前は、PKP1.4.1 以降のアプリでは **App Settings**、PKP1.4 では **This App**、
@@ -276,17 +309,10 @@ chmod +x PKP2NX-x86_64.AppImage
 ホームブリューメニューで PKP2NX アプリを開き、**App Settings → Updates**（PKP1.4 では
 **This App**、それより前は **System**）を選びます。署名済みのアップデートを PC なしで
 インストールします。PKP1.2.3 以前からの場合は、デスクトップアプリが一度だけ必要です。
-[PKP1.4.4 へのアップデート](#updating-to-pkp144)を見てください。
+[PKP1.5 へのアップデート](#updating-to-pkp15)を見てください。
 
-<a id="rebuild-141"></a>**PKP1.4.4 のためにシェーダーパックをビルドし直す必要はありますか？**
-いいえ。ただし、**Prioritize Performance**（初期設定）か、1280x720 未満の **3D Resolution** を使っている場合は、
-おすすめします。**SGSR 1** と **Catmull-Rom** が使えるようになり、初期設定の **Bilinear + Sharpening** が
-実際に映像をくっきりさせるようになります。デスクトップアプリで **See Every Step → Shader Pack** を開き、
-**Build Again**（もう一度ビルド）を選んでから、最初のページに戻って **Copy and Install** を選びます。
-PKP1.4 でビルドしたパックなら、
-新しいのは小さなシェーダー 3 つだけです。それより古いパックでは、もっと時間がかかります。**Prioritize Graphics** では必要ありません。シェーダーの作業フォルダーを
-削除した場合は、すべてをビルドし直すため、何時間もかかることがあります。
-PKP1.4.1 ですでにビルドし直した場合は、もう一度行う必要はありません。
+<a id="rebuild-141"></a>**PKP1.5のためにシェーダーパックを作り直す必要はありますか？**
+いいえ。ただし **Lighter Shaders** をすべて使うには、新しいシェーダーを一度追加してください。デスクトップアプリで **See Every Step → Shader Pack** を開いて **Build Again**（もう一度作成）を選び、最初のページに戻って **Copy and Install** を選びます。パックがPKP1.4以降のものなら数分で終わります。それより古いパックはもっと時間がかかります。最後に作成したのがPKP1.4.1より前なら、**SGSR 1** と **Catmull-Rom** も追加され、標準の **Bilinear + Sharpening** が1280x720未満で実際に画面をくっきりさせるようになります。
 
 **"not enough free storage space" と出て保存に失敗しました。**
 それは PKP1.3 より前にあった 64 MiB の上限です（[#5](../../issues/5)）。JKSV で
