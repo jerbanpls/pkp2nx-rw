@@ -57,7 +57,7 @@ import zipfile
 # What "hello" says of this program. The app goes by the protocol: it refuses
 # another number before the dot.
 ABOUT = {"protocol": "1.1", "engine": "o2n-fetch", "version": "1.1"}
-UA = "Ounce2NX-desktop"  # says nothing about the player or the computer
+UA = "PKP2NX-desktop"  # says nothing about the player or the computer
 API_JSON = "application/vnd.github+json"
 
 # The records in a checkout: where it came from (engine_core.py and the app

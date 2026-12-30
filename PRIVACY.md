@@ -44,7 +44,7 @@ Questions about privacy: open an issue on this repository.
 - When: when you press **Check for Updates** in Settings. With **Check at Start** on, also once at each start.
   The download runs only after you choose Update now.
 - What is sent: requests to the GitHub API for this repository's release list, then the release files, with the
-  generic header `User-Agent: Ounce2NX-desktop` (no user or machine details).
+  generic header `User-Agent: PKP2NX-desktop` (no user or machine details).
 - Who runs it: GitHub.
 - What is kept, and for how long: whatever GitHub keeps of its own request logs.
 - Turn it off: **Check at Start** is off by default; leave it off (`auto_update = on` in `desktop.ini` is on).
