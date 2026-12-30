@@ -586,13 +586,17 @@ class GameTab : public Page
             setUpCloudIslands(cfg.cloud_host, [this, alive = alive](const std::string& address) {
                 if (!*alive)
                     return false;
+                const auto before = cfg;
                 o2n_strlcpy(cfg.cloud_host, address.c_str(), sizeof(cfg.cloud_host));
                 if (!address.empty())
                 {
                     cfg.online_events = true; // or the game does not try to go online
                     cfg.chosen |= O2N_CHOSE_ONLINE_EVENTS;
                 }
-                return save();
+                if (save())
+                    return true;
+                cfg = before; // the row shows what the file says
+                return false;
             });
             return true;
         });
