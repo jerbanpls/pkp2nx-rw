@@ -71,8 +71,12 @@ function Pause-Shown($ms) {
 function Close-Words { if ($script:form) { $script:form.Close(); $script:form = $null } }
 try {
     if ($AppPid -gt 0) {
-        Wait-Process -Id $AppPid -Timeout 120 -ErrorAction SilentlyContinue
-        if (Get-Process -Id $AppPid -ErrorAction SilentlyContinue) { throw 'the app did not close' }
+        # Windows still lists a program for a moment after it has ended: HasExited says so.
+        $until = (Get-Date).AddSeconds(120)
+        while (($app = Get-Process -Id $AppPid -ErrorAction SilentlyContinue) -and -not $app.HasExited) {
+            if ((Get-Date) -gt $until) { throw 'the app did not close' }
+            Start-Sleep -Milliseconds 200
+        }
     }
     Start-Sleep -Milliseconds 500
     if (Test-Path -LiteralPath $new) { Remove-Item -LiteralPath $new -Recurse -Force }
