@@ -170,6 +170,41 @@ class SmallPack(unittest.TestCase):
         self.assertFalse((self.dir / "shaders.1.pack").exists())
         self.assertFalse(self.shrinks())
 
+    def test_what_a_cut_conversion_left_is_removed(self):
+        self.write("plain", limit=100000)
+        plain = {path: Path(path).read_bytes() for path in packfile.pack_files(self.pack)}
+        self.assertGreater(len(plain), 2)
+        self.write()
+        for path, data in list(plain.items())[1:]:
+            Path(path).write_bytes(data)
+        self.assertTrue(self.shrinks())
+        quietly(shpack.main, ["--make-small", self.pack])
+        self.assertEqual(list(packfile.pack_files(self.pack)), [self.pack])
+        self.assertEqual(packfile.all_shaders(self.pack), dict(self.shaders))
+        self.assertFalse(self.shrinks())
+
+    def test_a_pack_that_was_cut_short_is_replaced(self):
+        whole = self.write()
+        for end in (20, 24 + 16 * 10, len(whole) // 2, len(whole) - 1):
+            Path(self.pack).write_bytes(whole[:end])
+            self.write()
+            self.assertEqual(packfile.all_shaders(self.pack), dict(self.shaders), end)
+
+    def test_making_it_smaller_is_no_build(self):
+        self.write("plain")
+        self.engine("state", "made-up")
+        sys.path.insert(0, str(ROOT / "tools/engine"))
+        import engine_work as work
+        home = next((self.dir / "work").glob("**/"), self.dir / "work") / "made-up"
+        home.mkdir(parents=True, exist_ok=True)
+        lock = work.JobLock(str(home), work.PACK_LOCK)
+        self.assertTrue(lock.acquire())
+        self.addCleanup(lock.release)
+        self.assertNotEqual((self.engine("state", "made-up")["job"] or {}).get("state"), "running")
+        with self.assertRaisesRegex(AssertionError, "being made smaller"):
+            self.engine("shrink-pack", "made-up")
+        self.assertFalse(packfile.is_small(self.pack))
+
     def test_damage(self):
         whole = bytearray(self.write())
         with packfile.PackReader(self.pack) as part:

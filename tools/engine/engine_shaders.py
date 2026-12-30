@@ -371,6 +371,7 @@ def cmd_job_run(args):
     if not lock.acquire(wait=LOCK_WAIT):
         raise core.Failure("running", _ALREADY)
     try:
+        _pack_lock(home).release()
         log = os.path.join(home, work.JOB_LOG)
         work.write_job(folder, id=run_id, kind="shaders", state="running", pid=os.getpid(),
                        started=time.time(), ended=None,
@@ -391,6 +392,14 @@ def cmd_job_run(args):
         lock.release()
 
 
+def _pack_lock(home):
+    """The lock on writing the finished pack in its other form, taken."""
+    lock = work.JobLock(home, work.PACK_LOCK)
+    if not lock.acquire(wait=LOCK_WAIT):
+        raise core.Failure("running", "The shader pack is being made smaller. Try again when that is done.")
+    return lock
+
+
 def cmd_shrink_pack(args):
     """Writes the game's finished pack again in its small form. No shader is
     built. Stopped or failed, it leaves the pack as it was."""
@@ -405,10 +414,17 @@ def cmd_shrink_pack(args):
     good, detail = tools.shader_python_problem(python)
     if not good:
         raise core.Failure("no_python", detail, tools.fix_for("shader_python"))
-    lock = work.JobLock(work.job_dir(folder))
-    os.makedirs(work.job_dir(folder), exist_ok=True)
-    if not lock.acquire(wait=LOCK_WAIT):  # a build would write the same file
+    home = work.job_dir(folder)
+    os.makedirs(home, exist_ok=True)
+    # A build would write the same file. It takes its own lock first and then
+    # looks at this one, so one of the two sees the other.
+    build = work.JobLock(home)
+    if not build.acquire(wait=LOCK_WAIT):
         raise core.Failure("running", _ALREADY)
+    try:
+        lock = _pack_lock(home)
+    finally:
+        build.release()
     try:
         before = _pack_bytes(pack)
         program = core.Running(core.python_argv(

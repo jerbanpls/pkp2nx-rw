@@ -15,6 +15,7 @@ import engine_profiles as profiles
 JOB_FILE = "job.json"
 JOB_LOG = "job.log"
 JOB_LOCK = "job.lock"
+PACK_LOCK = "pack.lock"  # while the finished pack is written again, which is no job
 # Free space the work on one game's shaders wants. For 130,000 of them the
 # extraction takes 4.4 GB, the store 7.4 and the pack 3.9 (docs/usage.md).
 WORK_FREE = 20 << 30
@@ -154,8 +155,8 @@ class JobLock:
     """<work folder>/job.lock, held by a running job for all its life. The
     system gives it up however its holder ends."""
 
-    def __init__(self, d):
-        self.path = os.path.join(d, JOB_LOCK)
+    def __init__(self, d, name=JOB_LOCK):
+        self.path = os.path.join(d, name)
         self._held = None
 
     def acquire(self, wait=0.0):

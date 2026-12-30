@@ -118,13 +118,19 @@ def chosen_pack_advice(folder, pack):
 
 
 def can_shrink(info):
-    """Whether the game's pack is still in the plain form, four times the size."""
+    """Whether the game's pack is still in the plain form, four times the size,
+    or has a part of that form beside it that a cut left there."""
     pack = profiles.local_path(info, "shader_pack")
-    try:
-        with open(pack or "", "rb") as f:
-            return f.read(8) == dumps.PLAIN_PACK
-    except OSError:
+    if not (pack and os.path.isfile(pack)):
         return False
+    try:
+        for path in core.sdftp().pack_parts(pack):
+            with open(path, "rb") as f:
+                if f.read(8) == dumps.PLAIN_PACK:
+                    return True
+    except OSError:
+        pass
+    return False
 
 
 def pack_state(info, folder):

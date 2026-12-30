@@ -12,7 +12,7 @@ import tempfile
 from collections import namedtuple
 
 import o2n_smallpack as small
-from o2n_place import put_in_place
+from o2n_place import put_in_place, remove_patiently
 
 PACK_MAGIC = b"O2NSHPK1"
 MOST_FILES = 8
@@ -243,10 +243,25 @@ class Small:
     def __init__(self, spool, old=None):
         self.spool, self.old = spool, {}
         self.reader = self.coder = None
-        if old and small.zstd and is_small(old):
-            self.reader = PackReader(old)
+        if old and small.zstd and is_small(old) and (reader := self.whole(old)):
+            self.reader = reader
             self.coder = self.reader.coder
             self.old = {key: (at, size) for key, at, size in self.reader.places}
+
+    @staticmethod
+    def whole(old):
+        """Its reader, or None if the file ends too soon: then all is packed anew."""
+        try:
+            reader = PackReader(old)
+        except BadPack as e:
+            print("o2n_shpack: %s; it is not used again" % e, flush=True)
+            return None
+        end = max((at + size for _, at, size in reader.places), default=0)
+        if end <= os.path.getsize(old):
+            return reader
+        reader.close()
+        print("o2n_shpack: %s is cut short; it is not used again" % old, flush=True)
+        return None
 
     @property
     def shared(self):
@@ -437,10 +452,22 @@ def write_whole(out, shaders, limit, form=Plain):
         form.close()    # Windows replaces no file that is open
     for path in ready:
         put_in_place(fresh(path), path)
-    for number in range(len(files), MOST_FILES):
-        if os.path.exists(pack_file(out, number)):
-            os.remove(pack_file(out, number))
+    remove_longer(out, len(files))
     return total
+
+
+def remove_longer(pack, count):
+    """Removes the parts of a longer pack that was there before one of `count`:
+    the last first, as what is behind a gap would not be found again."""
+    for number in reversed(range(count, MOST_FILES)):
+        if os.path.exists(pack_file(pack, number)):
+            remove_patiently(pack_file(pack, number))
+
+
+def left_over(pack):
+    """Whether a pack of the small form still has plain parts beside it: the
+    last conversion was cut before it had removed them."""
+    return is_small(pack) and any(not is_small(path) for path in pack_files(pack))
 
 
 class PackInPlace:
@@ -474,6 +501,10 @@ def convert(pack, to_small, limit=3584 << 20):
     they are, and so do its fix pack and the note on its uam."""
     if not os.path.isfile(pack):
         raise BadPack("%s: no such pack" % pack)
+    if to_small and left_over(pack):
+        remove_longer(pack, sum(map(is_small, pack_files(pack))))
+        print("%s: removed the parts of the pack before" % pack)
+        return
     if is_small(pack) == to_small:
         print("%s: nothing to do, it has that form" % pack)
         return
