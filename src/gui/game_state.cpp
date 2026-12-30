@@ -505,7 +505,7 @@ std::string gui::copiedText(const GameState& g, const std::string& key)
     if (said("pack_waits")) {
         // The last copy's word counts: it may have sent what the one before it left.
         const json::Value& from = result["pack_waits"].truthy() ? result : *before;
-        text += " The smaller shader pack was not sent; the console keeps the one it has. " +
+        text += " The console keeps its shader pack for now. " +
                 from["pack_waits"].str();
     }
     if (said("icon_changed")) {

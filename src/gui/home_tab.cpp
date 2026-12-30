@@ -258,7 +258,10 @@ Now copyNow(const GameState& g)
                         joined(g.copy.lacking, ", ") + ". Copy the rest now; PKP2NX then makes what is missing again.",
                     {g.copy.title ? "Copy and Install" : "Copy", [folder] { startCopy(folder, "copy", false); }},
                     details(folder));
-    const std::string say = !g.copy.any ? "Everything is ready."
+    // The pack has to go but could not: the same Copy again would change nothing.
+    const std::string held = parts == 1 && !g.copy.title && last.ok ? last.result["pack_waits"].str() : "";
+    const std::string say = !held.empty() ? "The new shader pack still has to be copied. " + held
+                            : !g.copy.any ? "Everything is ready."
                             : std::to_string(parts) + (parts == 1 ? " part" : " parts") +
                                   (g.copy.stale.empty() ? " still to copy. What your Switch has already is not sent again."
                                                         : " changed since the last copy.");

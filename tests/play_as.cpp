@@ -151,24 +151,49 @@ int main() {
     frame(300);
     g_buttons = 0, frame(100);
     assert(form() == 1 && g_changes == 2);
+    for (const uint32_t hand : {0x6927u, 0x57c8u}) {   // food or a material, a block or furniture
+        put<uint8_t>(g_player, hand, hand == 0x6927 ? 1 : 2);
+        frame(300);
+        assert(form() == 1);
+        put<uint8_t>(g_player, hand, 0);
+    }
+    put<uint32_t>(g_player, 0x57c8, 1);   // the game's other states do not count
     frame(30);
     assert(form() == 300 && g_packs == 1);
 
+    // A goes to the game first: when a talk comes of it, the game gives the human body itself. Else the mod does, a moment later.
+    g_buttons = kA, frame(2), g_buttons = 0, frame(20);
+    assert(form() == 300);
+    put<uint16_t>(g_player, 0x6874, 1), g_may = false;
+    frame(400);
+    assert(form() == 1);
+    g_may = true;
+    frame(200);
+    assert(form() == 300);
+    g_buttons = kA, frame(1), g_buttons = 0, frame(28);
+    assert(form() == 300);
+    frame(3);
+    assert(form() == 1);
+    frame(190);
+    assert(form() == 300);
+
     // A press while the body is still being built is kept until it is complete, but not for ever.
     g_body[0x22] = 0;
-    g_buttons = kA, frame(1), g_buttons = 0, frame(10);
+    g_buttons = kZR, frame(1), g_buttons = 0, frame(10);
     assert(form() == 300);
     g_body[0x22] = 2, frame(1);
     assert(form() == 1);
-    frame(130);
-    g_body[0x22] = 0, g_buttons = kA, frame(1), g_buttons = 0, frame(310);
+    frame(190);
+    g_body[0x22] = 0, g_buttons = kZR, frame(1), g_buttons = 0, frame(310);
     assert(form() == 1);
-    g_body[0x22] = 2, frame(130);
+    g_body[0x22] = 2, frame(190);
     assert(form() == 300);
 
     // An event, or a new town, gives the human body itself; the look returns with no second request for the motions.
     put<uint16_t>(g_player, 0x6874, 1);
-    frame(2);
+    frame(170);
+    assert(form() == 1);
+    frame(15);
     assert(form() == 300 && g_packs == 1);
 
     // Link Play or the switch: human first, then the motions go back once. On again: the resident nearest now, here the same.
