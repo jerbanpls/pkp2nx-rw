@@ -1,4 +1,4 @@
-<!-- i18n source: 5faf5844de183ca76e75e3b15383d6e4aadaab5e667c6c0a1185430b5ca341bd -->
+<!-- i18n source: e7545cf0ee1ce375af5f5f7e42271d1a9a4ce54d3a24743af7834b338b8215e6 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -34,6 +34,20 @@ a depuis été réécrit avec son propre code.
 Si PKP2NX fonctionne chez vous, **mettez une étoile au projet** (le bouton
 ☆ Star en haut à droite de cette page). C'est gratuit, et cela aide d'autres
 joueurs de Pokopia à trouver PKP2NX.
+
+## Les applications
+
+PKP2NX a trois applications. Pour jouer, il vous faut les deux premières. L'application pour téléphone est facultative.
+
+| Application | Où elle fonctionne | À quoi elle sert |
+|---|---|---|
+| **Application de bureau** | Windows, Mac ou Linux | Prépare Pokopia à partir de votre propre dump, construit le pack de shaders et copie le tout sur votre Switch. Elle peut aussi garder des copies de vos sauvegardes sur votre ordinateur. **Commencez ici.** |
+| **Application PKP2NX** | Votre Switch | Installe le titre du jeu, change les réglages graphiques, sauvegarde et modifie vos parties, configure Link Play et Cloud Islands, et récupère les mises à jour. |
+| **[Application pour téléphone (bêta)](docs/phone-app.md)** | Android | Construit le pack de shaders sur votre téléphone, pour que votre ordinateur n'ait pas à faire l'étape la plus longue. Il vous faut tout de même un ordinateur une fois, pour le titre du jeu. |
+
+Les mods et les triches se trouvent dans le menu **Settings** du jeu, pas dans ces applications.
+
+En savoir plus (en anglais) : [Application de bureau](docs/gui.md) · [Réglages sur la Switch](docs/settings.md) · [Application pour téléphone](docs/phone-app.md)
 
 ## Site
 
@@ -235,6 +249,10 @@ Vous n'avez pas besoin d'un installateur NSP séparé.
 3. **Connectez votre Switch :** ouvrez **Connection**, choisissez le Wi-Fi (FTP), un câble
    USB ou un dossier de carte SD, puis sélectionnez **Test the Connection**.
 4. **Ajoutez votre dump :** sur la première page, sélectionnez **Choose the Folder**.
+
+   **Vous voulez construire le pack de shaders sur votre téléphone Android ?** Ne sélectionnez pas
+   **Prepare Pokopia**. Suivez plutôt le [guide de l'application pour téléphone (en anglais)](docs/phone-app.md).
+
 5. **Préparez le jeu :** sélectionnez **Prepare Pokopia**. Cela construit le titre, le
    pack de shaders et le pack de vidéos. La première fois peut prendre des heures. Vous
    pouvez arrêter et continuer plus tard.

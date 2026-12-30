@@ -1,4 +1,4 @@
-<!-- i18n source: 5faf5844de183ca76e75e3b15383d6e4aadaab5e667c6c0a1185430b5ca341bd -->
+<!-- i18n source: e7545cf0ee1ce375af5f5f7e42271d1a9a4ce54d3a24743af7834b338b8215e6 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -31,6 +31,20 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
 
 如果 PKP2NX 對你有用，請**幫本專案按個星星**（本頁右上角的 ☆ Star 按鈕）。
 這是免費的，還能幫助其他 Pokopia 玩家找到 PKP2NX。
+
+## 應用程式介紹
+
+PKP2NX 有三個應用程式。要玩遊戲，你需要前兩個。手機應用程式是選用的。
+
+| 應用程式 | 在哪裡執行 | 用來做什麼 |
+|---|---|---|
+| **桌面應用程式** | Windows、Mac 或 Linux | 用你自己的 dump 準備 Pokopia，建立著色器包，並把所有內容複製到你的 Switch。它還可以在電腦上保留存檔備份的副本。**從這裡開始。** |
+| **PKP2NX 應用程式** | 你的 Switch | 安裝遊戲標題，變更畫面設定，備份和編輯存檔，設定 Link Play 和 Cloud Islands，並取得更新。 |
+| **[手機應用程式（測試版）](docs/phone-app.md)** | Android | 在手機上建立著色器包，這樣電腦就不用做最耗時的一步。製作遊戲標題仍需要用一次電腦。 |
+
+模組和作弊功能在遊戲自己的 **Settings** 選單裡，不在這些應用程式裡。
+
+更多（英文）：[桌面應用程式](docs/gui.md) · [Switch 設定](docs/settings.md) · [手機應用程式](docs/phone-app.md)
 
 ## 網站
 
@@ -196,6 +210,10 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
 3. **連接 Switch**：開啟 **Connection**，選擇 Wi-Fi（FTP）、USB 傳輸線或 SD 卡資料夾，
    然後選擇 **Test the Connection**。
 4. **加入 dump**：在首頁選擇 **Choose the Folder**。
+
+   **想在 Android 手機上建立著色器包？** 不要選擇 **Prepare Pokopia**，請改為依照
+   [手機應用程式指南（英文）](docs/phone-app.md)操作。
+
 5. **準備遊戲**：選擇 **Prepare Pokopia**。這會製作標題、著色器包和影片包。第一次可能需要幾個小時。
    你可以中途停止，之後再繼續。
 6. **複製**：選擇 **Copy and Install**。

@@ -1,4 +1,4 @@
-<!-- i18n source: 5faf5844de183ca76e75e3b15383d6e4aadaab5e667c6c0a1185430b5ca341bd -->
+<!-- i18n source: e7545cf0ee1ce375af5f5f7e42271d1a9a4ce54d3a24743af7834b338b8215e6 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -33,6 +33,20 @@ PKP2NX は traumzip 氏の [Ounce2NX](https://github.com/traumzip/Ounce2NX) を�
 PKP2NX が動いたら、ぜひ**このプロジェクトにスターを**付けてください（このページ
 右上の ☆ Star ボタン）。無料で、ほかの Pokopia プレイヤーが PKP2NX を見つける
 助けになります。
+
+## アプリについて
+
+PKP2NX には 3 つのアプリがあります。遊ぶには最初の 2 つが必要です。スマホアプリは任意です。
+
+| アプリ | 動く場所 | できること |
+|---|---|---|
+| **デスクトップアプリ** | Windows、Mac、Linux | ご自身のダンプから Pokopia を準備し、シェーダーパックを作り、すべてを Switch へコピーします。セーブのバックアップのコピーをパソコンに保存することもできます。**まずはここから。** |
+| **PKP2NX アプリ** | お使いの Switch | ゲームのタイトルのインストール、グラフィック設定の変更、セーブのバックアップと編集、Link Play と Cloud Islands の設定、アップデートを行います。 |
+| **[スマホアプリ（ベータ）](docs/phone-app.md)** | Android | シェーダーパックをスマホで作るので、いちばん時間のかかる手順をパソコンで行う必要がありません。ただし、ゲームのタイトルを作るために、パソコンが一度は必要です。 |
+
+Mod とチートは、これらのアプリではなく、ゲーム内の **Settings** メニューにあります。
+
+詳しくは（英語）：[デスクトップアプリ](docs/gui.md) · [Switch の設定](docs/settings.md) · [スマホアプリ](docs/phone-app.md)
 
 ## ウェブサイト
 
@@ -215,6 +229,10 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 3. **Switch をつなぐ**：**Connection** を開き、Wi-Fi（FTP）、USB ケーブル、SD カードの
    フォルダーのどれかを選んでから、**Test the Connection** を選びます。
 4. **ダンプを追加する**：最初のページで **Choose the Folder** を選びます。
+
+   **シェーダーパックを Android スマホで作りたい場合**：**Prepare Pokopia** は選ばず、
+   [スマホアプリのガイド（英語）](docs/phone-app.md)に従ってください。
+
 5. **ゲームを準備する**：**Prepare Pokopia** を選びます。タイトル、シェーダーパック、
    ムービーパックが作られます。初回は何時間もかかることがあります。途中で止めて、あとで
    続けることもできます。

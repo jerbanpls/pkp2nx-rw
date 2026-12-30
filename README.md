@@ -29,6 +29,47 @@ rewritten as its own code.
 If PKP2NX works for you, please **star this project** (the ☆ Star button at the top right of this
 page). It is free, and it helps other Pokopia players find PKP2NX.
 
+## The Apps
+
+PKP2NX has three apps. You need the first two to play. The phone app is optional.
+
+| App | Where It Runs | What You Use It For |
+|---|---|---|
+| **Desktop App** | Windows, Mac, or Linux | Prepares Pokopia from your own dump, builds the shader pack, and copies everything to your Switch. It can also keep copies of your save backups on your computer. **Start here.** |
+| **PKP2NX App** | Your Switch | Installs the game's title, changes graphics settings, backs up and edits saves, sets up Link Play and Cloud Islands, and gets updates. |
+| **[Phone App (Beta)](docs/phone-app.md)** | Android | Builds the shader pack on your phone, so your computer doesn't have to do the longest step. You still need a computer once, for the game's title. |
+
+Mods and cheats are in the game's own **Settings** menu, not in these apps.
+
+More: [Desktop App](docs/gui.md) · [Switch Settings](docs/settings.md) · [Phone App](docs/phone-app.md)
+
+These pictures come from the apps running on a computer with a test SD card, not from a console.
+
+| How the Game Runs | Picture Settings |
+|---|---|
+| ![Three choices for how the game runs: Prioritize Performance, Prioritize Graphics, and Custom](docs/img/switch-run.png) | ![Picture settings: 3D resolution, upscaling, FPS limit, and dynamic resolution, each with a short note](docs/img/switch-picture.png) |
+
+| Saves on the Switch | Saves on the Computer |
+|---|---|
+| ![The Saves page on the Switch: Back up now, and a list of three backups](docs/img/switch-saves.png) | ![The Saves page of the desktop app: copy backups to the computer or back to the Switch](docs/img/pc-saves.png) |
+
+<details>
+<summary><strong>More Pictures</strong></summary>
+
+| Lighter Shaders and Shadows | 4th CPU Core |
+|---|---|
+| ![Lighter Shaders, texture detail, and shadow settings](docs/img/switch-more.png) | ![RAM compression and 4th CPU core](docs/img/switch-cpu.png) |
+
+| Experimental (Off by Default) | Something Wrong? |
+|---|---|
+| ![Experimental settings, with Frame generation selected](docs/img/switch-exp.png) | ![The help page: last run, what is running now, and reset](docs/img/switch-wrong.png) |
+
+| Preparing the Game | Copying It to the Switch |
+|---|---|
+| ![The desktop app while it builds the shader pack](docs/img/pc-prepare.png) | ![The desktop app, ready to copy the game](docs/img/pc-copy.png) |
+
+</details>
+
 ## Website
 
 | Page | What Is on It |
@@ -60,6 +101,7 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 | [Beginner Setup Guide](docs/setup-guide.md) | Custom firmware, what you need on the SD card, and the first install, step by step |
 | [Movie Guide (ffmpeg)](docs/movies.md) | Getting ffmpeg and making the movie pack on Linux and Mac. The Windows app includes ffmpeg |
 | [Moving Your Save](docs/save-transfer.md) | Bringing a save from an emulator, a PC build or another console |
+| [Phone App Guide (Beta)](docs/phone-app.md) | Building the shader pack on an Android phone instead of your computer |
 | [Language Packs](docs/language-packs.md) | Using a community fan translation (not tested by PKP2NX, not included) |
 | [FAQ](docs/faq.md) | Common questions and problems |
 
@@ -235,6 +277,10 @@ You do not need a separate NSP installer.
 3. **Connect Your Switch:** Open **Connection**, choose Wi-Fi (FTP), a USB cable, or an SD card
    folder, then select **Test the Connection**.
 4. **Add your dump:** On the first page, select **Choose the Folder**.
+
+   **Want to build the shader pack on your Android phone?** Don't select **Prepare Pokopia**. Follow the
+   [Phone App Guide](docs/phone-app.md) instead.
+
 5. **Prepare the game:** Select **Prepare Pokopia**. This makes the title, the shader pack, and the
    movie pack. The first time can take hours. You can stop and continue later.
 6. **Copy it:** Select **Copy and Install**.
@@ -426,40 +472,6 @@ charts from your own logs: **[docs/performance.md](docs/performance.md)**.
 
 </details>
 
-## The Apps
-
-The **PKP2NX app** on your Switch changes how the game runs and manages your saves. Each setting
-has a short note about what it does and, where we measured it, how it affects speed. The full list
-is in [docs/settings.md](docs/settings.md). The **desktop app** prepares the game and copies it to
-your Switch. See [docs/gui.md](docs/gui.md).
-
-These pictures come from the apps running on a computer with a test SD card, not from a console.
-
-| How the Game Runs | Picture Settings |
-|---|---|
-| ![Three choices for how the game runs: Prioritize Performance, Prioritize Graphics, and Custom](docs/img/switch-run.png) | ![Picture settings: 3D resolution, upscaling, FPS limit, and dynamic resolution, each with a short note](docs/img/switch-picture.png) |
-
-| Saves on the Switch | Saves on the Computer |
-|---|---|
-| ![The Saves page on the Switch: Back up now, and a list of three backups](docs/img/switch-saves.png) | ![The Saves page of the desktop app: copy backups to the computer or back to the Switch](docs/img/pc-saves.png) |
-
-<details>
-<summary><strong>More Pictures</strong></summary>
-
-| Lighter Shaders and Shadows | 4th CPU Core |
-|---|---|
-| ![Lighter Shaders, texture detail, and shadow settings](docs/img/switch-more.png) | ![RAM compression and 4th CPU core](docs/img/switch-cpu.png) |
-
-| Experimental (Off by Default) | Something Wrong? |
-|---|---|
-| ![Experimental settings, with Frame generation selected](docs/img/switch-exp.png) | ![The help page: last run, what is running now, and reset](docs/img/switch-wrong.png) |
-
-| Preparing the Game | Copying It to the Switch |
-|---|---|
-| ![The desktop app while it builds the shader pack](docs/img/pc-prepare.png) | ![The desktop app, ready to copy the game](docs/img/pc-copy.png) |
-
-</details>
-
 ## Known Limits
 
 - **Pokopia only**, updates 3.0.0 and 2.0.1a. No other game is supported; for other games, use [Ounce2NX](https://github.com/traumzip/Ounce2NX).
@@ -560,6 +572,7 @@ More answers: [Help and FAQ on the website](https://pkp2nx.com/help) and
 - [docs/movies.md](docs/movies.md): get ffmpeg and make the movie pack, click by click
 - [docs/cloud-islands.md](docs/cloud-islands.md): LAN Link Play and self-hosted Cloud Islands setup
 - [docs/gui.md](docs/gui.md): the desktop app
+- [docs/phone-app.md](docs/phone-app.md): build the shader pack on an Android phone (beta)
 - [docs/settings.md](docs/settings.md): what each setting in the PKP2NX app does and does not do, and recommended clocks
 - [docs/usage.md](docs/usage.md): the command line tools
 - [docs/building.md](docs/building.md): building from source

@@ -1,4 +1,4 @@
-<!-- i18n source: 5faf5844de183ca76e75e3b15383d6e4aadaab5e667c6c0a1185430b5ca341bd -->
+<!-- i18n source: e7545cf0ee1ce375af5f5f7e42271d1a9a4ce54d3a24743af7834b338b8215e6 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -33,6 +33,20 @@ PKP2NX는 traumzip의 [Ounce2NX](https://github.com/traumzip/Ounce2NX)에서 시
 PKP2NX가 잘 작동한다면 **이 프로젝트에 스타를 눌러 주세요** (이 페이지 오른쪽
 위의 ☆ Star 버튼). 무료이고, 다른 Pokopia 플레이어가 PKP2NX를 찾는 데
 도움이 됩니다.
+
+## 앱 소개
+
+PKP2NX에는 앱이 세 가지 있습니다. 플레이하려면 처음 두 개가 필요합니다. 휴대전화 앱은 선택 사항입니다.
+
+| 앱 | 실행되는 곳 | 하는 일 |
+|---|---|---|
+| **데스크톱 앱** | Windows, Mac 또는 Linux | 여러분의 덤프로 Pokopia를 준비하고, 셰이더 팩을 만들고, 모든 것을 Switch로 복사합니다. 세이브 백업의 사본을 컴퓨터에 보관할 수도 있습니다. **여기서 시작하세요.** |
+| **PKP2NX 앱** | 여러분의 Switch | 게임 타이틀을 설치하고, 그래픽 설정을 바꾸고, 세이브를 백업하고 편집하며, Link Play와 Cloud Islands를 설정하고, 업데이트를 받습니다. |
+| **[휴대전화 앱(베타)](docs/phone-app.md)** | Android | 셰이더 팩을 휴대전화에서 만들어, 가장 오래 걸리는 단계를 컴퓨터가 하지 않아도 됩니다. 게임 타이틀을 만들려면 컴퓨터가 한 번은 필요합니다. |
+
+모드와 치트는 이 앱들이 아니라 게임 안의 **Settings** 메뉴에 있습니다.
+
+더 보기(영어): [데스크톱 앱](docs/gui.md) · [Switch 설정](docs/settings.md) · [휴대전화 앱](docs/phone-app.md)
 
 ## 웹사이트
 
@@ -208,6 +222,10 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 3. **Switch 연결하기**: **Connection**을 열고 Wi-Fi(FTP), USB 케이블, SD 카드 폴더 중 하나를
    고른 다음 **Test the Connection**을 선택합니다.
 4. **덤프 추가하기**: 첫 페이지에서 **Choose the Folder**를 선택합니다.
+
+   **셰이더 팩을 Android 휴대전화에서 만들고 싶으신가요?** **Prepare Pokopia**를 선택하지 말고
+   [휴대전화 앱 가이드(영어)](docs/phone-app.md)를 따르세요.
+
 5. **게임 준비하기**: **Prepare Pokopia**를 선택합니다. 타이틀, 셰이더 팩, 동영상 팩을 만듭니다.
    처음에는 몇 시간이 걸릴 수 있습니다. 중간에 멈추고 나중에 이어서 할 수 있습니다.
 6. **복사하기**: **Copy and Install**을 선택합니다.

@@ -1,4 +1,4 @@
-<!-- i18n source: 5faf5844de183ca76e75e3b15383d6e4aadaab5e667c6c0a1185430b5ca341bd -->
+<!-- i18n source: e7545cf0ee1ce375af5f5f7e42271d1a9a4ce54d3a24743af7834b338b8215e6 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -33,6 +33,20 @@ riscritto con codice proprio.
 Se PKP2NX ti funziona, **metti una stella al progetto** (il pulsante ☆ Star in
 alto a destra in questa pagina). È gratis e aiuta altri giocatori di Pokopia a
 trovare PKP2NX.
+
+## Le app
+
+PKP2NX ha tre app. Per giocare ti servono le prime due. L'app per telefono è facoltativa.
+
+| App | Dove funziona | A cosa serve |
+|---|---|---|
+| **App desktop** | Windows, Mac o Linux | Prepara Pokopia dal tuo dump, crea il pacchetto shader e copia tutto sulla tua Switch. Può anche conservare sul computer copie dei backup dei tuoi salvataggi. **Inizia da qui.** |
+| **App PKP2NX** | La tua Switch | Installa il titolo del gioco, cambia le impostazioni grafiche, fa il backup dei salvataggi e li modifica, configura Link Play e Cloud Islands e scarica gli aggiornamenti. |
+| **[App per telefono (beta)](docs/phone-app.md)** | Android | Crea il pacchetto shader sul tuo telefono, così il computer non deve fare il passaggio più lungo. Un computer serve comunque una volta, per il titolo del gioco. |
+
+Mod e trucchi si trovano nel menu **Settings** del gioco, non in queste app.
+
+Altro (in inglese): [App desktop](docs/gui.md) · [Impostazioni sulla Switch](docs/settings.md) · [App per telefono](docs/phone-app.md)
 
 ## Sito
 
@@ -232,6 +246,10 @@ Non ti serve un installer NSP separato.
    una cartella della scheda SD, poi seleziona **Test the Connection** (prova la connessione).
 4. **Aggiungi il tuo dump:** nella prima pagina, seleziona **Choose the Folder** (scegli la
    cartella).
+
+   **Vuoi creare il pacchetto shader sul tuo telefono Android?** Non selezionare **Prepare Pokopia**. Segui
+   invece la [guida dell'app per telefono (in inglese)](docs/phone-app.md).
+
 5. **Prepara il gioco:** seleziona **Prepare Pokopia**. Crea il titolo, il pacchetto shader e il
    pacchetto video. La prima volta può richiedere ore. Puoi interrompere e continuare più tardi.
 6. **Copialo:** seleziona **Copy and Install**.

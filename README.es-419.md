@@ -1,4 +1,4 @@
-<!-- i18n source: 5faf5844de183ca76e75e3b15383d6e4aadaab5e667c6c0a1185430b5ca341bd -->
+<!-- i18n source: e7545cf0ee1ce375af5f5f7e42271d1a9a4ce54d3a24743af7834b338b8215e6 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -33,6 +33,20 @@ y desde entonces se reescribió con código propio.
 Si PKP2NX te funciona, **dale una estrella al proyecto** (el botón ☆ Star
 arriba a la derecha de esta página). Es gratis y ayuda a otros jugadores de
 Pokopia a encontrar PKP2NX.
+
+## Las apps
+
+PKP2NX tiene tres apps. Para jugar necesitas las dos primeras. La app para teléfono es opcional.
+
+| App | Dónde funciona | Para qué sirve |
+|---|---|---|
+| **App de escritorio** | Windows, Mac o Linux | Prepara Pokopia a partir de tu propio dump, genera el paquete de shaders y copia todo a tu Switch. También puede guardar copias de los respaldos de tus partidas en tu computadora. **Empieza aquí.** |
+| **App PKP2NX** | Tu Switch | Instala el título del juego, cambia los ajustes de gráficos, respalda y edita partidas, configura Link Play y Cloud Islands, y descarga actualizaciones. |
+| **[App para teléfono (beta)](docs/phone-app.md)** | Android | Genera el paquete de shaders en tu teléfono, para que tu computadora no tenga que hacer el paso más largo. Aun así necesitas una computadora una vez, para el título del juego. |
+
+Los mods y los trucos están en el menú **Settings** del propio juego, no en estas apps.
+
+Más (en inglés): [App de escritorio](docs/gui.md) · [Ajustes en la Switch](docs/settings.md) · [App para teléfono](docs/phone-app.md)
 
 ## Sitio web
 
@@ -232,6 +246,10 @@ No necesitas un instalador de NSP aparte.
 3. **Conecta tu Switch:** abre **Connection**, elige Wi-Fi (FTP), un cable USB o una
    carpeta de tarjeta SD y luego selecciona **Test the Connection**.
 4. **Agrega tu dump:** en la primera página, selecciona **Choose the Folder**.
+
+   **¿Quieres generar el paquete de shaders en tu teléfono Android?** No selecciones **Prepare Pokopia**. Sigue
+   la [guía de la app para teléfono (en inglés)](docs/phone-app.md).
+
 5. **Prepara el juego:** selecciona **Prepare Pokopia**. Esto genera el título, el
    paquete de shaders y el paquete de videos. La primera vez puede tardar horas. Puedes
    detenerlo y continuar después.

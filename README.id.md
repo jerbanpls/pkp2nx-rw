@@ -1,4 +1,4 @@
-<!-- i18n source: 5faf5844de183ca76e75e3b15383d6e4aadaab5e667c6c0a1185430b5ca341bd -->
+<!-- i18n source: e7545cf0ee1ce375af5f5f7e42271d1a9a4ce54d3a24743af7834b338b8215e6 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -33,6 +33,20 @@ sudah ditulis ulang menjadi kodenya sendiri.
 Kalau PKP2NX berjalan di tempatmu, **beri bintang pada proyek ini** (tombol
 ☆ Star di kanan atas halaman ini). Gratis, dan membantu pemain Pokopia lain
 menemukan PKP2NX.
+
+## Aplikasi
+
+PKP2NX punya tiga aplikasi. Untuk bermain, kamu butuh dua yang pertama. Aplikasi ponsel bersifat opsional.
+
+| Aplikasi | Berjalan di | Kegunaannya |
+|---|---|---|
+| **Aplikasi Desktop** | Windows, Mac, atau Linux | Menyiapkan Pokopia dari dump milikmu sendiri, membuat paket shader, dan menyalin semuanya ke Switch-mu. Aplikasi ini juga bisa menyimpan salinan cadangan data simpananmu di komputer. **Mulai dari sini.** |
+| **Aplikasi PKP2NX** | Switch-mu | Memasang title game, mengubah pengaturan grafis, mencadangkan dan mengedit data simpanan, menyiapkan Link Play dan Cloud Islands, serta mengambil pembaruan. |
+| **[Aplikasi Ponsel (Beta)](docs/phone-app.md)** | Android | Membuat paket shader di ponselmu, jadi komputermu tidak perlu mengerjakan langkah yang paling lama. Kamu tetap butuh komputer satu kali, untuk title game. |
+
+Mod dan cheat ada di menu **Settings** milik game, bukan di aplikasi-aplikasi ini.
+
+Selengkapnya (bahasa Inggris): [Aplikasi Desktop](docs/gui.md) · [Pengaturan di Switch](docs/settings.md) · [Aplikasi Ponsel](docs/phone-app.md)
 
 ## Situs
 
@@ -228,6 +242,10 @@ Kamu tidak memerlukan installer NSP terpisah.
 3. **Hubungkan Switch-mu:** Buka **Connection** (koneksi), pilih Wi-Fi (FTP), kabel USB, atau folder
    kartu SD, lalu pilih **Test the Connection** (uji koneksi).
 4. **Tambahkan dump-mu:** Di halaman pertama, pilih **Choose the Folder** (pilih folder).
+
+   **Ingin membuat paket shader di ponsel Android-mu?** Jangan pilih **Prepare Pokopia**. Ikuti
+   [panduan aplikasi ponsel (bahasa Inggris)](docs/phone-app.md).
+
 5. **Siapkan game:** Pilih **Prepare Pokopia**. Ini membuat title, paket shader, dan paket video.
    Pertama kali bisa memakan waktu berjam-jam. Kamu bisa berhenti dan melanjutkannya nanti.
 6. **Salin:** Pilih **Copy and Install**.
