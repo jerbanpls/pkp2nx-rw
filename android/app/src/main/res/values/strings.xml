@@ -57,7 +57,7 @@
 
     <string name="problem_folder_gone">The folder with your dump cannot be opened anymore. Choose it again.</string>
     <string name="problem_no_dump">There is no dump in this folder. Pick the one that has exefs and romfs in it. A single packed file does not work here: extract it first.</string>
-    <string name="problem_wrong_dump">PKP2NX does not know this dump. It needs Pokopia 2.0.1 or 3.0.0, whole and unchanged.</string>
+    <string name="problem_wrong_dump">PKP2NX does not know this dump. It needs Pokopia 2.0.1a or 3.0.0, whole and unchanged.</string>
     <string name="problem_no_room">There is not enough free space on the phone. Make room, then continue.</string>
     <string name="problem_build">The build stopped. What is finished is kept, so you can continue.</string>
     <string name="problem_save">The pack could not be saved. Check that the card has room and is not write-protected, then try again.</string>
