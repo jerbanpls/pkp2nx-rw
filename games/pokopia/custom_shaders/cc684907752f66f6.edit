@@ -1,0 +1,26 @@
+# Final picture fabb12171c09d390: the shader carries colour fringing, lens
+# glare, grain, dark edges, two colour bands and a second colour table, and
+# passes all of them by for each pixel when the game has them off. Then ours
+# does the rest at once: brightness, the one colour table, the last factor.
+@after temp_2 = 0.0 != fp_c5.data[24].y || 0.0 != fp_c5.data[24].x;
+if (!temp_2 && !(0.0 < fp_c5.data[3].x) && !(0.0 < fp_c5.data[2].z) && !(0.0 < fp_c5.data[23].x) && !(0.0 < fp_c5.data[5].w) && !(0.0 < fp_c5.data[25].x) && !(0.0 < fp_c5.data[26].x) && !(0.0 < fp_c5.data[23].y) && !(0.0 < fp_c5.data[1].y) && !(1.0 != fp_c5.data[7].x))
+{
+temp_33 = textureLod(fp_t_tcb_8, vec2(fma(temp_0, fp_c5.data[11].z, fp_c5.data[11].x), fma(temp_1, fp_c5.data[11].w, fp_c5.data[11].y)), 0.0).xyz;
+if (0.0 > fp_c5.data[1].z)
+{
+temp_48 = texelFetch(fp_t_tcb_C, ivec2(0, 0), 0).x;
+}
+else
+{
+temp_48 = 0.0 < fp_c5.data[1].z ? fp_c5.data[1].z : 1.0;
+}
+temp_820 = log2(fma(temp_33.x * temp_48, 5.55555582, 0.0479959995));
+temp_821 = log2(fma(temp_33.z * temp_48, 5.55555582, 0.0479959995));
+temp_822 = log2(fma(temp_33.y * temp_48, 5.55555582, 0.0479959995));
+temp_824 = textureLod(fp_t_tcb_E, vec3(clamp(fma(temp_820, 0.0734997839, 0.386036009), 0.0, 1.0), clamp(fma(temp_822, 0.0734997839, 0.386036009), 0.0, 1.0), clamp(fma(temp_821, 0.0734997839, 0.386036009), 0.0, 1.0)), 0.0).xyz;
+out_attr0.x = temp_824.x * fp_c5.data[8].z;
+out_attr0.y = temp_824.y * fp_c5.data[8].z;
+out_attr0.z = temp_824.z * fp_c5.data[8].z;
+out_attr0.w = 1.0;
+return;
+}
