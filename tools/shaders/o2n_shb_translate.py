@@ -185,6 +185,9 @@ def translate(opts, jobs, fails, log=False, before=0):
     size = BATCH * opts.j
     # Batches cost much the same, so the estimate counts shaders.
     clock = TimeLeft([1] * total, after=0)
+    if before and total > size:
+        print("o2n_shbuild: %stranslated %d of %d" % (opts.label, before, before + total),
+              flush=True)
     for start in range(0, total, size):
         batch = jobs[start:start + size]
         translate_batch(opts, batch, fails)
