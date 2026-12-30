@@ -17,13 +17,18 @@ the movie pack, and copies the game to your Switch. The phone app never asks for
 
 ## On the Computer, Once
 
-Do not select **Prepare Pokopia**: it builds the shader pack too. After you choose your keys and your dump, open
-**See Every Step** instead:
+Do not select **Prepare Pokopia**: it builds the shader pack too. Instead:
 
-1. **Title (NSP):** Select **Build the Title**.
-2. **Movie Pack:** Select **Re-encode Movies**.
-3. **Copy to the Console:** Select **Copy to the Console**. Then open the PKP2NX app on your Switch and select
+1. Choose your dump when the app asks for it. Then select **Open Setup**, and **Choose Keyset…** for your keys.
+2. Select **Set Up the Connection** and connect your Switch or its SD card.
+3. Open **See Every Step**. Skip the **Shader Pack** step, also when it is the highlighted one.
+4. **Title (NSP):** Select **Build the Title**.
+5. **Movie Pack:** Select **Re-encode Movies**.
+6. **Copy to the Console:** Select **Copy to the Console**. Then open the PKP2NX app on your Switch and select
    **Install**.
+
+Afterward, the app still says that the shader pack is missing on the computer. That is right: it comes from your
+phone.
 
 ## On the Phone
 
