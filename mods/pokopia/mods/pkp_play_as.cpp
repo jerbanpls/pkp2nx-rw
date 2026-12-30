@@ -8,10 +8,10 @@
 //    update (0x329ea0) then builds the new body in place (0x320f20) and clears the request (0x321a40). Offline nothing else is asked.
 //  * The body's builder (0x28ef00) loads model, voice, and collision of whatever number the player has now, and counts its uses. The
 //    motions are the one thing it does not load for a player: residents ask for theirs with their own id (0x98d300), so this does too,
-//    waits for them (0x98cf84). They are never given back (0x98d620): one of the player's actions keeps a motion of an earlier form
-//    and reads it again later, and the game stops when it is gone (0x238b244, from 0x78d7e0: two crashes on the V2, 2026-12-30, the
-//    second with another resident worn for 60 frames). The game keeps the counts from start to end, across towns. So kMostHeld
-//    residents can be chosen per start; after that only those.
+//    waits for them (0x98cf84). Loading a town, or a Link Play room, unloads all motions and sets all counts to 0 (0x98b0e0, 0x98a860,
+//    called by 0xc0100 and 0xc5f14): from then on ours have to be asked for again. Giving one back (0x98d620) after that took it from a
+//    resident that played it, and the game stopped (0x238b244 reads the motion's data, which is null; twice on the V2, 2026-12-30). So
+//    nothing is given back; the next town does that. Until then at most kMostHeld residents are chosen.
 //  * While a screen is open (the menu, the bag, a talk) nothing is asked: the game never changes the body then.
 //  * 0x3205e0 (slot 0x4d8) says if the form may change now: standing or walking, no event, body complete. Slot 0x240 is the kind of
 //    place where the game itself turns a player back at once (0x32a5d4).
@@ -39,6 +39,7 @@ using guest::rd;
 constexpr const char* kTag = "pkp";
 constexpr uint64_t kPowerDrain = M(0x32360c);        // (player, s0 seconds): bit 0: power was taken, so none comes back this frame
 constexpr uint64_t kMotionsRequest = M(0x98d300), kMotionsLoaded = M(0x98cf84);   // (packs, resident id)
+constexpr uint64_t kMotionsClear[] = {M(0x98b0e0), M(0x98a860)};   // (packs): every count to 0, all unloaded
 constexpr uint64_t kMayChange = 0x4d8;               // player's virtual: bit 0
 constexpr uint64_t kRequestNumber = 0x10, kRequestScene = 0x16;   // request: u16 number, 0 none; u8 an event holds the form
 constexpr uint64_t kResidentNumber = 0x3bfc, kResidentId = 0x3c68;   // resident: u16 (slot 0x1d0, 0x2ce7dc), u16 (as 0x28ef00 passes it)
@@ -91,9 +92,7 @@ void choose(::Ctx* c, uint64_t manager, uint64_t player) {
         best = far, g.number = number, g.id = id;
     }
     if (g.number) {
-        if (!g.held[g.id]) guest::call(c, g.base + kMotionsRequest, packs(), g.id);
-        g.held.set(g.id);
-        NXLOG_I(kTag, "play as: chose resident %u, number %u; motions of %u kept", g.id, g.number, static_cast<unsigned>(g.held.count()));
+        NXLOG_I(kTag, "play as: chose resident %u, number %u", g.id, g.number);
     } else if (!g.told) {
         NXLOG_I(kTag, "play as: no resident here");
         g.told = true;
@@ -149,7 +148,12 @@ void frame(::Ctx* c) {
         guest::call(c, rd<uint64_t>(slots + layout::kPlayerInZone), player) & 0xff)
         return;
     if (!g.number) choose(c, manager, player);
-    else if (guest::call(c, g.base + kMotionsLoaded, packs(), g.id) & 1) ask(c, player, g.number);
+    if (!g.number) return;
+    if (!g.held[g.id]) {
+        guest::call(c, g.base + kMotionsRequest, packs(), g.id);
+        g.held.set(g.id);
+        NXLOG_I(kTag, "play as: motions of resident %u asked for, %u held", g.id, static_cast<unsigned>(g.held.count()));
+    } else if (guest::call(c, g.base + kMotionsLoaded, packs(), g.id) & 1) ask(c, player, g.number);
 }
 
 int hook_power(::Ctx* c, uint64_t, void*) {
@@ -158,12 +162,19 @@ int hook_power(::Ctx* c, uint64_t, void*) {
     return 1;
 }
 
+int hook_clear(::Ctx*, uint64_t, void*) {
+    if (g.held.any()) NXLOG_I(kTag, "play as: the game unloads all motions, %u of ours", static_cast<unsigned>(g.held.count()));
+    g.held.reset();
+    return 0;
+}
+
 // Only on game 3.0.0: the places were not looked up in 2.0.1a.
 void install(const FeatureInstall& in) {
 #if PKP_GAME_BUILD == 300
     g.base = in.base;
     g.ready = in.hooks.add_entry(in.base + kPowerDrain, &hook_power) != 0;
-    if (!g.ready) NXLOG_W(kTag, "play as: off, the hook was refused");
+    for (uint64_t clear : kMotionsClear) g.ready = in.hooks.add_entry(in.base + clear, &hook_clear) != 0 && g.ready;
+    if (!g.ready) NXLOG_W(kTag, "play as: off, a hook was refused");
 #else
     (void)in;
 #endif

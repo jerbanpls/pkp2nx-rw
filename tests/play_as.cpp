@@ -26,7 +26,7 @@ std::vector<uint8_t> g_main(0x3800000), g_manager(kObject), g_player(kObject), g
 uint8_t g_body[0x40];
 uint64_t g_screens[2];   // data, count
 alignas(16) uint8_t g_stack[0x200];
-nxrt::SiteHookFn g_power;
+nxrt::SiteHookFn g_power, g_clear;
 bool g_set, g_testing = true, g_online, g_may = true, g_zone, g_loaded;
 uint64_t g_buttons;
 int g_packs, g_far_packs, g_changes;   // the motions of resident 77, of resident 88
@@ -67,7 +67,11 @@ void resident(std::vector<uint8_t>& r, int slot, uint16_t number, uint16_t id, f
 
 namespace nxrt {
 const O2nModHost* g_host = &g_test_host;
-uint32_t hook_add_entry(uint64_t a, SiteHookFn fn, void*) { assert(a == at(g_main, 0x32360c)); g_power = fn; return 1; }
+uint32_t hook_add_entry(uint64_t a, SiteHookFn fn, void*) {
+    if (a == at(g_main, 0x32360c)) return g_power = fn, 1;
+    assert(a == at(g_main, 0x98b0e0) || a == at(g_main, 0x98a860));
+    return g_clear = fn, 1;
+}
 bool hook_remove(uint32_t) { return true; }
 }  // namespace nxrt
 namespace nxrt::games::pkp {
@@ -113,7 +117,7 @@ int main() {
 
     pkp::HookSet hooks;
     pkp::kPlayAsFeature.install({at(g_main), hooks});
-    assert(g_power && hooks.size() == 1);
+    assert(g_power && g_clear && hooks.size() == 3);
 
     // Off, no player yet, Link Play, or nobody around: nothing at all.
     frame(300);
@@ -230,7 +234,18 @@ int main() {
     resident(g_far, 3, 400, 88, 0.f);
     g_set = true, frame(800);
     assert(form() == 400 && g_packs == 1 && g_far_packs == 1);
-    // Eight different ones are the most per start: then the nearest of those, not a new one.
+    // A new town: the game has unloaded all, so they are asked for again before the look returns.
+    put<uint16_t>(g_player, 0x6874, 1), g_packs = g_far_packs = 0;
+    Ctx town{};
+    assert(g_clear(&town, 0, nullptr) == 0);
+    frame(300);
+    assert(form() == 400 && !g_packs && g_far_packs == 1);
+    g_set = false, frame(10);
+    resident(g_far, 3, 400, 88, 900.f);
+    g_set = true, frame(800);
+    assert(form() == 300 && g_packs == 1);
+    resident(g_far, 3, 400, 88, 0.f);
+    // Eight different ones are the most per town: then the nearest of those, not a new one.
     for (uint16_t id = 101; id <= 107; ++id) {
         g_set = false, frame(10);
         put<uint16_t>(g_far, 0x3c68, id);
