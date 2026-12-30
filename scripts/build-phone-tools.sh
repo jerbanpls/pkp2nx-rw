@@ -122,7 +122,7 @@ external/xlate/o2n_xlate libo2n_xlate.so
 LIST
 git archive HEAD LICENSE THIRD_PARTY.md games include/o2n/version.h scripts tools | tar -xf - -C "$kit"
 rm -rf "$kit"/tools/{logdrop,lsfg} "$kit"/tools/shaders/{xlate,lsfg}
-mv "$work/python/home" "$kit/python"
+mv "$work/python/tree" "$kit/python"
 python3 -I scripts/collect-licenses.py phone --out "$out/assets/licenses" >/dev/null
 tar -C "$kit" --format=ustar --owner=0 --group=0 --numeric-owner --sort=name --mtime=@1700000000 \
     -cf "$out/assets/kit.tar" .
