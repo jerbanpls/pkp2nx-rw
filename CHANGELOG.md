@@ -6,29 +6,10 @@ released.
 
 ## PKP1.5
 
+### What's New
+
 **New mods to try, a shader pack about a quarter of the size, and less work for the graphics chip.** Do
 you want the game just as it came? Turn on Vanilla Mode.
-
-You must own the game and supply your own dump. No game data is included.
-
-### How to Update
-
-Back up your save first: in the PKP2NX app, go to **Saves → Back Up Now**.
-
-1. On your Switch, open the PKP2NX app and go to **App Settings → Updates**.
-2. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**.
-3. On the computer, open the desktop app and accept its update. **On Windows with PKP1.4.3 or older,**
-   download the new desktop app below and extract it to a new folder instead.
-
-**If the update stops on Windows:** PKP1.4.4 still has the old updater. If it says "the app did not
-close", select **Update Now** again. If that does not help, close the app, download this version, and
-extract it over the app's folder. Your settings and shaders stay. If you use a portable copy and its `bin` folder has no `portable.txt` any more, first move `data` and `portable.txt` there from
-`.pkp2nx-previous/bin`.
-
-For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
-[PKP1.4.2](../../releases/tag/vPKP1.4.2) first. You do not need a new shader pack.
-
-### What's New
 
 - **Smaller Shader Pack:** About a quarter of the size, with every shader still in it. A full pack went
   from 4.15 GB to 0.97 GB. New packs are made small, and the desktop app makes an older one small the
@@ -126,6 +107,25 @@ the ones you want. They need game version 3.0.0 and are off in Link Play. [All t
   **PKP2NX Rescue** can bring back a version from before PKP1.5, that version needs it.
 - **New Mods:** They are new, so back up your save first. Please tell us what does not work.
 - **Game Version 3.0.1:** Not supported yet. Stay on 3.0.0 for now.
+
+### How to Update
+
+Back up your save first: in the PKP2NX app, go to **Saves → Back Up Now**.
+
+1. On your Switch, open the PKP2NX app and go to **App Settings → Updates**.
+2. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**.
+3. On the computer, open the desktop app and accept its update. **On Windows with PKP1.4.3 or older,**
+   download the new desktop app below and extract it to a new folder instead.
+
+**If the update stops on Windows:** PKP1.4.4 still has the old updater. If it says "the app did not
+close", select **Update Now** again. If that does not help, close the app, download this version, and
+extract it over the app's folder. Your settings and shaders stay. If you use a portable copy and its `bin` folder has no `portable.txt` any more, first move `data` and `portable.txt` there from
+`.pkp2nx-previous/bin`.
+
+For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
+[PKP1.4.2](../../releases/tag/vPKP1.4.2) first. You do not need a new shader pack.
+
+You must own the game and supply your own dump. No game data is included.
 
 ## PKP1.4.4
 
