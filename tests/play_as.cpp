@@ -19,7 +19,10 @@ using pkp::settings::Key;
 
 namespace {
 constexpr uint64_t kA = 1 << 0, kX = 1 << 2, kZR = 1 << 9, kMayChange = 0x100, kInZone = 0x200;   // the last two: made-up addresses
-std::vector<uint8_t> g_main(0x3800000), g_manager(0x7000), g_player(layout::kPlayerObjectSize), g_near(0x5000), g_far(0x5000), g_ditto(0x5000), g_ui(0x2000);
+// Each large enough for pages of its own: a small one can come to lie below what guest::ok takes for the game's memory.
+constexpr size_t kObject = 0x40000;
+static_assert(kObject >= layout::kPlayerObjectSize);
+std::vector<uint8_t> g_main(0x3800000), g_manager(kObject), g_player(kObject), g_near(kObject), g_far(kObject), g_ditto(kObject), g_ui(kObject);
 uint8_t g_body[0x40];
 uint64_t g_screens[2];   // data, count
 alignas(16) uint8_t g_stack[0x200];
