@@ -28,6 +28,7 @@ struct Slot {
 static_assert(sizeof(Slot) == 16);
 uint8_t* g_save;
 std::vector<nxrt::SiteHookFn> g_hooks;
+nxrt::SiteHookFn g_loader;
 bool g_on, g_testing = true, g_vanilla, g_visitor;
 int g_lines;
 uint16_t g_row0 = 99;   // row 0 of the game's table 0xe4
@@ -126,6 +127,7 @@ void empty_all() {
 namespace nxrt {
 const O2nModHost* g_host = &g_test_host;
 uint32_t hook_add_mid(uint64_t a, SiteHookFn fn, void*) { assert(a > kBase); g_hooks.push_back(fn); return 1; }
+uint32_t hook_add_entry(uint64_t a, SiteHookFn fn, void*) { assert(a == kBase + layout::kLoaderStep); g_loader = fn; return 1; }
 bool hook_remove(uint32_t) { return true; }
 }  // namespace nxrt
 namespace nxrt::games::pkp {
@@ -144,7 +146,10 @@ int main() {
     assert(mmap(reinterpret_cast<void*>(kBase), kMainSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != MAP_FAILED);
     g_save = static_cast<uint8_t*>(mmap(nullptr, kSaveSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
     assert(g_save != MAP_FAILED);
-    uint8_t* const state = g_save + kSaveSize - 0x100;   // high up, as the game's heap
+    uint8_t* const state = static_cast<uint8_t*>(mmap(nullptr, 0x440000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    assert(state != MAP_FAILED);
+    uint32_t& trip = *reinterpret_cast<uint32_t*>(state + layout::kTripRecord);
+    trip = 5;   // no move is under way
     game<uint64_t>(0x36e3c50) = reinterpret_cast<uint64_t>(state);    // one load each: 0x319ec8 (state), 0x2d1c2c (save root)
     game<uint64_t>(0x36e3e78) = reinterpret_cast<uint64_t>(g_save);
     const uint16_t boxes[][5] = {{1, 20, 0, 271, 0}, {2, 60, 9055, 256, 749}, {0x1b, 80, 1308, 64, 1294}};   // the values in main
@@ -153,8 +158,14 @@ int main() {
         game<uint16_t>(0x2953240 + 2 * b[0]) = b[3], game<uint16_t>(0x2953288 + 2 * b[0]) = b[4];
     }
     pkp::HookSet hooks;
-    pkp::kBigStacksFeature.install({kBase, hooks});
-    assert(g_hooks.size() == 14 && hooks.size() == 14 && pkp::kBigStacksFeature.in_vanilla);
+    const auto start = [&](bool vanilla) {   // the game starts, in Vanilla Mode or not
+        g_vanilla = vanilla;
+        hooks.clear();
+        g_hooks.clear();
+        pkp::kBigStacksFeature.install({kBase, hooks});
+    };
+    start(false);
+    assert(g_hooks.size() == 14 && g_loader && hooks.size() == 15 && pkp::kBigStacksFeature.in_vanilla);
 
     // The title, then a save with nothing large in it: the game's own limit from the first frame on. No row (0) stays no row.
     frame();
@@ -180,6 +191,7 @@ int main() {
     assert(bag()[0].count == 99 && !bag()[1].count);
 
     // A save that comes with a large stack: seen in its first frame, in every place, also in Vanilla Mode and as a visitor.
+    start(true);
     empty_all();
     for (const bool visitor : {false, true})
         for (Slot* s : {bag() + 125, slots(0x1401e00) + 3, slots(0x1402e40) + 1400, stage() + 31464, stage() + 5420,
@@ -187,7 +199,7 @@ int main() {
             const bool own = s == bag() + 125;
             state[0xac] = 0;
             frame();
-            state[0xac] = 1, state[0xb0] = visitor, g_visitor = visitor, g_vanilla = true, g_on = true;
+            state[0xac] = 1, state[0xb0] = visitor, g_visitor = visitor, g_on = true;
             copy(*s, 9, 255);
             frame();
             assert(limit() == (own && !visitor ? 99 : 255));   // only the own bag has free slots it may use, and not as a visitor
@@ -197,7 +209,8 @@ int main() {
             frame(30);
             assert(limit() == 99);
         }
-    state[0xb0] = 0, g_visitor = g_vanilla = g_on = false;
+    state[0xb0] = 0, g_visitor = g_on = false;
+    start(false);
 
     // Turned off: split into free slots of the same bag or box only, and the word's top bit stays with its slot.
     for (const Area& a : areas()) {
@@ -229,6 +242,57 @@ int main() {
     frame();
     assert(bag()[0].count == 99 && bag()[1].count == 99 && bag()[2].count == 2 && limit() == 99);
     state[0xb0] = 0;
+
+    // A move to another town: its stage is set long before its boxes are read. A stack in them is seen once the load is over.
+    empty_all();
+    uint8_t loader[16] = {};
+    const auto step = [&](uint32_t to) {
+        std::memcpy(loader + layout::kStepState, &to, 4);
+        Ctx c{};
+        c.x[0] = reinterpret_cast<uint64_t>(loader);
+        assert(g_loader(&c, 0, nullptr) == 0);
+        frame();
+    };
+    for (const bool on : {false, true}) {
+        g_on = on;
+        frame(60);
+        assert(limit() == (on ? 255 : 99));
+        trip = 1;
+        frame();
+        assert(limit() == 255);
+        state[layout::kStateStage] ^= 3;
+        trip = 5;
+        for (uint32_t s = 1; s < 0x20; ++s) step(s), assert(limit() == 255);
+        for (uint32_t i = 40; i < 60; ++i) copy(stage()[i], 7, 200);   // read from the save file; the box has no free slot
+        for (uint32_t s = 0x20; s < 0x26; ++s) step(s), assert(limit() == 255);
+        step(0x26);
+        frame(60);
+        assert(limit() == 255 && stage()[40].count == 200 && stage()[59].count == 200);
+        empty_all();
+    }
+    g_on = false;
+    frame(60);
+    assert(limit() == 99);
+
+    // The only large stack, moved to a slot that the look has passed already: the limit stays until it is split.
+    for (int after = 1; after < 30; ++after) {
+        Slot *const from = stage() + 9055 + 60, *const to = stage() + 40;
+        empty_all();
+        for (uint32_t i = 0; i < 60; ++i) copy(from[i], 20 + i, 50);
+        for (uint32_t i = 0; i < 20; ++i) copy(to[i], 20 + i, 50);
+        from[3].count = 200;
+        state[0xac] = 0;
+        frame();
+        state[0xac] = 1;
+        frame(after);
+        assert(limit() == 255);
+        clear(to[2]);
+        move(from[3], to[2], 200);
+        for (int i = 0; i < 90; ++i) frame(), assert(limit() == 255 && to[2].count == 200);
+        clear(to[5]), clear(to[6]);
+        frame(60);
+        assert(limit() == 99 && to[2].count == 99);
+    }
 
     // Random play. The totals never change, with the switch on, off, and turned over in between.
     uint32_t seen_big = 0;
