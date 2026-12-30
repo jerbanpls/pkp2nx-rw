@@ -5,6 +5,7 @@
 import os
 import subprocess
 import sys
+import threading
 import zipfile
 from pathlib import Path
 
@@ -114,7 +115,19 @@ def try_update(room, archive, root):
     update(useless, 1)
     if files() != before:
         raise Wrong("an update with a wrong zip changes the app: %s" % (files() ^ before))
-    say("an update keeps the player's data, and a wrong zip changes nothing")
+
+    # A virus scanner has a file open: for a moment, then for longer than the update waits.
+    held = next(path for path in sorted((root / "share").rglob("*")) if path.is_file())
+    with open(held, "rb") as scanned:
+        threading.Timer(10, scanned.close).start()
+        update(archive, 0)
+    if files() != before:
+        raise Wrong("an update that waits for a file changes the app: %s" % (files() ^ before))
+    with open(held, "rb"):
+        update(archive, 1)
+    if files() != before:
+        raise Wrong("an update that gives up damages the app: %s" % (files() ^ before))
+    say("an update keeps the player's data, waits for a file in use, and changes nothing when it fails")
 
 
 def test(archive, folder):

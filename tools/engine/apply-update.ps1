@@ -25,10 +25,15 @@ function Tell($m) {
     } catch { }
 }
 # Windows moves nothing that a program has open, as a virus scanner has new files for some seconds.
+# Not Move-Item: it takes a folder's files one by one, and one that is open leaves half of them behind.
 function Put($from, $to) {
     $until = (Get-Date).AddSeconds(45)
     while ($true) {
-        try { Move-Item -LiteralPath $from -Destination $to -ErrorAction Stop; return }
+        try {
+            if (Test-Path -LiteralPath $from -PathType Container) { [IO.Directory]::Move($from, $to) }
+            else { [IO.File]::Move($from, $to) }
+            return
+        }
         catch { if ((Get-Date) -gt $until) { throw } }
         Pause-Shown 300
     }
@@ -138,19 +143,28 @@ try {
     Close-Words
     Say ("failed: " + $_)
     # The portable data goes back to the old bin first: nothing below may remove it.
+    # One that stays open does not keep the others from going back.
+    $why = $_.Exception.GetBaseException().Message
+    $left = @()
     foreach ($keep in $dataMoved) {
         $at = Join-Path $Root ('bin\' + $keep)
-        if (Test-Path -LiteralPath $at) { Put $at (Join-Path $old ('bin\' + $keep)) }
+        try { if (Test-Path -LiteralPath $at) { Put $at (Join-Path $old ('bin\' + $keep)) } }
+        catch { $left += 'bin'; Say ("$keep not put back: " + $_) }
     }
     foreach ($name in $swapped) {
+        if ($left -contains $name) { continue }
         $cur = Join-Path $Root $name
-        if (Test-Path -LiteralPath $cur) { Remove-Item -LiteralPath $cur -Recurse -Force }
         $back = Join-Path $old $name
-        if (Test-Path -LiteralPath $back) { Put $back $cur }
+        try {
+            if (Test-Path -LiteralPath $cur) { Put $cur (Join-Path $new $name) }
+            if (Test-Path -LiteralPath $back) { Put $back $cur }
+        } catch { $left += $name; Say ("$name not put back: " + $_) }
     }
-    if ($swapped.Count) { Say 'old files put back' }
+    if ($swapped.Count -and -not $left.Count) { Say 'old files put back' }
+    $state = 'the app was left as it was'
+    if ($left.Count) { $state = 'some old files could not be put back: ' + ($left -join ', ') }
     # Tests (-NoStart) have nobody to press OK: the log is enough there.
-    if (-not $NoStart) { Tell ("The update did not install, and the app was left as it was (" + $_ + "). " +
+    if (-not $NoStart) { Tell ("The update did not install, and " + $state + " (" + $why + "). " +
           "Download the new version by hand from the release page. Details: " + $log) }
 }
 Close-Words
