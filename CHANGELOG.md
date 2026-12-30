@@ -82,8 +82,8 @@ You must own the game and supply your own dump. No game data is included.
 
 - **Updating the Windows app:** it often stopped with "the app did not close" although the app had closed.
   And if a virus scanner held a file for a moment, it could stop halfway and damage the old app. Both are
-  fixed. PKP1.4.4 still has the old updater: if it stops, select **Update Now** again, or download this
-  version by hand.
+  fixed. PKP1.4.4 still has the old updater. If it stops, close the app, download this version, and extract
+  it over the app's folder.
 - **USB copies on Windows:** when the Switch takes nothing for 15 seconds, the app now asks you to look
   at the console's USB app. Before, the bar stood still for a minute and a half.
 - **NUP files on Windows:** if a file's path is too long for Windows, the app says so and tells you what to do.

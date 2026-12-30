@@ -21,18 +21,19 @@ namespace {
 constexpr uint64_t kMapFrame = M(0x1076448);     // mov x0, x19 between the two calls; x19 the map
 constexpr uint64_t kMapState = 0xa4, kMapWanted = 0xc4;   // u32: 0 closed, 1 the picture is drawn, 2 opens, 3 open, 4 and 5 close; u8
 constexpr uint64_t kPanePosition = M(0xb53ba0);  // (widget, element) -> x0, x1: f32 x, y (up), z in screen pixels
-constexpr uint64_t kPaneMove = M(0xb5d1c0);      // (widget + 0x30, element, f32[3], 1, 0); element 0 is the whole widget
+constexpr uint64_t kPaneMove = M(0xb5d1c0);      // (widget + 0x30, element, f32[3], 1, 0)
 constexpr uint64_t kScreenHeight = M(0xec380);   // () -> u32
-constexpr float kRaise = 300.0f / 1080;          // of the screen's height
+constexpr uint32_t kAll = 1;                     // the pane that holds all others; the game writes the place of its parent, 0, each frame
+constexpr float kRaise = 210.0f / 1080;          // of the screen's height: between the Nearby Habitats box and the button list
 
 uint64_t g_base;
 bool g_up;                // the map in the world is ours
 float g_put, g_by;        // the height we gave it last, and how much of it is ours
 
-// Raises the map, or puts it back. The game's opening writes its own height for some frames, so what counts is where it is now.
+// Raises the map, or puts it back. The game may have placed it anew since (a new HUD), so what counts is where it is now.
 void place(::Ctx* c, uint64_t map, bool up) {
     ::Ctx after;
-    const uint64_t xy = guest::call_nf<2, 0>(c, g_base + kPanePosition, {map, 0}, {}, &after);
+    const uint64_t xy = guest::call_nf<2, 0>(c, g_base + kPanePosition, {map, kAll}, {}, &after);
     float at[3];
     std::memcpy(at, &xy, 8);
     std::memcpy(&at[2], &after.x[1], 4);
@@ -40,7 +41,7 @@ void place(::Ctx* c, uint64_t map, bool up) {
     if (raised != up) {
         if (up) g_by = kRaise * static_cast<uint32_t>(guest::call(c, g_base + kScreenHeight, 0));
         g_put = at[1] += up ? g_by : -g_by;
-        guest::call(c, g_base + kPaneMove, map + layout::kWidgetPlayerArg, 0, reinterpret_cast<uint64_t>(at), 1, 0);
+        guest::call(c, g_base + kPaneMove, map + layout::kWidgetPlayerArg, kAll, reinterpret_cast<uint64_t>(at), 1, 0);
     }
     g_up = up;
 }

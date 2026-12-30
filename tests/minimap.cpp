@@ -76,12 +76,12 @@ extern "C" void pkp_native_call(Ctx* c, uint64_t fn, uint64_t) {
     else if (f == L::kWidgetPlayer) { assert(c->x[0] == map() + 0x30); c->x[0] = 0xab00 | g_player; }   // a byte: the rest is not ours
     else if (f == 0xec380) c->x[0] = g_height;
     else if (f == 0xb53ba0) {   // 0xfc7ccc .. 0xfc7ce0: x in the low half of x0, y in the high half, z in x1
-        assert(c->x[0] == map() && c->x[1] == 0);
+        assert(c->x[0] == map() && c->x[1] == 1);
         const float xy[] = {-600, g_y}, z = 7;
         std::memcpy(&c->x[0], xy, 8);
         std::memcpy(&c->x[1], &z, 4);
     } else {
-        assert(f == 0xb5d1c0 && c->x[0] == map() + 0x30 && c->x[1] == 0 && c->x[3] == 1 && c->x[4] == 0);
+        assert(f == 0xb5d1c0 && c->x[0] == map() + 0x30 && c->x[1] == 1 && c->x[3] == 1 && c->x[4] == 0);
         float to[3];
         std::memcpy(to, reinterpret_cast<void*>(c->x[2]), sizeof to);   // 0xb5d1f0, 0xb5d1f8
         assert(to[0] == -600 && to[2] == 7);
@@ -121,33 +121,33 @@ int main() {
 
     g_pictures = 0;
     frames(1000);   // on: opens once, raised once
-    assert(shown() && g_y == 60 && g_moves == 1 && g_pictures == 1);
+    assert(shown() && g_y == -30 && g_moves == 1 && g_pictures == 1);
 
     menu(true), frames();   // the pause menu: ours closes, the game's opens in its own place
     assert(shown() && g_opened_at == -240 && g_y == -240 && g_pictures == 2);
     frames(100);
     assert(g_moves == 2);
     menu(false), frames(20);
-    assert(shown() && g_opened_at == 60 && g_y == 60);
+    assert(shown() && g_opened_at == -30 && g_y == -30);
 
     g_hud = false, frames();   // a talk, or Hide Screen Info
     assert(map_state() == 0 && g_y == -240);
     g_hud = true, frames();
-    assert(shown() && g_y == 60);
+    assert(shown() && g_y == -30);
 
     g_room = true, frames();   // indoors, as in the pause menu
     assert(map_state() == 0);
     g_room = false, frames();
-    assert(shown() && g_y == 60);
+    assert(shown() && g_y == -30);
 
     g_y = -240, map_state() = 0;   // another town: a new HUD, at the map's own place
     frames();
-    assert(shown() && g_y == 60);
+    assert(shown() && g_y == -30);
     g_y = -240, map_state() = 0, g_hud = false;   // the same, with the HUD away: not lowered below its own place
     frames();
     assert(g_y == -240);
     g_hud = true, g_height = 720, frames();
-    assert(shown() && std::fabs(g_y + 40) < 0.01f);
+    assert(shown() && std::fabs(g_y + 100) < 0.01f);
     g_height = 1080;   // docked: back to where it came from
 
     g_on = false, frames();   // turned off
