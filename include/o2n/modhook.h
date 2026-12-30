@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "o2n/colortable.h"
 #include "o2n/rewrite.h"
 
 #ifdef __cplusplus
@@ -66,6 +67,8 @@ typedef struct O2nModHost {
        the game starts. False (nothing written) outside that data or when the
        bytes there are not `was`. */
     bool (*data)(uint32_t off, const void *was, const void *now, uint32_t size, const char *name);
+    /* The colors of the 3D picture (o2n/colortable.h); NULL: the game's own. */
+    void (*color_table)(const O2nColorTable *table);
 } O2nModHost;
 
 uint64_t o2n_boot_sdk_symbol(const char *name);

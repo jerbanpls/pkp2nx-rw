@@ -112,9 +112,25 @@ constexpr int kListHi = 3;
 constexpr List kDayList = {{100, 150, 200, 300}, {"Game's own", "1.5x", "2x", "3x"}};
 constexpr List kTimesList = {{1, 2, 3, 5}, {"Off", "2x", "3x", "5x"}};
 const List& list_of(const Def& d) { return d.key == Key::DayLength ? kDayList : kTimesList; }
+// A slider over a few fixed values: Longer days (the game's own, then 1.5x, 2x, 3x as long), Gathering Boost and the colors.
+struct List { int hi; int values[5]; const char* names[5]; };   // hi: the last position
+constexpr List kDayList = {3, {100, 150, 200, 300}, {"Game's own", "1.5x", "2x", "3x"}};
+constexpr List kGatherList = {3, {1, 2, 3, 5}, {"Off", "2x", "3x", "5x"}};
+constexpr List kPresetList = {4, {0, 1, 2, 3, 4}, {"Game's own", "Vivid", "Warm", "Cool", "Black and White"}};
+constexpr List kAssistList = {3, {0, 1, 2, 3}, {"Off", "Red-blind", "Green-blind", "Blue-blind"}};
+const List& list_of(const Def& d) {
+    switch (d.key) {
+        case Key::GatheringBoost: return kGatherList;
+        case Key::ColorPreset: return kPresetList;
+        case Key::ColorblindAssist: return kAssistList;
+        default: return kDayList;
+    }
+}
+const char* list_name(const List& l, int pos) { return l.names[pos < 0 ? 0 : pos > l.hi ? l.hi : pos]; }
+int list_value(const List& l, int pos) { return l.values[pos < 0 ? 0 : pos > l.hi ? l.hi : pos]; }
 int list_pos(const List& l, double v) {   // the nearest position at or below the value (a hand-written 250 shows as 2x)
     int p = 0;
-    for (int k = 1; k <= kListHi; ++k) if (v + 0.5 >= l.values[k]) p = k;
+    for (int k = 1; k <= l.hi; ++k) if (v + 0.5 >= l.values[k]) p = k;
     return p;
 }
 
@@ -216,6 +232,10 @@ constexpr Def kTestingDefs[] = {
     {"Item Finder", Kind::Bool, Key::ItemFinder, Key::Testing, nullptr, nullptr},
     {"Resident Battle", Kind::Action, Key::Count, Key::Testing, &do_battle,
      "Testing. Use now starts a friendly match between the two residents nearest to you, within 10 blocks. Close the menus to watch. Off in Link Play."},
+    {"Color Presets", Kind::List, Key::ColorPreset, Key::Testing, nullptr,
+     "Testing. The world in other colors: Vivid, Warm, Cool, or Black and White. Menus keep theirs. Set when you leave Settings. Off in Link Play."},
+    {"Colorblind Assist", Kind::List, Key::ColorblindAssist, Key::Testing, nullptr,
+     "Testing. Moves apart colors that look alike to you. Pick the color you see least. Menus stay as they are. Set when you leave Settings. Off in Link Play."},
     {"Achievements", Kind::Bool, Key::Achievements, Key::Testing, nullptr, nullptr},
     {"Undo Last Block", Kind::Action, Key::Count, Key::Testing, &do_undo,
      "Testing. Use now takes back the last block you placed or broke, up to ten. Its item goes to your bag or comes from it."},
@@ -293,7 +313,7 @@ public:
             case Kind::Weather: return Shape{0, 0, kWeatherHi, Use::Value};
             case Kind::Hour: return Shape{0, 0, kHourHi, Use::Value};
             case Kind::Speed: return Shape{0, 0, kSpeedHi, Use::Value};
-            case Kind::List: return Shape{0, 0, kListHi, Use::Value};
+            case Kind::List: return Shape{0, 0, list_of(d).hi, Use::Value};
         }
         return Shape{};
     }
@@ -369,7 +389,7 @@ public:
                 put_str(e, out + n, "%");
                 return out;
             }
-            case Kind::List: return list_of(d).names[pos < 0 ? 0 : pos > kListHi ? kListHi : pos];
+            case Kind::List: return list_name(list_of(d), pos);
             case Kind::Coins: {
                 const int p = pos < 0 ? 0 : pos >= kCoinCount ? kCoinCount - 1 : pos;
                 if (p == 0) return "None";
@@ -518,7 +538,7 @@ private:
             case Kind::TextSpeed: settings::set_int(d.key, ilo(d) + pos); break;
             case Kind::Percent: settings::set_double(d.key, srow(d).lo + pos * kPctUnit); break;
             case Kind::Speed: settings::set_int(d.key, kSpeedBase + (pos < 0 ? 0 : pos > kSpeedHi ? kSpeedHi : pos) * kSpeedStep); break;
-            case Kind::List: settings::set_int(d.key, list_of(d).values[pos < 0 ? 0 : pos > kListHi ? kListHi : pos]); break;
+            case Kind::List: settings::set_int(d.key, list_value(list_of(d), pos)); break;
             case Kind::Gated:
                 settings::set_bool(d.key, pos != 0);
                 if (pos) apply(sub_of(d), pos - 1 + d.first);   // Off keeps the value for the next time it is turned on

@@ -211,6 +211,10 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
   8 nearest boxes.
 - **Resident Battle:** *Use now* starts a friendly match between the two residents nearest to you, within 10
   blocks. Close the menus to watch. The winner is random, and friendship stays as it is.
+- **Color Presets:** the world in other colors: Vivid, Warm, Cool, or Black and White. Menus and text keep
+  theirs.
+- **Colorblind Assist:** moves colors apart that look alike when you see red, green, or blue less well.
+  It works together with a color preset.
 - **Achievements:** 20 goals counted from your save. From the game's next start, a tab of its own shows them
   and your play time. Goals wait while a cheat is on, and one that a cheat reaches does not count.
 - **Your Own Music:** plays your own files in place of a town's music, in the order of their names. Put

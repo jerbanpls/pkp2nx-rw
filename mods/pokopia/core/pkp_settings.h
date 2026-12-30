@@ -57,6 +57,8 @@ enum class Key : uint8_t {
     ItemFinder,          // Testing tab: which boxes of this town hold an item, on a tab of its own (that tab: from the next start)
     LookAt,              // Testing tab: the name of what is in the middle of the picture
     PlayAs,              // Testing tab: the player looks like the resident that stood nearest
+    ColorPreset,         // Color Presets (Testing tab): 0 the game's own, 1 Vivid, 2 Warm, 3 Cool, 4 Black and White
+    ColorblindAssist,    // Testing tab: 0 off, or the cone that is missing: 1 red, 2 green, 3 blue
     HideModTabs,         // no Mods, Cheats and Testing tabs in the game's Settings; set outside the game (no row), read at the start
     Vanilla,             // Vanilla Mode: only features marked in_vanilla are installed; set outside the game (no row), read at the start
     Count,

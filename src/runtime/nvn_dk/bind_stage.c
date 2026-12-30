@@ -653,6 +653,9 @@ static void emit_stage(DkCmdBuf cb, NvnReplayState *rs, DkStage st, MkTex *mk)
         rs->prog.no_sbuf |= bit;
     }
     emit_handles(&j);
+    if (st == DkStage_Fragment && RLX(g_color_set.on)) {
+        color_bind(cb, rs, &w, j.s);
+    }
     bc_send(cb, st, &w);
 }
 

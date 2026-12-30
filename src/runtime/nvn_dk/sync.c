@@ -646,6 +646,7 @@ static void device_drop(void)
         block_free(shared[i]);
     }
     standin_drop();
+    color_drop();
     cs_ring_drop();
     bisect_fini();
     ovl_fini();

@@ -63,6 +63,8 @@ constexpr Row kRows[] = {
     {"item_finder", true, 0, 0, 1, true, "Testing: pick an item to see which boxes in this town hold it. Its own tab in Settings, after the game's next start. Single player."},
     {"look_at", true, 0, 0, 1, true, "Testing: shows the name of the block, furniture, or resident you look at. Not in Link Play."},
     {"play_as", true, 0, 0, 1, true, "Testing: you look like the resident nearest to you when you turn this on. A, B, Y, ZL, or ZR turns you back for a moment. Not in Link Play."},
+    {"color_preset", false, 0, 0, 4, true, "Testing: the world's colors (0: the game's own, 1 Vivid, 2 Warm, 3 Cool, 4 Black and White). Single player."},
+    {"colorblind_assist", false, 0, 0, 3, true, "Testing: moves colors apart that look alike to you (0 off, 1 red-blind, 2 green-blind, 3 blue-blind). Single player."},
     {"hide_mod_tabs", true, 0, 0, 1, true, "Hides the Mods, Cheats and Testing tabs. Set in the PKP2NX app; the mods keep their settings."},
     {"vanilla", true, 0, 0, 1, true, "The game with our repairs only: no mods, cheats or tabs. Set in the PKP2NX app; the mods keep their settings."},
 };

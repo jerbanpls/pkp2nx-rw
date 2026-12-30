@@ -61,6 +61,7 @@
 
 /* presents, their pace and what stands on the screen */
 #include "o2n/clearskip.h"
+#include "o2n/colortable.h"
 #include "o2n/fpsblock.h"
 #include "o2n/frametimes.h"
 #include "o2n/gfx.h"
@@ -194,6 +195,7 @@ static void own_queues(bool device_up);
 #include "nvn_dk/queue_list.c"
 #include "nvn_dk/clear_skip.c"
 #include "nvn_dk/bind_notes.c"
+#include "nvn_dk/color_table.c"
 #include "nvn_dk/bind_stage.c"
 #include "nvn_dk/compute_queue.c"
 #include "nvn_dk/draw.c"

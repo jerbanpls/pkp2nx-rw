@@ -8,7 +8,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 MODS = ROOT / "mods/pokopia"
-C_FILES = [ROOT / "src/common/wholefile.c", ROOT / "src/common/util.c"]
+C_FILES = [ROOT / "src/common/wholefile.c", ROOT / "src/common/util.c", ROOT / "src/common/color_table.c"]
 
 
 class GameModsTest(unittest.TestCase):
@@ -17,7 +17,7 @@ class GameModsTest(unittest.TestCase):
             root = Path(temporary)
             subprocess.run(["cc", "-std=gnu11", "-I", ROOT / "include", "-c", *C_FILES], cwd=root, check=True)
             subprocess.run(["c++", "-std=c++20", "-Wall", "-Wextra", "-Wno-unused-parameter", "-I", ROOT / "include", "-I", MODS,
-                            *sources, *root.glob("*.o"), "-o", root / "mods"], check=True)
+                            *sources, *root.glob("*.o"), "-lm", "-o", root / "mods"], check=True)
             subprocess.run([root / "mods", root / "settings"], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
 
     def test_craft_range_and_refill_pp(self):
@@ -62,6 +62,8 @@ class GameModsTest(unittest.TestCase):
         self.run_program(ROOT / "tests/undo.cpp", MODS / "mods/pkp_undo.cpp")
     def test_resident_battle(self):
         self.run_program(ROOT / "tests/battle.cpp", MODS / "mods/pkp_battle.cpp")
+    def test_colors(self):
+        self.run_program(ROOT / "tests/colors.cpp", MODS / "mods/pkp_colors.cpp")
 
     def test_mouse_aim(self):
         self.run_program(ROOT / "tests/mouse_aim.cpp", MODS / "input/pkp_usb_mouse.cpp")
