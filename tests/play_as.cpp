@@ -137,7 +137,9 @@ int main() {
     frame(300);
     assert(form() == 1 && drains());
     put<uint8_t>(g_player, 0x39ae, 0);
-    frame(2);
+    frame(170);
+    assert(form() == 1);
+    frame(20);
     assert(form() == 300 && !drains());     // no power is taken for our form
     resident(g_far, 3, 400, 88, 0.f);
     frame(500);
@@ -203,6 +205,10 @@ int main() {
         frame(1);
         assert(form() == 1 && g_packs == 1);
         frame(50);
+        g_body[0x22] = 0, frame(200);   // still being built: something may play them yet
+        g_body[0x22] = 2, frame(50);
+        assert(g_packs == 1 && form() == 1);
+        frame(300);
         assert(g_packs == 0 && form() == 1);
         *no = no != &g_online;
         frame(200);

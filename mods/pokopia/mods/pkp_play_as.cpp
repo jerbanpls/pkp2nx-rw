@@ -8,7 +8,9 @@
 //    update (0x329ea0) then builds the new body in place (0x320f20) and clears the request (0x321a40). Offline nothing else is asked.
 //  * The body's builder (0x28ef00) loads model, voice, and collision of whatever number the player has now, and counts its uses. The
 //    motions are the one thing it does not load for a player: residents ask for theirs with their own id (0x98d300), so this does too,
-//    waits for them (0x98cf84), and gives them back once (0x98d620). The game keeps those counts from start to end, across towns.
+//    waits for them (0x98cf84), and gives them back once (0x98d620), but only when the human body has been complete for kSettled
+//    frames: a character that still plays one of them then stops the game (0x238b244; seen on the V2, 2026-12-30). The game keeps
+//    those counts from start to end, across towns.
 //  * 0x3205e0 (slot 0x4d8) says if the form may change now: standing or walking, no event, body complete. Slot 0x240 is the kind of
 //    place where the game itself turns a player back at once (0x32a5d4).
 //  * A talk or an event turns the player back itself (0x4a2f68), and a new town starts with the human body (0x2b1460).
@@ -41,7 +43,7 @@ constexpr uint64_t kHandOut = 0x6927;                // player: u8, food or a ma
 constexpr uint16_t kHuman = 1, kIdMax = 0x3ff;       // 0x28efb8
 constexpr uint16_t kOwnForms[] = {kHuman, 0x46, 0x1f, 0x99, 0xce, 0x128};   // those the game gives the player: they come with moves
 constexpr uint64_t kAsk = 1ull << 0, kTools = 1ull << 1 | 1ull << 3 | 1ull << 8 | 1ull << 9;   // A; B, Y, ZL, ZR
-constexpr uint32_t kAskFrames = 30, kQuiet = 180, kBuildLimit = 300;   // frames
+constexpr uint32_t kAskFrames = 30, kQuiet = 180, kSettled = 60, kBuildLimit = 300;   // frames
 
 struct State {
     uint64_t base = 0;
@@ -49,6 +51,7 @@ struct State {
     uint32_t quiet = 0;            // frames without a work button
     uint32_t worn = 0;             // frames in its body
     uint32_t asked = 0;            // frames since A was pressed in it
+    uint32_t human = 0;            // frames in the complete human body
     bool back = false;             // the human body is wanted
     bool ready = false, told = false;
 } g;
@@ -116,17 +119,19 @@ void frame(::Ctx* c) {
     const bool busy = rd<uint16_t>(request + kRequestNumber) || rd<uint8_t>(request + kRequestScene);
 
     if (g.number && now == g.number) {
-        ++g.worn;
+        ++g.worn, g.human = 0;
         if (g.asked || buttons & kAsk) ++g.asked;
         g.back |= buttons & kTools || g.asked > kAskFrames || !on;
         if (g.back && !busy && (complete(player) || g.worn >= kBuildLimit)) ask(c, player, kHuman);
         return;
     }
-    if (g.worn) g.quiet = 0;   // the quiet time starts with the human body
     g.worn = g.asked = 0, g.back = false;
-    if (now != kHuman || busy) return;
+    g.human = now == kHuman && !busy && complete(player) ? g.human < kSettled ? g.human + 1 : kSettled : 0;
+    if (g.human <= 1) g.quiet = 0;   // the quiet time starts with the complete human body
+    if (!g.human) return;
     if (!on) {
-        if (g.number) guest::call(c, g.base + kMotionsRelease, packs(), g.id, 1);
+        if (!g.number || g.human < kSettled) return;
+        guest::call(c, g.base + kMotionsRelease, packs(), g.id, 1);
         g.number = 0;
         return;
     }

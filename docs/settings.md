@@ -193,9 +193,10 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
   when you move the stick, press it in again, or use another button, except B, R, the right stick, and the
   D-pad. It also stops when a talk, an event, or a loading screen takes over.
 - **Play as a Resident:** you look like the resident nearest to you when you turn it on. B, Y, ZL, or ZR
-  turns you back, and so does A when there is nobody to talk to. Then press the button again to use it. The
-  look returns after about six seconds without those buttons and with nothing in your hand. Talks and events
-  turn you back too. To choose another resident, turn it off, close Settings, stand near them, and turn it on.
+  turns you back, and so does A when there is nobody to talk to. Wait about three seconds, then
+  press the button again to use it. The look returns after about nine seconds without those buttons and
+  with nothing in your hand. Talks and events turn you back too. To choose another resident, turn it off,
+  close Settings, stand near them, and turn it on.
   After a restart of the game, the nearest resident is chosen again.
 - **Camera Distance** and **Building Camera:** the outdoor camera stays farther away, always or only while
   you hold a block or furniture. More of the town is in view, so the game can run slower.
