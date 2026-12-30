@@ -44,6 +44,8 @@ class GameModsTest(unittest.TestCase):
         self.run_program(ROOT / "tests/power_ups.cpp", MODS / "mods/pkp_power_ups.cpp")
     def test_legendary_tracker(self):
         self.run_program(ROOT / "tests/legendary.cpp", MODS / "mods/pkp_legendary.cpp")
+    def test_bigger_portal_pod(self):
+        self.run_program(ROOT / "tests/portal_pod.cpp", MODS / "mods/pkp_portal_pod.cpp")
     def test_free_building(self):
         self.run_program(ROOT / "tests/free_build.cpp", MODS / "mods/pkp_free_build.cpp")
     def test_own_music(self):

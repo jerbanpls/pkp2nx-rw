@@ -197,6 +197,7 @@ constexpr Def kTestingDefs[] = {
     {"Complete the cooking list", Kind::Action, Key::Count, Key::Testing, &do_complete_cooking,
      "Testing cheat. Use now marks every real dish as cooked. Shows Done or No change. Keep a save backup."},
     {"Cheaters Chest", Kind::Bool, Key::CheatersChest, Key::Testing, nullptr, nullptr},
+    {"Bigger Portal Pod", Kind::Bool, Key::PortalPod, Key::Testing, nullptr, nullptr},
     {"Go home when stuck", Kind::Bool, Key::GoHome, Key::Testing, nullptr, nullptr},
     {"Skip Movies", Kind::Bool, Key::SkipMovies, Key::Testing, nullptr, nullptr},
     {"Hide Screen Info", Kind::Bool, Key::HideInfo, Key::Testing, nullptr, nullptr},

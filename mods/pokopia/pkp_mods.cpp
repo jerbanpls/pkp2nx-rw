@@ -33,6 +33,7 @@ PKP_FEATURE(kCraftRangeFeature)
 PKP_FEATURE(kCheatersChestFeature)
 PKP_FEATURE(kRescueFeature)
 PKP_FEATURE(kDexTeleportFeature)
+PKP_FEATURE(kPortalPodFeature)
 PKP_FEATURE(kFreeBuildFeature)   // Free Building (Testing tab)
 PKP_FEATURE(kCheatsFeature)
 PKP_FEATURE(kOptionsFeature)
@@ -83,6 +84,8 @@ const Feature* const kFeatures[] = {
     &legendary::kLegendaryFeature, &kFreeBuildFeature, &resident_finder::kResidentFinderFeature,
     &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
     &legendary::kLegendaryFeature, &kFreeBuildFeature, &kOwnMusicFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
+    &legendary::kLegendaryFeature, &kFreeBuildFeature, &kPortalPodFeature, &kUsbMouseFeature, &kGameFixesFeature,
+    &kOptionsFeature,
 };
 constexpr size_t kCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
 

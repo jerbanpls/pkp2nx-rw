@@ -241,6 +241,8 @@ test also needs the log steps above.
   - **Cheaters Chest** (PKP1.5): buy the extra Storage Box for 500 Life Coins in the
     shop, place it, and put items on all six pages. Pick it up, place it in another town,
     and look: the same items are in it. Save, restart, and look again.
+  - **Bigger Portal Pod** (PKP1.5): put different items on pages 5, 6, and 7, move some between pages,
+    then save and restart. Turn it off and open the pod: four pages. Turn it on again: every item is back.
   - **Go home when stuck** (PKP1.5): hold L + R + ZL + ZR for 3 seconds, also with a
     menu open. You arrive at home in the same town.
   - **Skip Movies** (PKP1.5): turn it on, then play to a story movie.

@@ -51,6 +51,8 @@ You must own the game and supply your own dump. No game data is included.
   2, 3, or 5 times as many uses. Not in Link Play.
 - **Your Own Music (Testing tab, off):** plays your own WAV files in place of a town's music. Put them in
   `/switch/pkp2nx/games/pokopia/music/` on the SD card. Not in Link Play.
+- **Bigger Portal Pod (Testing tab, off):** the Portal Pod has 140 slots in place of 80. Turn it off, and
+  items on the extra pages wait in your save. Not in Link Play.
 
 ### Fixed
 

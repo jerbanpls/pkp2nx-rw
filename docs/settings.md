@@ -174,6 +174,8 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
   D-pad. It also stops when a talk, an event, or a loading screen takes over.
 - **Camera Distance** and **Building Camera:** the outdoor camera stays farther away, always or only while
   you hold a block or furniture. More of the town is in view, so the game can run slower.
+- **Bigger Portal Pod:** the Portal Pod has 140 slots on seven pages. While it is off, items on pages 5 to 7
+  wait in your save. The game without PKP2NX does not show them either, so take them out before you go back.
 - **Skip Movies:** skips the two story movies.
 - **Hide Screen Info:** hold the left stick in for a second to hide all on-screen info, and again to show
   it. A menu or a talk brings it back too.
