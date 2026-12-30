@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 // Play as a Resident against the player of main 3.0.0: a request filed as 0x320350 does, taken by the player's next update as
-// 0x320f20 and 0x321a40 do, and the motion counts of 0x98d300 / 0x98cf84 / 0x98d620.
+// 0x320f20 and 0x321a40 do, and the motion counts of 0x98d300 / 0x98cf84.
 #undef NDEBUG
 #include <cassert>
 #include <cstring>
@@ -41,7 +41,7 @@ void frame(int n = 1) {
         Ctx c{};
         pkp::kPlayAsFeature.game_frame(&c);
         if (const uint16_t want = get<uint16_t>(g_player, 0x39a8)) {
-            assert(want == 1 || (want == 300 ? g_packs : g_far_packs) == 1);   // never a body without its motions
+            assert(want == 1 || (want == 300 ? g_packs : g_far_packs) >= 1);   // never a body without its motions
             assert(!g_screens[1]);                                             // nor a change behind an open screen
             put<uint16_t>(g_player, 0x6874, want);
             put<uint16_t>(g_player, 0x39a8, 0);
@@ -78,12 +78,8 @@ extern "C" void pkp_native_call(Ctx* c, uint64_t fn, uint64_t sp) {
     case layout::kIsOnline: c->x[0] = g_online; return;
     case kMayChange: assert(c->x[0] == at(g_player)); c->x[0] = g_may && g_body[0x22] == 2; return;
     case kInZone: assert(c->x[0] == at(g_player)); c->x[0] = g_zone; return;
-    case 0x98d300: assert(c->x[0] == packs && (c->x[1] == 77 || c->x[1] == 88)); ++(c->x[1] == 77 ? g_packs : g_far_packs); return;
-    case 0x98cf84: assert(c->x[0] == packs && (c->x[1] == 77 ? g_packs : g_far_packs) == 1); c->x[0] = g_loaded; return;
-    case 0x98d620:   // only what nobody plays: the player has another resident's body
-        assert(c->x[0] == packs && c->x[2] == 1 && g_body[0x22] == 2 && form() == (c->x[1] == 77 ? 400 : 300));
-        --(c->x[1] == 77 ? g_packs : g_far_packs);
-        return;
+    case 0x98d300: assert(c->x[0] == packs && (c->x[1] == 77 ? !g_packs : c->x[1] >= 88)); ++(c->x[1] == 77 ? g_packs : g_far_packs); return;
+    case 0x98cf84: assert(c->x[0] == packs && (c->x[1] == 77 ? g_packs : g_far_packs) >= 1); c->x[0] = g_loaded; return;
     case 0x320350: {
         const uint16_t number = static_cast<uint16_t>(c->x[1]);
         assert(c->x[0] == at(g_player, 0x3998) && (number == 1 || number == 300 || number == 400));
@@ -226,17 +222,18 @@ int main() {
         assert(form() == 300 && g_packs == 1 && !g_far_packs);
     }
 
-    // Another resident: the motions of the one before go back when the new body has been worn for a while, not sooner.
+    // Another resident: its motions as well; those of the first stay to the end.
     g_set = false, frame(10);
     resident(g_far, 3, 400, 88, 0.f);
-    g_set = true;
-    while (form() != 400) frame();
-    frame(50);
-    assert(g_packs == 1 && g_far_packs == 1);
-    g_body[0x22] = 0, frame(100);
-    assert(g_packs == 1);
-    g_body[0x22] = 2, frame(2);
-    assert(!g_packs && g_far_packs == 1 && form() == 400);
+    g_set = true, frame(800);
+    assert(form() == 400 && g_packs == 1 && g_far_packs == 1);
+    // Eight different ones are the most per start: then the nearest of those, not a new one.
+    for (uint16_t id = 101; id <= 107; ++id) {
+        g_set = false, frame(10);
+        put<uint16_t>(g_far, 0x3c68, id);
+        g_set = true, frame(800);
+        assert(form() == (id < 107 ? 400 : 300) && g_packs == 1);
+    }
 
     // One of the game's own forms is not touched.
     put<uint16_t>(g_player, 0x6874, 0x1f);

@@ -197,7 +197,8 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
   press the button again to use it. The look returns after about nine seconds without those buttons and
   with nothing in your hand. Talks and events turn you back too. To choose another resident, turn it off,
   close Settings, stand near them, and turn it on.
-  After a restart of the game, the nearest resident is chosen again.
+  You can choose up to eight different residents before you restart the game. After a restart, the nearest
+  resident is chosen again.
 - **Camera Distance** and **Building Camera:** the outdoor camera stays farther away, always or only while
   you hold a block or furniture. More of the town is in view, so the game can run slower.
 - **Bigger Portal Pod:** the Portal Pod has 140 slots on seven pages. While it is off, items on pages 5 to 7

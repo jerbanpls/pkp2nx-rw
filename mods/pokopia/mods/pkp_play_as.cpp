@@ -8,10 +8,10 @@
 //    update (0x329ea0) then builds the new body in place (0x320f20) and clears the request (0x321a40). Offline nothing else is asked.
 //  * The body's builder (0x28ef00) loads model, voice, and collision of whatever number the player has now, and counts its uses. The
 //    motions are the one thing it does not load for a player: residents ask for theirs with their own id (0x98d300), so this does too,
-//    waits for them (0x98cf84), and gives them back once (0x98d620). A player that still has one of them in an action then stops the
-//    game (0x238b244 reads the motion's data, + 0x28, which is null; one crash on the V2, 2026-12-30, right after the switch-off). So they
-//    are kept, also while off, until the player has worn another resident for kSettled frames. The game keeps the counts from start to
-//    end, across towns.
+//    waits for them (0x98cf84). They are never given back (0x98d620): one of the player's actions keeps a motion of an earlier form
+//    and reads it again later, and the game stops when it is gone (0x238b244, from 0x78d7e0: two crashes on the V2, 2026-12-30, the
+//    second with another resident worn for 60 frames). The game keeps the counts from start to end, across towns. So kMostHeld
+//    residents can be chosen per start; after that only those.
 //  * While a screen is open (the menu, the bag, a talk) nothing is asked: the game never changes the body then.
 //  * 0x3205e0 (slot 0x4d8) says if the form may change now: standing or walking, no event, body complete. Slot 0x240 is the kind of
 //    place where the game itself turns a player back at once (0x32a5d4).
@@ -38,7 +38,7 @@ using guest::rd;
 
 constexpr const char* kTag = "pkp";
 constexpr uint64_t kPowerDrain = M(0x32360c);        // (player, s0 seconds): bit 0: power was taken, so none comes back this frame
-constexpr uint64_t kMotionsRequest = M(0x98d300), kMotionsLoaded = M(0x98cf84), kMotionsRelease = M(0x98d620);   // (packs, resident id)
+constexpr uint64_t kMotionsRequest = M(0x98d300), kMotionsLoaded = M(0x98cf84);   // (packs, resident id)
 constexpr uint64_t kMayChange = 0x4d8;               // player's virtual: bit 0
 constexpr uint64_t kRequestNumber = 0x10, kRequestScene = 0x16;   // request: u16 number, 0 none; u8 an event holds the form
 constexpr uint64_t kResidentNumber = 0x3bfc, kResidentId = 0x3c68;   // resident: u16 (slot 0x1d0, 0x2ce7dc), u16 (as 0x28ef00 passes it)
@@ -47,12 +47,13 @@ constexpr uint64_t kHandOut = 0x6927;                // player: u8, food or a ma
 constexpr uint16_t kHuman = 1, kIdMax = 0x3ff;       // 0x28efb8
 constexpr uint16_t kOwnForms[] = {kHuman, 0x46, 0x1f, 0x99, 0xce, 0x128};   // those the game gives the player: they come with moves
 constexpr uint64_t kAsk = 1ull << 0, kTools = 1ull << 1 | 1ull << 3 | 1ull << 8 | 1ull << 9;   // A; B, Y, ZL, ZR
-constexpr uint32_t kAskFrames = 30, kQuiet = 180, kSettled = 60, kBuildLimit = 300;   // frames
+constexpr size_t kMostHeld = 8;
+constexpr uint32_t kAskFrames = 30, kQuiet = 180, kBuildLimit = 300;   // frames
 
 struct State {
     uint64_t base = 0;
     uint16_t number = 0, id = 0;   // the chosen resident
-    std::bitset<kIdMax + 1> held;  // the residents whose motions were asked for and not given back
+    std::bitset<kIdMax + 1> held;  // the residents whose motions are loaded for the player
     uint32_t quiet = 0;            // frames without a work button
     uint32_t worn = 0;             // frames in its body
     uint32_t asked = 0;            // frames since A was pressed in it
@@ -80,7 +81,7 @@ void choose(::Ctx* c, uint64_t manager, uint64_t player) {
         const uint16_t number = rd<uint16_t>(r + kResidentNumber), id = rd<uint16_t>(r + kResidentId);
         bool fits = number != 0 && number <= layout::kFormMax && id != 0 && id <= kIdMax;
         for (uint16_t own : kOwnForms) fits &= number != own;
-        if (!fits) continue;
+        if (!fits || (g.held.count() >= kMostHeld && !g.held[id])) continue;
         float far = 0;
         for (uint64_t axis = 0; axis < 12; axis += 4) {
             const float d = rd<float>(r + layout::kPosition + axis) - rd<float>(player + layout::kPosition + axis);
@@ -92,7 +93,7 @@ void choose(::Ctx* c, uint64_t manager, uint64_t player) {
     if (g.number) {
         if (!g.held[g.id]) guest::call(c, g.base + kMotionsRequest, packs(), g.id);
         g.held.set(g.id);
-        NXLOG_I(kTag, "play as: chose resident %u, number %u", g.id, g.number);
+        NXLOG_I(kTag, "play as: chose resident %u, number %u; motions of %u kept", g.id, g.number, static_cast<unsigned>(g.held.count()));
     } else if (!g.told) {
         NXLOG_I(kTag, "play as: no resident here");
         g.told = true;
@@ -106,15 +107,6 @@ bool holds(uint64_t player) {
 bool screen_open() {
     const uint64_t ui = guest::deref(g.base + layout::kUiOwner), screens = ui ? guest::deref(ui + layout::kUiStacks) : 0;
     return !screens || rd<uint64_t>(screens + 8);
-}
-
-void give_back(::Ctx* c) {
-    for (uint64_t id = 0; id <= kIdMax; ++id) {
-        if (!g.held[id] || id == g.id) continue;
-        guest::call(c, g.base + kMotionsRelease, packs(), id, 1);
-        g.held.reset(id);
-        NXLOG_I(kTag, "play as: motions of resident %u given back", static_cast<unsigned>(id));
-    }
 }
 
 bool complete(uint64_t player) {
@@ -139,7 +131,7 @@ void frame(::Ctx* c) {
     const bool busy = rd<uint16_t>(request + kRequestNumber) || rd<uint8_t>(request + kRequestScene);
 
     if (g.number && now == g.number) {
-        if (++g.worn >= kSettled && g.held.count() > 1 && complete(player)) give_back(c);
+        ++g.worn;
         if (g.asked || buttons & kAsk) ++g.asked;
         g.back |= buttons & kTools || g.asked > kAskFrames || !on;
         if (g.back && !busy && (complete(player) || g.worn >= kBuildLimit)) ask(c, player, kHuman);
