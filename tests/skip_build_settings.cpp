@@ -5,6 +5,7 @@
 #include "core/pkp_settings.h"
 #include "mods/pkp_cheats.h"
 #include "mods/pkp_legendary.h"
+#include "ui/pkp_resident_finder.h"
 #include "mods/pkp_day_length.h"
 #include "mods/pkp_finish_craft.h"
 #include "mods/pkp_skip_build.h"
@@ -24,6 +25,10 @@ const O2nModHost* g_host = nullptr;
 namespace nxrt::games::pkp::legendary {
 const char* g_status = nullptr;
 const char* status() { return g_status; }
+}
+
+namespace nxrt::games::pkp::resident_finder {
+const char* status() { return legendary::g_status; }
 }
 
 namespace nxrt::games::pkp::cheats {
@@ -233,14 +238,17 @@ int main(int argc, char** argv) {
     assert(!settings::get_bool(Key::Testing) && te.count() == 1 && !std::strcmp(te.label(0), "Testing features"));
     assert(te.shape(0).use == options_detail::Use::Rows && std::strlen(settings::row(Key::Testing).note) < 160);
     assert(!options_detail::mods_testing_on());
-    // Testing on: 29 rows, 9 a page and a last page for the item editor's add rows; the switch keeps the cursor.
+    // Testing on: 36 rows, 9 a page and a last page for the item editor's add rows; the switch keeps the cursor.
     assert(set_testing(1) == 1 && !std::strcmp(te.label(0), "Page") && te.shape(0).hi == 4 && options_detail::mods_testing_on());
     {
-        const char* want[] = {"Testing features", "Finish crafting now", "Free Crafting", "Gathering Boost", "Free Building", "Auto-stack", "Weather",
-                              "Text speed", "Time of day", "Faster walking", "Auto-Run", "Camera Distance", "Building Camera", "Complete item list", "Learn all moves", "Max friendship",
-                              "Unlock emotes and photo styles", "Learn all recipes", "Complete the Pokedex", "Complete the habitats",
-                              "Complete the cooking list", "Cheaters Chest", "Go home when stuck", "Skip Movies", "Hide Screen Info", "Pokedex Teleport",
-                              "Legendary Tracker", "Achievements", "Longer days"};
+        const char* want[] = {"Testing features", "Finish crafting now", "Free Crafting", "Gathering Boost", "Free Building",
+                              "Auto-stack", "Longer Food Power-Ups", "Weather", "Text speed", "Time of day", "Faster walking",
+                              "Auto-Run", "Camera Distance", "Building Camera", "Free Photo Camera", "Complete item list",
+                              "Learn all moves", "Max friendship", "Unlock emotes and photo styles", "Learn all recipes",
+                              "Complete the Pokedex", "Complete the habitats", "Complete the cooking list", "Cheaters Chest",
+                              "Bigger Portal Pod", "Go home when stuck", "Skip Movies", "Hide Screen Info", "Minimap",
+                              "Pokedex Teleport", "Resident Finder", "Legendary Tracker", "Your Own Music", "Item Finder",
+                              "Achievements", "Longer days"};
         int k = 0;
         for (int pg = 0; pg < 5; ++pg) {
             te.store();
@@ -248,7 +256,7 @@ int main(int argc, char** argv) {
             assert(pg == 4 ? te.count() == 1 : te.count() > 1);   // the last page is left to the add rows
             for (int r = 1; r < te.count(); ++r) assert(!std::strcmp(te.label(r), want[k++]));
         }
-        assert(k == 29);
+        assert(k == 36);
         te.store();
         te.pick(0, 0);
     }
@@ -833,6 +841,21 @@ int main(int argc, char** argv) {
         legendary::g_status = nullptr;
         assert(te.desc(lt) == note);
         te.cur[lt] = 0;
+        set_testing(0);
+    }
+    {   // Resident Finder: the same, with where the resident is
+        te.open(nullptr);
+        set_testing(1);
+        const int rf = find_in(te, "Resident Finder");
+        const char* note = settings::row(Key::ResidentFinder).note;
+        assert(rf > 0 && te.def(rf) == 0 && te.cur[rf] == 0 && settings::row(Key::ResidentFinder).opt_in && std::strlen(note) < 160);
+        legendary::g_status = "found";
+        assert(te.desc(rf) == note);
+        te.cur[rf] = 1;
+        assert(te.desc(rf) == legendary::g_status);
+        legendary::g_status = nullptr;
+        assert(te.desc(rf) == note);
+        te.cur[rf] = 0;
         set_testing(0);
     }
     {   // Longer days (PKP1.3-pre2): a Testing slider, Game's own then 1.5x / 2x / 3x, off by default, set on commit
