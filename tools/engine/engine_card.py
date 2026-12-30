@@ -8,8 +8,11 @@ import time
 
 import engine_copied as record
 import engine_core as core
+import engine_packs as packs
 import engine_profiles as profiles
+import engine_shaders as shaders
 import engine_tools as tools
+import engine_work as work
 
 # The sdftp.py command of each push.
 PUSH = {name: "cmd_push_" + name
@@ -314,9 +317,30 @@ class _Push:
                 old.get("icon") != record.title_icon(self.info)}
 
 
+def _small_pack_first(folder):
+    """Gives a pack of the plain form its small form before it is copied. A copy
+    never fails for it: without room or tools the pack goes as it is."""
+    info = profiles.game_info(folder)
+    if not packs.can_shrink(info):
+        return
+    pack = profiles.local_path(info, "shader_pack")
+    free, size = work.free_bytes(os.path.dirname(pack)), shaders.pack_bytes(pack)
+    if free is not None and free < size:
+        core.emit("log", level="info", text="The shader pack stays in its large form: making it "
+                  "smaller takes up to %.1f GB of free space next to it." % (size / 1e9))
+        return
+    core.emit("log", level="info", text="Making the shader pack smaller first. This happens once.")
+    try:
+        shaders.cmd_shrink_pack([folder])
+    except core.Failure as e:
+        core.emit("log", level="info", text="The shader pack is copied in its large form: " + e.text)
+
+
 def cmd_push(args, via):
     if len(args) != 2 or args[1] not in (*PUSH, "changed"):
         raise core.Failure("usage", "usage: push <folder> <%s|changed>" % "|".join(PUSH))
+    if args[1] in ("game", "pack", "changed"):
+        _small_pack_first(args[0])
     push = _Push(*args)
     push.check_dump()
     with_card(via, push.copy)

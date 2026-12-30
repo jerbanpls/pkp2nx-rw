@@ -445,6 +445,11 @@ class Folder(Case):
     def test_a_small_pack_waits_for_a_newer_version(self):
         self.keeps("from before PKP1.5", "PKP1.4.4")
 
+    def test_rebuilt_shaders_go_while_a_small_pack_waits(self):
+        self.write("work/shaders.fix.pack", b"O2NSHPK1" + b"fix")
+        self.keeps("from before PKP1.5", "PKP1.4.4")
+        self.assertEqual(self.on_card(HOME + "/games/demo/shaders.fix.pack"), b"O2NSHPK1fix")
+
     def test_a_small_pack_waits_for_the_first_start(self):
         self.keeps("start the game once", None)
 

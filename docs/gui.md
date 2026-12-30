@@ -124,7 +124,8 @@ Open a game and go through its steps:
    shaders, **Build Again** makes just those, in minutes, and puts them into
    `shaders.fix.pack` beside the pack. **Make Smaller** shows when your pack
    is still in the older, larger form. It writes the same shaders into about a
-   quarter of the space. It takes minutes and builds nothing again.
+   quarter of the space. It takes minutes and builds nothing again. A copy to the
+   console does the same first.
 5. **Copy to the Console**. Shows what is on the console and what is newer here.
    **Copy What Changed** copies the difference.
 

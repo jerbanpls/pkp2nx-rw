@@ -451,7 +451,7 @@ def cmd_shrink_pack(args):
     finally:
         build.release()
     try:
-        before = _pack_bytes(pack)
+        before = pack_bytes(pack)
         program = core.Running(core.python_argv(
             python, core.repo_path("tools", "host", "o2n_shpack.py"), "--make-small", pack))
         last = ""
@@ -463,12 +463,12 @@ def cmd_shrink_pack(args):
                 core.say(last)
         if program.code:
             raise core.Failure("tool_failed", core.redact(last), core.SEE_ACTIVITY)
-        return {"pack": pack, "before": before, "after": _pack_bytes(pack)}
+        return {"pack": pack, "before": before, "after": pack_bytes(pack)}
     finally:
         lock.release()
 
 
-def _pack_bytes(pack):
+def pack_bytes(pack):
     return sum(os.path.getsize(path) for path in core.sdftp().pack_parts(pack))
 
 

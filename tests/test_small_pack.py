@@ -140,7 +140,8 @@ class SmallPack(unittest.TestCase):
             game.mkdir(parents=True)
             for part in ("tools", "include", "scripts"):
                 (repo / part).symlink_to(ROOT / part)
-            (game / "profile.ini").write_text("name = Made Up\nfolder = made-up\nversion = 0\n")
+            (game / "profile.ini").write_text("name = Made Up\nfolder = made-up\nversion = 0\n"
+                                              "title_id = 0x0100000000001000\n")
             (game / "local.ini").write_text("shader_pack = %s\n" % self.pack)
         env = {k: v for k, v in os.environ.items() if not k.startswith("O2N_")}
         env.update(HOME=str(self.dir), O2N_WORK=str(self.dir / "work"),
@@ -149,7 +150,7 @@ class SmallPack(unittest.TestCase):
                               str(repo), *words], env=env, capture_output=True, encoding="utf-8",
                              timeout=60)
         lines = [json.loads(line) for line in ran.stdout.splitlines()]
-        if any(line.get("code") == "no_python" for line in lines):
+        if any(line.get("code") == "no_python" or "lacks its packages" in line.get("text", "") for line in lines):
             self.skipTest("this Python lacks the shader tools' packages")
         self.assertTrue(lines[-1].get("ok"), lines)
         return next(line for line in lines if line["t"] == "result")["data"]
@@ -169,6 +170,30 @@ class SmallPack(unittest.TestCase):
         self.assertLess(said["after"], before // 2)
         self.assertFalse((self.dir / "shaders.1.pack").exists())
         self.assertFalse(self.shrinks())
+
+    def test_a_copy_makes_the_pack_small_first(self):
+        self.write("plain")
+        card = self.dir / "card"
+        (card / "switch/pkp2nx").mkdir(parents=True)
+        self.engine("state", "made-up")
+        self.engine("--via", str(card), "push", "made-up", "pack")
+        sent = card / "switch/pkp2nx/games/made-up/shaders.pack"
+        self.assertTrue(packfile.is_small(self.pack))
+        self.assertEqual(sent.read_bytes(), Path(self.pack).read_bytes())
+
+    def test_a_copy_goes_on_when_that_fails(self):
+        plain = self.write("plain")
+        card = self.dir / "card"
+        (card / "switch/pkp2nx").mkdir(parents=True)
+        self.engine("state", "made-up")
+        (self.dir / "work/made-up").mkdir(parents=True, exist_ok=True)
+        sys.path.insert(0, str(ROOT / "tools/engine"))
+        import engine_work as work
+        lock = work.JobLock(str(self.dir / "work/made-up"), work.PACK_LOCK)
+        self.assertTrue(lock.acquire())
+        self.addCleanup(lock.release)
+        self.engine("--via", str(card), "push", "made-up", "pack")
+        self.assertEqual((card / "switch/pkp2nx/games/made-up/shaders.pack").read_bytes(), plain)
 
     def test_what_a_cut_conversion_left_is_removed(self):
         self.write("plain", limit=100000)

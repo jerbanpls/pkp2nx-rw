@@ -304,6 +304,8 @@ def push_pack(card, prof, remade=False):
         card.pack_waits = small_pack_waits(card, prof)
         if card.pack_waits:
             print("  kept     %s/%s as it is. %s" % (folder, PACK_NAME, card.pack_waits))
+            if beside_pack(prof, PACK_FIX_NAME, False):  # every version reads it
+                push_fix(card, prof)
             return
     for path, name in zip(parts, names):
         need_pack(path)
