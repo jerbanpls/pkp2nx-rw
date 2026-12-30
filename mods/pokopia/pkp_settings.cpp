@@ -59,6 +59,7 @@ constexpr Row kRows[] = {
     {"minimap", true, 0, 0, 1, true, "Testing: shows the pause menu's town map on the left while you are outdoors. It hides with the other screen info. Not in Link Play."},
     {"photo_camera", true, 0, 0, 1, true, "Testing: in photo mode, press L + R, then move the camera with the left stick, L, and R. L + R again puts it back. Not in Link Play."},
     {"item_finder", true, 0, 0, 1, true, "Testing: pick an item to see which boxes in this town hold it. Its own tab in Settings, after the game's next start. Single player."},
+    {"look_at", true, 0, 0, 1, true, "Testing: shows the name of the block, furniture, or resident you look at. Not in Link Play."},
     {"hide_mod_tabs", true, 0, 0, 1, true, "Hides the Mods, Cheats and Testing tabs. Set in the PKP2NX app; the mods keep their settings."},
     {"vanilla", true, 0, 0, 1, true, "The game with our repairs only: no mods, cheats or tabs. Set in the PKP2NX app; the mods keep their settings."},
 };

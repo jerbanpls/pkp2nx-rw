@@ -60,6 +60,7 @@ namespace legendary { PKP_FEATURE(kLegendaryFeature) }   // Legendary Tracker (T
 namespace resident_finder { PKP_FEATURE(kResidentFinderFeature) }   // Resident Finder (Testing tab)
 PKP_FEATURE(kOwnMusicFeature)   // Your Own Music (Testing tab)
 PKP_FEATURE(kItemFinderFeature)   // Item Finder (Testing tab)
+PKP_FEATURE(kLookAtFeature)   // Look-At Info (Testing tab)
 PKP_FEATURE(kUsbMouseFeature)   // a USB mouse aims where its cursor is, always on
 PKP_FEATURE(kGameFixesFeature)   // bugs of game 3.0.0 itself, always on
 PKP_FEATURE(kVibTraceFeature)   // rumble check: log only, kept for later; out of the list while rumble is on hold
@@ -85,7 +86,7 @@ const Feature* const kFeatures[] = {
     &kFreeCraftFeature, &kAchievementsFeature, &kCameraFeature, &kDexTeleportFeature, &kGatherFeature,
     &legendary::kLegendaryFeature, &kFreeBuildFeature, &kPowerUpsFeature, &resident_finder::kResidentFinderFeature,
     &kOwnMusicFeature, &kPortalPodFeature, &kMinimapFeature, &kPhotoCameraFeature, &kItemFinderFeature,
-    &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
+    &kLookAtFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
 };
 constexpr size_t kCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
 

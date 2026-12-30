@@ -192,6 +192,8 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
   it. A menu or a talk brings it back too.
 - **Minimap:** shows the pause menu's town map on the left while you are outdoors. It hides with the other
   screen info. Your mark moves with you, but the map picture is new only each time the map opens.
+- **Look-At Info:** shows the name of the block, furniture, or resident in the middle of the picture, up to 8
+  blocks away. It uses the game's Nearby Habitats box, which shows habitats again when you look at nothing.
 - **Pokedex Teleport:** press Minus on a Pokedex entry, then close the menus to stand beside that resident.
 - **Resident Finder:** open a resident's Pokedex entry, and it gets a large picture on the pause menu's map.
   The row's text says when it is indoors, not in this town, or in a place the map does not show yet.

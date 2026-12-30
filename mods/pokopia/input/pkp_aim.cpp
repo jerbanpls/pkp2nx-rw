@@ -64,6 +64,7 @@
 // The game's own Joy-Con 2 mouse mode (character + 0xaa81, the Mouse mode key: pkp_mouse_mode.cpp) aims with its pointer: while it is on,
 // every hook here leaves the game alone (follow_camera answers 0).
 #include "input/pkp_aim.h"
+#include "core/pkp_cells.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "core/pkp_settings.h"
@@ -88,7 +89,6 @@ constexpr uint64_t kSwingLive = M(0x75c4b0);        // mid: in the live hit shap
 // hook before it that sets s5 and s6 both to the new pitch makes the fcsel (whatever its condition) leave that pitch in s5, which is
 // what the PC hook left. Nothing between the two instructions touches the other registers the hook reads (s0..s4, x22, x21, x29).
 constexpr uint64_t kPitchRead = M(0x77ab34);        // mid: in the row helper at the last pitch wrap (s5 = pitch, x22 = character, w21 = extremes allowed)
-using layout::kWorld;
 constexpr uint64_t kCollisionMeta = M(0x36df706);   // u16[block id]: bit 0 = solid for the tool rays
 constexpr uint64_t kActionStart = M(0x2a54f8);      // mid: StartAction, the action really starts (w28 = action id, x19 = action component)
 constexpr uint64_t kActionOwner = 0x978;         // action component: the character
@@ -231,14 +231,7 @@ bool aim_view(uint64_t ch, View& v) {
 
 // True when cell (x, y, z) holds a block that is solid for the tool rays.
 bool solid_cell(int x, int y, int z) {
-    if (x < 0 || x > 2047 || z < 0 || z > 2047 || y < 0 || y > 127) return false;
-    const uint64_t world = rd<uint64_t>(g.base + kWorld);
-    if (!world) return false;
-    const uint64_t map = rd<uint64_t>(world + layout::kWorldChunkMap), cells = rd<uint64_t>(world + layout::kWorldCells);
-    if (!map || !cells) return false;
-    const uint16_t chunk = rd<uint16_t>(map + static_cast<uint64_t>((x >> 5) + (z >> 5) * 64) * 2);
-    if (chunk >= layout::kChunkSlots) return false;
-    const uint16_t id = rd<uint16_t>(cells + chunk * layout::kChunkBytes +static_cast<uint64_t>((x & 31) | ((z & 31) << 5) | (y << 10)) * 3) & 0x7ff;
+    const uint16_t id = cells::block_at(g.base, x, y, z);
     return id != 0 && (rd<uint16_t>(g.base + kCollisionMeta + 2ull * id) & 1);
 }
 
@@ -251,44 +244,31 @@ struct RayHit { int x = 0, y = 0, z = 0, h = 0, bx = 0, bz = 0, bh = 0; };
 // Walk the cell grid along view v's ray from the eye; the first solid cell within reach cells of the character's column is the hit.
 // Cells before the ray gets near the character are skipped; past the kReach box only cells in front of the character count.
 bool camera_ray(const View& v, uint64_t ch, RayHit& r, int reach) {
-    const float ex = v.eye[0], ey = v.eye[1], ez = v.eye[2];
-    const float dx = v.dir[0], dy = v.dir[1], dz = v.dir[2];
+    const float dx = v.dir[0], dz = v.dir[2];
     const float px = rd<float>(ch + kPosition), pz = rd<float>(ch + kPosition + 8);
-    if (!(dx * dx + dz * dz > 1e-6f) || !finite_(ey) || !finite_(px) || !finite_(pz)) return false;
+    if (!(dx * dx + dz * dz > 1e-6f) || !finite_(v.eye[1]) || !finite_(px) || !finite_(pz)) return false;
     const int cx = static_cast<int>(flr((px + 102400.f) / 100.f)), cz = static_cast<int>(flr((pz + 102400.f) / 100.f));
-    int x = static_cast<int>(flr((ex + 102400.f) / 100.f)), y = static_cast<int>(flr(ey / 100.f)),
-        z = static_cast<int>(flr((ez + 102400.f) / 100.f));
-    const int sx = dx > 0.f ? 1 : -1, sy = dy > 0.f ? 1 : -1, sz = dz > 0.f ? 1 : -1;
-    const float inf = 1e30f;
-    const float tdx = fabs_(dx) > 1e-6f ? 100.f / fabs_(dx) : inf, tdy = fabs_(dy) > 1e-6f ? 100.f / fabs_(dy) : inf,
-                tdz = fabs_(dz) > 1e-6f ? 100.f / fabs_(dz) : inf;
-    float tx = tdx < inf ? ((dx > 0.f ? static_cast<float>(x + 1) * 100.f - 102400.f - ex : ex - (static_cast<float>(x) * 100.f - 102400.f)) / fabs_(dx)) : inf;
-    float ty = tdy < inf ? ((dy > 0.f ? static_cast<float>(y + 1) * 100.f - ey : ey - static_cast<float>(y) * 100.f) / fabs_(dy)) : inf;
-    float tz = tdz < inf ? ((dz > 0.f ? static_cast<float>(z + 1) * 100.f - 102400.f - ez : ez - (static_cast<float>(z) * 100.f - 102400.f)) / fabs_(dz)) : inf;
-    bool near = false;
+    bool near = false, hit = false;
     int lx = 0, lz = 0, lh = -1;   // the last cell tested empty (lh -1: the cell before was not tested)
-    for (int n = 0; n < 128; n++) {
-        if (tx <= ty && tx <= tz) { x += sx; tx += tdx; }
-        else if (ty <= tz) { y += sy; ty += tdy; }
-        else { z += sz; tz += tdz; }
+    cells::walk(v.eye, v.dir, [&](int x, int y, int z) {
         const int h = std::max(iabs(x - cx), iabs(z - cz));
         if (h > reach) {
-            if (near) break;
             lh = -1;
-            continue;
+            return near;
         }
         near = true;
         if (h > kReach && (static_cast<float>(x) * 100.f - 102350.f - px) * dx + (static_cast<float>(z) * 100.f - 102350.f - pz) * dz <= 0.f) {
             lh = -1;
-            continue;
+            return false;
         }
         if (solid_cell(x, y, z)) {
             r = {x, y, z, h, lx, lz, lh};
-            return true;
+            hit = true;
         }
         lx = x, lz = z, lh = h;
-    }
-    return false;
+        return hit;
+    });
+    return hit;
 }
 
 // View v's yaw for character ch; a floor cell the ray hits beside the character gives the direction to that cell instead.
@@ -552,6 +532,14 @@ void install(const FeatureInstall& in) {
 }
 
 }  // namespace
+
+bool camera_look(uint64_t player, float from[3], float dir[3]) {
+    const uint64_t cam = follow_camera(player);
+    if (!cam) return false;
+    std::memcpy(from, reinterpret_cast<const void*>(cam + kLook), 3 * sizeof(float));
+    std::memcpy(dir, live_view(cam).dir, 3 * sizeof(float));
+    return true;
+}
 
 const Feature kAimFeature = {.name = "aim", .install = &install};
 

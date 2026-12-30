@@ -10,4 +10,8 @@ namespace nxrt::games::pkp {
 
 extern const Feature kAimFeature;
 
+// The point the follow camera looks at (the player) and the way it looks, whatever Key::CameraAim says. False while another camera is
+// active or the player uses the game's mouse mode.
+bool camera_look(uint64_t player, float from[3], float dir[3]);
+
 }  // namespace nxrt::games::pkp

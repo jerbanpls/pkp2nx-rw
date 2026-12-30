@@ -53,6 +53,7 @@ enum class Key : uint8_t {
     Minimap,             // Testing tab: the pause menu's town map is shown in the world too
     PhotoCamera,         // Testing tab: L + R in photo mode lets the camera go
     ItemFinder,          // Testing tab: which boxes of this town hold an item, on a tab of its own (that tab: from the next start)
+    LookAt,              // Testing tab: the name of what is in the middle of the picture
     HideModTabs,         // no Mods, Cheats and Testing tabs in the game's Settings; set outside the game (no row), read at the start
     Vanilla,             // Vanilla Mode: only features marked in_vanilla are installed; set outside the game (no row), read at the start
     Count,

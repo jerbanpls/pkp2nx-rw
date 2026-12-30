@@ -53,6 +53,9 @@ class GameModsTest(unittest.TestCase):
     def test_own_music(self):
         self.run_program(ROOT / "tests/own_music.cpp", MODS / "mods/pkp_own_music.cpp")
 
+    def test_look_at(self):
+        self.run_program(ROOT / "tests/look_at.cpp", MODS / "mods/pkp_look_at.cpp", MODS / "input/pkp_aim.cpp")
+
     def test_mouse_aim(self):
         self.run_program(ROOT / "tests/mouse_aim.cpp", MODS / "input/pkp_usb_mouse.cpp")
 

@@ -2015,5 +2015,18 @@ constexpr uint64_t kMapFace = M(0x107986c), kMapFaceSize = M(0x107999c), kCreatu
 // The camera manager: *(main + kCameraManager); + kFollowCamera the follow camera of the first player, embedded. In it: kCameraLook the
 // point it looks at, kCameraEye where it is (vec4 each).
 constexpr uint64_t kCameraManager = M(0x36e3e90), kFollowCamera = 0x10, kCameraLook = 0x50, kCameraEye = 0x60;
+// ---- Look-At Info (mods/pkp_look_at.cpp), game 3.0.0 only ----
+// The world HUD's Nearby Habitats box (vtable main + 0x34aeac0, frame function 0x107aa94). mid kHomeBoxFilled: x19 the box, w21 the player's
+// number, only while kHudAllows; the search 0xb7239c has just put the home and the room near the player (u32 each, 0 none) at
+// + kHomeBoxHome. Both 0: the box hides. + kHomeBoxFaces: pointer, count, room for (u32 each: u16 name id, u8 mark), drawn by
+// kHomeBoxDrawFaces(box). Text slots: kHomeBoxHeading, written once (0x107a540), and kHomeBoxName, written each frame a home is near.
+constexpr uint64_t kHomeBoxFilled = M(0x107aad8), kHomeBoxDrawFaces = M(0x107a780), kHomeBoxHome = 0xa4, kHomeBoxFaces = 0xb0;
+constexpr uint32_t kHomeBoxHeading = 0xb, kHomeBoxName = 0xc;
+// Texts of the bank kTextString uses: (widget, slot, text) and (widget, slot, text, number, a second number or 0). The item name with a
+// capital letter (number: the item) and a character's name (number: u16 at its CharacterStatus record + kCharaStatusName).
+constexpr uint64_t kTextPlain = M(0xfb5100), kTextNumber = M(0xfb54e0), kCharaStatusName = 0x24;
+constexpr uint32_t kTextNearbyHabitats = 64, kTextItemName = 15, kTextCharaName = 29;
+// (block id) -> the row of the part it is made of, 0 for none; the row's record at + 8, u16 + kPartRowItem the item (as kPartItem reads it).
+constexpr uint64_t kBlockPart = M(0xb1d400), kPartRowItem = 6;
 
 }  // namespace nxrt::games::pkp::layout

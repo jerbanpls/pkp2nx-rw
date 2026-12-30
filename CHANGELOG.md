@@ -62,6 +62,7 @@ You must own the game and supply your own dump. No game data is included.
 - **Bigger Portal Pod (Testing tab, off):** the Portal Pod has 140 slots in place of 80. Turn it off, and
   items on the extra pages wait in your save. Not in Link Play.
 - **Minimap (Testing tab, off):** shows the pause menu's town map while you walk outdoors.
+- **Look-At Info (Testing tab, off):** shows the name of the block, furniture, or resident you look at.
 
 ### Fixed
 
