@@ -15,6 +15,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools", "engine"))
 import engine_core as core  # noqa: E402
+import engine_shaders as shaders  # noqa: E402
 
 ENGINE = os.path.join(ROOT, "tools", "engine", "o2n_engine.py")
 
@@ -80,6 +81,14 @@ class Job(unittest.TestCase):
         for status in (1, 2):
             said, job = self.build(status)
             self.assertEqual((said["code"], job["state"]), ("tool_failed", "failed"))
+
+    def test_watching_a_build_that_ends_without_a_record(self):
+        with mock.patch.object(shaders, "_job_of", return_value="made-up"), \
+                mock.patch.object(shaders, "_follow"), \
+                mock.patch.object(shaders.work, "read_job", side_effect=[{"state": "running"}, None]), \
+                self.assertRaises(core.Failure) as stopped:
+            shaders.cmd_job_watch([])
+        self.assertEqual(stopped.exception.code, "job_stopped")
 
     def test_a_better_finder_of_shaders_extracts_again(self):
         self.build()

@@ -501,7 +501,7 @@ def cmd_job_watch(args):
     if not job:
         raise core.Failure("no_job", "No shader pack has been built here yet.")
     _follow(folder, os.path.join(work.job_dir(folder), work.JOB_LOG), job.get("log_from", 0))
-    job = work.read_job(folder)
+    job = work.read_job(folder) or {"state": "stopped"}  # it ended before it wrote anything
     if job.get("state") == "failed":
         raise core.Failure("job_failed", job.get("error") or "The build stopped.",
                            job.get("fix") or core.SEE_ACTIVITY)
