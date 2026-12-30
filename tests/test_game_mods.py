@@ -35,7 +35,9 @@ class GameModsTest(unittest.TestCase):
     def test_free_craft(self):
         self.run_program(ROOT / "tests/free_craft.cpp", MODS / "mods/pkp_free_craft.cpp")
     def test_dex_teleport(self):
-        self.run_program(ROOT / "tests/dex_teleport.cpp", MODS / "ui/pkp_dex_teleport.cpp", MODS / "ui/pkp_key_guide.cpp")
+        self.run_program(ROOT / "tests/dex_teleport.cpp", MODS / "ui/pkp_dex_teleport.cpp", MODS / "ui/pkp_dex_resident.cpp", MODS / "ui/pkp_key_guide.cpp")
+    def test_resident_finder(self):
+        self.run_program(ROOT / "tests/resident_finder.cpp", MODS / "ui/pkp_resident_finder.cpp", MODS / "ui/pkp_dex_resident.cpp")
     def test_gathering_boost(self):
         self.run_program(ROOT / "tests/gather.cpp", MODS / "mods/pkp_gather.cpp")
     def test_longer_power_ups(self):

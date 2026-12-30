@@ -34,6 +34,7 @@
 #include "mods/pkp_legendary.h"
 #include "mods/pkp_skip_build.h"
 #include "nxrt/log.h"
+#include "ui/pkp_resident_finder.h"
 
 namespace nxrt::games::pkp::options_detail {
 namespace {
@@ -200,6 +201,7 @@ constexpr Def kTestingDefs[] = {
     {"Skip Movies", Kind::Bool, Key::SkipMovies, Key::Testing, nullptr, nullptr},
     {"Hide Screen Info", Kind::Bool, Key::HideInfo, Key::Testing, nullptr, nullptr},
     {"Pokedex Teleport", Kind::Bool, Key::DexTeleport, Key::Testing, nullptr, nullptr},
+    {"Resident Finder", Kind::Bool, Key::ResidentFinder, Key::Testing, nullptr, nullptr},   // on: desc() says where it is
     {"Legendary Tracker", Kind::Bool, Key::LegendaryTracker, Key::Testing, nullptr, nullptr},   // on: desc() is what it found
     {"Achievements", Kind::Bool, Key::Achievements, Key::Testing, nullptr, nullptr},
     {"Longer days", Kind::List, Key::DayLength, Key::Testing, nullptr,
@@ -284,6 +286,8 @@ public:
         const Def& d = defs_[slot_def_[i]];
         if (d.key == Key::LegendaryTracker && cur[i])
             if (const char* now = legendary::status()) return now;
+        if (d.key == Key::ResidentFinder && cur[i])
+            if (const char* now = resident_finder::status()) return now;
         return d.note ? d.note : srow(d).note;
     }
     const char* value_text(int i, int pos, char* out, size_t n) const override {

@@ -178,6 +178,8 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
 - **Hide Screen Info:** hold the left stick in for a second to hide all on-screen info, and again to show
   it. A menu or a talk brings it back too.
 - **Pokedex Teleport:** press Minus on a Pokedex entry, then close the menus to stand beside that resident.
+- **Resident Finder:** open a resident's Pokedex entry, and it gets a large picture on the pause menu's map.
+  The row's text says when it is indoors, not in this town, or in a place the map does not show yet.
 - **Legendary Tracker:** the row's text says which legendaries can appear on your next Dream Island trip,
   and with which doll. "Can appear" is a chance, and some also wait for your story progress, which it does
   not check.

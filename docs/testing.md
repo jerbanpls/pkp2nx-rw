@@ -248,6 +248,8 @@ test also needs the log steps above.
   - **Pokedex Teleport** (PKP1.5): open a resident's Pokedex entry, press Minus, and close
     the menus. You stand beside it. Try one that is indoors and one that is not in this
     town: the prompt says why you stay where you are.
+  - **Resident Finder** (PKP1.5): open a resident's Pokedex entry and go back to the pause menu.
+    Its picture on the map is twice as large as the others. Walk there: the resident is at that place.
   - **Gathering Boost** (PKP1.5): set 5x, then break tall grass, a natural rock, and a
     tree, and pick up sticks by hand. Place a block yourself and break it: you get one back.
   - **Longer Food Power-Ups** (PKP1.5): with the row off, eat a meal that powers up a move and note the

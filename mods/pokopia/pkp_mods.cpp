@@ -53,6 +53,7 @@ PKP_FEATURE(kAchievementsFeature)   // Achievements (Testing tab)
 PKP_FEATURE(kGatherFeature)   // Gathering Boost (Testing tab)
 PKP_FEATURE(kPowerUpsFeature)   // Longer Food Power-Ups (Testing tab)
 namespace legendary { PKP_FEATURE(kLegendaryFeature) }   // Legendary Tracker (Testing tab)
+namespace resident_finder { PKP_FEATURE(kResidentFinderFeature) }   // Resident Finder (Testing tab)
 PKP_FEATURE(kUsbMouseFeature)   // a USB mouse aims where its cursor is, always on
 PKP_FEATURE(kGameFixesFeature)   // bugs of game 3.0.0 itself, always on
 PKP_FEATURE(kVibTraceFeature)   // rumble check: log only, kept for later; out of the list while rumble is on hold
@@ -77,6 +78,8 @@ const Feature* const kFeatures[] = {
     &kWalkSpeedFeature, &day_length::kDayLengthFeature, &kSkipMoviesFeature, &kAutoRunFeature, &kHideInfoFeature,
     &kFreeCraftFeature, &kAchievementsFeature, &kCameraFeature, &kDexTeleportFeature, &kGatherFeature,
     &legendary::kLegendaryFeature, &kFreeBuildFeature, &kPowerUpsFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
+    &legendary::kLegendaryFeature, &kFreeBuildFeature, &resident_finder::kResidentFinderFeature,
+    &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
 };
 constexpr size_t kCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
 

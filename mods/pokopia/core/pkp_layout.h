@@ -2004,4 +2004,11 @@ constexpr uint64_t kRoomAt = M(0x80e2d8), kParkedAt = M(0xa3fdd4), kWorldRoom = 
 // and z, position / 100 for y.
 constexpr uint64_t kCellSolid = M(0xc93ec), kCellRoom = M(0xc9590), kCellDry = M(0x290f0);
 
+// ---- Resident Finder (ui/pkp_resident_finder.cpp), game 3.0.0 only ----
+// The pause menu's town map draws its residents' pictures in 0x10788c0(widget), every frame. kMapFacesEnd its one way out: x29 -
+// kMapFacesMap the map (0: nothing drawn), x29 - kMapFacesArgs what it hands to kMapFace(args, -, position x and y, z and w, picture),
+// which draws one, centered; at kMapFaceSize x9 is the picture's size, two i32. (creature) -> u16 its picture's number.
+constexpr uint64_t kMapFacesEnd = M(0x1078abc), kMapFacesMap = 0x10, kMapFacesArgs = 0x30;
+constexpr uint64_t kMapFace = M(0x107986c), kMapFaceSize = M(0x107999c), kCreatureFace = M(0xba635c);
+
 }  // namespace nxrt::games::pkp::layout

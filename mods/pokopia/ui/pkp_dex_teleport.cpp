@@ -13,6 +13,7 @@
 #include "core/pkp_layout.h"
 #include "core/pkp_settings.h"
 #include "nxrt/log.h"
+#include "ui/pkp_dex_resident.h"
 #include "ui/pkp_key_guide.h"
 
 extern "C" uint64_t pkp_pad_buttons(void);
@@ -91,9 +92,8 @@ int page_frame(::Ctx* c, uint64_t, void*) {
     const uint64_t page = c->x[0];
     const uint64_t buttons = pkp_pad_buttons(), pressed = buttons & ~g.prev;
     g.prev = buttons;
-    const uint32_t state = rd<uint32_t>(page + layout::kDexPageState), kind = rd<uint32_t>(page + layout::kDexPageKind);
-    if (!on() || state - 1 > 1 || kind > 1) return 0;   // kinds 0 and 1: opened from the list or a habitat, not a new registration
-    const uint16_t creature = rd<uint16_t>(page + layout::kDexPageCreature);
+    const uint16_t creature = on() ? dex_resident::entry_creature(page) : 0;
+    if (!creature) return 0;
     if (!page_open() || creature != g.creature) {
         g.creature = creature;
         g.label = kGo;
@@ -139,32 +139,14 @@ bool beside(::Ctx* c, const float* pos, Cell* out) {
 
 // Where to stand beside a resident that shows this creature: kReady and the cell, or why not.
 Label find_place(::Ctx* c, uint32_t creature, Cell* out) {
-    const uint64_t state = guest::deref(g.base + layout::kGameState), pm = guest::deref(g.base + layout::kPlayerManager);
-    const uint64_t save = guest::deref(g.base + layout::kSaveRoot), world = guest::deref(g.base + layout::kWorld);
-    if (!state || !pm || !save || !world || rd<uint32_t>(state + layout::kTripRecord) < layout::kTripRecordReady) return kMissing;
-    if (guest::call(c, g.base + layout::kIsOnline, 0) & 1) return kOnline;
-    g.stage = rd<uint8_t>(state + layout::kStateStage);
-    if (g.stage == 0 || g.stage == layout::kStageCloudIsland || g.stage == layout::kStageDreamIsland) return kMissing;
-    if (rd<uint32_t>(world + layout::kWorldRoom) != 0) return kPlayerIndoors;
-    const uint64_t sp = guest::scratch(c), id = sp + 0x10;
+    const dex_resident::Town town = dex_resident::town(c, g.base, &g.stage);
+    if (town != dex_resident::Town::Ready) return town == dex_resident::Town::Online ? kOnline : kMissing;
+    if (rd<uint32_t>(guest::deref(g.base + layout::kWorld) + layout::kWorldRoom) != 0) return kPlayerIndoors;
     Label why = kMissing;
-    for (uint32_t slot = 0; slot < layout::kManagerKind2Count; ++slot) {
-        const uint64_t actor = rd<uint64_t>(pm + layout::kManagerKind2 + slot * 8);
-        if (!actor || rd<uint8_t>(actor + layout::kActorRemovedStateOff) == 8) continue;   // 8: it is leaving
-        wr<uint16_t>(id, static_cast<uint16_t>(layout::kResidentIdKind | slot));
-        if ((guest::call(c, g.base + layout::kActorCreature, id, 0, 0, 0, 0, sp) & 0xffff) != creature) continue;
-        const uint32_t chara = rd<uint32_t>(actor + layout::kResidentChara);
-        if (chara >= layout::kCharaCount) continue;
-        const uint64_t at = save + layout::kCharaStatus + chara * layout::kCharaStatusStride + 0x10;
-        if ((guest::call(c, g.base + layout::kRoomAt, at) & 0xffffffff) != 0 || (guest::call(c, g.base + layout::kParkedAt, at) & 1)) {
-            why = kIndoors;
-            continue;
-        }
-        float pos[3];
-        std::memcpy(pos, reinterpret_cast<const void*>(at), sizeof pos);
-        if (!(std::abs(pos[0]) < 102400.0f && std::abs(pos[2]) < 102400.0f && pos[1] >= 0.0f && pos[1] < 12800.0f)) continue;
-        if (beside(c, pos, out)) return kReady;
-        why = kNoPlace;
+    dex_resident::Place at;
+    for (uint32_t slot = 0; dex_resident::next(c, g.base, creature, &slot, &at);) {
+        if (!at.indoors && beside(c, at.pos, out)) return kReady;
+        why = at.indoors ? kIndoors : kNoPlace;
     }
     return why;
 }

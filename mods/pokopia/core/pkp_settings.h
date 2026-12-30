@@ -45,6 +45,7 @@ enum class Key : uint8_t {
     DexTeleport,         // Testing tab: Minus on a Pokedex entry goes to that resident
     GatheringBoost,      // Gathering Boost (Testing tab): natural things give this many times as much, 1 = the game's own
     LegendaryTracker,    // Testing tab: the row says whether a legendary can appear on the next Dream Island trip
+    ResidentFinder,      // Testing tab: the resident of the last Pokedex entry gets a large picture on the pause menu's map
     FreeBuild,           // Testing tab: a building order needs no materials and one helper
     LongPowerUps,        // Longer Food Power-Ups (Testing tab): a meal's power-up lasts this many times as many uses, 1 = the game's own
     HideModTabs,         // no Mods, Cheats and Testing tabs in the game's Settings; set outside the game (no row), read at the start
