@@ -101,7 +101,7 @@ def _source_tools():
 
 def _translator():
     uam = core.shbuild_mod().uam_path(core.REPO)
-    xlate = core.repo_path("external", "xlate", "o2n_xlate.dll")
+    xlate = core.shbuild_mod().xlate_path(core.REPO)
     has_uam, has_xlate = os.path.isfile(uam), os.path.isfile(xlate)
     # Both are named when they are there, else what is missing.
     if has_uam and has_xlate:

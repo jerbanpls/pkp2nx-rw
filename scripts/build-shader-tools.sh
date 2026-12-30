@@ -9,10 +9,12 @@
 #                            shader library from third_party/
 #   external/shader-venv/    a Python with lz4, for the extractor
 #
-# usage: scripts/build-shader-tools.sh [--force] [--uam-only]
+# usage: scripts/build-shader-tools.sh [--force] [--uam-only | --translator-id]
 #   --uam-only   just the compiler, which the runtime's own build uses too
 #   --force      also what is up to date. Otherwise only what has other sources
 #                than last time is built; a stamp beside each part tells
+#   --translator-id   builds nothing, prints the id of the source of a translator
+#                that brings its own .NET (the phone's is built elsewhere)
 #
 # The compiler needs git, a C++ compiler, meson, ninja, bison, flex and Python 3
 # with mako; the translator the .NET 10 SDK.
@@ -39,13 +41,14 @@ case "$system" in
 esac
 uam=$top/external/bin/o2n-uam$exe
 
-all=no uam_only=no
+all=no uam_only=no only_id=no
 for option in "$@"; do
     case "$option" in
         --force) all=yes ;;
         --uam-only) uam_only=yes ;;
+        --translator-id) only_id=yes ;;
         *)
-            echo "usage: $0 [--force] [--uam-only]" >&2
+            echo "usage: $0 [--force] [--uam-only | --translator-id]" >&2
             exit 2
             ;;
     esac
@@ -253,6 +256,9 @@ source_id() { # <.NET's version> <option...>
     } | digits
 }
 
+# It formats nothing for people, and so needs no ICU library.
+no_icu=-p:InvariantGlobalization=true
+
 build_translator() {
     local own_dotnet=${O2N_XLATE_SELF_CONTAINED:-0} stamp target options=() text_options=()
     stamp=$(stamp_of tools/shaders/xlate third_party/ryujinx-shader)-sc$own_dotnet
@@ -267,8 +273,7 @@ build_translator() {
     fi
     need dotnet "the .NET 10 SDK, to build the translator"
     if [ "$own_dotnet" = 1 ]; then
-        # Invariant: it formats nothing for people, and so needs no ICU library.
-        text_options=(-p:InvariantGlobalization=true)
+        text_options=("$no_icu")
         options+=(--self-contained true "${text_options[@]}")
     fi
     # Compile servers would go on running and keep files here open.
@@ -327,6 +332,11 @@ set_up_python() {
     say "Python for the extractor in $venv"
 }
 
+if [ "$only_id" = yes ]; then
+    need dotnet "the .NET 10 SDK, whose version is part of the id"
+    source_id "$(dotnet --version)" "$no_icu"
+    exit
+fi
 mkdir -p external/bin
 build_uam
 if [ "$uam_only" = no ]; then
