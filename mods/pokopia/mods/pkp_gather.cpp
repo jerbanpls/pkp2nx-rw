@@ -8,8 +8,9 @@
 //    the ground through 0xaad060. The tools reach it from three places, each hooked at its call:
 //     - 0x838928, the loop over a rolled drop set. Its function 0x8387e0 has many callers; the tool hits are the ones that return to
 //       0x4778b8 (one cell) and 0x47af00 (an area). Its description (x19) holds "placed by the player" at + 0x38.
-//     - 0x478598, the item a broken block or part turns back into. The tool hit returns to 0x47795c, with the hit in x25 and "placed
-//       by the player" in bit 0 of its frame's + 0x6c. Hit mode 3 picks a thing up whole: left alone.
+//     - 0x478598, the item a broken block or part turns back into. Its function 0x47851c has one caller, the tool hit (0x477958, where
+//       Undo has a hook of its own, so the return address says nothing), with the hit in x25 and "placed by the player" in bit 0 of
+//       its frame's + 0x6c. Hit mode 3 picks a thing up whole: left alone.
 //     - 0x47afd0, the same for an area: the hit in x19, "placed by the player" in w21.
 //    "Placed by the player" is the game's own answer (0xa9ab20: a flag saved with each block and part). A plant that grew counts as
 //    natural there, so a harvest is boosted.
@@ -37,7 +38,7 @@ using guest::wr;
 constexpr const char* kTag = "pkp";
 constexpr uint64_t kGiveSlot = M(0xa9b258), kBagAdd = M(0x313880), kImportantDrops = M(0x3740be4);
 constexpr uint64_t kSetGive = M(0x838928), kSetFromHit = M(0x4778b8), kSetFromArea = M(0x47af00);
-constexpr uint64_t kBreakGive = M(0x478598), kBreakFromHit = M(0x47795c);
+constexpr uint64_t kBreakGive = M(0x478598);
 constexpr uint64_t kAreaGive = M(0x47afd0);
 constexpr uint64_t kHandAdd = M(0x1bdacc);
 constexpr uint64_t kDropCount = M(0xaad178);   // strb w8, [sp, #0x34]: each drop's count (w8 = 1); w26 = the number of drops
@@ -84,7 +85,6 @@ int hook_set(::Ctx* c, uint64_t, void*) {
 }
 
 int hook_break(::Ctx* c, uint64_t, void*) {
-    if (rd<uint64_t>(c->x[29] + kReturnTo) - g_base != kBreakFromHit) return 0;
     const uint64_t hit_frame = c->x[29] + 0x10;   // the caller's sp
     return !(rd<uint32_t>(hit_frame + 0x6c) & 1) && rd<uint8_t>(c->x[25] + kHitMode) != kPickUpWhole ? give(c) : 0;
 }

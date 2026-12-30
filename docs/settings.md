@@ -173,7 +173,7 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
 
 - **Free Crafting** (cheat): crafting needs no materials and takes none.
 - **Gathering Boost** (cheat): breaking and picking natural things gives 2, 3, or 5 times as much. Things
-  you placed give the normal amount.
+  you placed, and berries shaken from a tree, come in the normal amount.
 - **Cheaters Chest** (cheat): a chest with 120 slots of its own, the same in every town. The game's shop has
   it from the next start of the game on, or once you turn it on. Turned off, it is an ordinary box, and its own items wait in your save.
 - **Longer Food Power-Ups** (cheat): a move powered up by a meal stays powered up for 2, 3, or 5 times as many
