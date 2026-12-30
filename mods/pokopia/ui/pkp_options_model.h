@@ -92,9 +92,10 @@ inline int pick_keep(TabModel& m, int i, int pos) {
 class JoinTab final : public TabModel {
 public:
     // Getters, not references: the join is constant-initialised (constinit) before the models' functions can be called.
-    constexpr JoinTab(TabModel& (*a)(), TabModel& (*b)(), bool (*b_on)()) : ga_(a), gb_(b), b_on_(b_on) {}
+    // b_on: b's rows are part of the tab. b_page: they are on the page on screen; its changes on another page are kept and committed.
+    constexpr JoinTab(TabModel& (*a)(), TabModel& (*b)(), bool (*b_on)(), bool (*b_page)() = nullptr) : ga_(a), gb_(b), b_on_(b_on), b_page_(b_page) {}
 
-    int count() const override { const int n = ga_().count() + (b_on_() ? gb_().count() : 0); return n > kMaxRows ? kMaxRows : n; }
+    int count() const override { const int n = ga_().count() + (b_here() ? gb_().count() : 0); return n > kMaxRows ? kMaxRows : n; }
     Shape shape(int i) const override { return i < ga_().count() ? ga_().shape(i) : gb_().shape(i - ga_().count()); }
     const char* label(int i) const override { return i < ga_().count() ? ga_().label(i) : gb_().label(i - ga_().count()); }
     const char* desc(int i) const override { return i < ga_().count() ? ga_().desc(i) : gb_().desc(i - ga_().count()); }
@@ -115,22 +116,23 @@ public:
     }
     void pick(int i, int pos) override {
         push();
-        if (i < ga_().count()) ga_().pick(i, pos); else if (b_on_()) gb_().pick(i - ga_().count(), pos);
+        if (i < ga_().count()) ga_().pick(i, pos); else if (b_here()) gb_().pick(i - ga_().count(), pos);
         pull();
     }
-    bool hidden_changes() const override { return ga_().hidden_changes() || (b_on_() && gb_().hidden_changes()); }
+    bool hidden_changes() const override { return ga_().hidden_changes() || (b_on_() && (gb_().hidden_changes() || (!b_here() && gb_().changed()))); }
     void shown(::Ctx* c) override { push(); ga_().shown(c); if (b_on_()) gb_().shown(c); pull(); }
 
 private:
+    bool b_here() const { return b_on_() && (!b_page_ || b_page_()); }
     void push() {   // the join's slots into the two models
         const int na = ga_().count();
         for (int i = 0; i < kSlots; ++i) {
             if (i < na) { ga_().cur[i] = cur[i]; ga_().orig[i] = orig[i]; }
-            else { gb_().cur[i - na] = cur[i]; gb_().orig[i - na] = orig[i]; }
+            else if (b_here() || !b_on_()) { gb_().cur[i - na] = cur[i]; gb_().orig[i - na] = orig[i]; }
         }
     }
     void pull() {   // and back (a's row count may have changed)
-        const int na = ga_().count(), nb = b_on_() ? gb_().count() : 0;
+        const int na = ga_().count(), nb = b_here() ? gb_().count() : 0;
         for (int i = 0; i < kSlots; ++i) {
             if (i < na) { cur[i] = ga_().cur[i]; orig[i] = ga_().orig[i]; }
             else if (i - na < nb) { cur[i] = gb_().cur[i - na]; orig[i] = gb_().orig[i - na]; }
@@ -140,6 +142,7 @@ private:
     TabModel& (*ga_)();
     TabModel& (*gb_)();
     bool (*b_on_)();
+    bool (*b_page_)();
 };
 
 TabModel& cheat_rows_tab();   // pkp_options_mods.cpp: the Cheats switch, the cheats it shows, the Item editor switch
@@ -161,6 +164,7 @@ void time_sample();
 // Switch port: the Cheats tab's Item editor row as the screen shows it now (switched on there, even before the screen commits).
 bool mods_item_editor_on();
 // The Testing tab's switch as the screen shows it now.
+bool testing_rows_last_page();   // that tab is on its last page, which it leaves to the add rows
 bool mods_testing_on();
 
 // Tiny text helper (no snprintf on game threads): writes the decimal v at out (n bytes), returns the end (at the 0).

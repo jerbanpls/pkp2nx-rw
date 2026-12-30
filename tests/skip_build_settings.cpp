@@ -233,7 +233,7 @@ int main(int argc, char** argv) {
     assert(!settings::get_bool(Key::Testing) && te.count() == 1 && !std::strcmp(te.label(0), "Testing features"));
     assert(te.shape(0).use == options_detail::Use::Rows && std::strlen(settings::row(Key::Testing).note) < 160);
     assert(!options_detail::mods_testing_on());
-    // Testing on: 29 rows, so the tab pages (7 a page, room left for the item editor's 3 add rows) and the switch keeps the cursor.
+    // Testing on: 29 rows, 9 a page and a last page for the item editor's add rows; the switch keeps the cursor.
     assert(set_testing(1) == 1 && !std::strcmp(te.label(0), "Page") && te.shape(0).hi == 4 && options_detail::mods_testing_on());
     {
         const char* want[] = {"Testing features", "Finish crafting now", "Free Crafting", "Gathering Boost", "Free Building", "Auto-stack", "Weather",
@@ -245,7 +245,7 @@ int main(int argc, char** argv) {
         for (int pg = 0; pg < 5; ++pg) {
             te.store();
             te.pick(0, pg);
-            assert(te.count() <= options_detail::kMaxRows - 3);   // the add rows still fit after this page's rows
+            assert(pg == 4 ? te.count() == 1 : te.count() > 1);   // the last page is left to the add rows
             for (int r = 1; r < te.count(); ++r) assert(!std::strcmp(te.label(r), want[k++]));
         }
         assert(k == 29);
@@ -949,9 +949,19 @@ int main(int argc, char** argv) {
             cj.revert();
             tj.open(c); check(tj, "Testing");
             flip(tj, "Testing features", 1); tj.shown(c); check(tj, "Testing");
-            assert(tj.count() == (pass ? 10 : 8));   // page 1: Page, 6 rows, then Item list, Item to add, Add count (or one "why" row)
-            tj.store(); tj.pick(0, 1); check(tj, "Testing");   // page 2: Page, 6 rows, the add rows
-            assert(tj.count() == (pass ? 10 : 8));
+            assert(tj.count() == options_detail::kMaxRows);   // page 1: Page and 9 rows
+            tj.store(); tj.pick(0, tj.shape(0).hi); check(tj, "Testing");
+            assert(tj.count() == (pass ? 4 : 2));   // the last page: Item list, Item to add, Add count (or one "why" row)
+            if (pass) {   // a change there is kept on the other pages
+                tj.cur[3] = 2;
+                tj.store(); tj.pick(0, 0);
+                assert(options_detail::add_items_tab().changed() && tj.hidden_changes());
+                tj.store(); tj.pick(0, tj.shape(0).hi);
+                assert(tj.cur[3] == 2);
+                tj.cur[3] = tj.orig[3];
+                tj.store();
+                assert(!options_detail::add_items_tab().changed());
+            }
             tj.store(); tj.pick(0, 0);
             flip(tj, "Testing features", 0); check(tj, "Testing");
             assert(tj.count() == 1);

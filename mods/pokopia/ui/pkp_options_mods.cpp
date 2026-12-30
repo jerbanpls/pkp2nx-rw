@@ -248,9 +248,10 @@ int gated_pos(const Def& d, bool on, double v) {   // 0 Off, else 1 + the value'
 
 class ModsTab final : public TabModel {
 public:
-    // reserve: rows another model shows after this one's on every page (JoinTab), so this tab pages early enough that they still fit
-    // (PKP1.3-pre2: the Testing tab's 9 rows plus the item editor's 3 add rows are more than kMaxRows).
-    constexpr ModsTab(const Def* defs, int count, int reserve = 0) : defs_(defs), nd_(count), reserve_(reserve) {}
+    // free_page: one page more, for the rows of another model (JoinTab).
+    constexpr ModsTab(const Def* defs, int count, bool free_page = false) : defs_(defs), nd_(count), free_page_(free_page) {}
+
+    bool last_page() const { return page_ == pages_ - 1; }
 
     int count() const override { return n_; }
     Shape shape(int i) const override {
@@ -510,10 +511,9 @@ private:
         int vis[kDefCount], nv = 0;
         for (int d = 0; d < nd_; ++d)
             if (shown_now(d)) vis[nv++] = d;
-        const int cap = kMaxRows - reserve_;   // the rows this tab may use (a Page row included when paged)
-        const int per = cap - 1;               // rows per page, with the Page row
-        const bool paged = nv > cap;
-        pages_ = paged ? (nv + per - 1) / per : 1;
+        const int per = kMaxRows - 1;   // rows per page, with the Page row
+        const bool paged = nv > kMaxRows;
+        pages_ = paged ? (nv + per - 1) / per + free_page_ : 1;
         if (keep_def_ >= 0) {   // a switch was moved: the page that holds it (rows above it may have come or gone)
             for (int k = 0; k < nv; ++k)
                 if (vis[k] == keep_def_) { page_ = paged ? k / per : 0; break; }
@@ -543,12 +543,12 @@ private:
     int keep_def_ = -1;
     const Def* defs_;
     int nd_;                // def of the switch just moved (layout() keeps its page)
-    int reserve_ = 0;
+    bool free_page_ = false;
 };
 
 constinit ModsTab g_mods(kDefs, kModDefs);
 constinit ModsTab g_cheats(kCheatDefs, kCheatCount);
-constinit ModsTab g_testing(kTestingDefs, kTestingCount, 3);   // 3: the item editor's add rows (Item list, Item to add, Add count)
+constinit ModsTab g_testing(kTestingDefs, kTestingCount, true);   // the last page: the item editor's add rows (Item list, Item to add, Add count)
 
 bool mods_testing_pending() { return g_testing.pending_bool(settings::Key::Testing); }
 
@@ -557,6 +557,7 @@ bool mods_testing_pending() { return g_testing.pending_bool(settings::Key::Testi
 TabModel& mods_tab() { return g_mods; }
 TabModel& cheat_rows_tab() { return g_cheats; }
 TabModel& testing_rows_tab() { return g_testing; }
+bool testing_rows_last_page() { return g_testing.last_page(); }
 
 bool mods_item_editor_on() { return g_cheats.pending_bool(settings::Key::ItemEditor); }
 bool mods_testing_on() { return mods_testing_pending(); }

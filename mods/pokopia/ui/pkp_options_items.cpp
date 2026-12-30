@@ -204,7 +204,7 @@ constinit ItemsTab g_add_items(ItemsTab::Mode::Add, &g_add_state, &mods_testing_
 TabModel& items_model() { return g_items; }
 TabModel& add_items_model() { return g_add_items; }
 constinit JoinTab g_cheats_tab(&cheat_rows_tab, &items_model, &mods_item_editor_on);
-constinit JoinTab g_testing_tab(&testing_rows_tab, &add_items_model, &mods_testing_on);
+constinit JoinTab g_testing_tab(&testing_rows_tab, &add_items_model, &mods_testing_on, &testing_rows_last_page);
 
 }  // namespace
 
