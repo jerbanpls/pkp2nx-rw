@@ -47,6 +47,6 @@ void install(const FeatureInstall& in) {
 }  // namespace
 
 extern const Feature kNetBannerFeature;
-const Feature kNetBannerFeature = {.name = "net_banner", .install = &install};
+const Feature kNetBannerFeature = {.name = "net_banner", .install = &install, .in_vanilla = true};
 
 }  // namespace nxrt::games::pkp

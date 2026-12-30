@@ -132,6 +132,6 @@ void install(const FeatureInstall& in) {
 }  // namespace
 
 extern const Feature kGameFixesFeature;
-const Feature kGameFixesFeature = {.name = "game_fixes", .install = &install};
+const Feature kGameFixesFeature = {.name = "game_fixes", .install = &install, .in_vanilla = true};
 
 }  // namespace nxrt::games::pkp

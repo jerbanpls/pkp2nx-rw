@@ -73,7 +73,7 @@ Then, in `pkp_mods.cpp`, declare it with `PKP_FEATURE(kHelloFeature)` and
 add `&kHelloFeature` to `kFeatures`.
 
 In **Vanilla Mode** (`vanilla = on` in `mods.ini`) no feature is installed, except one with
-`.in_vanilla = true`. That is only for what this console needs to act as the original.
+`.in_vanilla = true`. That is only for repairs: a bug of the game, or of the game on this console.
 
 ### Hooks
 

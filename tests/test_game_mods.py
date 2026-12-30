@@ -30,7 +30,8 @@ class GameModsTest(unittest.TestCase):
         self.run_program(ROOT / "tests/mouse_aim.cpp", MODS / "input/pkp_usb_mouse.cpp")
 
     def test_vanilla_mode(self):
-        self.run_program(ROOT / "tests/vanilla_mode.cpp", MODS / "pkp_mods.cpp", MODS / "pkp_settings.cpp", MODS / "input/pkp_usb_mouse.cpp")
+        self.run_program(ROOT / "tests/vanilla_mode.cpp", MODS / "pkp_mods.cpp", MODS / "pkp_settings.cpp", MODS / "input/pkp_usb_mouse.cpp",
+                         MODS / "mods/pkp_game_fixes.cpp", MODS / "mods/pkp_net_banner.cpp")
 
     def test_settings_tabs(self):
         self.run_program(ROOT / "tests/skip_build_settings.cpp", MODS / "pkp_settings.cpp", MODS / "ui/pkp_options_mods.cpp",

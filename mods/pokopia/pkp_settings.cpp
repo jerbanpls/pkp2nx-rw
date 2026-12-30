@@ -42,7 +42,7 @@ constexpr Row kRows[] = {
     {"cheaters_chest", true, 0, 0, 1, true, "Testing: the shop sells a Storage Box for 500 Life Coins that has the same 120 slots in every town. Off keeps its items. Not in Link Play."},
     {"go_home", true, 0, 0, 1, true, "Testing: stuck? Hold L + R + ZL + ZR for 3 seconds to go home in the town you are in. Not in Link Play."},
     {"hide_mod_tabs", true, 0, 0, 1, true, "Hides the Mods, Cheats and Testing tabs. Set in the PKP2NX app; the mods keep their settings."},
-    {"vanilla", true, 0, 0, 1, true, "The game as it came: no mods, cheats or tabs. Set in the PKP2NX app; the mods keep their settings."},
+    {"vanilla", true, 0, 0, 1, true, "The game with our repairs only: no mods, cheats or tabs. Set in the PKP2NX app; the mods keep their settings."},
 };
 static_assert(sizeof(kRows) / sizeof(kRows[0]) == static_cast<size_t>(Key::Count));
 

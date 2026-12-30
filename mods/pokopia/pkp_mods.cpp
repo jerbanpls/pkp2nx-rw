@@ -93,7 +93,7 @@ extern "C" void o2n_mods_install(const O2nModHost* host) {
     }
     settings::load(host->game_dir);
     g_vanilla = settings::get_bool(settings::Key::Vanilla);
-    if (g_vanilla) NXLOG_I("mods", "Vanilla Mode: no mods, cheats or tabs");
+    if (g_vanilla) NXLOG_I("mods", "Vanilla Mode: repairs only");
     g_tick.add_mid(host->main_base + layout::kFrameStep, &hook_game_frame);
     for (size_t i = 0; i < kCount; ++i) {
         if (!runs(kFeatures[i])) continue;

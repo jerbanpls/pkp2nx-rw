@@ -23,7 +23,7 @@ struct Feature {
     void (*remove)() = nullptr;
     void (*frame)(bool in_game, double step_seconds, play::GameFrame* out) = nullptr;
     void (*game_frame)(::Ctx* c) = nullptr;
-    bool in_vanilla = false;   // runs in Vanilla Mode too: changes nothing about the game, this console needs it to act as the original
+    bool in_vanilla = false;   // a repair, not a mod: runs in Vanilla Mode too
 };
 
 }  // namespace nxrt::games::pkp
