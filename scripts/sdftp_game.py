@@ -4,6 +4,7 @@
 and game.ini (sdftp_ini.py): code, shader pack, movies, title, and the
 settings app that goes with them. Also which update of a game the console
 starts, since that is a matter of folder names."""
+import hashlib
 import json
 import os
 import posixpath
@@ -244,6 +245,20 @@ def push_fix(card, prof, required=False):
         print("  removed  %s (this computer has none)" % target)
 
 
+def update_state(card):
+    """What the updater on the console wrote last about its update ("pending":
+    installed, neither kept nor undone), or None. It has two records and
+    writes them in turn, each behind its own sha256 (src/settings/update.cpp).
+    The files it keeps from before (.prev) tell nothing: they stay after Keep."""
+    last = 0, None
+    for slot in range(2):
+        record = card.read("%s/updates/journal.%d" % (card.home, slot)) or b""
+        words = record[64:].split()
+        if len(words) > 2 and hashlib.sha256(record[64:]).hexdigest().encode() == record[:64]:
+            last = max(last, (int(words[0]), words[2].decode("ascii", "replace")))
+    return last[1]
+
+
 def small_pack_waits(card, prof):
     """Why this card should keep its shader pack for now, or None. A version of
     the console's part from before small packs draws nothing with one, and what
@@ -260,7 +275,7 @@ def small_pack_waits(card, prof):
     if not found or (int(found[1]), int(found[2])) < SMALL_SINCE:
         return "The game on the console last ran with a version from before %s. %s" % (first, start)
     code = "/atmosphere/contents/%016x/exefs/main" % prof["title_id"]
-    if card.size(code + ".prev") is not None or card.size(card.home + "/PKP2NX.nro.prev") is not None:
+    if update_state(card) in ("install", "pending", "undo"):
         return ("The last update on the console can still be undone, and the version before may not "
                 "read the new pack. Select Keep This Update there (App Settings, Updates), then "
                 "copy again.")
