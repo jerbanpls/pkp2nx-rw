@@ -11,21 +11,6 @@
 using namespace o2n;
 using namespace o2n::gui;
 
-namespace
-{
-
-bool isHomeBoundaryBefore(char c)
-{
-    return c == ' ' || c == '\n' || c == '(';
-}
-
-bool isHomeBoundaryAfter(char c)
-{
-    return c == '/' || c == '\\';
-}
-
-} // namespace
-
 std::string gui::decimalBytes(double bytes)
 {
     char buf[64];
@@ -83,25 +68,7 @@ std::string gui::progressText(const Progress& p, const std::string& silent)
     return p.left.empty() ? now : now + ", " + p.left;
 }
 
-// Every mention of the home folder becomes ~.
-std::string gui::tidy(const std::string& text)
-{
-    const std::string home = homeFolder();
-    if (home.size() < 2)
-        return text;
-    std::string out;
-    size_t from = 0;
-    for (size_t at; (at = text.find(home, from)) != std::string::npos;)
-    {
-        const size_t end = at + home.size();
-        const bool whole = (at == 0 || isHomeBoundaryBefore(text[at - 1])) &&
-                           (end == text.size() || isHomeBoundaryAfter(text[end]));
-        out.append(text, from, at - from);
-        out += whole ? '~' : text[at];
-        from = whole ? end : at + 1;
-    }
-    return out.append(text, from);
-}
+std::string gui::tidy(const std::string& text) { return withoutHome(text, homeFolder()); }
 
 std::string gui::sentence(const std::string& s)
 {
