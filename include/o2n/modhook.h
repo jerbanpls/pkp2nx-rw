@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define O2N_MOD_HOOK_MAX 96
+#define O2N_MOD_HOOK_MAX 160
 #define O2N_MOD_VENEER_WORDS 20
 
 enum {
