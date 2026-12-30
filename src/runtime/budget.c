@@ -33,14 +33,12 @@ void o2n_budget_start(bool extra)
     const O2nBudget b = o2n_budget_of(total, extra);
     g_larger = b.larger;
     __atomic_store_n(&g_most, b.most, __ATOMIC_RELAXED);
-    if (b.larger && b.most) {
+    if (b.larger) {
         O2N_INFO("memory budget: this console has more than 4 GB (%lu MiB for the game). The game "
-                 "keeps to about %lu MiB, as on a normal one (extra_memory off)",
-                 MIB(total), MIB(b.most));
-    } else if (b.larger) {
-        O2N_INFO("memory budget: this console has more than 4 GB (%lu MiB for the game), and the "
-                 "game may use it (extra_memory on)",
-                 MIB(total));
+                 "keeps to about %lu MiB, %s",
+                 MIB(total), MIB(b.most),
+                 extra ? "as the graphics driver takes no more than 4 GiB (extra_memory on)"
+                       : "as on a normal one (extra_memory off)");
     } else if (extra) {
         O2N_INFO("memory budget: extra_memory does nothing here, this console has %lu MiB for "
                  "the game",

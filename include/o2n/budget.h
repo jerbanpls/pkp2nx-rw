@@ -8,16 +8,18 @@
 #include <stdint.h>
 
 /* How much memory to use on a console that was fitted with more than 4 GB. A
-   player's log of such a console shows the graphics driver refusing blocks from
-   about 3.9 GiB on, with 2.3 GiB free, and the game ended by it. No console
-   that we test has that much. So there the game keeps to about what a 4 GB
-   console has: from then on new textures are made smaller and idle memory is
-   given back, but nothing is refused. With extra_memory the limit comes only
-   when the driver has refused a block, and then well below that: at the very
-   amount in use the next block would be refused again. On a 4 GB console all
-   of this is off. */
+   player's logs of such a console show the graphics driver refusing blocks once
+   it has just under 4 GiB of them (4046 MiB in two runs), with 2.3 GiB free,
+   and the game ended by it. No console that we test has that much. So there the
+   game keeps to about what a 4 GB console has: from then on new textures are
+   made smaller and idle memory is given back, but nothing is refused. With
+   extra_memory it keeps to less than those 4 GiB for all that is in use, so
+   that its graphics blocks cannot come near them. Should a block be refused all
+   the same, the limit goes well below that: at the very amount in use the next
+   one would be refused again. On a 4 GB console all of this is off. */
 
 #define O2N_BUDGET_NORMAL (3285ull << 20)  /* what a 4 GB console gives a game, at the most */
+#define O2N_BUDGET_EXTRA (3840ull << 20)   /* and a larger one, with extra_memory */
 #define O2N_BUDGET_LARGER (3584ull << 20)  /* more than this: it is a larger one */
 #define O2N_BUDGET_NEAR (256ull << 20)     /* so little left: textures get smaller */
 #define O2N_BUDGET_GENTLE (384ull << 20)   /* least that is told while there is more, */
@@ -33,7 +35,8 @@ typedef struct {
 static inline O2nBudget o2n_budget_of(uint64_t total, bool extra)
 {
     const bool larger = total > O2N_BUDGET_LARGER;
-    return (O2nBudget){.most = larger && !extra ? O2N_BUDGET_NORMAL : 0, .larger = larger};
+    return (O2nBudget){.most = !larger ? 0 : extra ? O2N_BUDGET_EXTRA : O2N_BUDGET_NORMAL,
+                       .larger = larger};
 }
 
 /* The driver refused a block with `used` bytes in use. Never less than a 4 GB

@@ -273,7 +273,7 @@ measured speed gain.
 |---|---|---|
 | Read Ahead | Serves small game file reads from a 256 KiB buffer while loading. | Make loading measurably faster in our tests so far. |
 | Prepare Graphics Memory Early | Sets up small blocks of graphics memory before they are first used. Uses a little more memory. | Change the picture, or show a measurable gain yet. |
-| Extra Memory (8 GB Consoles) | Only for a Switch that was fitted with 8 GB: lets the game use the added memory, until the system refuses more. Off, the game keeps to what a normal Switch has. | Change anything on a normal Switch. It has not been tested on a console with 8 GB. |
+| Extra Memory (8 GB Consoles) | Only for a Switch that was fitted with 8 GB: lets the game use about 550 MB more. The console's graphics driver takes no more than 4 GB in all. Off, the game keeps to what a normal Switch has. | Change anything on a normal Switch. It has not been tested on a console with 8 GB. |
 | Frame Generation (LSFG) | Shows one computed picture between two real ones, with the FPS limit at 30. | Make the game itself faster; buttons react a little later. |
 
 ### Experimental Frame Generation (LSFG)

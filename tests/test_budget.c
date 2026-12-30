@@ -28,7 +28,7 @@ int main(void)
     // The console of the player's log: 6964 MiB, refusals from about 4037 MiB in use on.
     O2nBudget off = o2n_budget_of(M(6964), false), on = o2n_budget_of(M(6964), true);
     CHECK(off.larger && off.most == M(3285));
-    CHECK(on.larger && !on.most);
+    CHECK(on.larger && on.most == M(3840));
     CHECK(o2n_budget_side(off.most, M(2700), 0) == 0);
     CHECK(o2n_budget_side(off.most, M(2700), 2048) == 2048);
     // With 440 to 470 MiB left, as a normal console mostly has, the player's choice stays.
@@ -38,7 +38,8 @@ int main(void)
     CHECK(o2n_budget_side(off.most, M(3030), 1024) == 512);
     CHECK(o2n_budget_side(off.most, M(3030), 256) == 256); // the player's smaller one stays
     CHECK(o2n_budget_side(off.most, M(4500), 2048) == 512);
-    CHECK(o2n_budget_side(on.most, M(4500), 0) == 0);
+    CHECK(o2n_budget_side(on.most, M(3500), 0) == 0);
+    CHECK(o2n_budget_side(on.most, M(3600), 0) == 512); // well before the driver refuses
 
     // Never told that memory is out while there is some; never more than there is.
     CHECK(o2n_budget_left(off, M(1000), M(5964)) == M(2285));

@@ -769,7 +769,7 @@ class GameTab : public Page
                   always("Sets up small blocks of graphics memory before they are first used. Uses a little more "
                          "memory. Speed: no gain in our tests so far"));
         addSwitch("Extra Memory (8 GB Consoles)", &O2nConfig::extra_memory,
-                  always("Only for a Switch that was fitted with 8 GB: lets the game use the added memory. We "
+                  always("Only for a Switch that was fitted with 8 GB: lets the game use about 550 MB more. We "
                          "could not test it. On a normal Switch it does nothing"));
         addSwitch("Frame Generation (LSFG)", &O2nConfig::frame_gen,
                   always("Shows one computed picture between two real ones, which looks smoother. The game itself "
