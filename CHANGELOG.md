@@ -64,6 +64,8 @@ You must own the game and supply your own dump. No game data is included.
 - **Minimap (Testing tab, off):** shows the pause menu's town map while you walk outdoors.
 - **Look-At Info (Testing tab, off):** shows the name of the block, furniture, or resident you look at.
 - **Undo Last Block (Testing tab, off):** takes back the last block you placed or broke, up to ten in a row.
+- **Resident Battle (Testing tab):** the two residents nearest to you have a friendly match, and one of
+  them wins. Single player only.
 
 ### Fixed
 

@@ -266,6 +266,8 @@ test also needs the log steps above.
     player: the game's own music comes back for it. Is yours too loud or too quiet?
   - **Undo Last Block** (PKP1.5): place three blocks and break one, then press **Use now** four
     times. The town and your bag are as before. Try it with a full bag, and after you change a block.
+  - **Resident Battle** (PKP1.5): stand near two residents who are awake, choose Use now, and close
+    the menus. They face each other, trade three hits, and one celebrates. Then both go on with their day.
   - **Faster walking** (pre2): try 150% and 200%, walk and run along walls and
     ledges, then set Game's own again.
   - **Text speed** (pre2): try Fast, Faster and Instant in a few talks, including

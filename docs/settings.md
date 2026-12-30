@@ -205,6 +205,8 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
 - **Item Finder:** pick an item that is in a box in this town, and see which boxes hold it, how many, and how
   many blocks away they are. From the game's next start, it has a tab of its own. It only reads, and lists the
   8 nearest boxes.
+- **Resident Battle:** *Use now* starts a friendly match between the two residents nearest to you, within 10
+  blocks. Close the menus to watch. The winner is random, and friendship stays as it is.
 - **Achievements:** 20 goals counted from your save. From the game's next start, a tab of its own shows them
   and your play time. Goals wait while a cheat is on, and one that a cheat reaches does not count.
 - **Your Own Music:** plays your own files in place of a town's music, in the order of their names. Put

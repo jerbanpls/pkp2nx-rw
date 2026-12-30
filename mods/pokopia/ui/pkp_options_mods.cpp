@@ -29,6 +29,7 @@
 #include <cstring>
 
 #include "core/pkp_settings.h"
+#include "mods/pkp_battle.h"
 #include "mods/pkp_cheats.h"
 #include "mods/pkp_finish_craft.h"
 #include "mods/pkp_legendary.h"
@@ -96,6 +97,7 @@ bool do_complete_habitats(::Ctx* c) { return cheats::complete_catalogue(c, cheat
 bool do_complete_cooking(::Ctx* c) { return cheats::complete_catalogue(c, cheats::Catalogue::Cooking, mods_testing_pending()); }
 bool do_finish_buildings(::Ctx* c) { return skip_build::finish_all(c); }
 bool do_undo(::Ctx* c) { return undo::last_block(c); }
+bool do_battle(::Ctx* c) { return battle::start(c); }
 bool do_finish_crafting(::Ctx* c) { return finish_craft::finish_all(c); }
 constexpr int kWaterStep = 25, kWaterHi = 4;   // 0 (the game's own), 25, 50, 75, 100 cells
 constexpr const char* kTextSpeedNames[] = {"Game's own", "Fast", "Faster", "Instant"};   // Key::TextSpeed 0..3 (pkp_text_speed.cpp)
@@ -211,6 +213,8 @@ constexpr Def kTestingDefs[] = {
     {"Legendary Tracker", Kind::Bool, Key::LegendaryTracker, Key::Testing, nullptr, nullptr},   // on: desc() is what it found
     {"Your Own Music", Kind::Bool, Key::OwnMusic, Key::Testing, nullptr, nullptr},
     {"Item Finder", Kind::Bool, Key::ItemFinder, Key::Testing, nullptr, nullptr},
+    {"Resident Battle", Kind::Action, Key::Count, Key::Testing, &do_battle,
+     "Testing. Use now starts a friendly match between the two residents nearest to you, within 10 blocks. Close the menus to watch. Off in Link Play."},
     {"Achievements", Kind::Bool, Key::Achievements, Key::Testing, nullptr, nullptr},
     {"Undo Last Block", Kind::Action, Key::Count, Key::Testing, &do_undo,
      "Testing. Use now takes back the last block you placed or broke, up to ten. Its item goes to your bag or comes from it."},

@@ -35,6 +35,7 @@ PKP_FEATURE(kRescueFeature)
 PKP_FEATURE(kDexTeleportFeature)
 PKP_FEATURE(kPortalPodFeature)
 PKP_FEATURE(kFreeBuildFeature)   // Free Building (Testing tab)
+namespace battle { PKP_FEATURE(kBattleFeature) }   // Resident Battle (Testing tab)
 PKP_FEATURE(kCheatsFeature)
 PKP_FEATURE(kOptionsFeature)
 PKP_FEATURE(kLinkInteractFeature)
@@ -87,7 +88,8 @@ const Feature* const kFeatures[] = {
     &kFreeCraftFeature, &kAchievementsFeature, &kCameraFeature, &kDexTeleportFeature, &kGatherFeature,
     &legendary::kLegendaryFeature, &kFreeBuildFeature, &kPowerUpsFeature, &resident_finder::kResidentFinderFeature,
     &kOwnMusicFeature, &kPortalPodFeature, &kMinimapFeature, &kPhotoCameraFeature, &kItemFinderFeature,
-    &kLookAtFeature, &undo::kUndoFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
+    &kLookAtFeature, &undo::kUndoFeature, &battle::kBattleFeature, &kUsbMouseFeature, &kGameFixesFeature,
+    &kOptionsFeature,
 };
 constexpr size_t kCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
 
