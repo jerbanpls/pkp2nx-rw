@@ -29,6 +29,8 @@ You must own the game and supply your own dump. No game data is included.
   you are in.
 - **Skip Movies (Testing tab, off):** skips the two story movies. Each one ends after about a second.
 - **Auto-Run (Testing tab, off):** press the left stick in to keep going forward. Turn with the camera.
+- **Hide Screen Info (Testing tab, off):** hold the left stick in for a second to clear the screen for a
+  picture, and again to bring everything back.
 
 ### Fixed
 

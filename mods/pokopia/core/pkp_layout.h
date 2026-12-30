@@ -1023,6 +1023,13 @@ constexpr uint64_t kPlayerVtable = M(0x3399e18), kPlayerInZone = V300(0x240ull, 
 constexpr uint64_t kWidgetShow = M(0xf69a68), kHudAllows = M(0xb9cc88), kWidgetPlayer = M(0xb52398), kWidgetPlayerArg = 0x30;
 // kWidgetHide(widget, 0): no-op in states 0 / 4, else plays the out-animation (+0x28, state 3).
 constexpr uint64_t kWidgetHide = M(0xf691c0);
+// The world HUD (class 0x8c) is hidden while the UI owner ([main + kUiOwner]) has a reason: u32 +kHudReasons (player 1's at + 4), a bit
+// each. All but bit 18 hide it (kHudHiding, the game's own mask at 0x108c434). kHudHide(owner, player, reason) sets a bit, and the first
+// one hides the HUD's 17 parts and clears HUD +0xc8, which kHudAllows reads; kHudShow(owner, player, reason, delay in 60ths of a
+// second) clears it, and the last one shows them. A screen put on the open-screen stack (menu, bag, talk) sets bits 16 and 19
+// (0x11596c8), an empty stack clears them (0x115aed4).
+constexpr uint64_t kHudReasons = 0x1294, kHudHide = M(0x108c3b8), kHudShow = M(0x108ba50);
+constexpr uint32_t kHudHiding = 0x1fbffff;
 // The handy bag row's key guide ids (rows of the key guide table) that mode 2 drops (ui/pkp_touch_guide.cpp): found by a log of
 // the row widget's entries (key_guide::Entries) and each id's table row: idle {250 (action 141, ZL, label 47), 175 (action 246, L,
 // label 163)} drawn as the take-out and the move change prompts; a berry in hand {0 (the item verb), 128 (action 26, the

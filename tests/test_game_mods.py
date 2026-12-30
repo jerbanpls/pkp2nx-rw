@@ -30,6 +30,8 @@ class GameModsTest(unittest.TestCase):
         self.run_program(ROOT / "tests/skip_movies.cpp", MODS / "mods/pkp_skip_movies.cpp")
     def test_auto_run(self):
         self.run_program(ROOT / "tests/auto_run.cpp", MODS / "mods/pkp_auto_run.cpp")
+    def test_hide_info(self):
+        self.run_program(ROOT / "tests/hide_info.cpp", MODS / "mods/pkp_hide_info.cpp")
 
     def test_mouse_aim(self):
         self.run_program(ROOT / "tests/mouse_aim.cpp", MODS / "input/pkp_usb_mouse.cpp")

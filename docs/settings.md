@@ -162,6 +162,8 @@ only the short list of changes.
   the stick, press it again, or use another button, except B, R, the right stick, and
   the D-pad. It also stops when a talk, an event, or a loading screen takes over. Not
   in Link Play.
+- **Hide Screen Info** (in the game: **Settings → Testing**) hides or shows all on-screen info when
+  you hold the left stick in for a second. A menu or a talk brings it back. Off by default.
 
 ## Saves
 
