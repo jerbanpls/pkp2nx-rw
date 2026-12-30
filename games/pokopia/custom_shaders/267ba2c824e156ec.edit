@@ -1,0 +1,41 @@
+# Lighting shader 71b82f5d00cf5387.
+#
+# A material layer takes its weight from a light axis turned by the direction
+# of the view. The game works that out with two angles: arctangent and
+# arcsine of the view, and at once their sine and cosine again, for each of
+# up to three layers. The sine and cosine of those angles are ratios of the
+# view's own x, y and z, and of the two rotations most terms cancel: ours has
+# no angle left (tests/test_shader_turn.py does it both ways).
+#
+# x y z: the view; lx ly lz: the axis, of length 1; rx ry rz: the axis turned.
+@after layout (location = 0) out vec4 out_attr0;
+void o2n_turn(precise float x, precise float y, precise float z, precise float lx, precise float ly, precise float lz, out precise float rx, out precise float ry, out precise float rz)
+{
+precise float flat2 = fma(x, x, z * z);
+precise float over = flat2 > 0.0 ? inversesqrt(flat2) : 0.0;
+precise float sinus = (-(x)) * over;
+precise float cosinus = flat2 > 0.0 ? (-(z)) * over : 1.0;
+precise float ux = (-(x)) * y;
+precise float uz = (-(z)) * y;
+precise float s = fma(lx, ux, fma(ly, flat2, lz * uz));
+precise float along = (-(fma(y, s, sqrt(max(fma((-(y)), y, 1.0), 0.0)))));
+precise float a = along * cosinus;
+precise float b = along * sinus;
+precise float c = fma(y, cosinus, (1.0 - cosinus) * fma(along, s, y * flat2 * fma(y, y, flat2)));
+rx = fma(a, lx, fma(b, fma(flat2, lz, (-(uz * ly))), c * ux));
+ry = fma(a, ly, fma(b, fma(uz, lx, (-(ux * lz))), c * flat2));
+rz = fma(a, lz, fma(b, fma(ux, ly, (-(flat2 * lx))), c * uz));
+}
+@replace temp_261 = inversesqrt(fma(temp_258, temp_258, fma(temp_257, temp_257, temp_256 * temp_256)));
+o2n_turn(temp_183, temp_189, temp_184, temp_233, temp_230, temp_234, temp_257, temp_256, temp_258);
+temp_261 = inversesqrt(fma(temp_258, temp_258, fma(temp_257, temp_257, temp_256 * temp_256)));
+@replace temp_388 = inversesqrt(fma(temp_385, temp_385, fma(temp_384, temp_384, temp_383 * temp_383)));
+o2n_turn(temp_312, temp_317, temp_313, temp_362, temp_359, temp_363, temp_384, temp_383, temp_385);
+temp_388 = inversesqrt(fma(temp_385, temp_385, fma(temp_384, temp_384, temp_383 * temp_383)));
+@replace temp_503 = inversesqrt(fma(temp_501, temp_501, fma(temp_500, temp_500, temp_499 * temp_499)));
+o2n_turn(temp_426, temp_430, temp_427, temp_479, temp_474, temp_481, temp_500, temp_499, temp_501);
+temp_503 = inversesqrt(fma(temp_501, temp_501, fma(temp_500, temp_500, temp_499 * temp_499)));
+
+# Fewer values wait while the shader goes through its lamps, so the graphics
+# chip works on more pixels at once.
+@reorder
