@@ -34,7 +34,7 @@ class Pace(cores: Int, private var changed: Long) {
     }
 
     companion object {
-        const val WARM = 10 * 60_000L
+        const val WARM = 4 * 60_000L
         const val COOL = 3 * 60_000L
     }
 }
