@@ -174,6 +174,8 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
 - **Free Crafting** (cheat): crafting needs no materials and takes none.
 - **Gathering Boost** (cheat): breaking and picking natural things gives 2, 3, or 5 times as much. Things
   you placed give the normal amount.
+- **Cheaters Chest** (cheat): a chest with 120 slots of its own, the same in every town. The game's shop has
+  it from the next start of the game on, or once you turn it on. Turned off, it is an ordinary box, and its own items wait in your save.
 - **Longer Food Power-Ups** (cheat): a move powered up by a meal stays powered up for 2, 3, or 5 times as many
   uses. Turn it off, and what you have left still counts down to zero.
 - **Free Building** (cheat): a building needs no materials and one helper, the builder. Items you already
@@ -182,7 +184,8 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
   The item goes to your bag or comes from it. It says why when a step cannot be undone. Blocks only, no furniture.
 - **Bigger Stacks** (cheat): one slot holds up to 255 of an item, in the bag and in boxes. When you turn it
   off, stacks above 99 are split into free slots of the same bag or box. One with no free slot stays whole and
-  safe in PKP2NX, and the limit stays at 255 until it is split or used up. **Before Link Play, or before you play
+  safe in PKP2NX, and the limit stays at 255 until it is split or used up. That is also so for a stack in a
+  Cheaters Chest or on pages 5 to 7 of a Bigger Portal Pod: put it in your bag, and it is split there. **Before Link Play, or before you play
   this save without PKP2NX,** turn it off, visit each town where you put big stacks in boxes (they are split
   when you arrive), and check that no stack is above 99: the game itself cuts those to 99.
 - **Auto-Run:** press the left stick in shortly to keep going forward, and turn with the camera. It stops
@@ -199,6 +202,8 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
 - **Free Photo Camera:** in photo mode, press L + R. The left stick then moves the camera, L lowers it, and
   R raises it, also in a selfie. It stays inside the town and out of solid things. L + R again, or
   leaving photo mode, puts it back.
+- **Go Home When Stuck:** hold L, R, ZL, and ZR for three seconds to load the town you are in again and
+  arrive at home. It helps when an event or a screen never ends.
 - **Hide Screen Info:** hold the left stick in for a second to hide all on-screen info, and again to show
   it. A menu or a talk brings it back too.
 - **Minimap:** shows the pause menu's town map on the left while you are outdoors. It hides with the other
@@ -221,7 +226,8 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
 - **Colorblind Assist:** moves colors apart that look alike when you see red, green, or blue less well.
   It works together with a color preset.
 - **Achievements:** 20 goals counted from your save. From the game's next start, a tab of its own shows them
-  and your play time. Goals wait while a cheat is on, and one that a cheat reaches does not count.
+  and your play time. Goals wait while a cheat is on. One that a
+  one-time cheat reaches, such as Add Coins, does not count.
 - **Your Own Music:** plays your own files in place of a town's music, in the order of their names. Put
   them in `/switch/pkp2nx/games/pokopia/music/` on the SD card as 16-bit WAV files of up to 48,000 Hz (about
   10 MB a minute). The game's music volume sets theirs too. Events and music players keep the game's music.
