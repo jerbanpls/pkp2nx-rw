@@ -115,7 +115,8 @@ int main() {
     // The world's parts, and the save.
     at<uint64_t>(base() + L::kWorld) = world();
     at<uint64_t>(world() + L::kPartPool) = objects() + 0x100000;
-    at<uint16_t>(world() + L::kWorldChunkMap + (1 + 2 * 64) * 2) = 6;
+    at<uint64_t>(world() + L::kWorldChunkMap) = objects() + 0x80000;   // a pointer, as the game reads it (0x309408)
+    at<uint16_t>(objects() + 0x80000 + (1 + 2 * 64) * 2) = 6;
     at<uint32_t>(objects() + 0x100000 + L::kPartPoolCap) = 1000;
     at<uint32_t>(objects() + 0x100000 + L::kPartPoolIndex + kPart * 4) = 9;
     at<uint64_t>(base() + L::kPartRecordsGot) = objects() + 0x50;

@@ -80,10 +80,10 @@ int hook_shop_give(::Ctx* c, uint64_t, void*) {
 uint32_t part_mark(::Ctx* c, uint32_t x, uint32_t y, uint32_t z) {
     if (y > 0x7f || (x | z) > 0x7ff) return 0;
     const uint64_t world = guest::deref(g.base + layout::kWorld), records = guest::deref(guest::deref(g.base + layout::kPartRecordsGot));
-    const uint64_t pool = world ? guest::deref(world + layout::kPartPool) : 0;
-    if (!pool || !records) return 0;
+    const uint64_t pool = world ? guest::deref(world + layout::kPartPool) : 0, map = world ? guest::deref(world + layout::kWorldChunkMap) : 0;
+    if (!pool || !map || !records) return 0;
     const uint32_t cx = x >> 5, cz = z >> 5;
-    const auto chunk = rd<uint16_t>(world + layout::kWorldChunkMap + (cx + (cz << 6)) * 2);
+    const auto chunk = rd<uint16_t>(map + (cx + (cz << 6)) * 2);
     const auto handle = static_cast<uint32_t>(guest::call_n<7>(c, g.base + layout::kPartHandleAt, {pool, chunk, cx, y, cz, x & 31, z & 31}));
     if (handle - 1 >= 0xc7fff || handle >= rd<uint32_t>(pool + layout::kPartPoolCap)) return 0;
     const uint64_t part = records + uint64_t{rd<uint32_t>(pool + layout::kPartPoolIndex + handle * 4)} * 16;
@@ -100,7 +100,7 @@ int hook_screen_setup(::Ctx* c, uint64_t, void*) {
     const uint64_t r = root + layout::kCabinetRecords + at * layout::kCabinetRecordSize;
     const uint32_t x = rd<uint16_t>(r + layout::kCabinetCellX), y = rd<uint16_t>(r + layout::kCabinetCellY), z = rd<uint16_t>(r + layout::kCabinetCellZ);
     const uint32_t mark = part_mark(c, x, y, z);
-    if (mark) NXLOG_I(kTag, "big box %u at %u %u %u: third color %u", index, x, y, z, mark);
+    NXLOG_I(kTag, "big box %u at %u %u %u: third color %u", index, x, y, z, mark);
     if (mark != kMark || !active(c)) return 0;
     wr<uint8_t>(p + kParamType, kType);
     wr<uint16_t>(p + kParamIndex, 0);
