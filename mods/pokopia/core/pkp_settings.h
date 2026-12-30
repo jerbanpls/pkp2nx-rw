@@ -41,6 +41,7 @@ enum class Key : uint8_t {
     FreeCraft,           // Free Crafting (Testing tab): the crafting screen needs and takes no materials
     Achievements,        // Testing tab: goals counted from the save, with a tab of their own (that tab: from the next start)
     Checklist,           // Testing tab: today's things to do, on a tab of their own (that tab: from the next start)
+    Missing,             // Testing tab: what the save still lacks, by name, on a tab of its own (that tab: from the next start)
     CameraDistance,      // Camera Distance (Testing tab): the outdoor camera's distance in percent, 100 = the game's own
     BuildingCamera,      // Testing tab: the camera higher and farther away while a block or furniture is in hand
     DexTeleport,         // Testing tab: Minus on a Pokedex entry goes to that resident

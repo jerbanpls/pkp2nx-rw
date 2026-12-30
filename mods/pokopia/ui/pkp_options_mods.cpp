@@ -220,6 +220,7 @@ constexpr Def kTestingDefs[] = {
     {"Undo Last Block", Kind::Action, Key::Count, Key::Testing, &do_undo,
      "Testing. Use now takes back the last block you placed or broke, up to ten. Its item goes to your bag or comes from it."},
     {"Daily Checklist", Kind::Bool, Key::Checklist, Key::Testing, nullptr, nullptr},
+    {"What's Missing", Kind::Bool, Key::Missing, Key::Testing, nullptr, nullptr},
     {"Longer days", Kind::List, Key::DayLength, Key::Testing, nullptr,
      "Testing. The in-game clock runs slower; days last 1.5x to 3x (builds too). Off keeps the time reached. Off in Link Play."},
 };

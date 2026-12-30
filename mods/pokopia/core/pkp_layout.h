@@ -2047,5 +2047,20 @@ constexpr uint8_t kShopTodayOnly = 0x04;
 constexpr uint64_t kStampFlags = 0x75f539;
 constexpr uint8_t kStampRallyOn = 0x08;
 constexpr uint32_t kStampDoneToday = 3, kStampKinds = 24;
+// ---- What's Missing (ui/pkp_missing.cpp), game 3.0.0 only: what the game's own lists show ----
+// Pokedex, by creature id 1..kCreatureMax (the list 0xb7d0e0): the number shown (s32, below 1: not listed), its tab, its content pack (u8);
+// (id, 0 the player's own) -> bit 0 the entry shows its name (save byte kSaveDex + kDexNumber's value); (id) -> UTF-8 name (0x10a774c).
+constexpr uint64_t kDexShownNumber = M(0xb9cfc0), kDexShownTab = M(0xb9d274), kDexShownPack = M(0xb9d0e0), kDexKnown = M(0xba1390);
+constexpr uint64_t kCreatureName = M(0xb15528);
+// Habitats, by habitat id (the list 0xb7d680), the same three; (id, form 0) -> UTF-8 name.
+constexpr uint64_t kHabitatShownNumber = M(0xb9d718), kHabitatShownTab = M(0xb9d838), kHabitatShownPack = M(0xb9d958);
+constexpr uint64_t kHabitatName = M(0xb160d8);
+// Both lists: tabs 1 and 2 always, tab 3 with bit 1 of this save byte, tab 4 with bit 1 of the next one (0xb7d744..0xb7d778).
+constexpr uint64_t kSaveListTabs = 0x6ed4be;
+constexpr uint64_t kPackOpen = M(0xba1c08);       // (content pack, 0 none) -> bit 0: the player has it
+constexpr uint64_t kItemPackOpen = M(0xb9b440);   // (item id) -> bit 0: the same for the item's pack
+// The item list (0x1147580): item record u8 category 1..20, one it shows ((category) -> bit 0), and u8 group 1..10.
+constexpr uint64_t kItemCategory = 0x26, kItemGroup = 0x2d, kItemCategoryShown = M(0xba1730);
+// Cooking record (kCookingTable), four u16 items: the dish, two ingredients (0xf575dc) and the base (0xf55568); 0 none.
 
 }  // namespace nxrt::games::pkp::layout

@@ -46,6 +46,8 @@ You must own the game and supply your own dump. No game data is included.
 - **Daily Checklist (Testing tab, off):** from the game's next start, a **Checklist** tab in the game's Settings
   shows today's daily challenges with your progress, the shop's Today Only goods that are left, your stamp card,
   your Dream Island trip, and the event that is on.
+- **What's Missing (Testing tab, off):** the items, habitats, dishes, and Pokedex entries your save still
+  lacks, by name. From the game's next start, it has a tab of its own in the game's Settings.
 - **Camera Distance and Building Camera (Testing tab, off):** keep the outdoor camera farther away, up to
   twice the game's own distance. Or let it move up and back only while you hold a block or furniture.
 - **Free Photo Camera (Testing tab, off):** press L + R in photo mode to move the camera anywhere in the

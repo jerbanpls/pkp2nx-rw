@@ -240,6 +240,14 @@ bool write(const char* path) {
 
 }  // namespace
 
+uint64_t own_save() {
+    uint8_t stage = 0;
+    if (!cheats::offline_now() || !guest::read(guest::deref(g_base + layout::kGameState) + layout::kStateStage, stage) ||
+        stage == layout::kStageCloudIsland)
+        return 0;
+    return guest::deref(g_base + layout::kSaveRoot);
+}
+
 void background() {
     static int wait;
     const Step step = g_step.load(std::memory_order_acquire);

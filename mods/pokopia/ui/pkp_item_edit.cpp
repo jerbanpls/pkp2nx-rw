@@ -68,14 +68,7 @@ void name_into(::Ctx* c, uint32_t id, char* out, size_t len) {
     const uint64_t rec = id ? items::record(c, g.base, id) : 0;
     const uint16_t nid = rec && ok(rec + layout::kItemNameId, 2) ? rd<uint16_t>(rec + layout::kItemNameId) : 0;
     if (!nid || nid > layout::kNameIdMax) return;
-    const uint64_t p = call(c, g.base + layout::kNameOf, nid, 0);
-    size_t n = 0;
-    for (uint64_t a = p; p && n + 1 < len && ok(a, 1); ++a) {
-        const char ch = rd<char>(a);
-        if (!ch) break;
-        out[n++] = ch;
-    }
-    out[n] = 0;
+    guest::read_text(call(c, g.base + layout::kNameOf, nid, 0), out, len);
 }
 
 }  // namespace

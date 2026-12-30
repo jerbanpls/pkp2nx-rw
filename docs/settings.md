@@ -218,6 +218,8 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
   10 MB a minute). The game's music volume sets theirs too. Events and music players keep the game's music.
 - **Daily Checklist:** today's daily challenges, shop goods, stamp card, Dream Island trip, and event on a tab of
   its own, from the game's next start. It only reads.
+- **What's Missing:** names the items, habitats, dishes, and Pokedex entries your save still lacks. From the
+  game's next start, it has a tab of its own. DLC entries show only if you have that DLC. It only reads.
 
 ## Saves
 

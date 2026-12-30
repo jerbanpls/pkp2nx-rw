@@ -48,13 +48,19 @@ constexpr uint32_t kAddIdMax = layout::kItemHistoryMax - 1;
 
 // The item's name (the game's language, may hold markup tags) into out; empty when the item has none. The game thread.
 void name_of(::Ctx* c, uint32_t id, char* out, size_t len);
-// A name without the game's markup tags (<...>), at most max bytes, into out (0 ended). Returns the length.
+// A name without the game's markup tags (<...>), at most max bytes, into out (0 ended). Returns the length. Of a word with its reading,
+// <word:reading> (Japanese), the word stays.
 inline size_t plain(const char* name, char* out, size_t max) {
     size_t n = 0;
-    bool tag = false;
+    bool tag = false, word = false;
     for (const char* q = name; *q && n < max; ++q) {
-        if (*q == '<') tag = true;
-        else if (*q == '>') tag = false;
+        if (*q == '<') {
+            const char* e = q + 1;
+            while (*e && *e != ':' && *e != '>') ++e;
+            word = *e == ':' && q[1] != '$';
+            tag = !word;
+        } else if (*q == '>') tag = word = false;
+        else if (word && *q == ':') tag = true;
         else if (!tag) out[n++] = *q;
     }
     out[n] = 0;

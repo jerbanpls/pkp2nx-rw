@@ -27,6 +27,8 @@ const Goal& goal(int i);
 uint32_t progress(int i);        // as last read, at most the target; 0 before a save is read
 enum class State : uint8_t { Open, Earned, NotCounted };   // NotCounted: a cheat reached it
 State state(int i);
+// The save root while the player is in their own world; 0 at the title, in Link Play and on Cloud Island. Game thread.
+uint64_t own_save();
 // The save's own play time in seconds; false at the title, in Link Play and on Cloud Island.
 bool play_time(uint32_t* seconds);
 

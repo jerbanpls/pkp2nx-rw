@@ -35,6 +35,13 @@ inline uint64_t deref(uint64_t a) {
     return read(a, p) ? p : 0;
 }
 
+// The text at a (0: none) into out, cut to len - 1 bytes, always 0 ended.
+inline void read_text(uint64_t a, char* out, size_t len) {
+    size_t n = 0;
+    for (; a && n + 1 < len && ok(a + n, 1) && rd<char>(a + n); ++n) out[n] = rd<char>(a + n);
+    out[n] = 0;
+}
+
 // Scratch below the game thread's stack, for a call's small by-pointer arguments (free at the frame tick and inside a hook, where
 // the game's frame is above it): the value to pass as a call's sp, with the arguments from + 0x10 up (`room` bytes below the stack).
 // Switch port: the game runs natively and the hook's own frames sit right below the game's sp, so the scratch is a separate stack
