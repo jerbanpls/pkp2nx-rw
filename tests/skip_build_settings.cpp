@@ -231,7 +231,7 @@ int main(int argc, char** argv) {
     assert(set_testing(1) == 1 && !std::strcmp(te.label(0), "Page") && te.shape(0).hi == 3 && options_detail::mods_testing_on());
     {
         const char* want[] = {"Testing features", "Finish crafting now", "Auto-stack", "Weather",
-                              "Text speed", "Time of day", "Faster walking", "Complete item list", "Learn all moves", "Max friendship",
+                              "Text speed", "Time of day", "Faster walking", "Auto-Run", "Complete item list", "Learn all moves", "Max friendship",
                               "Unlock emotes and photo styles", "Learn all recipes", "Complete the Pokedex", "Complete the habitats",
                               "Complete the cooking list", "Cheaters Chest", "Go home when stuck", "Skip Movies", "Longer days"};
         int k = 0;

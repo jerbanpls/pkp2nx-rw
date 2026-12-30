@@ -162,6 +162,7 @@ constexpr Def kTestingDefs[] = {
      "Testing cheat. Moves the clock on to that hour (next day if passed). Close Settings, stay on the pause menu: it saves and reloads. Time tab undoes it."},
     {"Faster walking", Kind::Speed, Key::WalkSpeed, Key::Testing, nullptr,
      "Testing. Walk and run faster on the ground: the game's own, or 125 to 200%. Set when you leave Settings. Off in Link Play."},
+    {"Auto-Run", Kind::Bool, Key::AutoRun, Key::Testing, nullptr, nullptr},
     // (PKP1.3-pre2): every real item marked obtained in the item list; none go into the bag (cheats::complete_items).
     {"Complete item list", Kind::Action, Key::Count, Key::Testing, &do_complete_items,
      "Testing cheat. Use now marks every real item as obtained in your item list. Nothing goes into the bag. Shows Done or No change."},

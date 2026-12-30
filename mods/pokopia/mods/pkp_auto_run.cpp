@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+//
+// Auto-Run (Key::AutoRun, Testing tab): press the left stick in, and the player keeps going forward as if the stick was held up.
+//
+// The game (main 3.0.0) moves the player from the stick in one place, 0x789a94, a virtual of the player's own controller (x19):
+//  * It first asks the game's own input lock (0x78abf4: screens, talks, events, loading). Locked, it leaves with no direction and the
+//    stick is not read at all.
+//  * Then it reads the pad's left stick, x at 0x789cbc and y at 0x789ce8: 0..255, up is 0. A stick at rest is exactly 127, 127 (the
+//    dead zone at 0x126c62c). At 0x789cf0 w0 is y, not used yet, and s9 is x - 127.
+//  * The camera's turn is added after that (0x789d3c to 0xae746c). So a y put in here runs away from the camera, as the stick does.
+// The hook runs in no other place, so "it did not run for a while" is "the player is not in control".
+#include "mods/pkp_auto_run.h"
+
+#include "core/pkp_guest.h"
+#include "core/pkp_layout.h"
+#include "core/pkp_settings.h"
+#include "nxrt/log.h"
+
+extern "C" uint64_t pkp_pad_buttons(void);
+
+namespace nxrt::games::pkp {
+namespace {
+
+constexpr const char* kTag = "pkp";
+constexpr uint64_t kStickRead = M(0x789cf0);   // ucvtf s0, w0
+constexpr uint64_t kPad = 0xf5;                // controller: u8 pad, 0 the first player
+constexpr uint64_t kRest = 127, kUp = 0;
+// The player's input component (0x340000 to 0x352000) reads no action of this button; the photo camera (0x94510) does.
+constexpr uint64_t kStickClick = 1ull << 4;
+// What starts a talk, a tool, a screen or a menu: A, X, Y, L, ZL, ZR, Plus, Minus. Not B and R: run and jump, either way round.
+constexpr uint64_t kOther = 1ull << 0 | 1ull << 2 | 1ull << 3 | 1ull << 6 | 1ull << 8 | 1ull << 9 | 1ull << 10 | 1ull << 11;
+constexpr uint32_t kLostFrames = 10;           // the game may skip its movement for a frame or two
+
+struct State {
+    uint64_t base = 0, buttons = 0;
+    uint32_t since_read = kLostFrames;         // frames since the game last read the stick for the player
+    bool on = false;
+    bool rested = false;                       // the stick was let go since the start: from then on moving it ends the run
+} g;
+
+void stop(const char* why) {
+    g.on = false;
+    NXLOG_I(kTag, "auto-run: off: %s", why);
+}
+
+int hook_stick(::Ctx* c, uint64_t, void*) {
+    if (guest::rd<uint8_t>(c->x[19] + kPad) != 0) return 0;
+    g.since_read = 0;
+    if (!g.on) return 0;
+    if (static_cast<uint32_t>(c->x[0]) == kRest && c->v[9].f[0] == 0.0f) {
+        g.rested = true;
+        c->x[0] = kUp;
+    } else if (g.rested) {
+        stop("the stick was moved");
+    }
+    return 0;
+}
+
+void frame(::Ctx* c) {
+    const uint64_t buttons = pkp_pad_buttons(), pressed = buttons & ~g.buttons;
+    g.buttons = buttons;
+    if (g.since_read < kLostFrames) ++g.since_read;
+    const bool control = g.since_read < kLostFrames;
+    if (g.on) {
+        if (!control) stop("the player is not in control");
+        else if (pressed & (kStickClick | kOther)) stop("a button was pressed");
+        return;
+    }
+    if (!(pressed & kStickClick) || !control || !settings::get_bool(settings::Key::AutoRun) || !settings::get_bool(settings::Key::Testing) ||
+        (guest::call(c, g.base + layout::kIsOnline, 0) & 1))
+        return;
+    g.on = true;
+    g.rested = false;
+    NXLOG_I(kTag, "auto-run: on");
+}
+
+// Only on game 3.0.0, as Faster walking: the place was not looked up in 2.0.1a.
+void install(const FeatureInstall& in) {
+#if PKP_GAME_BUILD == 300
+    g.base = in.base;
+    if (!in.hooks.add_mid(in.base + kStickRead, &hook_stick)) NXLOG_W(kTag, "auto-run: off, the stick hook was refused");
+#else
+    (void)in;
+#endif
+}
+
+}  // namespace
+
+const Feature kAutoRunFeature = {.name = "auto_run", .install = &install, .game_frame = &frame};
+
+}  // namespace nxrt::games::pkp

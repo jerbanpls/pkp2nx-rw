@@ -157,6 +157,11 @@ only the short list of changes.
   tabs are hidden. The desktop app has the same choice under **Settings**, **Open
   Setup**. Pokopia 3.0.0 only: 2.0.1a has no such tabs.
 - **Skip Movies** (in the game: **Settings → Testing**) skips the two story movies. Off by default.
+- **Auto-Run** (in the game's own Settings, *Testing* tab, off by default): press the
+  left stick in to keep going forward, and turn with the camera. It stops when you move
+  the stick, press it again, or use another button, except B, R, the right stick, and
+  the D-pad. It also stops when a talk, an event, or a loading screen takes over. Not
+  in Link Play.
 
 ## Saves
 
