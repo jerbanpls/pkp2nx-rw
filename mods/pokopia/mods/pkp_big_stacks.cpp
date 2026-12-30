@@ -33,7 +33,7 @@ constexpr uint16_t kNormal = 99, kBig = 255;
 constexpr uint64_t kStatePermissions = 0xac;   // game state: 0 while no world is loaded, as pkp_cheats.cpp
 constexpr uint64_t kSharedStore = 0x1402e40;   // save root: the slots of the boxes that are the same in every town (0x61a9c4)
 constexpr uint32_t kSharedSlots = 0x5e5, kStageSlots = 0x7ae9;   // the bounds 0x31d438 checks
-constexpr uint64_t kCarried = 0x7d28d8 + 0x780 + 0x88;   // save root: the 15 slots of each resident (0x2d1b80), 0x1e0 bytes a resident
+constexpr uint64_t kCarried = 0x7d28d8 + 0x780 + 0x80;   // save root: the 15 slots of each resident, 0x1e0 bytes a resident (0x2d1b80: item + 0x88, count + 0x8c)
 constexpr uint32_t kPerFrame = 2048, kLoaderQuiet = 30;
 
 // Where the save root has slots.

@@ -195,7 +195,7 @@ int main() {
     empty_all();
     for (const bool visitor : {false, true})
         for (Slot* s : {bag() + 125, slots(0x1401e00) + 3, slots(0x1402e40) + 1400, stage() + 31464, stage() + 5420,
-                        slots(0x7d28d8 + 0x780 + 0x415 * 0x1e0 + 0x88) + 14}) {
+                        slots(0x7d28d8 + 0x780 + 0x415 * 0x1e0 + 0x80) + 14}) {
             const bool own = s == bag() + 125;
             state[0xac] = 0;
             frame();
