@@ -4,6 +4,7 @@
 // [pkp] item_editor, off by default.
 // Switch port: no heap (std::string / std::vector are gone): the caller owns a Bag, which is about 8 KB: keep it static, not on a stack.
 #pragma once
+#include <cstddef>
 #include <cstdint>
 
 #include "core/pkp_feature.h"
@@ -47,6 +48,18 @@ constexpr uint32_t kAddIdMax = layout::kItemHistoryMax - 1;
 
 // The item's name (the game's language, may hold markup tags) into out; empty when the item has none. The game thread.
 void name_of(::Ctx* c, uint32_t id, char* out, size_t len);
+// A name without the game's markup tags (<...>), at most max bytes, into out (0 ended). Returns the length.
+inline size_t plain(const char* name, char* out, size_t max) {
+    size_t n = 0;
+    bool tag = false;
+    for (const char* q = name; *q && n < max; ++q) {
+        if (*q == '<') tag = true;
+        else if (*q == '>') tag = false;
+        else if (!tag) out[n++] = *q;
+    }
+    out[n] = 0;
+    return n;
+}
 // The item is a recipe, which has the same name as what it makes. The game thread.
 bool is_recipe(::Ctx* c, uint32_t id);
 

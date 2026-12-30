@@ -106,13 +106,13 @@ using layout::kController;                       // movement component: the cont
 constexpr uint64_t kControllerYaw = 0x64;
 using layout::kPosition;
 using layout::kPlayerManager;
-constexpr uint64_t kCameraManager = M(0x36e3e90);   // qword: the camera manager
+using layout::kCameraManager;
 using layout::kManagerPlayer;
 using layout::kMouseModeOn;
-constexpr uint64_t kFollow = 0x10;               // camera manager + 0x10: the embedded follow camera of slot 0
+constexpr uint64_t kFollow = layout::kFollowCamera;
 constexpr uint64_t kActiveTable = V300(0xc98ull, 0xc58ull);        // + signed byte(manager + 0xcc8) * 8: the active camera pointer of slot 0
 constexpr uint64_t kActiveIndex = V300(0xd08ull, 0xcc8ull);
-constexpr uint64_t kLook = 0x50, kEye = 0x60;    // follow camera: look-at and eye (vec4)
+constexpr uint64_t kLook = layout::kCameraLook, kEye = layout::kCameraEye;
 constexpr uint64_t kSwingPreviewReturn = M(0x7a6fac), kSwingLiveReturn = M(0x75cb98);  // the row helper's return into the swing shapes
 constexpr uint64_t kStepRows = V300(0x68b4ull, 0x5a84ull), kStepFlag = V300(0x68bcull, 0x5a8cull); // character: step count ahead (int) and its flag; the swing shapes raise by it
 constexpr int kReach = 2;                          // cells from the character's column within which a hit is accepted without extra reach

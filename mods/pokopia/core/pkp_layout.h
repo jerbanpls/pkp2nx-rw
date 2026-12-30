@@ -2012,5 +2012,8 @@ constexpr uint64_t kCellSolid = M(0xc93ec), kCellRoom = M(0xc9590), kCellDry = M
 // which draws one, centered; at kMapFaceSize x9 is the picture's size, two i32. (creature) -> u16 its picture's number.
 constexpr uint64_t kMapFacesEnd = M(0x1078abc), kMapFacesMap = 0x10, kMapFacesArgs = 0x30;
 constexpr uint64_t kMapFace = M(0x107986c), kMapFaceSize = M(0x107999c), kCreatureFace = M(0xba635c);
+// The camera manager: *(main + kCameraManager); + kFollowCamera the follow camera of the first player, embedded. In it: kCameraLook the
+// point it looks at, kCameraEye where it is (vec4 each).
+constexpr uint64_t kCameraManager = M(0x36e3e90), kFollowCamera = 0x10, kCameraLook = 0x50, kCameraEye = 0x60;
 
 }  // namespace nxrt::games::pkp::layout

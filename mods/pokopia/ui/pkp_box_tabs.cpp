@@ -87,7 +87,7 @@ constexpr uint64_t kPanelPageSlide = 0xf8, kBagRange = 0x180;   // panel virtual
 constexpr uint64_t kPanelType = 0xc1, kPanelId = 0xd4, kPanelPageCount = 0xd8;
 constexpr uint64_t kSelectorCallback = 0x18, kSelectorScreen = 0x20, kSelectorAction = 0x94, kSelectorPage = 0x98, kSelectorPrevious = 0x9c;
 constexpr uint16_t kActionPrevious = 0x10, kActionNext = 0x11;   // the selector's L / R actions
-constexpr uint8_t kBoxType = 1, kBigBoxType = 2, kBoxPanel = 1, kBrowsing = 1, kPageSlide = 5, kDialog = 6;
+constexpr uint8_t kBoxPanel = 1, kBrowsing = 1, kPageSlide = 5, kDialog = 6;
 constexpr uint8_t kNoPanel = 0xff;
 constexpr uint8_t kBagKind = 0, kHandyBagKind = 4;   // the transfer's kinds: main bag, handy bag, the open container (kBoxPanel)
 constexpr uint64_t kCursorKind = 0x169, kStatus = 0x170, kFlags = 0x1a0;
@@ -105,8 +105,8 @@ using guest::rd;
 using guest::wr;
 using box_tabs::BoxStorage;
 using box_tabs::Tabs;
-using box_tabs::kMaxBigTabs;
-using box_tabs::kMaxPages;
+using box_tabs::kBigBoxType;
+using box_tabs::kBoxType;
 
 struct OpenBox {
     uint64_t screen = 0;
@@ -161,7 +161,7 @@ Tabs available_tabs(const OpenBox& box) {
     const BoxStorage storage = box_tabs::box_storage(g.base, box.type);
     if (box.physical >= storage.count) return tabs;
 
-    const int max_units = box.type == kBigBoxType ? kMaxBigTabs : kMaxPages;
+    const int max_units = box_tabs::max_tabs(box.type);
     // Switch port: read live (a lower value never hides items: see the loop)
     const int limit = box.type == kBigBoxType ? settings::get_int(settings::Key::BigBoxTabs) : settings::get_int(settings::Key::BoxTabPages);
     for (int k = 1; k < max_units; ++k) {

@@ -23,6 +23,7 @@
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
+#include "core/pkp_parts.h"
 #include "core/pkp_settings.h"
 #include "nxrt/host.h"
 #include "nxrt/hooks.h"
@@ -78,16 +79,8 @@ int hook_shop_give(::Ctx* c, uint64_t, void*) {
 
 // The third color of the part placed at a cell, 0 when there is none.
 uint32_t part_mark(::Ctx* c, uint32_t x, uint32_t y, uint32_t z) {
-    if (y > 0x7f || (x | z) > 0x7ff) return 0;
-    const uint64_t world = guest::deref(g.base + layout::kWorld), records = guest::deref(guest::deref(g.base + layout::kPartRecordsGot));
-    const uint64_t pool = world ? guest::deref(world + layout::kPartPool) : 0, map = world ? guest::deref(world + layout::kWorldChunkMap) : 0;
-    if (!pool || !map || !records) return 0;
-    const uint32_t cx = x >> 5, cz = z >> 5;
-    const auto chunk = rd<uint16_t>(map + (cx + (cz << 6)) * 2);
-    const auto handle = static_cast<uint32_t>(guest::call_n<7>(c, g.base + layout::kPartHandleAt, {pool, chunk, cx, y, cz, x & 31, z & 31}));
-    if (handle - 1 >= 0xc7fff || handle >= rd<uint32_t>(pool + layout::kPartPoolCap)) return 0;
-    const uint64_t part = records + uint64_t{rd<uint32_t>(pool + layout::kPartPoolIndex + handle * 4)} * 16;
-    return ok(part, 16) ? rd<uint32_t>(part + 12) >> kPartShift & kColorMask : 0;
+    const uint64_t part = parts::record_at(c, g.base, x, y, z);
+    return part ? rd<uint32_t>(part + 12) >> kPartShift & kColorMask : 0;
 }
 
 int hook_screen_setup(::Ctx* c, uint64_t, void*) {

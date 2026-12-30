@@ -153,6 +153,7 @@ TabModel& mods_tab();         // pkp_options_mods.cpp: the mod switches and valu
 TabModel& items_tab();        // pkp_options_items.cpp: a stack of the bag and its new count (item editor, Cheats tab)
 TabModel& add_items_tab();    // pkp_options_items.cpp: a page of item numbers, the item and how many to add (Testing tab)
 TabModel& achievements_tab(); // pkp_options_achievements.cpp: play time and goals
+TabModel& item_finder_tab();  // pkp_options_item_finder.cpp: which boxes hold an item
 void time_tab_base(uint64_t base);   // pkp_options_time.cpp: main's base, for its Link Play check
 TabModel& time_tab();     // pkp_options_time.cpp: time travel (the game clock offset) and the game's events
 // The Testing tab's "Time of day" (pkp_options_time.cpp): asks the time travel that puts the game at `hour`:00

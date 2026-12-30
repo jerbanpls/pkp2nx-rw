@@ -32,6 +32,8 @@ You must own the game and supply your own dump. No game data is included.
 - **Hide Screen Info (Testing tab, off):** hold the left stick in for a second to clear the screen for a
   picture, and again to bring everything back.
 - **Free Crafting (Testing tab, off):** a cheat. Crafting needs no materials and takes none.
+- **Item Finder (Testing tab, off):** pick an item to see which boxes in this town hold it, how many, and
+  where they are. From the game's next start, it has a tab of its own in the game's Settings.
 - **Achievements (Testing tab, off):** 20 goals read from your save, such as items found and habitats
   discovered. From the game's next start, an **Achievements** tab in the game's Settings shows them and your
   play time. Goals wait while a cheat is on.

@@ -207,6 +207,7 @@ constexpr Def kTestingDefs[] = {
     {"Resident Finder", Kind::Bool, Key::ResidentFinder, Key::Testing, nullptr, nullptr},   // on: desc() says where it is
     {"Legendary Tracker", Kind::Bool, Key::LegendaryTracker, Key::Testing, nullptr, nullptr},   // on: desc() is what it found
     {"Your Own Music", Kind::Bool, Key::OwnMusic, Key::Testing, nullptr, nullptr},
+    {"Item Finder", Kind::Bool, Key::ItemFinder, Key::Testing, nullptr, nullptr},
     {"Achievements", Kind::Bool, Key::Achievements, Key::Testing, nullptr, nullptr},
     {"Longer days", Kind::List, Key::DayLength, Key::Testing, nullptr,
      "Testing. The in-game clock runs slower; days last 1.5x to 3x (builds too). Off keeps the time reached. Off in Link Play."},

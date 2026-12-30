@@ -77,6 +77,9 @@ class GameModsTest(unittest.TestCase):
         self.run_program(ROOT / "tests/achievements.cpp", MODS / "ui/pkp_achievements.cpp", MODS / "ui/pkp_options_achievements.cpp",
                          MODS / "pkp_settings.cpp")
 
+    def test_item_finder(self):
+        self.run_program(ROOT / "tests/item_finder.cpp", MODS / "ui/pkp_item_finder.cpp", MODS / "ui/pkp_options_item_finder.cpp")
+
     def test_options_tabs(self):
         self.run_program(ROOT / "tests/options_tabs.cpp", MODS / "pkp_settings.cpp")
 

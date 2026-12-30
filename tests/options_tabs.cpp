@@ -38,6 +38,7 @@ TabModel& cheats_tab() { return small; }
 TabModel& time_tab() { return small; }
 TabModel& testing_tab() { return small; }
 TabModel& achievements_tab() { return small; }
+TabModel& item_finder_tab() { return small; }
 void time_tab_base(uint64_t) {}
 
 struct Element { uint32_t id; int now, before; };

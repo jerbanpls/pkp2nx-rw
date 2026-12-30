@@ -53,19 +53,6 @@ int add_id(int page, int pos) {   // 0: no item there
 }
 int at_least_1(int v) { return v < 1 ? 1 : v; }   // a slider needs two positions
 
-// A name without the game's markup tags (<...>), at most max bytes, into out (0 ended). Returns the length.
-size_t plain(const char* name, char* out, size_t max) {
-    size_t n = 0;
-    bool tag = false;
-    for (const char* q = name; *q && n < max; ++q) {
-        if (*q == '<') tag = true;
-        else if (*q == '>') tag = false;
-        else if (!tag) out[n++] = *q;
-    }
-    out[n] = 0;
-    return n;
-}
-
 struct BagState {
     item_edit::Bag bag;                              // the bag when the screen opened (or the tab was shown)
     char labels[item_edit::kMaxStacks][kLabelLen];   // Stacks: the Item row's text per stack
@@ -180,7 +167,7 @@ private:
             raw[0] = 0;
             if (g_draw_ctx) item_edit::name_of(g_draw_ctx, static_cast<uint32_t>(id), raw, sizeof raw);
             else return "Item";
-            char* e = last + plain(raw, last, 38);
+            char* e = last + item_edit::plain(raw, last, 38);
             if (e == last) e = put_str(e, last + sizeof last, "(no name)");
             e = put_str(e, last + sizeof last, item_edit::is_recipe(g_draw_ctx, static_cast<uint32_t>(id)) ? " (recipe " : " (");
             e = put_int(e, static_cast<size_t>(last + sizeof last - e), id);
