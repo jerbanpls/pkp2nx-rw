@@ -199,7 +199,6 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
 - **Free Photo Camera:** in photo mode, press L + R. The left stick then moves the camera, L lowers it, and
   R raises it, also in a selfie. It stays inside the town and out of solid things. L + R again, or
   leaving photo mode, puts it back.
-- **Skip Movies:** skips the two story movies.
 - **Hide Screen Info:** hold the left stick in for a second to hide all on-screen info, and again to show
   it. A menu or a talk brings it back too.
 - **Minimap:** shows the pause menu's town map on the left while you are outdoors. It hides with the other

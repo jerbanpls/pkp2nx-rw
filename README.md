@@ -78,6 +78,8 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 - **Events Through 2027:** Five more events from the game's own calendar are in the **Time** tab. The
   Hide-and-Sneak Contest in January comes first.
 - **Safer Updates on Windows:** The app no longer stops halfway when a virus scanner holds a file.
+- **Smaller Fixes:** USB copies tell you sooner when the Switch takes nothing, copies with game version
+  2.0.1a no longer stop, and Extra Memory is safer on 8 GB consoles.
 
 ### New Mods to Try
 
@@ -91,7 +93,7 @@ version 3.0.0. [What each one does](docs/settings.md).
 | **Keeping Track** | Daily Checklist, Achievements, What's Missing, Item Finder, Legendary Tracker |
 | **Storage** | Cheaters Chest, Bigger Portal Pod, Bigger Stacks |
 | **Pictures and Colors** | Free Photo Camera, Hide Screen Info, Camera Distance, Color Presets, Colorblind Assist |
-| **Fun** | Play as a Resident, Resident Battle, Your Own Music, Skip Movies |
+| **Fun** | Play as a Resident, Resident Battle, Your Own Music |
 | **Cheats** | Free Crafting, Gathering Boost, Longer Food Power-Ups |
 
 **Bigger Stacks:** turn it off, and check that no stack is above 99, before Link Play or before you use
@@ -175,9 +177,6 @@ Every change, fix, and known issue is in the [changelog](CHANGELOG.md#pkp15).
 - **Smaller Shader Pack:** If you update on the Switch itself, it can keep the large pack until your next
   update. As long as **PKP2NX Rescue** can bring back a version from before PKP1.5, that version needs it.
 - **New Mods:** They are new, so back up your save first. Please tell us what does not work.
-- **Frame Generation:** It is still experimental. Buttons react a little later while it is on.
-- **USB Mouse:** Tried with a Razer Naga Trinity only. If yours does not work, please tell us which
-  mouse you have.
 - **Game Version 3.0.1:** Not supported yet. Stay on 3.0.0 for now.
 
 ### In Progress

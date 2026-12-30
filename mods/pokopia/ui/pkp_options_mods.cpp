@@ -198,7 +198,6 @@ constexpr Def kTestingDefs[] = {
      "Testing. The in-game clock runs slower; days last 1.5x to 3x (builds too). Off keeps the time reached. Off in Link Play."},
     {"Text Speed", Kind::TextSpeed, Key::TextSpeed, Key::Testing, nullptr,
      "Testing. Message text appears faster, letter by letter: Fast x2, Faster x4, Instant. Each message still waits for your press."},
-    {"Skip Movies", Kind::Bool, Key::SkipMovies, Key::Testing, nullptr, nullptr},
     // How it looks and sounds.
     {"Play as a Resident", Kind::Bool, Key::PlayAs, Key::Testing, nullptr, nullptr},
     {"Resident Battle", Kind::Action, Key::Count, Key::Testing, &do_battle,

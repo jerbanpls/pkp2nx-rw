@@ -26,8 +26,6 @@ class GameModsTest(unittest.TestCase):
     def test_cheaters_chest_and_go_home(self):
         self.run_program(ROOT / "tests/cheaters_chest.cpp", MODS / "mods/pkp_cheaters_chest.cpp", MODS / "mods/pkp_rescue.cpp")
 
-    def test_skip_movies(self):
-        self.run_program(ROOT / "tests/skip_movies.cpp", MODS / "mods/pkp_skip_movies.cpp")
     def test_auto_run(self):
         self.run_program(ROOT / "tests/auto_run.cpp", MODS / "mods/pkp_auto_run.cpp")
     def test_hide_info(self):

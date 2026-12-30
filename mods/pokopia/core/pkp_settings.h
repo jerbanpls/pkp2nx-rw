@@ -35,7 +35,6 @@ enum class Key : uint8_t {
     SaveNowAtOnce,       // the Save prompt saves with no question first
     CheatersChest,       // Testing tab: a storage box from the shop with the same items in every town
     GoHome,              // Testing tab: L + R + ZL + ZR held goes home, for a player who is stuck
-    SkipMovies,          // Testing tab: the game's movies end about a second after they are called for
     AutoRun,             // Testing tab: a press of the left stick keeps the player going forward
     HideInfo,            // Testing tab: the left stick held in hides the world's on-screen info
     FreeCraft,           // Free Crafting (Testing tab): the crafting screen needs and takes no materials

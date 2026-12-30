@@ -226,9 +226,6 @@ There are no files to copy, and you do not need to restart.
 - **Smaller Shader Pack:** If you update on the Switch itself, it can keep the large pack until your
   next update ([why](#can-the-shader-pack-be-smaller)).
 - **New Mods:** The mods in the **Testing** tab are new and off by default. Back up your save first.
-- **Frame Generation:** It is still experimental and off by default. Buttons react a little later
-  while it is on.
-- **USB Mouse:** Tried with a Razer Naga Trinity only. Other mice are not tested.
 - **Game Version 3.0.1 and Newer:** Not supported yet, and you do not need it. Stay on 3.0.0
   for now. PKP1.4.1 and later already fix the same three game bugs that 3.0.1 does. We are preparing
   PKP2NX for it.
@@ -260,8 +257,8 @@ desktop app, select **Build Again**, then **Copy and Install** on the first page
 ### Can I use a mouse?
 
 Yes, as an experiment. Put the console in its dock, connect a USB mouse, and detach both Joy-Con.
-The mouse then moves the game's pointer. We tried it with a Razer Naga Trinity only, before PKP1.4.4
-corrected the aiming. Other mice are not tested, so please tell us how yours works.
+The mouse then moves the game's pointer. A player on our Discord confirmed that it works. If yours
+does not, please tell us which mouse you have.
 
 ### Where is the save editor?
 
