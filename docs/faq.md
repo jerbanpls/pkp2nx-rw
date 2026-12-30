@@ -101,8 +101,10 @@ Yes, from PKP1.5. In the desktop app, go to **See Every Step → Shader Pack** a
 select **Make Smaller**. The pack shrinks to about a quarter of its size, with every
 shader still in it. New packs are made that way from the start.
 
-Update your Switch and start the game once before you copy the smaller pack. Until
-then, the app leaves the old one on the console and tells you why.
+Update your Switch and start the game once before you copy the smaller pack. If
+**PKP2NX Rescue** can still bring back a version from before PKP1.5, the smaller pack
+is copied after the next update. Until then, the app leaves the old one on the console
+and tells you why.
 
 ### The game shows a black screen and goes back to the HOME menu.
 

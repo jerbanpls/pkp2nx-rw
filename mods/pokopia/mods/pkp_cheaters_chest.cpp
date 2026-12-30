@@ -14,7 +14,8 @@
 //   page_count    main+0x1103c24, entry: (panel) -> pages; the game's own answer stops at 4
 //   panel_init    main+0x1103318, entry: (panel), draws the frame by type: the big box's for ours
 //
-// Off: the shop row is as the game has it and the chest is an ordinary, empty box. Its items stay in the save for when it is on again.
+// Off: the shop row is as the game has it and the chest is an ordinary box of the town, empty at first. Its items stay in the save for
+// when it is on again; what is put in while it is off stays with the box in that town, and shows only while it is off.
 // Link Play: off as well (host and visitor), the store is the player's own.
 #include "mods/pkp_cheaters_chest.h"
 

@@ -14,13 +14,14 @@ You must own the game and supply your own dump. No game data is included.
 
 - **Smaller shader pack:** about a quarter of the size, with every shader still in it. A full pack went
   from 4.15 GB to 0.97 GB. In the desktop app, go to **See Every Step → Shader Pack** and select
-  **Make Smaller**. It takes minutes, not hours. Update your Switch and start the game once before you
-  copy it.
+  **Make Smaller**. It takes minutes, not hours. The app copies it once your Switch can read it, and
+  tells you if it has to wait.
 - **The Time tab goes on to 2027 (game version 3.0.0):** five more events, from the game's own calendar.
   The Hide-and-Sneak Contest in January and Swirlix's Sweet Heart Swap in February come first. That
   event's name is ours, not the game's.
 - **Cheaters Chest (Testing tab, off):** the shop sells an extra Storage Box for 500 Life Coins. It has
   120 slots, and the same items are in it in every town. Turn it off, and its items wait in your save.
+  Take out what you put in while it is off before you turn it on again.
 - **Go Home When Stuck (Testing tab, off):** hold L + R + ZL + ZR for 3 seconds to go home in the town
   you are in.
 
