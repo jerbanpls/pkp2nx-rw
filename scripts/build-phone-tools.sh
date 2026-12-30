@@ -8,8 +8,9 @@
 #                                     Python. An app may only start programs
 #                                     that are named like libraries
 #   <out>/assets/kit.tar              the engine's checkout (scripts, tools,
-#                                     games), Python's own files, and licenses/
+#                                     games) and Python's own files
 #   <out>/assets/kit.version          the SHA-256 of that archive
+#   <out>/assets/licenses             the texts of all parts of the app
 #
 # The archive's external/phone-programs says which program goes where: the app
 # unpacks the archive and links them (docs/building.md, "The phone app").
@@ -122,7 +123,7 @@ LIST
 git archive HEAD LICENSE THIRD_PARTY.md games include/o2n/version.h scripts tools | tar -xf - -C "$kit"
 rm -rf "$kit"/tools/{logdrop,lsfg} "$kit"/tools/shaders/{xlate,lsfg}
 mv "$work/python/home" "$kit/python"
-python3 -I scripts/collect-licenses.py phone --out "$kit/licenses" >/dev/null
+python3 -I scripts/collect-licenses.py phone --out "$out/assets/licenses" >/dev/null
 tar -C "$kit" --format=ustar --owner=0 --group=0 --numeric-owner --sort=name --mtime=@1700000000 \
     -cf "$out/assets/kit.tar" .
 sha256sum <"$out/assets/kit.tar" | cut -d' ' -f1 >"$out/assets/kit.version"

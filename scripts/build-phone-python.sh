@@ -3,7 +3,7 @@
 # Copyright (C) 2026 PKP2NX contributors
 # The Python of the phone app: python.org's own build for Android with a small
 # program that starts it, and the lz4 module. Left out is what the engine does
-# not use there: OpenSSL and SQLite, tests, and the parts for windows and pip.
+# not use there: OpenSSL, tests, and the parts for windows and pip.
 #
 # usage: scripts/build-phone-python.sh <work folder>
 #   makes <work folder>/home, the tree for PYTHONHOME, and <work folder>/python
@@ -45,10 +45,10 @@ prefix=$work/unpacked/prefix
 source=$work/unpacked/${lz4%.tar.gz}
 link=(-I"$prefix/include/python$short" -L"$prefix/lib" "-lpython$short")
 
-cp "$prefix/lib/libpython$short.so" "$work/home/lib/"
+cp "$prefix"/lib/lib{python$short,sqlite3_python}.so "$work/home/lib/"
 tar -C "$prefix/lib" --exclude=test --exclude=tests --exclude=idlelib --exclude=tkinter \
     --exclude=turtledemo --exclude=ensurepip --exclude=venv --exclude=pydoc_data --exclude=__pycache__ \
-    --exclude=sqlite3 --exclude='config-*' --exclude='_sqlite3.*' --exclude='_ssl.*' \
+    --exclude='config-*' --exclude='_ssl.*' \
     --exclude='_hashlib.*' --exclude='_test*' --exclude='_ctypes_test*' --exclude='xx*' \
     --exclude='_xx*' -cf - "python$short" | tar -xf - -C "$work/home/lib"
 
