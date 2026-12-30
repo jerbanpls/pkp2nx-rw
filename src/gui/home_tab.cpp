@@ -253,7 +253,7 @@ Now copyNow(const GameState& g)
     if (!g.copy.lacking.empty() && parts)
         return next("Put " + name + " on Your Switch",
                     "This is not the SD card you last copied to. No longer on this PC: " +
-                        joinAnd(g.copy.lacking) + ". Copy the rest now; PKP2NX then makes what is missing again.",
+                        joined(g.copy.lacking, ", ") + ". Copy the rest now; PKP2NX then makes what is missing again.",
                     {g.copy.title ? "Copy and Install" : "Copy", [folder] { startCopy(folder, "copy", false); }},
                     details(folder));
     const std::string say = !g.copy.any ? "Everything is ready."

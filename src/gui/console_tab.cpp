@@ -298,6 +298,11 @@ class ConsoleTab : public brls::Box
         {
             cardSt->clear();
         }
+        else if (tested && consoleReach() == Reach::Bad && !cardLocked())
+        {
+            // The test passed, but something after it did not get through.
+            cardSt->setText(reachText() + ". Connect it again, then test.", desk::color::bad());
+        }
         else if (tested && cardT.ok)
         {
             std::string msg = "Reached the SD card. ";
