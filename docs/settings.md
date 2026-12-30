@@ -178,8 +178,8 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
   it from the next start of the game on, or once you turn it on. Turned off, it is an ordinary box, and its own items wait in your save.
 - **Longer Food Power-Ups** (cheat): a move powered up by a meal stays powered up for 2, 3, or 5 times as many
   uses. Turn it off, and what you have left still counts down to zero.
-- **Free Building** (cheat): a building needs no materials and one helper, the builder. Items you already
-  put in a kit are used up as always.
+- **Free Building** (cheat): a building needs no materials and one helper, the builder. Kits that ask
+  for a certain helper keep all of theirs. Items you already put in a kit are used up as always.
 - **Undo Last Block:** **Use now** takes back the last block you placed or broke, up to ten, one at a time.
   The item goes to your bag or comes from it. It says why when a step cannot be undone. Blocks only, no furniture.
 - **Bigger Stacks** (cheat): one slot holds up to 255 of an item, in the bag and in boxes. When you turn it
@@ -353,9 +353,9 @@ installed. You still press Install; settings closes, swaps the files and keeps t
 ## Troubleshooting (for Bug Reports; Slows the Game)
 
 Leave these off to play. They exist so a log can show what went wrong:
-**Diagnostics**, **Per-draw GPU timing**, **Glitch Capture**, **Log Detail**,
-**System Call Log**, **Service Call Log**, **Start Mode** and **Stop on
-repeated errors**. None of them improves the game; most slow it down.
+**Diagnostics**, **Time Every Draw**, **Glitch Capture**, **Log Detail**,
+**System Call Log**, **Service Call Log**, **Start Mode** and **Close on
+Repeated Errors**. None of them improves the game; most slow it down.
 
 ## Recommended Clocks
 

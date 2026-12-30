@@ -169,7 +169,7 @@ Alle Änderungen, Fehlerbehebungen und bekannten Probleme stehen im
 ### Bekannte Probleme in PKP1.5
 
 - **Update von PKP1.4.4 unter Windows:** PKP1.4.4 hat noch das alte Update-Programm. Hält ein Virenscanner eine Datei fest, kann das Update auf halbem Weg stehen bleiben. [Lade dann die neue App herunter](../../releases/latest) und entpacke sie über den Ordner der App.
-- **Kleineres Shader-Paket:** Wenn du direkt auf der Switch aktualisierst, behält sie das große Paket vielleicht bis zu deinem nächsten Update. Solange **PKP2NX Rescue** eine Version vor PKP1.5 zurückholen kann, braucht diese Version es.
+- **Kleineres Shader-Paket:** Deine Switch behält das große Paket vielleicht bis zu deinem nächsten Update. Solange **PKP2NX Rescue** eine Version vor PKP1.5 zurückholen kann, braucht diese Version es.
 - **Neue Mods:** Sie sind neu, also sichere zuerst deinen Spielstand. Sag uns bitte, was nicht funktioniert.
 - **Spielversion 3.0.1:** Wird noch nicht unterstützt. Bleib vorerst bei 3.0.0.
 
