@@ -3,6 +3,7 @@
 package com.pkp2nx.app.shaders
 
 import android.content.Context
+import android.os.SystemClock
 import com.pkp2nx.app.shaders.Said.Progress
 import java.io.File
 import java.io.IOException
@@ -18,8 +19,9 @@ class Builder(private val context: Context, private val places: Places, private 
     @Volatile private var stopped = false
     /** What the build waits for by itself, as [watch] saw it last. */
     @Volatile private var waits: Wait? = null
+    private val pace = Pace(Runtime.getRuntime().availableProcessors(), SystemClock.elapsedRealtime())
     private val engine = Engine(places, ::log)
-    private var showing = Phase.Working(Step.TOOLS)
+    @Volatile private var showing = Phase.Working(Step.TOOLS)
 
     fun log(text: String) = synchronized(places) {
         if (places.log.length() > LOG_SIZE) places.log.renameTo(File(places.files, "build.log.1"))
@@ -34,6 +36,7 @@ class Builder(private val context: Context, private val places: Places, private 
     /** Called every few seconds, from another thread than [run]. */
     fun watch() {
         val condition = Condition.read(context)
+        slowDown(condition)
         val next = condition.wait(waits)
         if (next == waits) return
         log("$condition: ${next?.let { "waits for $it" } ?: "goes on"}")
@@ -41,9 +44,20 @@ class Builder(private val context: Context, private val places: Places, private 
         if (next != null) endJob()
     }
 
+    /** What runs is let finish, so no work is lost. */
+    private fun slowDown(condition: Condition) {
+        val before = pace.allowed
+        val now = pace.look(condition.heat, SystemClock.elapsedRealtime())
+        if (now == before && places.jobs.isFile) return
+        places.jobs.writeText("$now")
+        log("$condition: $now programs at once")
+        if (waits == null && (now == 0 || before == 0)) show(showing.copy(waits = resting(), left = ""))
+    }
+
+    private fun resting() = if (pace.allowed == 0) Wait.HEAT else null
+
     fun stop() {
         stopped = true
-        memory.phase(Phase.Stopping)
         endJob()
     }
 
@@ -158,13 +172,13 @@ class Builder(private val context: Context, private val places: Places, private 
             if (showing.waits != waits) show(showing.copy(waits = waits, left = "", short = false))
             Thread.sleep(2000)
         }
-        if (showing.waits != null) show(showing.copy(waits = null))
+        if (showing.waits != resting()) show(showing.copy(waits = resting()))
     }
 
     private fun tell(said: Progress) {
         val step = STEPS[said.task] ?: return
         val short = said.left.startsWith("paused")
-        show(Phase.Working(step, said.done, said.total, if (short) "" else said.left, waits, short))
+        show(Phase.Working(step, said.done, said.total, if (short) "" else said.left, waits ?: resting(), short))
     }
 
     private fun size(folder: File) = folder.walkBottomUp().filter { it.isFile }.sumOf { it.length() }

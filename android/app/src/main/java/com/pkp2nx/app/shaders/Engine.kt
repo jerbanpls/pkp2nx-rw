@@ -43,6 +43,7 @@ class Engine(private val places: Places, private val log: (String) -> Unit) {
             "PYTHONHOME" to home.path, "LD_LIBRARY_PATH" to File(home, "lib").path, "PYTHONDONTWRITEBYTECODE" to "1",
             "HOME" to places.files.path, "TMPDIR" to places.scratch.path,
             "O2N_WORK" to places.work.path, "O2N_OUTPUT" to places.output.path,
+            "O2N_JOBS_FILE" to places.jobs.path,
         )
         log("> " + command.joinToString(" "))
         var result = JSONObject()

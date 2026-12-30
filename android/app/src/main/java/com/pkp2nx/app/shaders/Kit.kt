@@ -19,7 +19,9 @@ class Places(context: Context) {
     val work = File(files, "work")
     val output = File(files, "out")
     val log = File(files, "build.log")
-    val everything get() = listOf(kit, File(files, "kit.new"), dump, work, output, log, File(files, "build.log.1"))
+    /** The number of programs that may run at once now (Pace). */
+    val jobs = File(files, "jobs")
+    val everything get() = listOf(kit, File(files, "kit.new"), dump, work, output, log, jobs, File(files, "build.log.1"))
 }
 
 /**
