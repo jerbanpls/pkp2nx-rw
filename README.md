@@ -505,13 +505,11 @@ PKP1.4, **System** before that). It installs signed updates without a computer. 
 need the desktop app once: see [Updating to PKP1.5](#updating-to-pkp15).
 
 <a id="rebuild-141"></a>**Do I have to rebuild the shader pack for PKP1.5?**
-No, but we recommend it if you use **Prioritize Performance** (the default) or a **3D Resolution**
-below 1280x720. It adds **SGSR 1** and **Catmull-Rom**, and it makes **Bilinear + Sharpening**, the
-default, really sharpen the picture. In the desktop app, open **See Every Step → Shader Pack**,
-select **Build Again**, then go back to the first page and select **Copy and Install**. If your
-pack was built with PKP1.4, only three small shaders are new; an older pack takes longer. With **Prioritize Graphics**, you do not need it. If you deleted the shader
-work folder, everything is built again, which can take hours.
-If you already built it again with PKP1.4.1, you do not need to do it again.
+No. But for all of **Lighter Shaders**, add the new shaders once: in the desktop app, open **See Every
+Step → Shader Pack** and select **Build Again**, then go back to the first page and select **Copy and
+Install**. If your pack is from PKP1.4 or newer, that takes minutes. An older pack takes longer. If you
+last built it before PKP1.4.1, this also adds **SGSR 1** and **Catmull-Rom**, and **Bilinear +
+Sharpening**, the default, then really sharpens the picture below 1280x720.
 
 **My save failed with "not enough free storage space".**
 That is the 64 MiB limit from before PKP1.3 ([#5](../../issues/5)). Back up with JKSV, then follow
