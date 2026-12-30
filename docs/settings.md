@@ -183,6 +183,8 @@ Off by default, single player, Pokopia 3.0.0 only. Turn on **Testing features** 
 - **Legendary Tracker** is a row in the game's own **Testing** tab, off by default. Turn it on and read its
   description: it says which legendaries can appear on your next Dream Island trip, and with which doll.
   "Can appear" is a chance, and some also wait for your story progress, which it does not check. Single player only.
+- **Free Building**, in the game's *Testing* tab, starts a building with no materials and one
+  helper, the builder. Off by default. Items you already put in a kit are used up as always.
 
 ## Saves
 

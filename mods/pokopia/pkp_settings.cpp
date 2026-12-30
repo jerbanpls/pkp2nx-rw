@@ -51,6 +51,7 @@ constexpr Row kRows[] = {
     {"dex_teleport", true, 0, 0, 1, true, "Testing: press Minus on a Pokedex entry, then close the menus to stand beside it in this town. Not in Link Play."},
     {"gathering_boost", false, 1, 1, 5, true, "Testing cheat: breaking and picking natural things gives this many times as much (1: the game's own). Single player."},
     {"legendary_tracker", true, 0, 0, 1, true, "Testing: on, this text says if a legendary can appear on your next Dream Island trip, and with which doll. Single player."},
+    {"free_build", true, 0, 0, 1, true, "Testing cheat: a building needs no materials and one helper. Kits that ask for a certain helper keep all of theirs. Not in Link Play."},
     {"hide_mod_tabs", true, 0, 0, 1, true, "Hides the Mods, Cheats and Testing tabs. Set in the PKP2NX app; the mods keep their settings."},
     {"vanilla", true, 0, 0, 1, true, "The game with our repairs only: no mods, cheats or tabs. Set in the PKP2NX app; the mods keep their settings."},
 };

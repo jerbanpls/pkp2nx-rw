@@ -43,6 +43,8 @@ You must own the game and supply your own dump. No game data is included.
   much. Things you placed give the normal amount. Single player only.
 - **Legendary Tracker (Testing tab, off):** its row tells you whether a legendary can appear on your next
   Dream Island trip, and with which doll.
+- **Free Building (Testing tab, off):** a building needs no materials and only one helper, the builder.
+  Kits that ask for a certain helper keep all of theirs. Not in Link Play.
 
 ### Fixed
 

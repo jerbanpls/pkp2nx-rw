@@ -201,6 +201,7 @@ constexpr Def kTestingDefs[] = {
     {"Building Camera", Kind::Bool, Key::BuildingCamera, Key::Testing, nullptr, nullptr},
     {"Pokedex Teleport", Kind::Bool, Key::DexTeleport, Key::Testing, nullptr, nullptr},
     {"Legendary Tracker", Kind::Bool, Key::LegendaryTracker, Key::Testing, nullptr, nullptr},   // on: desc() is what it found
+    {"Free Building", Kind::Bool, Key::FreeBuild, Key::Testing, nullptr, nullptr},
     {"Longer days", Kind::Days, Key::DayLength, Key::Testing, nullptr,
      "Testing. The in-game clock runs slower; days last 1.5x to 3x (builds too). Off keeps the time reached. Off in Link Play."},
     {"Achievements", Kind::Bool, Key::Achievements, Key::Testing, nullptr, nullptr},

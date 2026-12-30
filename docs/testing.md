@@ -254,6 +254,8 @@ test also needs the log steps above.
   - **Legendary Tracker** (PKP1.5): in a town, before today's trip, turn it on and read the row's
     description. Take the trip with a doll it names, or with any doll when it says none. Tell us
     what it said and who was there.
+  - **Free Building** (PKP1.5): put a kit down with no materials in your bag, bring its
+    builder, and start it. Save and restart with the row off: the building still finishes.
   - **Faster walking** (pre2): try 150% and 200%, walk and run along walls and
     ledges, then set Game's own again.
   - **Text speed** (pre2): try Fast, Faster and Instant in a few talks, including
