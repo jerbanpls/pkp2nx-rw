@@ -71,7 +71,22 @@ slowest 1% for each setting are in the [settings guide](settings.md#what-they-co
 |---|---|---|---|
 | Switch Lite | Off | 26.6 ms | 24.3 ms |
 
-On a Switch V1 with Shadows on Low, we measured no gain. Graphics time per frame at CPU 1224 MHz, GPU 845 MHz, and 960x540. This setting is optional and off
+On a Switch V1 with Shadows on Low, we measured no gain. Graphics time per frame at CPU 1224 MHz, GPU 845 MHz, and 960x540.
+
+PKP1.5 adds four more edited shaders to the same setting. Before and after, with the setting on both
+times:
+
+| Console | What Is New | Before | After |
+|---|---|---|---|
+| Switch V2 | Three lighting shaders | 36.7 ms | 32.5 ms |
+| Switch Lite | Three lighting shaders | 37.6 ms | 34.2 ms |
+| Switch V2 | Final picture, that step alone | 1.8 ms | 1.0 ms |
+
+**How we measured:** December 26, 2026, one spot outdoors, 1280x720, Shadows Off, clear weather, CPU
+1224 MHz, GPU 768 MHz, memory 1600 MHz, no FPS limit, one to three starts each. More free graphics
+time does not always mean more frames: where the processor is the limit, the frame rate stays the same.
+
+This setting is optional and off
 by default: [what it does](settings.md#lighter-shaders).
 
 ## Startup Time

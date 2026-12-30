@@ -89,7 +89,7 @@ console's normal clocks the size counts for more: 16.2 frames a second at
 ### Lighter Shaders
 
 Under **Graphics Settings**, at the end of **Graphics**. Off by default. A shader is a
-small program that tells the graphics chip how to draw something. With this on, three of the game's own shaders are replaced by
+small program that tells the graphics chip how to draw something. With this on, seven of the game's own shaders are replaced by
 edited copies that leave out work you cannot see:
 
 | Edited shader | What it leaves out |
@@ -97,18 +97,26 @@ edited copies that leave out work you cannot see:
 | Fog | The waves at the edge of a fog layer, where that layer cannot reach. |
 | Menus and signs | Color corrections that are set to change nothing. |
 | Shadows, only with Shadows Off | Sixteen looks for a shadow at each point, when no shadow is drawn. |
+| Lighting, three shaders (new in PKP1.5) | Angles that are worked out and turned back at once, and values kept waiting while the lamps are added up. |
+| Final picture (new in PKP1.5) | Seven effects, such as grain and lens glare, while the game has all of them off. |
 
 **Why:** the graphics chip has less to do, and the picture is meant to stay the same.
 On our Switch Lite with Shadows Off (CPU 1224 MHz, GPU 845 MHz, 960x540), a
 frame took about 24.3 ms of graphics time instead of 26.6. On a Switch V1 with
-Shadows Low, we measured no gain.
+Shadows Low, we measured no gain. Those numbers are for the first three. The four
+new ones took about another 4 ms off a frame on a Switch V2 at 1280x720
+([numbers](performance.md#lighter-shaders)).
 
-**What you need:** a shader pack built with PKP1.4 or newer, and the game
-copied to your Switch once with the PKP1.4 desktop app. A new player has both.
-With an older pack the setting changes nothing, and the game runs as before.
-To add the edited shaders to an older pack, open the shader pack step in the
-desktop app and press **Build Again**, which can take hours if its work files
-are gone. For most players that is not worth it.
+**What you need:** a shader pack that has the edited shaders. A pack built with
+PKP1.5 has all of them, one from PKP1.4 has the first three. What a pack lacks
+stays as the game made it, and the game runs as before. To add them to a pack you
+already have:
+
+1. In the desktop app, open **See Every Step → Shader Pack** and select **Build Again**.
+   If your pack is otherwise up to date, the app builds only the shaders it lacks and
+   puts them into a small file next to it, `shaders.fix.pack`. That takes minutes, also
+   when the work files are gone.
+2. Go back to the first page and select **Copy and Install**.
 
 The edited copies are made on your computer from your own game. PKP2NX ships
 only the short list of changes.
