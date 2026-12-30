@@ -46,6 +46,7 @@ constexpr Row kRows[] = {
     {"hide_info", true, 0, 0, 1, true, "Testing: hold the left stick in for a second to hide or show all on-screen info. Menus and talks bring it back. Not in Link Play."},
     {"free_craft", true, 0, 0, 1, true, "Testing cheat: crafting needs no materials and takes none. The amounts shown stay your own. Not in Link Play."},
     {"achievements", true, 0, 0, 1, true, "Testing: goals read from your save. Its own tab in Settings, after the game's next start, shows them and your play time. Single player."},
+    {"daily_checklist", true, 0, 0, 1, true, "Testing: today's challenges, shop, stamp card, Dream Island, and event on their own tab in Settings, from the game's next start. Single player."},
     {"camera_distance", false, 100, 100, 200, true, "Testing: how far away the outdoor camera is, in percent (100: the game's own). Single player."},
     {"building_camera", true, 0, 0, 1, true, "Testing: outdoors, the camera moves up and back while you hold a block or furniture. Off in Link Play."},
     {"dex_teleport", true, 0, 0, 1, true, "Testing: press Minus on a Pokedex entry, then close the menus to stand beside it in this town. Not in Link Play."},

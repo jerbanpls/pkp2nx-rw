@@ -1406,7 +1406,7 @@ constexpr uint64_t kChoiceListInit = M(0x27e3c0), kChoiceIds = 0x1418;
 constexpr float kWinTimedSeconds = 15.0f;
 
 // World server P5b. Text: kTextLookup(&text ref) -> the bank's UTF-8 text with its tags
-// (0x248338, by text kind); kTextExpand(x0 unused, w1 slot 0..1, in, size <= 0x1000, out, args, w6 n <= 6, w7 0) resolves every tag
+// (0x248338, by text kind); kTextExpand(x0 unused, w1 slot 0..1, out, size <= 0x1000, in, args, w6 n <= 6, w7 0) resolves every tag
 // for that window slot (it stores the slot in a global byte the resolvers read) into `out` (in == out allowed; the caller 0xa80a40
 // renders a pane's text this way). Args: n x 0x18 bytes {u64 kTextArgVtable, u32 type (1 number, 5 string), u64 value}, built by
 // 0xa80a40 from a text ref's 0x88-byte args (type 0..5 a number at +8, 6 a char pointer at +8, 7 an inline string at +8).
@@ -2028,5 +2028,24 @@ constexpr uint64_t kTextPlain = M(0xfb5100), kTextNumber = M(0xfb54e0), kCharaSt
 constexpr uint32_t kTextNearbyHabitats = 64, kTextItemName = 15, kTextCharaName = 29;
 // (block id) -> the row of the part it is made of, 0 for none; the row's record at + 8, u16 + kPartRowItem the item (as kPartItem reads it).
 constexpr uint64_t kBlockPart = M(0xb1d400), kPartRowItem = 6;
+// ---- Daily Checklist (ui/pkp_options_checklist.cpp), game 3.0.0 only ----
+// Challenges: save record (kSaveChallenges) +1 bit 1 = drawn for today (0x6b45d8). (CM, id) -> bit 0: drawn today, and open to play now
+// (table flag 8 needs a Link Play session). (CM, id, -1) -> progress, at most the target; (-, id) -> the target, as the screen compares
+// them (0x10022b4). Table +0x230: row + 8 -> data, u16 +0x12 title id, u8 +0x2d category, 2 = daily.
+constexpr uint8_t kChallengeDrawn = 0x02, kChallengeDaily = 2;
+constexpr uint64_t kChallengeToday = M(0x6b44d0), kChallengeProgress = M(0x6af16c), kChallengeTarget = M(0x6b3d1c);
+constexpr uint64_t kChallengeTable = 0x230, kChallengeTitleId = 0x12, kChallengeCategory = 0x2d;
+// (title id) -> its UTF-8 text with tags; main + kTextSlot -> u8, the slot the game passes to kTextExpand (0xf93e18, 0xf93ee8).
+constexpr uint64_t kChallengeTitle = M(0xb183d4), kTextSlot = M(0x361b660);
+// Shop: save root + kShopStock + entry * 8, bit 2 = drawn as one of today's Today Only goods. (entry, 0, 0) -> bit 0: the shop shows it;
+// (entry) -> how many are left, 99 for goods without a limit.
+constexpr uint64_t kShopStock = 0x6c3918, kShopShown = M(0xf7bd14), kShopGoodsLeft = M(0xf7bff0);
+constexpr uint32_t kShopEntryMax = 0x7ff;
+constexpr uint8_t kShopTodayOnly = 0x04;
+// Stamp rally: save root u8, bit 3 = one runs now (0x6cad5c). kStampCardWriteC only reads: (-, u32* why) -> bit 0: can stamp now;
+// why 3 = stamped today. kStampCurrent: a byte per place on the card, 1..kStampKinds = stamped (0x6cb6a8).
+constexpr uint64_t kStampFlags = 0x75f539;
+constexpr uint8_t kStampRallyOn = 0x08;
+constexpr uint32_t kStampDoneToday = 3, kStampKinds = 24;
 
 }  // namespace nxrt::games::pkp::layout

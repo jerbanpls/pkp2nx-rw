@@ -89,6 +89,8 @@ class GameModsTest(unittest.TestCase):
 
     def test_item_finder(self):
         self.run_program(ROOT / "tests/item_finder.cpp", MODS / "ui/pkp_item_finder.cpp", MODS / "ui/pkp_options_item_finder.cpp")
+    def test_daily_checklist(self):
+        self.run_program(ROOT / "tests/checklist.cpp", MODS / "ui/pkp_options_checklist.cpp", MODS / "ui/pkp_time.cpp", MODS / "pkp_settings.cpp")
 
     def test_options_tabs(self):
         self.run_program(ROOT / "tests/options_tabs.cpp", MODS / "pkp_settings.cpp")

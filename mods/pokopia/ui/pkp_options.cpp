@@ -20,6 +20,7 @@
 #include "ui/pkp_options.h"
 #include "ui/pkp_achievements.h"
 #include "ui/pkp_item_finder.h"
+#include "ui/pkp_checklist.h"
 #include "ui/pkp_options_model.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -574,6 +575,7 @@ void install(const FeatureInstall& in) {
     if (all) tab({"Testing", 17, &testing_tab()});
     if (all && achievements::on()) tab({"Achievements", 18, &achievements_tab()});
     if (all && item_finder::on()) tab({"Item Finder", 19, &item_finder_tab()});
+    if (all && checklist::on()) tab({"Checklist", 19, &checklist_tab()});
     time_tab_base(base);
     in.hooks.add_entry(base + kOpen, &hook_open);
     in.hooks.add_entry(base + kOption, &hook_option);

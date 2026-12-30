@@ -216,6 +216,8 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
 - **Your Own Music:** plays your own files in place of a town's music, in the order of their names. Put
   them in `/switch/pkp2nx/games/pokopia/music/` on the SD card as 16-bit WAV files of up to 48,000 Hz (about
   10 MB a minute). The game's music volume sets theirs too. Events and music players keep the game's music.
+- **Daily Checklist:** today's daily challenges, shop goods, stamp card, Dream Island trip, and event on a tab of
+  its own, from the game's next start. It only reads.
 
 ## Saves
 

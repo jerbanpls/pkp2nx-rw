@@ -81,15 +81,6 @@ bool g_cheated = false;              // a one-time cheat ran since the last pass
 
 uint32_t count_of(int i) { return g_counts[static_cast<size_t>(kRows[i].metric)]; }
 
-// The save root while the player is in their own world, else 0.
-uint64_t own_save() {
-    uint8_t stage = 0;
-    if (!cheats::offline_now() || !guest::read(guest::deref(g_base + layout::kGameState) + layout::kStateStage, stage) ||
-        stage == layout::kStageCloudIsland)
-        return 0;
-    return guest::deref(g_base + layout::kSaveRoot);
-}
-
 // ---- the counts ----
 
 // How many of the records of ids first..last (`stride` bytes each, id 0 at `at`) have a bit of `mask` in their first byte.
@@ -269,6 +260,13 @@ uint32_t progress(int i) { return std::min(count_of(i), kRows[i].goal.target); }
 State state(int i) {
     const int64_t at = g_step.load(std::memory_order_acquire) == Step::Load ? 0 : g_at[i];
     return at > 0 ? State::Earned : at < 0 ? State::NotCounted : State::Open;
+}
+uint64_t own_save() {
+    uint8_t stage = 0;
+    if (!cheats::offline_now() || !guest::read(guest::deref(g_base + layout::kGameState) + layout::kStateStage, stage) ||
+        stage == layout::kStageCloudIsland)
+        return 0;
+    return guest::deref(g_base + layout::kSaveRoot);
 }
 bool play_time(uint32_t* seconds) {
     const uint64_t save = own_save();

@@ -12,6 +12,7 @@
 #include "nxrt/host.h"
 #include "nxrt/log.h"
 #include "ui/pkp_achievements.h"
+#include "ui/pkp_checklist.h"
 #include "ui/pkp_options_model.h"
 
 namespace nxrt {
@@ -56,6 +57,7 @@ PKP_FEATURE(kSkipMoviesFeature)   // Skip Movies (Testing tab)
 PKP_FEATURE(kHideInfoFeature)   // Hide Screen Info (Testing tab)
 PKP_FEATURE(kMinimapFeature)   // Minimap (Testing tab)
 PKP_FEATURE(kAchievementsFeature)   // Achievements (Testing tab)
+PKP_FEATURE(kChecklistFeature)   // Daily Checklist (Testing tab)
 PKP_FEATURE(kGatherFeature)   // Gathering Boost (Testing tab)
 PKP_FEATURE(kPowerUpsFeature)   // Longer Food Power-Ups (Testing tab)
 namespace undo { PKP_FEATURE(kUndoFeature) }   // Undo Last Block (Testing tab)
@@ -85,12 +87,12 @@ const Feature* const kFeatures[] = {
     &kItemEditFeature, &kCraftFeature, &kCraftRangeFeature, &kCheatersChestFeature, &kRescueFeature, &kCheatsFeature,
     &kLinkInteractFeature, &kNetBannerFeature, &kHttpFeature, &skip_build::kSkipBuildFeature,
     &finish_craft::kFinishCraftFeature, &title_continue::kTitleContinueFeature, &text_speed::kTextSpeedFeature,
-    &kWalkSpeedFeature, &day_length::kDayLengthFeature, &kSkipMoviesFeature, &kAutoRunFeature, &kPlayAsFeature, &kHideInfoFeature,
-    &kFreeCraftFeature, &kAchievementsFeature, &kCameraFeature, &kDexTeleportFeature, &kGatherFeature,
-    &legendary::kLegendaryFeature, &kFreeBuildFeature, &kPowerUpsFeature, &resident_finder::kResidentFinderFeature,
-    &kOwnMusicFeature, &kPortalPodFeature, &kMinimapFeature, &kPhotoCameraFeature, &kItemFinderFeature,
-    &kLookAtFeature, &undo::kUndoFeature, &battle::kBattleFeature, &kUsbMouseFeature, &kGameFixesFeature,
-    &kOptionsFeature,
+    &kWalkSpeedFeature, &day_length::kDayLengthFeature, &kSkipMoviesFeature, &kAutoRunFeature, &kPlayAsFeature,
+    &kHideInfoFeature, &kFreeCraftFeature, &kAchievementsFeature, &kCameraFeature, &kDexTeleportFeature,
+    &kGatherFeature, &legendary::kLegendaryFeature, &kFreeBuildFeature, &kPowerUpsFeature,
+    &resident_finder::kResidentFinderFeature, &kOwnMusicFeature, &kPortalPodFeature, &kMinimapFeature,
+    &kPhotoCameraFeature, &kItemFinderFeature, &kLookAtFeature, &undo::kUndoFeature, &battle::kBattleFeature,
+    &kChecklistFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
 };
 constexpr size_t kCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
 
