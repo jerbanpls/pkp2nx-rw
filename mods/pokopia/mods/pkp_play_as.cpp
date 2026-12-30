@@ -13,7 +13,10 @@
 //    place where the game itself turns a player back at once (0x32a5d4).
 //  * A talk or an event turns the player back itself (0x4a2f68), and a new town starts with the human body (0x2b1460).
 // The number is not in the save. One thing about a form is: the move that made it costs power while it lasts (0x32360c), so that is
-// skipped for ours. Most tools need the human body: their button gives it back, and the look returns after a quiet moment.
+// skipped for ours. Most tools need the human body: their button gives it back, and the look returns after a quiet moment, but
+// not while something is in the hand: the change would put it away.
+// A comes first to the game: it offers talks to a resident's body too, and loses the press when the body changes in the same moment (console
+// run on the V1, 2026-12-30). Only when nothing has come of it after kAskFrames does A give the human body back.
 #include "mods/pkp_play_as.h"
 
 #include "core/pkp_guest.h"
@@ -34,16 +37,18 @@ constexpr uint64_t kMayChange = 0x4d8;               // player's virtual: bit 0
 constexpr uint64_t kRequestNumber = 0x10, kRequestScene = 0x16;   // request: u16 number, 0 none; u8 an event holds the form
 constexpr uint64_t kResidentNumber = 0x3bfc, kResidentId = 0x3c68;   // resident: u16 (slot 0x1d0, 0x2ce7dc), u16 (as 0x28ef00 passes it)
 constexpr uint64_t kBody = 0x19d0, kBodyFlags = 0x22, kBuildFlags = 0x2606;   // body complete: flags bit 1 and build flags bit 7
+constexpr uint64_t kHandOut = 0x6927;                // player: u8, food or a material is in the hand (0x305abc)
 constexpr uint16_t kHuman = 1, kIdMax = 0x3ff;       // 0x28efb8
 constexpr uint16_t kOwnForms[] = {kHuman, 0x46, 0x1f, 0x99, 0xce, 0x128};   // those the game gives the player: they come with moves
-constexpr uint64_t kWork = 1ull << 0 | 1ull << 1 | 1ull << 3 | 1ull << 8 | 1ull << 9;   // A, B, Y, ZL, ZR
-constexpr uint32_t kQuiet = 120, kBuildLimit = 300;   // frames
+constexpr uint64_t kAsk = 1ull << 0, kTools = 1ull << 1 | 1ull << 3 | 1ull << 8 | 1ull << 9;   // A; B, Y, ZL, ZR
+constexpr uint32_t kAskFrames = 30, kQuiet = 180, kBuildLimit = 300;   // frames
 
 struct State {
     uint64_t base = 0;
     uint16_t number = 0, id = 0;   // the chosen resident; its motions are ours while number is set
     uint32_t quiet = 0;            // frames without a work button
     uint32_t worn = 0;             // frames in its body
+    uint32_t asked = 0;            // frames since A was pressed in it
     bool back = false;             // the human body is wanted
     bool ready = false, told = false;
 } g;
@@ -86,6 +91,10 @@ void choose(::Ctx* c, uint64_t manager, uint64_t player) {
     }
 }
 
+bool holds(uint64_t player) {
+    return rd<uint8_t>(player + kHandOut) || rd<uint32_t>(player + layout::kPressState) == layout::kPressStatePlacing;
+}
+
 bool complete(uint64_t player) {
     const uint64_t body = rd<uint64_t>(player + kBody);
     return body && rd<uint8_t>(body + kBodyFlags) & 2 && rd<uint8_t>(player + kBuildFlags) & 0x80;
@@ -100,19 +109,21 @@ void frame(::Ctx* c) {
     const uint64_t player = manager ? rd<uint64_t>(manager + layout::kManagerPlayer) : 0;
     if (!player || rd<uint64_t>(player) != g.base + layout::kPlayerVtable) return;
     const bool on = wanted && !(guest::call(c, g.base + layout::kIsOnline, 0) & 1);
-    const bool work = pkp_pad_buttons() & kWork;
-    g.quiet = work ? 0 : g.quiet < kQuiet ? g.quiet + 1 : kQuiet;
+    const uint64_t buttons = pkp_pad_buttons();
+    g.quiet = buttons & (kAsk | kTools) ? 0 : g.quiet < kQuiet ? g.quiet + 1 : kQuiet;
     const uint16_t now = rd<uint16_t>(player + layout::kPlayerForm);
     const uint64_t request = player + layout::kFormRequest;
     const bool busy = rd<uint16_t>(request + kRequestNumber) || rd<uint8_t>(request + kRequestScene);
 
     if (g.number && now == g.number) {
         ++g.worn;
-        g.back |= work || !on;
+        if (g.asked || buttons & kAsk) ++g.asked;
+        g.back |= buttons & kTools || g.asked > kAskFrames || !on;
         if (g.back && !busy && (complete(player) || g.worn >= kBuildLimit)) ask(c, player, kHuman);
         return;
     }
-    g.worn = 0, g.back = false;
+    if (g.worn) g.quiet = 0;   // the quiet time starts with the human body
+    g.worn = g.asked = 0, g.back = false;
     if (now != kHuman || busy) return;
     if (!on) {
         if (g.number) guest::call(c, g.base + kMotionsRelease, packs(), g.id, 1);
@@ -120,7 +131,7 @@ void frame(::Ctx* c) {
         return;
     }
     const uint64_t slots = rd<uint64_t>(player);
-    if (g.quiet < kQuiet || !(guest::call(c, rd<uint64_t>(slots + kMayChange), player) & 1) ||
+    if (g.quiet < kQuiet || holds(player) || !(guest::call(c, rd<uint64_t>(slots + kMayChange), player) & 1) ||
         guest::call(c, rd<uint64_t>(slots + layout::kPlayerInZone), player) & 0xff)
         return;
     if (!g.number) choose(c, manager, player);
