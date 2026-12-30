@@ -83,16 +83,9 @@ const Feature* const kFeatures[] = {
     &finish_craft::kFinishCraftFeature, &title_continue::kTitleContinueFeature, &text_speed::kTextSpeedFeature,
     &kWalkSpeedFeature, &day_length::kDayLengthFeature, &kSkipMoviesFeature, &kAutoRunFeature, &kHideInfoFeature,
     &kFreeCraftFeature, &kAchievementsFeature, &kCameraFeature, &kDexTeleportFeature, &kGatherFeature,
-    &legendary::kLegendaryFeature, &kFreeBuildFeature, &kPowerUpsFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
-    &legendary::kLegendaryFeature, &kFreeBuildFeature, &resident_finder::kResidentFinderFeature,
+    &legendary::kLegendaryFeature, &kFreeBuildFeature, &kPowerUpsFeature, &resident_finder::kResidentFinderFeature,
+    &kOwnMusicFeature, &kPortalPodFeature, &kMinimapFeature, &kPhotoCameraFeature, &kItemFinderFeature,
     &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
-    &legendary::kLegendaryFeature, &kFreeBuildFeature, &kOwnMusicFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
-    &legendary::kLegendaryFeature, &kFreeBuildFeature, &kPortalPodFeature, &kUsbMouseFeature, &kGameFixesFeature,
-    &legendary::kLegendaryFeature, &kFreeBuildFeature, &kMinimapFeature, &kUsbMouseFeature, &kGameFixesFeature,
-    &kOptionsFeature,
-    &legendary::kLegendaryFeature, &kFreeBuildFeature, &kPhotoCameraFeature, &kUsbMouseFeature,
-    &kGameFixesFeature, &kOptionsFeature,
-    &legendary::kLegendaryFeature, &kFreeBuildFeature, &kItemFinderFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
 };
 constexpr size_t kCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
 
