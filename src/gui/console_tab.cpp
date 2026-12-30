@@ -12,6 +12,7 @@
 #include "widgets.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <string>
 #include <vector>
 
@@ -73,8 +74,9 @@ class ConsoleTab : public brls::Box
     void takeAddressApart()
     {
         std::string& host = settings().host;
-        host              = trimmed(host);
-        if (host.rfind("ftp://", 0) == 0)
+        // An address has no spaces; a phone's keyboard adds them, and writes "Ftp://".
+        host.erase(std::remove_if(host.begin(), host.end(), [](unsigned char c) { return std::isspace(c); }), host.end());
+        if (lower(host.substr(0, 6)) == "ftp://")
             host.erase(0, 6);
         while (!host.empty() && host.back() == '/')
             host.pop_back();

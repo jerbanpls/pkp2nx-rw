@@ -12,6 +12,13 @@
 
 using namespace o2n;
 
+std::string gui::lower(std::string text)
+{
+    for (char& c : text)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
 namespace
 {
 
@@ -25,13 +32,6 @@ std::string without(const char* these, const std::string& text)
     if (first == std::string::npos)
         return {};
     return text.substr(first, text.find_last_not_of(these) + 1 - first);
-}
-
-std::string lower(std::string text)
-{
-    for (char& c : text)
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return text;
 }
 
 // File managers copy a path with quotes around it.
@@ -53,7 +53,7 @@ std::string fromWindows(const std::string& path)
     std::smatch found;
     if (std::regex_search(path, found, drive))
     {
-        mount = "/mnt/" + lower(path.substr(0, 1));
+        mount = "/mnt/" + gui::lower(path.substr(0, 1));
         rest  = found.suffix();
     }
     else if (std::regex_search(path, found, share))
@@ -176,7 +176,7 @@ bool looksLikeWsl()
         return true;
     std::string kernel;
     std::ifstream("/proc/sys/kernel/osrelease") >> kernel;
-    return lower(kernel).find("microsoft") != std::string::npos;
+    return gui::lower(kernel).find("microsoft") != std::string::npos;
 }
 } // namespace
 #endif

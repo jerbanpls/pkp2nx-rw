@@ -13,6 +13,8 @@ std::filesystem::path fromUtf8(const std::string& text);
 std::string toUtf8(const std::filesystem::path& path);
 // The text without blanks and line ends around it.
 std::string trimmed(const std::string& text);
+// The text with its plain letters small.
+std::string lower(std::string text);
 
 // Whether this runs under the Windows Subsystem for Linux.
 bool inWsl();
