@@ -75,6 +75,8 @@ You must own the game and supply your own dump. No game data is included.
   them wins. Single player only.
 - **Color Presets and Colorblind Assist (Testing tab, off):** show the world in Vivid, Warm, Cool, or Black
   and White, or move colors apart that look alike to you. Menus and text keep their colors.
+- **Bigger Stacks (Testing tab, off):** one slot holds up to 255 of an item. Before Link Play or playing
+  this save without PKP2NX, turn it off and check that no stack is above 99: the game itself cuts those.
 
 ### Fixed
 

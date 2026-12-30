@@ -270,6 +270,8 @@ test also needs the log steps above.
     the menus. They face each other, trade three hits, and one celebrates. Then both go on with their day.
   - **Color Presets** and **Colorblind Assist** (PKP1.5): try each value outdoors by day, at night,
     and indoors. Only the world changes, not the menus. Set both back: the picture is as before.
+  - **Bigger Stacks** (PKP1.5): use a copy of your save. Put two stacks of 99 together, sort, move the
+    stack to a box and back, save, and restart. Turn it off: it splits into free slots, and no item is lost.
   - **Faster walking** (pre2): try 150% and 200%, walk and run along walls and
     ledges, then set Game's own again.
   - **Text speed** (pre2): try Fast, Faster and Instant in a few talks, including

@@ -59,6 +59,7 @@ enum class Key : uint8_t {
     PlayAs,              // Testing tab: the player looks like the resident that stood nearest
     ColorPreset,         // Color Presets (Testing tab): 0 the game's own, 1 Vivid, 2 Warm, 3 Cool, 4 Black and White
     ColorblindAssist,    // Testing tab: 0 off, or the cone that is missing: 1 red, 2 green, 3 blue
+    BigStacks,           // Testing tab: a slot holds up to 255 of an item
     HideModTabs,         // no Mods, Cheats and Testing tabs in the game's Settings; set outside the game (no row), read at the start
     Vanilla,             // Vanilla Mode: only features marked in_vanilla are installed; set outside the game (no row), read at the start
     Count,

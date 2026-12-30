@@ -64,6 +64,8 @@ class GameModsTest(unittest.TestCase):
         self.run_program(ROOT / "tests/battle.cpp", MODS / "mods/pkp_battle.cpp")
     def test_colors(self):
         self.run_program(ROOT / "tests/colors.cpp", MODS / "mods/pkp_colors.cpp")
+    def test_bigger_stacks(self):
+        self.run_program(ROOT / "tests/big_stacks.cpp", MODS / "mods/pkp_big_stacks.cpp")
 
     def test_mouse_aim(self):
         self.run_program(ROOT / "tests/mouse_aim.cpp", MODS / "input/pkp_usb_mouse.cpp")

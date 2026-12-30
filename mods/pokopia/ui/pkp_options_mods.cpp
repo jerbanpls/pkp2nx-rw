@@ -182,6 +182,7 @@ constexpr Def kTestingDefs[] = {
     {"Gathering Boost", Kind::List, Key::GatheringBoost, Key::Testing, nullptr,
      "Testing cheat. Breaking and picking natural things gives 2, 3, or 5 times as much. Set when you leave Settings. Off in Link Play."},
     {"Free Building", Kind::Bool, Key::FreeBuild, Key::Testing, nullptr, nullptr},
+    {"Bigger Stacks", Kind::Bool, Key::BigStacks, Key::Testing, nullptr, nullptr},
     {"Auto-stack", Kind::Bool, Key::AutoStack, Key::Testing, nullptr, nullptr},
     {"Longer Food Power-Ups", Kind::List, Key::LongPowerUps, Key::Testing, nullptr,
      "Testing cheat. A move powered up by a meal stays so for 2, 3, or 5 times as many uses. Set when you leave Settings. Off in Link Play."},

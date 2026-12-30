@@ -65,6 +65,7 @@ constexpr Row kRows[] = {
     {"play_as", true, 0, 0, 1, true, "Testing: you look like the resident nearest to you when you turn this on. A, B, Y, ZL, or ZR turns you back for a moment. Not in Link Play."},
     {"color_preset", false, 0, 0, 4, true, "Testing: the world's colors (0: the game's own, 1 Vivid, 2 Warm, 3 Cool, 4 Black and White). Single player."},
     {"colorblind_assist", false, 0, 0, 3, true, "Testing: moves colors apart that look alike to you (0 off, 1 red-blind, 2 green-blind, 3 blue-blind). Single player."},
+    {"big_stacks", true, 0, 0, 1, true, "Testing cheat: up to 255 in a slot. Before Link Play or playing without PKP2NX, turn it off with free slots left: big stacks lose items there."},
     {"hide_mod_tabs", true, 0, 0, 1, true, "Hides the Mods, Cheats and Testing tabs. Set in the PKP2NX app; the mods keep their settings."},
     {"vanilla", true, 0, 0, 1, true, "The game with our repairs only: no mods, cheats or tabs. Set in the PKP2NX app; the mods keep their settings."},
 };

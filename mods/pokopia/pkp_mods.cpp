@@ -37,6 +37,7 @@ PKP_FEATURE(kDexTeleportFeature)
 PKP_FEATURE(kPortalPodFeature)
 PKP_FEATURE(kFreeBuildFeature)   // Free Building (Testing tab)
 namespace battle { PKP_FEATURE(kBattleFeature) }   // Resident Battle (Testing tab)
+PKP_FEATURE(kBigStacksFeature)   // Bigger Stacks (Testing tab); keeps the large stacks of a save, always on
 PKP_FEATURE(kCheatsFeature)
 PKP_FEATURE(kOptionsFeature)
 PKP_FEATURE(kLinkInteractFeature)
@@ -94,7 +95,8 @@ const Feature* const kFeatures[] = {
     &kGatherFeature, &legendary::kLegendaryFeature, &kFreeBuildFeature, &kPowerUpsFeature,
     &resident_finder::kResidentFinderFeature, &kOwnMusicFeature, &kPortalPodFeature, &kMinimapFeature,
     &kPhotoCameraFeature, &kItemFinderFeature, &kLookAtFeature, &undo::kUndoFeature, &battle::kBattleFeature,
-    &kChecklistFeature, &kMissingFeature, &kColorsFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
+    &kChecklistFeature, &kMissingFeature, &kColorsFeature, &kBigStacksFeature, &kUsbMouseFeature, &kGameFixesFeature,
+    &kOptionsFeature,
 };
 constexpr size_t kCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
 
