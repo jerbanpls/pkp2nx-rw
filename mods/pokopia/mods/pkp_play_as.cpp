@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+//
+// Play as a Resident (Key::PlayAs, Testing tab): the player takes the look of the resident that stood nearest when it was switched on.
+//
+// The game (main 3.0.0) has one way to change the player's body, used by its own transform moves, and it takes any character number:
+//  * 0x320350 (kFormRequestWrite) files a request at player + 0x3998: + 0x10 the number, + 0x12 the action to start with. The player's
+//    update (0x329ea0) then builds the new body in place (0x320f20) and clears the request (0x321a40). Offline nothing else is asked.
+//  * The body's builder (0x28ef00) loads model, voice, and collision of whatever number the player has now, and counts its uses. The
+//    motions are the one thing it does not load for a player: residents ask for theirs with their own id (0x98d300), so this does too,
+//    waits for them (0x98cf84), and gives them back once (0x98d620). The game keeps those counts from start to end, across towns.
+//  * 0x3205e0 (slot 0x4d8) says if the form may change now: standing or walking, no event, body complete. Slot 0x240 is the kind of
+//    place where the game itself turns a player back at once (0x32a5d4).
+//  * A talk or an event turns the player back itself (0x4a2f68), and a new town starts with the human body (0x2b1460).
+// The number is not in the save. One thing about a form is: the move that made it costs power while it lasts (0x32360c), so that is
+// skipped for ours. Most tools need the human body: their button gives it back, and the look returns after a quiet moment.
+#include "mods/pkp_play_as.h"
+
+#include "core/pkp_guest.h"
+#include "core/pkp_layout.h"
+#include "core/pkp_settings.h"
+#include "nxrt/log.h"
+
+extern "C" uint64_t pkp_pad_buttons(void);
+
+namespace nxrt::games::pkp {
+namespace {
+using guest::rd;
+
+constexpr const char* kTag = "pkp";
+constexpr uint64_t kPowerDrain = M(0x32360c);        // (player, s0 seconds): bit 0: power was taken, so none comes back this frame
+constexpr uint64_t kMotionsRequest = M(0x98d300), kMotionsLoaded = M(0x98cf84), kMotionsRelease = M(0x98d620);   // (packs, resident id)
+constexpr uint64_t kMayChange = 0x4d8;               // player's virtual: bit 0
+constexpr uint64_t kRequestNumber = 0x10, kRequestScene = 0x16;   // request: u16 number, 0 none; u8 an event holds the form
+constexpr uint64_t kResidentNumber = 0x3bfc, kResidentId = 0x3c68;   // resident: u16 (slot 0x1d0, 0x2ce7dc), u16 (as 0x28ef00 passes it)
+constexpr uint64_t kBody = 0x19d0, kBodyFlags = 0x22, kBuildFlags = 0x2606;   // body complete: flags bit 1 and build flags bit 7
+constexpr uint16_t kHuman = 1, kIdMax = 0x3ff;       // 0x28efb8
+constexpr uint16_t kOwnForms[] = {kHuman, 0x46, 0x1f, 0x99, 0xce, 0x128};   // those the game gives the player: they come with moves
+constexpr uint64_t kWork = 1ull << 0 | 1ull << 1 | 1ull << 3 | 1ull << 8 | 1ull << 9;   // A, B, Y, ZL, ZR
+constexpr uint32_t kQuiet = 120, kBuildLimit = 300;   // frames
+
+struct State {
+    uint64_t base = 0;
+    uint16_t number = 0, id = 0;   // the chosen resident; its motions are ours while number is set
+    uint32_t quiet = 0;            // frames without a work button
+    uint32_t worn = 0;             // frames in its body
+    bool back = false;             // the human body is wanted
+    bool ready = false, told = false;
+} g;
+
+uint64_t packs() { return rd<uint64_t>(g.base + layout::kMotionPackMgr) + layout::kMotionPacks; }
+
+void ask(::Ctx* c, uint64_t player, uint16_t number) {
+    const bool human = number == kHuman;
+    const uint64_t sp = guest::scratch(c);
+    for (uint64_t i = 0; i < 3; ++i) guest::wr<uint64_t>(sp + i * 8, 0);
+    // Human: as the game's own return (0x32a874). A resident: no special action, its motions may not have one.
+    guest::call_n<8>(c, g.base + layout::kFormRequestWrite,
+                     {player + layout::kFormRequest, number, human ? 0ull : 1ull, 0, 0, human ? 0ull : layout::kActionGround, 0, 0}, sp);
+    NXLOG_I(kTag, "play as: %s, number %u", human ? "human again" : "resident", number);
+}
+
+void choose(::Ctx* c, uint64_t manager, uint64_t player) {
+    float best = 0;
+    for (uint64_t i = 0; i < layout::kManagerKind2Count; ++i) {
+        const uint64_t r = rd<uint64_t>(manager + layout::kManagerKind2 + i * 8);
+        if (!r) continue;
+        const uint16_t number = rd<uint16_t>(r + kResidentNumber), id = rd<uint16_t>(r + kResidentId);
+        bool fits = number != 0 && number <= layout::kFormMax && id != 0 && id <= kIdMax;
+        for (uint16_t own : kOwnForms) fits &= number != own;
+        if (!fits) continue;
+        float far = 0;
+        for (uint64_t axis = 0; axis < 12; axis += 4) {
+            const float d = rd<float>(r + layout::kPosition + axis) - rd<float>(player + layout::kPosition + axis);
+            far += d * d;
+        }
+        if (g.number && far >= best) continue;
+        best = far, g.number = number, g.id = id;
+    }
+    if (g.number) {
+        guest::call(c, g.base + kMotionsRequest, packs(), g.id);
+        NXLOG_I(kTag, "play as: chose resident %u, number %u", g.id, g.number);
+    } else if (!g.told) {
+        NXLOG_I(kTag, "play as: no resident here");
+        g.told = true;
+    }
+}
+
+bool complete(uint64_t player) {
+    const uint64_t body = rd<uint64_t>(player + kBody);
+    return body && rd<uint8_t>(body + kBodyFlags) & 2 && rd<uint8_t>(player + kBuildFlags) & 0x80;
+}
+
+void frame(::Ctx* c) {
+    if (!g.ready) return;
+    const bool wanted = settings::get_bool(settings::Key::PlayAs) && settings::get_bool(settings::Key::Testing);
+    if (!wanted) g.told = false;
+    if (!wanted && !g.number) return;
+    const uint64_t manager = guest::deref(g.base + layout::kPlayerManager);
+    const uint64_t player = manager ? rd<uint64_t>(manager + layout::kManagerPlayer) : 0;
+    if (!player || rd<uint64_t>(player) != g.base + layout::kPlayerVtable) return;
+    const bool on = wanted && !(guest::call(c, g.base + layout::kIsOnline, 0) & 1);
+    const bool work = pkp_pad_buttons() & kWork;
+    g.quiet = work ? 0 : g.quiet < kQuiet ? g.quiet + 1 : kQuiet;
+    const uint16_t now = rd<uint16_t>(player + layout::kPlayerForm);
+    const uint64_t request = player + layout::kFormRequest;
+    const bool busy = rd<uint16_t>(request + kRequestNumber) || rd<uint8_t>(request + kRequestScene);
+
+    if (g.number && now == g.number) {
+        ++g.worn;
+        g.back |= work || !on;
+        if (g.back && !busy && (complete(player) || g.worn >= kBuildLimit)) ask(c, player, kHuman);
+        return;
+    }
+    g.worn = 0, g.back = false;
+    if (now != kHuman || busy) return;
+    if (!on) {
+        if (g.number) guest::call(c, g.base + kMotionsRelease, packs(), g.id, 1);
+        g.number = 0;
+        return;
+    }
+    const uint64_t slots = rd<uint64_t>(player);
+    if (g.quiet < kQuiet || !(guest::call(c, rd<uint64_t>(slots + kMayChange), player) & 1) ||
+        guest::call(c, rd<uint64_t>(slots + layout::kPlayerInZone), player) & 0xff)
+        return;
+    if (!g.number) choose(c, manager, player);
+    else if (guest::call(c, g.base + kMotionsLoaded, packs(), g.id) & 1) ask(c, player, g.number);
+}
+
+int hook_power(::Ctx* c, uint64_t, void*) {
+    if (!g.number || rd<uint16_t>(c->x[0] + layout::kPlayerForm) != g.number) return 0;
+    c->x[0] = 0;
+    return 1;
+}
+
+// Only on game 3.0.0: the places were not looked up in 2.0.1a.
+void install(const FeatureInstall& in) {
+#if PKP_GAME_BUILD == 300
+    g.base = in.base;
+    g.ready = in.hooks.add_entry(in.base + kPowerDrain, &hook_power) != 0;
+    if (!g.ready) NXLOG_W(kTag, "play as: off, the hook was refused");
+#else
+    (void)in;
+#endif
+}
+
+}  // namespace
+
+const Feature kPlayAsFeature = {.name = "play_as", .install = &install, .game_frame = &frame};
+
+}  // namespace nxrt::games::pkp

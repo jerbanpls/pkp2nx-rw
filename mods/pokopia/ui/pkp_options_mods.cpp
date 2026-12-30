@@ -178,6 +178,7 @@ constexpr Def kTestingDefs[] = {
     {"Faster walking", Kind::Speed, Key::WalkSpeed, Key::Testing, nullptr,
      "Testing. Walk and run faster on the ground: the game's own, or 125 to 200%. Set when you leave Settings. Off in Link Play."},
     {"Auto-Run", Kind::Bool, Key::AutoRun, Key::Testing, nullptr, nullptr},
+    {"Play as a Resident", Kind::Bool, Key::PlayAs, Key::Testing, nullptr, nullptr},
     {"Camera Distance", Kind::Speed, Key::CameraDistance, Key::Testing, nullptr,
      "Testing. The outdoor camera stays farther away: the game's own distance, or 125 to 200%. Set when you leave Settings. Off in Link Play."},
     {"Building Camera", Kind::Bool, Key::BuildingCamera, Key::Testing, nullptr, nullptr},

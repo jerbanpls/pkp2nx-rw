@@ -50,6 +50,7 @@ namespace finish_craft { PKP_FEATURE(kFinishCraftFeature) }
 namespace title_continue { PKP_FEATURE(kTitleContinueFeature) }
 namespace text_speed { PKP_FEATURE(kTextSpeedFeature) }
 PKP_FEATURE(kAutoRunFeature)
+PKP_FEATURE(kPlayAsFeature)   // Play as a Resident (Testing tab)
 namespace day_length { PKP_FEATURE(kDayLengthFeature) }   // Longer days (Testing tab)
 PKP_FEATURE(kSkipMoviesFeature)   // Skip Movies (Testing tab)
 PKP_FEATURE(kHideInfoFeature)   // Hide Screen Info (Testing tab)
@@ -84,7 +85,7 @@ const Feature* const kFeatures[] = {
     &kItemEditFeature, &kCraftFeature, &kCraftRangeFeature, &kCheatersChestFeature, &kRescueFeature, &kCheatsFeature,
     &kLinkInteractFeature, &kNetBannerFeature, &kHttpFeature, &skip_build::kSkipBuildFeature,
     &finish_craft::kFinishCraftFeature, &title_continue::kTitleContinueFeature, &text_speed::kTextSpeedFeature,
-    &kWalkSpeedFeature, &day_length::kDayLengthFeature, &kSkipMoviesFeature, &kAutoRunFeature, &kHideInfoFeature,
+    &kWalkSpeedFeature, &day_length::kDayLengthFeature, &kSkipMoviesFeature, &kAutoRunFeature, &kPlayAsFeature, &kHideInfoFeature,
     &kFreeCraftFeature, &kAchievementsFeature, &kCameraFeature, &kDexTeleportFeature, &kGatherFeature,
     &legendary::kLegendaryFeature, &kFreeBuildFeature, &kPowerUpsFeature, &resident_finder::kResidentFinderFeature,
     &kOwnMusicFeature, &kPortalPodFeature, &kMinimapFeature, &kPhotoCameraFeature, &kItemFinderFeature,

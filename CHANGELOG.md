@@ -33,6 +33,8 @@ You must own the game and supply your own dump. No game data is included.
   you are in.
 - **Skip Movies (Testing tab, off):** skips the two story movies. Each one ends after about a second.
 - **Auto-Run (Testing tab, off):** press the left stick in shortly to keep going forward. Turn with the camera.
+- **Play as a Resident (Testing tab, off):** you look like the resident nearest to you when you turn it on.
+  A, B, Y, ZL, or ZR turns you back for a moment. Nothing about it is saved. Not in Link Play.
 - **Hide Screen Info (Testing tab, off):** hold the left stick in for a second to clear the screen for a
   picture, and again to bring everything back.
 - **Free Crafting (Testing tab, off):** a cheat. Crafting needs no materials and takes none.
