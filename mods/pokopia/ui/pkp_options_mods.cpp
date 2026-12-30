@@ -106,21 +106,17 @@ constexpr int kWeatherHi = 4;                 // 0 (the game's own), then weathe
 constexpr int kHourHi = 24, kHourFirst = 6;   // 0 (the game's own), then 24 hours from 6:00 (the developer's list starts in the morning)
 int hour_of(int pos) { return (pos - 1 + kHourFirst) % 24; }
 constexpr int kSpeedBase = 100, kSpeedStep = 25, kSpeedHi = 4;   // Faster walking, Camera Distance: 100 (the game's own), 125, 150, 175, 200 %
-// A slider over a few fixed values: Longer days (the game's own, then 1.5x, 2x, 3x as long), Gathering Boost, and Longer Food Power-Ups.
-struct List { int values[4]; const char* names[4]; };
-constexpr int kListHi = 3;
-constexpr List kDayList = {{100, 150, 200, 300}, {"Game's own", "1.5x", "2x", "3x"}};
-constexpr List kTimesList = {{1, 2, 3, 5}, {"Off", "2x", "3x", "5x"}};
-const List& list_of(const Def& d) { return d.key == Key::DayLength ? kDayList : kTimesList; }
-// A slider over a few fixed values: Longer days (the game's own, then 1.5x, 2x, 3x as long), Gathering Boost and the colors.
+// A slider over a few fixed values: Longer days (the game's own, then 1.5x, 2x, 3x as long), Gathering Boost, Longer Food
+// Power-Ups, and the colors.
 struct List { int hi; int values[5]; const char* names[5]; };   // hi: the last position
 constexpr List kDayList = {3, {100, 150, 200, 300}, {"Game's own", "1.5x", "2x", "3x"}};
-constexpr List kGatherList = {3, {1, 2, 3, 5}, {"Off", "2x", "3x", "5x"}};
+constexpr List kTimesList = {3, {1, 2, 3, 5}, {"Off", "2x", "3x", "5x"}};
 constexpr List kPresetList = {4, {0, 1, 2, 3, 4}, {"Game's own", "Vivid", "Warm", "Cool", "Black and White"}};
 constexpr List kAssistList = {3, {0, 1, 2, 3}, {"Off", "Red-blind", "Green-blind", "Blue-blind"}};
 const List& list_of(const Def& d) {
     switch (d.key) {
-        case Key::GatheringBoost: return kGatherList;
+        case Key::GatheringBoost:
+        case Key::LongPowerUps: return kTimesList;
         case Key::ColorPreset: return kPresetList;
         case Key::ColorblindAssist: return kAssistList;
         default: return kDayList;
@@ -171,44 +167,71 @@ constexpr Def kCheatDefs[] = {
      "Cheat. Use now skips the build time of buildings already started (materials in, Pokemon there). Game 3.0.0; Link Play: host only."},
     {"Item editor", Kind::Bool, Key::ItemEditor, kAlways, nullptr, nullptr},   // its rows: pkp_options_items.cpp (JoinTab)
 };
-// The Testing tab: the switch, then what it shows; the item editor's add rows follow (JoinTab).
+// The Testing tab: the switch, then what it shows, a page (9 rows) for each theme; the item editor's add rows follow (JoinTab).
 // Building time skip (issue #4), a one-press action, replaced the Y-Y skip (Key::SkipBuild has no row any more); it moved to Cheats in
 // PKP1.4 after a player's report that it works.
 constexpr Def kTestingDefs[] = {
     {"Testing features", Kind::Bool, Key::Testing, kAlways, nullptr, nullptr},
-    {"Finish crafting now", Kind::Action, Key::Count, Key::Testing, &do_finish_crafting,
-     "Testing. Use now finishes every item-making job in progress within a moment. Game 3.0.0; Link Play: host only."},
+    // Items and crafting.
     {"Free Crafting", Kind::Bool, Key::FreeCraft, Key::Testing, nullptr, nullptr},
+    {"Free Building", Kind::Bool, Key::FreeBuild, Key::Testing, nullptr, nullptr},
     {"Gathering Boost", Kind::List, Key::GatheringBoost, Key::Testing, nullptr,
      "Testing cheat. Breaking and picking natural things gives 2, 3, or 5 times as much. Set when you leave Settings. Off in Link Play."},
-    {"Free Building", Kind::Bool, Key::FreeBuild, Key::Testing, nullptr, nullptr},
     {"Bigger Stacks", Kind::Bool, Key::BigStacks, Key::Testing, nullptr, nullptr},
-    {"Auto-stack", Kind::Bool, Key::AutoStack, Key::Testing, nullptr, nullptr},
     {"Longer Food Power-Ups", Kind::List, Key::LongPowerUps, Key::Testing, nullptr,
      "Testing cheat. A move powered up by a meal stays so for 2, 3, or 5 times as many uses. Set when you leave Settings. Off in Link Play."},
-    {"Weather", Kind::Weather, Key::Count, Key::Testing, nullptr,
-     "Testing cheat. Pick a weather (3 is rain; 1, 2 and 4 looked clear so far). Set when you leave Settings, held until Game's own."},
-    {"Text speed", Kind::TextSpeed, Key::TextSpeed, Key::Testing, nullptr,
-     "Testing. Message text appears faster, letter by letter: Fast x2, Faster x4, Instant. Each message still waits for your press."},
-    {"Time of day", Kind::Hour, Key::Count, Key::Testing, nullptr,
-     "Testing cheat. Moves the clock on to that hour (next day if passed). Close Settings, stay on the pause menu: it saves and reloads. Time tab undoes it."},
+    {"Auto-stack", Kind::Bool, Key::AutoStack, Key::Testing, nullptr, nullptr},
+    {"Cheaters Chest", Kind::Bool, Key::CheatersChest, Key::Testing, nullptr, nullptr},
+    {"Bigger Portal Pod", Kind::Bool, Key::PortalPod, Key::Testing, nullptr, nullptr},
+    // The player and time.
+    {"Auto-Run", Kind::Bool, Key::AutoRun, Key::Testing, nullptr, nullptr},
     {"Faster walking", Kind::Speed, Key::WalkSpeed, Key::Testing, nullptr,
      "Testing. Walk and run faster on the ground: the game's own, or 125 to 200%. Set when you leave Settings. Off in Link Play."},
-    {"Auto-Run", Kind::Bool, Key::AutoRun, Key::Testing, nullptr, nullptr},
+    {"Go home when stuck", Kind::Bool, Key::GoHome, Key::Testing, nullptr, nullptr},
+    {"Undo Last Block", Kind::Action, Key::Count, Key::Testing, &do_undo,
+     "Testing. Use now takes back the last block you placed or broke, up to ten. Its item goes to your bag or comes from it."},
+    {"Weather", Kind::Weather, Key::Count, Key::Testing, nullptr,
+     "Testing cheat. Pick a weather (3 is rain; 1, 2 and 4 looked clear so far). Set when you leave Settings, held until Game's own."},
+    {"Time of day", Kind::Hour, Key::Count, Key::Testing, nullptr,
+     "Testing cheat. Moves the clock on to that hour (next day if passed). Close Settings, stay on the pause menu: it saves and reloads. Time tab undoes it."},
+    {"Longer days", Kind::List, Key::DayLength, Key::Testing, nullptr,
+     "Testing. The in-game clock runs slower; days last 1.5x to 3x (builds too). Off keeps the time reached. Off in Link Play."},
+    {"Text speed", Kind::TextSpeed, Key::TextSpeed, Key::Testing, nullptr,
+     "Testing. Message text appears faster, letter by letter: Fast x2, Faster x4, Instant. Each message still waits for your press."},
+    {"Skip Movies", Kind::Bool, Key::SkipMovies, Key::Testing, nullptr, nullptr},
+    // How it looks and sounds.
     {"Play as a Resident", Kind::Bool, Key::PlayAs, Key::Testing, nullptr, nullptr},
+    {"Resident Battle", Kind::Action, Key::Count, Key::Testing, &do_battle,
+     "Testing. Use now starts a friendly match between the two residents nearest to you, within 10 blocks. Close the menus to watch. Off in Link Play."},
     {"Camera Distance", Kind::Speed, Key::CameraDistance, Key::Testing, nullptr,
      "Testing. The outdoor camera stays farther away: the game's own distance, or 125 to 200%. Set when you leave Settings. Off in Link Play."},
     {"Building Camera", Kind::Bool, Key::BuildingCamera, Key::Testing, nullptr, nullptr},
     {"Free Photo Camera", Kind::Bool, Key::PhotoCamera, Key::Testing, nullptr, nullptr},
-    // (PKP1.3-pre2): every real item marked obtained in the item list; none go into the bag (cheats::complete_items).
+    {"Color Presets", Kind::List, Key::ColorPreset, Key::Testing, nullptr,
+     "Testing. The world in other colors: Vivid, Warm, Cool, or Black and White. Menus keep theirs. Set when you leave Settings. Off in Link Play."},
+    {"Colorblind Assist", Kind::List, Key::ColorblindAssist, Key::Testing, nullptr,
+     "Testing. Moves apart colors that look alike to you. Pick the color you see least. Menus stay as they are. Set when you leave Settings. Off in Link Play."},
+    {"Hide Screen Info", Kind::Bool, Key::HideInfo, Key::Testing, nullptr, nullptr},
+    {"Your Own Music", Kind::Bool, Key::OwnMusic, Key::Testing, nullptr, nullptr},
+    // What it tells.
+    {"Minimap", Kind::Bool, Key::Minimap, Key::Testing, nullptr, nullptr},
+    {"Look-At Info", Kind::Bool, Key::LookAt, Key::Testing, nullptr, nullptr},
+    {"Resident Finder", Kind::Bool, Key::ResidentFinder, Key::Testing, nullptr, nullptr},   // on: desc() says where it is
+    {"Pokedex Teleport", Kind::Bool, Key::DexTeleport, Key::Testing, nullptr, nullptr},
+    {"Legendary Tracker", Kind::Bool, Key::LegendaryTracker, Key::Testing, nullptr, nullptr},   // on: desc() is what it found
+    {"Item Finder", Kind::Bool, Key::ItemFinder, Key::Testing, nullptr, nullptr},
+    {"What's Missing", Kind::Bool, Key::Missing, Key::Testing, nullptr, nullptr},
+    {"Daily Checklist", Kind::Bool, Key::Checklist, Key::Testing, nullptr, nullptr},
+    {"Achievements", Kind::Bool, Key::Achievements, Key::Testing, nullptr, nullptr},
+    // Once, with Use now: cheats, marks in the item list and catalogues (issue #4), never items for the bag.
+    {"Finish crafting now", Kind::Action, Key::Count, Key::Testing, &do_finish_crafting,
+     "Testing. Use now finishes every item-making job in progress within a moment. Game 3.0.0; Link Play: host only."},
     {"Complete item list", Kind::Action, Key::Count, Key::Testing, &do_complete_items,
      "Testing cheat. Use now marks every real item as obtained in your item list. Nothing goes into the bag. Shows Done or No change."},
     {"Learn all moves", Kind::Action, Key::Count, Key::Testing, &do_learn_moves,
      "Testing cheat. Use now learns every move ability the game has that you do not know yet. Shows Done or No change. Keep a save backup."},
     {"Max friendship", Kind::Action, Key::Count, Key::Testing, &do_max_friendship,
      "Testing cheat. Use now fills friendship for each Pokemon you have met that is loaded nearby, as the game raises it. Shows Done or No change."},
-    // PKP1.3.2 (issue #4): cheats::unlock_emotes + unlock_photo_styles, and a row per list of the catalogue
-    // (PKP1.3.2 had them in one row, Complete the catalogue).
     {"Unlock emotes and photo styles", Kind::Action, Key::Count, Key::Testing, &do_unlock_emotes_styles,
      "Testing cheat. Use now learns every emote and unlocks every photo frame and filter. Shows Done or No change. Keep a save backup."},
     {"Learn all recipes", Kind::Action, Key::Count, Key::Testing, &do_learn_recipes,
@@ -219,31 +242,6 @@ constexpr Def kTestingDefs[] = {
      "Testing cheat. Use now registers every real habitat. Shows Done or No change. Keep a save backup."},
     {"Complete the cooking list", Kind::Action, Key::Count, Key::Testing, &do_complete_cooking,
      "Testing cheat. Use now marks every real dish as cooked. Shows Done or No change. Keep a save backup."},
-    {"Cheaters Chest", Kind::Bool, Key::CheatersChest, Key::Testing, nullptr, nullptr},
-    {"Bigger Portal Pod", Kind::Bool, Key::PortalPod, Key::Testing, nullptr, nullptr},
-    {"Go home when stuck", Kind::Bool, Key::GoHome, Key::Testing, nullptr, nullptr},
-    {"Skip Movies", Kind::Bool, Key::SkipMovies, Key::Testing, nullptr, nullptr},
-    {"Hide Screen Info", Kind::Bool, Key::HideInfo, Key::Testing, nullptr, nullptr},
-    {"Minimap", Kind::Bool, Key::Minimap, Key::Testing, nullptr, nullptr},
-    {"Look-At Info", Kind::Bool, Key::LookAt, Key::Testing, nullptr, nullptr},
-    {"Pokedex Teleport", Kind::Bool, Key::DexTeleport, Key::Testing, nullptr, nullptr},
-    {"Resident Finder", Kind::Bool, Key::ResidentFinder, Key::Testing, nullptr, nullptr},   // on: desc() says where it is
-    {"Legendary Tracker", Kind::Bool, Key::LegendaryTracker, Key::Testing, nullptr, nullptr},   // on: desc() is what it found
-    {"Your Own Music", Kind::Bool, Key::OwnMusic, Key::Testing, nullptr, nullptr},
-    {"Item Finder", Kind::Bool, Key::ItemFinder, Key::Testing, nullptr, nullptr},
-    {"Resident Battle", Kind::Action, Key::Count, Key::Testing, &do_battle,
-     "Testing. Use now starts a friendly match between the two residents nearest to you, within 10 blocks. Close the menus to watch. Off in Link Play."},
-    {"Color Presets", Kind::List, Key::ColorPreset, Key::Testing, nullptr,
-     "Testing. The world in other colors: Vivid, Warm, Cool, or Black and White. Menus keep theirs. Set when you leave Settings. Off in Link Play."},
-    {"Colorblind Assist", Kind::List, Key::ColorblindAssist, Key::Testing, nullptr,
-     "Testing. Moves apart colors that look alike to you. Pick the color you see least. Menus stay as they are. Set when you leave Settings. Off in Link Play."},
-    {"Achievements", Kind::Bool, Key::Achievements, Key::Testing, nullptr, nullptr},
-    {"Undo Last Block", Kind::Action, Key::Count, Key::Testing, &do_undo,
-     "Testing. Use now takes back the last block you placed or broke, up to ten. Its item goes to your bag or comes from it."},
-    {"Daily Checklist", Kind::Bool, Key::Checklist, Key::Testing, nullptr, nullptr},
-    {"What's Missing", Kind::Bool, Key::Missing, Key::Testing, nullptr, nullptr},
-    {"Longer days", Kind::List, Key::DayLength, Key::Testing, nullptr,
-     "Testing. The in-game clock runs slower; days last 1.5x to 3x (builds too). Off keeps the time reached. Off in Link Play."},
 };
 constexpr int kModDefs = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
 constexpr int kCheatCount = static_cast<int>(sizeof kCheatDefs / sizeof kCheatDefs[0]);
@@ -320,7 +318,7 @@ public:
     }
     const char* label(int i) const override { return slot_def_[i] < 0 ? "Page" : defs_[slot_def_[i]].label; }
     const char* desc(int i) const override {
-        if (slot_def_[i] < 0) return "Move left or right to see the other page. Changes on every page are kept and apply when you leave Settings.";
+        if (slot_def_[i] < 0) return "Move left or right to see the other pages. Changes on every page are kept and apply when you leave Settings.";
         const Def& d = defs_[slot_def_[i]];
         if (d.key == Key::LegendaryTracker && cur[i])
             if (const char* now = legendary::status()) return now;

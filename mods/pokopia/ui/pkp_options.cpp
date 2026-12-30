@@ -131,8 +131,7 @@ struct Tab {
     TabModel* model;        // nullptr: none of our rows
 };
 
-// Filled when the feature installs (the models are functions of their files). Groups 1..4 are the game's; 13 is its Notes: ours 14..19.
-// Filled when the feature installs (the models are functions of their files). Groups 1..4 are the game's; 13 is its Notes: ours 14..20.
+// Filled when the feature installs (the models are functions of their files). Groups 1..4 are the game's; 13 is its Notes: ours 14..21.
 Tab g_tab_list[kMaxTabs];
 int g_tabs = kGameTabs;
 
@@ -577,7 +576,7 @@ void install(const FeatureInstall& in) {
     if (all) tab({"Testing", 17, &testing_tab()});
     if (all && achievements::on()) tab({"Achievements", 18, &achievements_tab()});
     if (all && item_finder::on()) tab({"Item Finder", 19, &item_finder_tab()});
-    if (all && checklist::on()) tab({"Checklist", 19, &checklist_tab()});
+    if (all && checklist::on()) tab({"Checklist", 21, &checklist_tab()});
     if (all && missing::on()) tab({"What's Missing", 20, &missing_tab()});
     time_tab_base(base);
     in.hooks.add_entry(base + kOpen, &hook_open);

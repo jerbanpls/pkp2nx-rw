@@ -27,22 +27,19 @@ constexpr float kRaise = 300.0f / 1080;          // of the screen's height
 
 uint64_t g_base;
 bool g_up;                // the map in the world is ours
-float g_home, g_raised;   // the map's own height, and where we put it
+float g_put, g_by;        // the height we gave it last, and how much of it is ours
 
-// Raises the map, or puts it back. The game may have placed it anew since (a new HUD), so what counts is where it is now.
+// Raises the map, or puts it back. The game's opening writes its own height for some frames, so what counts is where it is now.
 void place(::Ctx* c, uint64_t map, bool up) {
     ::Ctx after;
     const uint64_t xy = guest::call_nf<2, 0>(c, g_base + kPanePosition, {map, 0}, {}, &after);
     float at[3];
     std::memcpy(at, &xy, 8);
     std::memcpy(&at[2], &after.x[1], 4);
-    const bool raised = g_up && std::fabs(at[1] - g_raised) < 1.0f;
+    const bool raised = g_up && std::fabs(at[1] - g_put) < 1.0f;
     if (raised != up) {
-        if (up) {
-            g_home = at[1];
-            g_raised = g_home + kRaise * static_cast<uint32_t>(guest::call(c, g_base + kScreenHeight, 0));
-        }
-        at[1] = up ? g_raised : g_home;
+        if (up) g_by = kRaise * static_cast<uint32_t>(guest::call(c, g_base + kScreenHeight, 0));
+        g_put = at[1] += up ? g_by : -g_by;
         guest::call(c, g_base + kPaneMove, map + layout::kWidgetPlayerArg, 0, reinterpret_cast<uint64_t>(at), 1, 0);
     }
     g_up = up;
@@ -61,11 +58,9 @@ void hook_map_frame(::Ctx* c, uint64_t, void*) {
     if (guest::call(c, g_base + layout::kWidgetPlayer, map + layout::kWidgetPlayerArg) & 0xff) return;   // the second player's
     const bool show = allowed(c), closed = guest::rd<uint32_t>(map + kMapState) == 0;
     if (!g_up && (!show || !closed || guest::rd<uint8_t>(map + kMapWanted))) return;   // the pause menu's map, or none
-    if (closed) {
-        if (g_up != show) NXLOG_I("pkp", "minimap: %s", show ? "on" : "off");
-        place(c, map, show);
-        if (!show) return;
-    }
+    if (closed && g_up != show) NXLOG_I("pkp", "minimap: %s", show ? "on" : "off");
+    if (closed || show) place(c, map, show);
+    if (closed && !show) return;
     guest::wr<uint8_t>(map + kMapWanted, show);
 }
 

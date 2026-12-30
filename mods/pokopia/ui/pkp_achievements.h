@@ -32,9 +32,6 @@ uint64_t own_save();
 // The save's own play time in seconds; false at the title, in Link Play and on Cloud Island.
 bool play_time(uint32_t* seconds);
 
-// The save root while the player is in their own world, else 0.
-uint64_t own_save();
-
 void background();   // the runtime's background thread, about once a second: the file (o2n_mods_background)
 
 }  // namespace achievements

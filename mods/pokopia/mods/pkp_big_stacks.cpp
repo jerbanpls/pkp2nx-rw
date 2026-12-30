@@ -54,6 +54,7 @@ uint32_t g_world;                 // the stage, the session, and the switch of t
 uint32_t g_place, g_slot;         // the look's next slot
 uint32_t g_left;                  // stacks above 99 this look found and could not split
 uint32_t g_said;                  // g_left of the last log line
+bool g_none;                      // a whole look found no such stack: none can come before the world or the switch changes
 
 int hook_limit(::Ctx* c, uint64_t, void*) {
     if (g_high.load(std::memory_order_relaxed) && rd<uint16_t>(c->x[8]) == kNormal) c->x[8] = reinterpret_cast<uint64_t>(&kBig);
@@ -114,7 +115,8 @@ void look(::Ctx* c, uint64_t root, uint32_t n, bool may_split) {
         g_slot = 0;
         if (++g_place < kPlaces) continue;
         g_place = 0;
-        g_high = g_left != 0;
+        g_none = !g_left;
+        g_high = !g_none;
         if (g_left != g_said) NXLOG_I(kTag, "bigger stacks: %u stack(s) above 99 left, the limit is %u", g_left, g_left ? kBig : kNormal);
         g_said = g_left;
         g_left = 0;
@@ -139,10 +141,11 @@ void game_frame(::Ctx* c) {
     g_world = world;
     if (changed) {
         g_high = true;
+        g_none = false;
         g_place = g_slot = g_left = 0;
         NXLOG_I(kTag, "bigger stacks: %s, Link Play %u, stage %u", on ? "on" : "off", session, stage);
     }
-    if (on) return;
+    if (on || g_none) return;
     // A held item: the screen works on a copy of the bag and the box, and writes it back. In Link Play: only the host, before others come.
     const bool may_split = !rd<uint16_t>(g_base + layout::kItemTempFlag) &&
                            (!session || (changed && !(guest::call(c, g_base + layout::kOnline, 0) & 1)));

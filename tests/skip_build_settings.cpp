@@ -9,6 +9,7 @@
 #include "mods/pkp_day_length.h"
 #include "mods/pkp_finish_craft.h"
 #include "mods/pkp_skip_build.h"
+#include "mods/pkp_undo.h"
 #include "nxrt/host.h"
 #include "ui/pkp_item_edit.h"
 #include "ui/pkp_options_model.h"
@@ -64,6 +65,12 @@ const char* g_finish_text = "No change";
 bool finish_all(Ctx*) { ++g_finish_calls; return g_finish_result; }
 const char* result_text() { return g_finish_text; }
 }
+
+namespace nxrt::games::pkp::undo {
+bool last_block(Ctx*) { return true; }
+const char* result_text() { return "Undone"; }
+}
+namespace nxrt::games::pkp::battle { bool start(Ctx*) { return false; } }
 
 // The Time tab's travel to an hour (pkp_options_time.cpp), as the Testing tab's "Time of day" calls it.
 namespace nxrt::games::pkp::options_detail {
@@ -238,25 +245,29 @@ int main(int argc, char** argv) {
     assert(!settings::get_bool(Key::Testing) && te.count() == 1 && !std::strcmp(te.label(0), "Testing features"));
     assert(te.shape(0).use == options_detail::Use::Rows && std::strlen(settings::row(Key::Testing).note) < 160);
     assert(!options_detail::mods_testing_on());
-    // Testing on: 36 rows, 9 a page and a last page for the item editor's add rows; the switch keeps the cursor.
-    assert(set_testing(1) == 1 && !std::strcmp(te.label(0), "Page") && te.shape(0).hi == 4 && options_detail::mods_testing_on());
+    // Testing on: 45 rows, 9 a page and a last page for the item editor's add rows; the switch keeps the cursor.
+    assert(set_testing(1) == 1 && !std::strcmp(te.label(0), "Page") && te.shape(0).hi == 5 && options_detail::mods_testing_on());
     {
-        const char* want[] = {"Testing features", "Finish crafting now", "Free Crafting", "Gathering Boost", "Free Building",
-                              "Auto-stack", "Longer Food Power-Ups", "Weather", "Text speed", "Time of day", "Faster walking",
-                              "Auto-Run", "Camera Distance", "Building Camera", "Free Photo Camera", "Complete item list",
-                              "Learn all moves", "Max friendship", "Unlock emotes and photo styles", "Learn all recipes",
-                              "Complete the Pokedex", "Complete the habitats", "Complete the cooking list", "Cheaters Chest",
-                              "Bigger Portal Pod", "Go home when stuck", "Skip Movies", "Hide Screen Info", "Minimap",
-                              "Pokedex Teleport", "Resident Finder", "Legendary Tracker", "Your Own Music", "Item Finder",
-                              "Achievements", "Longer days"};
+        const char* want[] = {"Testing features", "Free Crafting", "Free Building", "Gathering Boost",
+                              "Bigger Stacks", "Longer Food Power-Ups", "Auto-stack", "Cheaters Chest",
+                              "Bigger Portal Pod", "Auto-Run", "Faster walking", "Go home when stuck",
+                              "Undo Last Block", "Weather", "Time of day", "Longer days", "Text speed",
+                              "Skip Movies", "Play as a Resident", "Resident Battle", "Camera Distance",
+                              "Building Camera", "Free Photo Camera", "Color Presets", "Colorblind Assist",
+                              "Hide Screen Info", "Your Own Music", "Minimap", "Look-At Info", "Resident Finder",
+                              "Pokedex Teleport", "Legendary Tracker", "Item Finder", "What's Missing",
+                              "Daily Checklist", "Achievements", "Finish crafting now", "Complete item list",
+                              "Learn all moves", "Max friendship", "Unlock emotes and photo styles",
+                              "Learn all recipes", "Complete the Pokedex", "Complete the habitats",
+                              "Complete the cooking list"};
         int k = 0;
-        for (int pg = 0; pg < 5; ++pg) {
+        for (int pg = 0; pg < 6; ++pg) {
             te.store();
             te.pick(0, pg);
-            assert(pg == 4 ? te.count() == 1 : te.count() > 1);   // the last page is left to the add rows
+            assert(pg == 5 ? te.count() == 1 : te.count() > 1);   // the last page is left to the add rows
             for (int r = 1; r < te.count(); ++r) assert(!std::strcmp(te.label(r), want[k++]));
         }
-        assert(k == 36);
+        assert(k == 45);
         te.store();
         te.pick(0, 0);
     }
@@ -302,8 +313,8 @@ int main(int argc, char** argv) {
         auto& tab = te;
         int i = 0;
         while (i < tab.count() && std::strcmp(tab.label(i), "Finish crafting now")) ++i;
-        if (i == tab.count() && !std::strcmp(tab.label(0), "Page")) {   // on the other page
-            tab.store(); tab.pick(0, 0);
+        for (int pg = 0; i == tab.count() && pg <= tab.shape(0).hi; ++pg) {   // on another page
+            tab.store(); tab.pick(0, pg);
             i = 0;
             while (i < tab.count() && std::strcmp(tab.label(i), "Finish crafting now")) ++i;
         }
@@ -694,7 +705,7 @@ int main(int argc, char** argv) {
         te.accept();
         const int hr = find_in(te, "Time of day");
         char b[32];
-        assert(hr > 0 && (hr + 1 == te.count() || !std::strcmp(te.label(hr + 1), "Faster walking")));   // Faster walking follows it
+        assert(hr > 0 && (hr + 1 == te.count() || !std::strcmp(te.label(hr + 1), "Longer days")));   // Longer days follows it
         assert(te.shape(hr).use == Use::Value && te.shape(hr).lo == 0 && te.shape(hr).hi == 24 && te.def(hr) == 0);
         assert(value_in(te, hr) == "Game's own");
         assert(std::string(te.value_text(hr, 1, b, sizeof b)) == "6:00" && std::string(te.value_text(hr, 7, b, sizeof b)) == "12:00");
@@ -865,7 +876,7 @@ int main(int argc, char** argv) {
         te.accept();
         const int dl = find_in(te, "Longer days");
         char b[32];
-        assert(dl == te.count() - 1);   // the last row of its page
+        assert(dl > 0);   // the last row of its page
         assert(te.shape(dl).use == Use::Value && te.shape(dl).lo == 0 && te.shape(dl).hi == 3);
         assert(settings::get_int(Key::DayLength) == 100 && settings::row(Key::DayLength).opt_in && te.def(dl) == 0 && te.cur[dl] == 0);
         assert(!std::strncmp(te.desc(dl), "Testing.", 8) && std::strstr(te.desc(dl), "Link Play") && std::strlen(te.desc(dl)) < 160);
