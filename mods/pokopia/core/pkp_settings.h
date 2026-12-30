@@ -50,6 +50,7 @@ enum class Key : uint8_t {
     LongPowerUps,        // Longer Food Power-Ups (Testing tab): a meal's power-up lasts this many times as many uses, 1 = the game's own
     OwnMusic,            // Testing tab: the player's own WAV files in place of a town's music
     PortalPod,           // Testing tab: the Portal Pod has 140 slots
+    Minimap,             // Testing tab: the pause menu's town map is shown in the world too
     HideModTabs,         // no Mods, Cheats and Testing tabs in the game's Settings; set outside the game (no row), read at the start
     Vanilla,             // Vanilla Mode: only features marked in_vanilla are installed; set outside the game (no row), read at the start
     Count,

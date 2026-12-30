@@ -51,6 +51,7 @@ PKP_FEATURE(kAutoRunFeature)
 namespace day_length { PKP_FEATURE(kDayLengthFeature) }   // Longer days (Testing tab)
 PKP_FEATURE(kSkipMoviesFeature)   // Skip Movies (Testing tab)
 PKP_FEATURE(kHideInfoFeature)   // Hide Screen Info (Testing tab)
+PKP_FEATURE(kMinimapFeature)   // Minimap (Testing tab)
 PKP_FEATURE(kAchievementsFeature)   // Achievements (Testing tab)
 PKP_FEATURE(kGatherFeature)   // Gathering Boost (Testing tab)
 PKP_FEATURE(kPowerUpsFeature)   // Longer Food Power-Ups (Testing tab)
@@ -85,6 +86,7 @@ const Feature* const kFeatures[] = {
     &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
     &legendary::kLegendaryFeature, &kFreeBuildFeature, &kOwnMusicFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
     &legendary::kLegendaryFeature, &kFreeBuildFeature, &kPortalPodFeature, &kUsbMouseFeature, &kGameFixesFeature,
+    &legendary::kLegendaryFeature, &kFreeBuildFeature, &kMinimapFeature, &kUsbMouseFeature, &kGameFixesFeature,
     &kOptionsFeature,
 };
 constexpr size_t kCount = sizeof(kFeatures) / sizeof(kFeatures[0]);

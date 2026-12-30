@@ -201,6 +201,7 @@ constexpr Def kTestingDefs[] = {
     {"Go home when stuck", Kind::Bool, Key::GoHome, Key::Testing, nullptr, nullptr},
     {"Skip Movies", Kind::Bool, Key::SkipMovies, Key::Testing, nullptr, nullptr},
     {"Hide Screen Info", Kind::Bool, Key::HideInfo, Key::Testing, nullptr, nullptr},
+    {"Minimap", Kind::Bool, Key::Minimap, Key::Testing, nullptr, nullptr},
     {"Pokedex Teleport", Kind::Bool, Key::DexTeleport, Key::Testing, nullptr, nullptr},
     {"Resident Finder", Kind::Bool, Key::ResidentFinder, Key::Testing, nullptr, nullptr},   // on: desc() says where it is
     {"Legendary Tracker", Kind::Bool, Key::LegendaryTracker, Key::Testing, nullptr, nullptr},   // on: desc() is what it found

@@ -56,6 +56,7 @@ constexpr Row kRows[] = {
     {"long_power_ups", false, 1, 1, 5, true, "Testing cheat: a meal's power-up lasts this many times as many uses of the move (1: the game's own). Single player."},
     {"own_music", true, 0, 0, 1, true, "Testing: plays your own WAV files, from the game's music folder on the SD card, in place of a town's music. Not in Link Play."},
     {"portal_pod", true, 0, 0, 1, true, "Testing: the Portal Pod has 140 slots on seven pages. Off or in Link Play, items on pages 5 to 7 wait in your save."},
+    {"minimap", true, 0, 0, 1, true, "Testing: shows the pause menu's town map on the left while you are outdoors. It hides with the other screen info. Not in Link Play."},
     {"hide_mod_tabs", true, 0, 0, 1, true, "Hides the Mods, Cheats and Testing tabs. Set in the PKP2NX app; the mods keep their settings."},
     {"vanilla", true, 0, 0, 1, true, "The game with our repairs only: no mods, cheats or tabs. Set in the PKP2NX app; the mods keep their settings."},
 };
