@@ -29,8 +29,8 @@ sealed interface Said {
 
 class EngineError(val code: String, message: String) : Exception(message)
 
-/** Runs commands of the same engine that the desktop app uses, with the Python this app brings. */
-class Engine(private val places: Places, private val log: (String) -> Unit) {
+/** Runs commands of the same engine that the desktop app uses, with the Python this app brings. It starts [programs] at once, at most. */
+class Engine(private val places: Places, private val programs: Int, private val log: (String) -> Unit) {
     @Volatile private var running: Process? = null
 
     /** The command's result. Its progress goes to [progress] meanwhile. */
@@ -43,7 +43,7 @@ class Engine(private val places: Places, private val log: (String) -> Unit) {
             "PYTHONHOME" to home.path, "LD_LIBRARY_PATH" to File(home, "lib").path, "PYTHONDONTWRITEBYTECODE" to "1",
             "HOME" to places.files.path, "TMPDIR" to places.scratch.path,
             "O2N_WORK" to places.work.path, "O2N_OUTPUT" to places.output.path,
-            "O2N_JOBS_FILE" to places.jobs.path,
+            "O2N_SHADER_JOBS" to "$programs", "O2N_JOBS_FILE" to places.jobs.path,
         )
         log("> " + command.joinToString(" "))
         var result = JSONObject()

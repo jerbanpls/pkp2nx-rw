@@ -14,8 +14,8 @@ enum class Wait { HEAT, BATTERY }
 data class Condition(val battery: Int, val plugged: Boolean, val celsius: Float, val heat: Int) {
 
     /**
-     * Whether the build has to end for now; [Pace] looks after heat short of that. [now] is what it waits for already: it goes on only when things are clearly better than
-     * where it stopped, so that it does not start and stop all the time.
+     * Whether the build has to end for now; [Pace] looks after heat short of that. [now] is what it waits for already: it goes
+     * on only when things are clearly better than where it stopped, so that it does not start and stop all the time.
      */
     fun wait(now: Wait?): Wait? {
         val least = if (plugged) 10 else 20

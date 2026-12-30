@@ -20,7 +20,7 @@ class Builder(private val context: Context, private val places: Places, private 
     /** What the build waits for by itself, as [watch] saw it last. */
     @Volatile private var waits: Wait? = null
     private val pace = Pace(Runtime.getRuntime().availableProcessors(), SystemClock.elapsedRealtime())
-    private val engine = Engine(places, ::log)
+    private val engine = Engine(places, pace.most, ::log)
     @Volatile private var showing = Phase.Working(Step.TOOLS)
 
     fun log(text: String) = synchronized(places) {
@@ -64,7 +64,7 @@ class Builder(private val context: Context, private val places: Places, private 
     private fun endJob() {
         if (File(places.kit, "external/phone-programs").isFile) {
             try {
-                Engine(places, ::log).run("job-stop", GAME)
+                Engine(places, pace.most, ::log).run("job-stop", GAME)
             } catch (e: Exception) {
                 log("job-stop: $e")
             }

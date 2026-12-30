@@ -11,7 +11,7 @@ import android.os.PowerManager
  * below severe (42.5 C). The engine reads the number from a file (tools/host/o2n_guard.py, O2N_JOBS_FILE).
  */
 class Pace(cores: Int, private var changed: Long) {
-    private val most = (cores * 3 / 8).coerceAtLeast(1)
+    val most = (cores * 3 / 8).coerceAtLeast(1)
     private var before = most
     var allowed = most
         private set
