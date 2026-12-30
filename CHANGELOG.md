@@ -87,6 +87,8 @@ You must own the game and supply your own dump. No game data is included.
 - **USB copies on Windows:** when the Switch takes nothing for 15 seconds, the app now asks you to look
   at the console's USB app. Before, the bar stood still for a minute and a half.
 - **NUP files on Windows:** if a file's path is too long for Windows, the app says so and tells you what to do.
+- **Copying with game version 2.0.1a:** a new shader pack could stop the copy, because it had no replacement
+  for shaders that only 3.0.0 has. The app now skips those.
 
 ## PKP1.4.4
 

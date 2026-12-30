@@ -189,7 +189,14 @@ def check_swap_targets(profile):
     pack = os.path.expanduser(read_profile(profile).get("shader_pack", ""))
     if not os.path.isfile(pack):
         return
-    lacks, _known = missing_swaps(profile, pack)
+    lacks, known = missing_swaps(profile, pack)
+    # The builder leaves these out: other versions of the game have the shader.
+    idle = [new for new, olds in lacks.items() if not any(int(old, 16) in known for old in olds)]
+    for new in idle:
+        del lacks[new]
+    if idle:
+        print("%d shader replacement(s) are for shaders that this version of the game does not have."
+              % len(idle))
     edits = [new for new in lacks if o2n_profile.shader_source(profile, new).endswith(".edit")]
     missing = sorted(set(lacks) - set(edits))
     if edits:

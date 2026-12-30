@@ -80,7 +80,7 @@ class Swap(unittest.TestCase):
 class OldPack(unittest.TestCase):
     """A copy to the console with a pack that lacks a replacement."""
 
-    def check(self, ending):
+    def check(self, ending, has="1" * 16):
         old, new = "1" * 16, "2" * 16
         with tempfile.TemporaryDirectory() as folder:
             def put(name, data):
@@ -88,7 +88,7 @@ class OldPack(unittest.TestCase):
                 with open(os.path.join(folder, name), "wb") as stream:
                     stream.write(data)
             pack = os.path.join(folder, "pack", "shaders.pack")
-            put("pack/shaders.pack", struct.pack("<8sIIQQ", b"O2NSHPK1", 1, 0, int(old, 16), 0))
+            put("pack/shaders.pack", struct.pack("<8sIIQQ", b"O2NSHPK1", 1, 0, int(has, 16), 0))
             put("custom_shaders/" + new + ending, b"")
             put("local.ini", ("shader_pack = %s\n" % pack).encode())
             put("profile.ini", ("name = A\nfolder = a\ntitle_id = 0x0100000000000000\n"
@@ -105,6 +105,9 @@ class OldPack(unittest.TestCase):
     def test_a_shader_of_our_own_may_not(self):
         with self.assertRaises(SystemExit):
             self.check(".glsl")
+
+    def test_one_for_a_shader_that_this_version_of_the_game_lacks(self):
+        self.assertIn("1 shader replacement", self.check(".glsl", has="3" * 16))
 
 
 if __name__ == "__main__":
