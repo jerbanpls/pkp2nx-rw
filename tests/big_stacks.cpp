@@ -18,7 +18,7 @@ namespace pkp = nxrt::games::pkp;
 namespace layout = pkp::layout;
 
 namespace {
-constexpr uint64_t kBase = 0x10000000, kMainSize = 0x3850000, kSaveSize = 0x1493000;
+constexpr uint64_t kBase = 0x1000000000, kMainSize = 0x3850000, kSaveSize = 0x1493000;
 constexpr uint32_t kKeep = 0x80000000;   // a slot word's bit that never moves
 struct Slot {
     uint64_t vtable;

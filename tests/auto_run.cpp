@@ -18,7 +18,7 @@ namespace pkp = nxrt::games::pkp;
 using pkp::settings::Key;
 
 namespace {
-constexpr uint64_t kBase = 0x10000000;
+constexpr uint64_t kBase = 0x1000000000;
 constexpr uint64_t kL3 = 1 << 4, kA = 1 << 0, kB = 1 << 1, kX = 1 << 2, kR = 1 << 7, kZR = 1 << 9, kR3 = 1 << 5;
 nxrt::SiteHookFn g_stick;
 bool g_set = true, g_testing = true, g_online, g_locked;
