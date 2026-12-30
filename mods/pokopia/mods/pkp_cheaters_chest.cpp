@@ -43,13 +43,15 @@ constexpr uint8_t kType = 8, kBigBox = 2;
 constexpr uint16_t kSlots = 120, kFirst = 1170, kPages = 6;   // 20 slots a page
 constexpr uint64_t kPanelType = 0xc1, kParamType = 0xa0, kParamIndex = 0xac;
 
-// Shop table: rows of kRowBytes; per entry eight bytes in the save, +2 what is left to buy, +1 bit 1 bought once.
+// Shop table: rows of kRowBytes; per entry eight bytes in the save, +1 bit 1 bought once, +2 what is left to buy, +6 (u16) the row's stock
+// when the game filled them, kNeverSold for a row without a place in the shop.
 constexpr uint64_t kShopTable = 0x10 + 0x4b * 8, kShopSave = 0x6c3918;
 constexpr uint32_t kEntry = 1794, kPrice = 500, kBoxItem = 2067, kRowBytes = 36;
 constexpr uint8_t kRow[kRowBytes] = {   // as the game's own big storage box (row 1757), in the first town's goods, without a condition
     kPrice & 255, kPrice >> 8, 0, 0, 0xd3, 7, 0, 0, kBoxItem & 255, kBoxItem >> 8, 1, 0, kPrice & 255, kPrice >> 8, 1, 0,
     0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 1, 0, 0, 1, 1, 1, 1, 0};
-constexpr uint16_t kUnusedNumber = 9999;
+constexpr uint16_t kUnusedNumber = 9999, kNeverSold = 0xffff;
+constexpr uint8_t kBoughtOnce = 2;
 constexpr uint64_t kGoodsOpen = 0x17e4a + 10;   // challenge manager: u8, the first town's goods are open
 
 // The third color: bits 26..30 of an item's word, bits 14..18 of a placed part's last word.
@@ -138,7 +140,7 @@ bool find_row(::Ctx* c) {
     return true;
 }
 
-// Twice a second: the shop row follows the switch; on, an entry the save has never seen gets one in stock.
+// Twice a second: the shop row follows the switch; on, an entry the save has never sold gets one in stock.
 void frame(::Ctx* c) {
     if (!g.ready || ++g.tick % 30) return;
     const bool on = active(c);
@@ -152,7 +154,10 @@ void frame(::Ctx* c) {
     const uint64_t root = guest::deref(g.base + layout::kSaveRoot), goods = guest::deref(g.base + layout::kChallengeManager) + kGoodsOpen;
     if (!root || !ok(goods, 1) || !rd<uint8_t>(goods)) return;   // no save is loaded, or the shop is not open yet
     const uint64_t left = root + kShopSave + kEntry * 8;
-    if (rd<uint64_t>(left) == 0) wr<uint8_t>(left + 2, 1);
+    if (rd<uint16_t>(left + 6) != kNeverSold || rd<uint8_t>(left + 1) & kBoughtOnce) return;
+    wr<uint8_t>(left + 2, 1);
+    wr<uint16_t>(left + 6, 1);
+    NXLOG_I(kTag, "one in stock");
 }
 
 void install(const FeatureInstall& in) {

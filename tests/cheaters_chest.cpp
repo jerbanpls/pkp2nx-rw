@@ -122,6 +122,7 @@ int main() {
     at<uint64_t>(objects() + 0x50) = objects() + 0x8000;
     at<uint16_t>(base() + L::kCabinetBases + 4) = 749;
     at<uint64_t>(base() + L::kSaveRoot) = save();
+    at<uint16_t>(left() + 6) = 0xffff;   // as every save has it for a row without a place in the shop
     at<uint64_t>(base() + L::kChallengeManager) = objects() + 0x20000;
 
     pkp::HookSet hooks;
@@ -136,11 +137,14 @@ int main() {
     // On: the entry is for sale, one in stock once the shop is open; a bought entry stays sold out.
     g_on[0] = true;
     frames(pkp::kCheatersChestFeature, 60);
-    assert(at<uint16_t>(row() + 8) == 2067 && at<uint16_t>(row() + 12) == 500 && at<uint64_t>(left()) == 0);
+    assert(at<uint16_t>(row() + 8) == 2067 && at<uint16_t>(row() + 12) == 500 && at<uint8_t>(left() + 2) == 0);
     at<uint8_t>(goods()) = 1;
     frames(pkp::kCheatersChestFeature, 30);
-    assert(at<uint8_t>(left() + 2) == 1);
+    assert(at<uint8_t>(left() + 2) == 1 && at<uint16_t>(left() + 6) == 1);
     at<uint8_t>(left() + 2) = 0, at<uint8_t>(left() + 1) = 2;
+    frames(pkp::kCheatersChestFeature, 60);
+    assert(at<uint8_t>(left() + 2) == 0);
+    at<uint16_t>(left() + 6) = 0xffff;   // the game filled the record again while the mod was off
     frames(pkp::kCheatersChestFeature, 60);
     assert(at<uint8_t>(left() + 2) == 0);
 
