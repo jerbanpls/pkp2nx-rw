@@ -83,12 +83,16 @@ You must own the game and supply your own dump. No game data is included.
 - **Updating the Windows app:** it could stop with "the app did not close" although the app had closed.
   And if a virus scanner held a file for a moment, it could stop halfway and damage the old app. Both are
   fixed. PKP1.4.4 still has the old updater. If the update does not install, close the app, download this
-  version, and extract it over the app's folder.
+  version, and extract it over the app's folder. If you use a
+  portable copy and its `bin` folder has no `portable.txt` any more, first move `data` and `portable.txt`
+  there from `.pkp2nx-previous/bin`.
 - **USB copies on Windows:** when the Switch takes nothing for 15 seconds, the app now asks you to look
   at the console's USB app. Before, the bar stood still for a minute and a half.
 - **NUP files on Windows:** if a file's path is too long for Windows, the app says so and tells you what to do.
 - **Copying with game version 2.0.1a:** a new shader pack could stop the copy, because it had no replacement
   for shaders that only 3.0.0 has. The app now skips those.
+- **Extra Memory on 8 GB consoles:** it stops just before the graphics driver's limit of 4 GB, so the game
+  no longer asks the driver for memory it would refuse.
 
 ## PKP1.4.4
 
