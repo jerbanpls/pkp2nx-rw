@@ -113,6 +113,42 @@ packages are in `.github/workflows/release.yml`.
 - The AppImage remembers its repository on GitHub, by `origin`. If yours is
   elsewhere, name one: `O2N_APPIMAGE_REPO=<owner>/<repo>`.
 
+## The phone app
+
+`android/` is an app for Android 11 and newer on 64-bit ARM phones. It builds the
+shader pack from the player's own dump, with the same engine as the desktop app.
+First what it brings along, then the app itself:
+
+```bash
+ANDROID_NDK_HOME=<the NDK, r27 or newer> ./scripts/build-phone-tools.sh
+ANDROID_HOME=<the Android SDK> gradle -p android :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+```
+
+This needs Java 17 or newer and Gradle 9.7.1. The app is then in
+`android/app/build/outputs/apk/debug/`.
+
+The first script leaves in `external/phone/out/` the compiler, the translator and
+Python, named like libraries because Android starts no other programs of an app,
+and an archive with the engine as git has it at `HEAD`. **Commit before you run
+it**, or your changes to the engine are not in the app.
+
+What the app does with them:
+
+1. It unpacks the archive into its own storage, again for each version of the
+   app, and keeps `games/*/local.ini`.
+2. For each line of `external/phone-programs` it makes a link at the first path
+   to the program named second. The programs' folder changes with every update of
+   the app, so it makes the links at each start.
+3. It copies the dump, without the movies, from the picked folder to its own
+   storage: the tools read files, and Android gives an app only streams of a
+   picked folder.
+4. It runs `tools/engine/o2n_engine.py` and reads the answers as the desktop app
+   does: `dump-root`, `shaders`, `job-watch`, `job-stop`. A finished pack that
+   only lacks replacements of a newer version gets those alone.
+
+`adb shell run-as com.pkp2nx.app cat files/build.log` shows its log, if the app
+is a debug build.
+
 ## If something is missing
 
 | What you see | What helps |

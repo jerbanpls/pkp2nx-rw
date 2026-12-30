@@ -48,7 +48,7 @@ TEXTS = ROOT / "third_party" / "licenses"
 BUILDS = {
     "settings", "settings-switch", "runtime", "gui", "tools", "appimage", "bundled-sdl2",
     "windows-mingw", "windows-switch-tools", "windows-mtp", "windows-ffmpeg", "windows-bundle",
-    "macos-switch-tools", "macos-bundle",
+    "macos-switch-tools", "macos-bundle", "phone",
 }
 WAYLAND = "{wayland}"  # a text made here instead of copied
 

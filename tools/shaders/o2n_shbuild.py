@@ -34,7 +34,7 @@ options:
                     (default: what is free, less what is left to other
                     programs: a quarter of the memory, 2 GiB at least)
   --uam PATH        default external/bin/o2n-uam
-  --xlate PATH      default external/xlate/o2n_xlate.dll
+  --xlate PATH      default external/xlate/o2n_xlate.dll, or o2n_xlate alone
   --maxregs FILE    lines "<key> <registers 16..254>": register limits for uam
   --best-of-two     also build each shader without one translator step and
                     keep the better module
@@ -73,7 +73,7 @@ from o2n_shb_store import NOTE, Store, carry_over  # noqa: E402
 from o2n_shb_swap import build_swaps  # noqa: E402
 from o2n_shb_tools import (CREATE_NO_WINDOW, ROOT, UamChanges, file_hash,  # noqa: E402,F401
                            known_uams, read_uam_record, tool_hashes, uam_path,
-                           uam_reaches, uam_source_id, write_uam_record)
+                           uam_reaches, uam_source_id, write_uam_record, xlate_path)
 from o2n_shb_translate import (finish_translation, load_fails, translate,  # noqa: E402
                                translation_plan)
 

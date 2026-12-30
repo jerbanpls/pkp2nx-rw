@@ -24,6 +24,7 @@ GitHub releases (`.github/workflows/release.yml`); the website is pkp2nx.com.
 | `games/pokopia/` | Game profile: `profile.ini`, `patches/`, `versions/<n>/` asm and patches, `custom_shaders/` | `local.ini` is machine-local, git-ignored |
 | `tools/engine/` | `o2n_fetch.py` and the desktop app's engine scripts | ships with the app |
 | `tools/shaders/`, `tools/lsfg/`, `tools/host/`, `tools/logdrop/` | Shader tools, frame generation, host helpers and tests, private log receiver | |
+| `android/` | Phone app that builds the shader pack (`docs/building.md`, "The phone app") | no permission to go online, no console keys |
 | `scripts/` | Build, pack, release and check scripts (`build.sh`, `pack-game.py`, `sdftp.py`, `check-*`) | |
 | `tests/` | Host tests (Python `unittest`; some build C/C++ sources under sanitizers) | |
 | `third_party/` | Vendored code with licenses (`third_party/licenses/`) | listed in `THIRD_PARTY.md`, `docs/licences.md` |

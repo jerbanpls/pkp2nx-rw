@@ -71,6 +71,11 @@ also has
   the license; `FFmpeg-Windows-sources.txt` says for each library in it where
   the source is
 
+**The phone app** (`android/`): uam and the shader translator as above, python.org's
+Python 3.14 for Android (PSF-2.0) with the libraries built into it, lz4 for
+Python (BSD-3-Clause, BSD-2-Clause), and AndroidX with Kotlin (Apache-2.0). The
+texts are in the app, under **Licenses**.
+
 The server for Cloud Islands, `pkp2nx-cloud-server`, is in none of them. It is
 made from `Raikaru/pokopia-cloud-server`, has a repository of its own
 (GPL-3.0-or-later), and PKP2NX talks to it only over your network.

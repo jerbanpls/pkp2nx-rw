@@ -125,13 +125,13 @@ class Build(unittest.TestCase):
         with open(os.path.join(self.extract, "parts", "0.bin"), "wb") as out:
             out.write(blob)
 
-    def build(self, program=os.path.join(SHADERS, "o2n_shbuild.py"), options=()):
+    def build(self, program=os.path.join(SHADERS, "o2n_shbuild.py"), options=(), xlate="o2n_xlate.dll"):
         d = self.tmp.name
         env = dict(os.environ, PATH=os.path.join(d, "bin") + os.pathsep + os.environ["PATH"])
         return subprocess.run(
             [sys.executable, "-I", program, "--no-profile",
              "-j", "2", *options, "--uam", os.path.join(d, "uam"), "--xlate",
-             os.path.join(d, "bin", "o2n_xlate.dll"), self.extract, self.work],
+             os.path.join(d, "bin", xlate), self.extract, self.work],
             capture_output=True, text=True, env=env)
 
     def load(self, *path):
@@ -281,6 +281,17 @@ elif b"// gs" in data:
     def compiles(self):
         with open(os.path.join(self.tmp.name, "ran")) as stream:
             return len(stream.read())
+
+    def test_translator_without_dotnet(self):
+        for name in ("o2n_xlate.dll", "libcoreclr.so"):
+            os.unlink(os.path.join(self.tmp.name, "bin", name))
+        done = self.build(xlate="o2n_xlate")
+        self.assertIn("all: 3, ok 2, failed 1 (failed.txt)", done.stdout, done.stderr)
+        self.assertIn("0 to translate", self.build(xlate="o2n_xlate").stdout)
+        # Another program is another translator, though no .dll changed.
+        with open(os.path.join(self.tmp.name, "bin", "o2n_xlate"), "a") as out:
+            out.write("# newer\n")
+        self.assertIn("built with another translator", self.build(xlate="o2n_xlate").stdout)
 
 
 class Fold(unittest.TestCase):

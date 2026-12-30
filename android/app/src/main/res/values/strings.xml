@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">PKP2NX</string>
+    <string name="title">Shader Pack Builder</string>
+    <string name="beta">Beta</string>
+    <string name="intro">Pokopia on your Switch needs a shader pack. This app makes it on your phone, from your own copy of the game.</string>
+    <string name="need_title">What You Need</string>
+    <string name="need_game">You must own Pokopia and bring your own dump of it: a folder with exefs and romfs. This app has no game files and cannot get them for you.</string>
+    <string name="need_time">Several hours. Keep the phone on its charger. You can use it meanwhile, turn the screen off, or stop and go on later.</string>
+    <string name="need_room">About 22 GB of free space while it works.</string>
+    <string name="need_rest">Everything else for your Switch, such as the game\'s title, still comes from the PKP2NX app for computers.</string>
+
+    <string name="choose_title">1. Choose Your Dump</string>
+    <string name="choose_text">Pick the folder that has exefs and romfs in it, or the one with base and updates. PKP2NX only reads it, and copies what it needs.</string>
+    <string name="choose">Choose Folder</string>
+    <string name="choose_other">Choose Another Folder</string>
+    <string name="picked">Folder chosen.</string>
+
+    <string name="build_title">2. Build the Pack</string>
+    <string name="build">Build</string>
+    <string name="go_on">Continue</string>
+    <string name="stop">Stop</string>
+    <string name="stopping">Stopping. What is finished is kept.</string>
+    <string name="begun">Not finished yet. Continue goes on from where it stopped.</string>
+    <string name="of_five">Step %1$d of 5</string>
+    <string name="percent">%1$.1f%%</string>
+    <string name="count">%1$,d of %2$,d</string>
+    <string name="step_tools">Getting Ready</string>
+    <string name="step_copy">Copying Your Game Files</string>
+    <string name="step_extract">Looking for Shaders</string>
+    <string name="step_translate">Translating Shaders</string>
+    <string name="step_compile">Compiling Shaders</string>
+    <string name="step_pack">Writing the Pack</string>
+    <string name="step_save">Saving the Pack</string>
+    <string name="waits_heat">Paused: the phone is warm. It goes on by itself when it has cooled down.</string>
+    <string name="waits_battery">Paused: the battery is low. Plug in the charger, and it goes on by itself.</string>
+    <string name="waits_memory">Paused: other apps need the memory. It goes on by itself.</string>
+    <string name="done">Your shader pack is ready.</string>
+    <string name="done_lacking">Your shader pack is ready, but %1$d shaders could not be made. Things may be missing in the picture.</string>
+    <string name="older">This version of the app has new shaders for your pack. Adding them takes minutes, not hours.</string>
+    <string name="add">Add New Shaders</string>
+
+    <string name="save_title">3. Save It to the SD Card</string>
+    <string name="save_text">Put your Switch\'s SD card in the phone or in a card reader, and pick the card. If Android does not allow that, pick the folder named switch on it. The pack goes to:</string>
+    <string name="save_path" translatable="false">/switch/pkp2nx/games/pokopia/</string>
+    <string name="save_other">You can also pick a folder on the phone. The app makes the folder switch in it, and you copy that to the top of the SD card.</string>
+    <string name="save_version">Your Switch must have PKP1.5 or newer. Older versions cannot read this pack.</string>
+    <string name="save">Save the Pack</string>
+    <string name="save_first">Build the pack first.</string>
+    <string name="saved">Saved. Before you take the card out, eject it in Android\'s settings.</string>
+
+    <string name="delete_title">Clean Up</string>
+    <string name="delete_text">Removes the copy of your game files, the work files and the pack from this app. Your own dump and what you saved stay.</string>
+    <string name="delete">Delete Everything</string>
+    <string name="delete_ask">Delete everything this app has made? A new pack would take hours again.</string>
+    <string name="cancel">Cancel</string>
+
+    <string name="problem_folder_gone">The folder with your dump cannot be opened anymore. Choose it again.</string>
+    <string name="problem_no_dump">There is no dump in this folder. Pick the one that has exefs and romfs in it. A single packed file does not work here: extract it first.</string>
+    <string name="problem_wrong_dump">PKP2NX does not know this dump. It needs Pokopia 2.0.1 or 3.0.0, whole and unchanged.</string>
+    <string name="problem_no_room">There is not enough free space on the phone. Make room, then continue.</string>
+    <string name="problem_build">The build stopped. What is finished is kept, so you can continue.</string>
+    <string name="problem_save">The pack could not be saved. Check that the card has room and is not write-protected, then try again.</string>
+    <string name="details">Details: %1$s</string>
+
+    <string name="channel">Building and Saving</string>
+    <string name="notify_done">Your shader pack is ready. Open the app to save it.</string>
+    <string name="notify_open">The build was interrupted. Open the app to continue.</string>
+
+    <string name="privacy">This app cannot go online, and never asks for your console\'s keys.</string>
+    <string name="licenses">Licenses</string>
+    <string name="close">Close</string>
+</resources>

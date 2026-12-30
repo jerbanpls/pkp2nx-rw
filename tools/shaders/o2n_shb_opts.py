@@ -9,7 +9,7 @@ import sys
 
 from o2n_shb_files import die
 from o2n_shb_store import KEY
-from o2n_shb_tools import ROOT, uam_path
+from o2n_shb_tools import ROOT, uam_path, xlate_path
 
 sys.path.insert(0, os.path.join(ROOT, "tools", "host"))
 from o2n_guard import Guard, NoRoom, default_jobs, step_back  # noqa: E402,F401
@@ -112,7 +112,7 @@ class Opts:
         self.no_profile = self.fix_pack = self.second = False
         self.keys, self.images, self.maxregs = [], [], {}
         self.j, self.timeout, self.mem = default_jobs(), 3600, None
-        self.xlate = os.path.join(ROOT, "external", "xlate", "o2n_xlate.dll")
+        self.xlate = xlate_path(ROOT)
         self.label = ""  # put before "translated" and "compiled" in progress lines
         self._parse(argv, usage)
         self._check()

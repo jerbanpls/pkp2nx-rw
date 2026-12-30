@@ -258,7 +258,9 @@ def zstd_python():
 
 
 def translator_has_runtime():
-    """The prebuilt shader translator brings .NET with it."""
+    """The prebuilt shader translator brings .NET with it, or needs none."""
+    if not core.shbuild_mod().xlate_path(core.REPO).endswith(".dll"):
+        return True
     folder = core.repo_path("external", "xlate")
     return any(os.path.isfile(os.path.join(folder, lib))
                for lib in ("libcoreclr.so", "libcoreclr.dylib", "coreclr.dll"))

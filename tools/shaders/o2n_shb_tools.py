@@ -25,10 +25,26 @@ def is_id(value):
     return HEX16.fullmatch(str(value)) is not None
 
 
+def is_assembly(xlate):
+    """Whether the translator is .NET files; if not it is one program that
+    needs no .NET (a phone's, scripts/build-phone-tools.sh)."""
+    return xlate.lower().endswith(".dll")
+
+
+def xlate_path(root):
+    """The checkout's translator; the assembly's place when there is none."""
+    assembly = os.path.join(root, "external", "xlate", "o2n_xlate.dll")
+    program = os.path.splitext(assembly)[0]
+    alone = os.path.isfile(program) and not os.path.isfile(assembly)
+    return program if alone else assembly
+
+
 def xlate_argv(dll):
     """The command that starts the translator: its launcher when it brings
     the runtime with it, else dotnet on the assembly."""
     dll = os.path.abspath(dll)
+    if not is_assembly(dll):
+        return [dll]
     folder = os.path.dirname(dll)
     launcher = os.path.splitext(dll)[0] + (".exe" if os.name == "nt" else "")
     bundled = any(os.path.isfile(os.path.join(folder, mark)) for mark in RUNTIME_MARKS)
@@ -89,6 +105,8 @@ def translator_files(dll):
                 return [source]
     except (OSError, ValueError):
         pass
+    if not is_assembly(dll):
+        return [dll]
     folder = os.path.dirname(source)
     return [os.path.join(folder, n) for n in os.listdir(folder) if n.endswith(".dll")]
 
