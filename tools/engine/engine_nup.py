@@ -15,6 +15,7 @@ import engine_tools as tools
 
 # What helps, for each error code of o2n_nup.py.
 _AGAIN = "Choose the NUP file again."
+WINDOWS_PATH_END = 260
 _ELSEWHERE = "Extract to another folder."
 NUP_FIX = {
     "bad_nup": "The file is damaged or not complete: copy or make it again.",
@@ -97,6 +98,11 @@ def nup_folder_name(nup):
 def _paths(args):
     nup = core.full(args[1])
     if not os.path.isfile(nup):
+        if os.name == "nt" and len(nup) >= WINDOWS_PATH_END:
+            raise core.Failure("no_file", "The full path of this NUP has %d characters. Windows "
+                               "opens it only with fewer than %d." % (len(nup), WINDOWS_PATH_END),
+                               "Move the file to a folder with a short name, for example C:\\Pokopia, "
+                               "and choose it there.")
         kind = "is a folder, not a NUP file" if os.path.isdir(nup) else "is not there"
         raise core.Failure("no_file", "%s %s." % (nup, kind), _AGAIN)
     parent = core.full(args[2]) if len(args) == 3 else os.path.dirname(nup)

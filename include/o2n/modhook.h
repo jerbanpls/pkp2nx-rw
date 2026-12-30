@@ -62,6 +62,10 @@ typedef struct O2nModHost {
        changes settings.ini. `why` goes into the log. False when the log
        writer was busy: call again later. Not on game threads. */
     bool (*force_log)(const char *why);
+    /* Changes `size` bytes of main's read-only data in the load image, before
+       the game starts. False (nothing written) outside that data or when the
+       bytes there are not `was`. */
+    bool (*data)(uint32_t off, const void *was, const void *now, uint32_t size, const char *name);
 } O2nModHost;
 
 uint64_t o2n_boot_sdk_symbol(const char *name);
@@ -84,6 +88,7 @@ bool o2n_mod_encode(uint64_t at_addr, uint32_t insn, uint64_t veneer_addr,
                     uint32_t veneer[O2N_MOD_VENEER_WORDS], uint32_t *at_insn);
 void o2n_mods_set_cloud(const char *host, uint16_t port);
 int o2n_mods_boot(uint8_t *img, uint64_t text_size, uint64_t img_addr,
+                  uint32_t ro_off, uint32_t ro_size,
                   const uint8_t *build_id, const char *game_dir,
                   O2nRewriteTarget *t);
 void o2n_mods_start(void);

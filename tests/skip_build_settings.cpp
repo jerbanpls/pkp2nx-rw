@@ -227,13 +227,13 @@ int main(int argc, char** argv) {
     assert(!settings::get_bool(Key::Testing) && te.count() == 1 && !std::strcmp(te.label(0), "Testing features"));
     assert(te.shape(0).use == options_detail::Use::Rows && std::strlen(settings::row(Key::Testing).note) < 160);
     assert(!options_detail::mods_testing_on());
-    // Testing on: 16 rows, so the tab pages (7 a page, room left for the item editor's 3 add rows) and the switch keeps the cursor.
+    // Testing on: 18 rows, so the tab pages (7 a page, room left for the item editor's 3 add rows) and the switch keeps the cursor.
     assert(set_testing(1) == 1 && !std::strcmp(te.label(0), "Page") && te.shape(0).hi == 2 && options_detail::mods_testing_on());
     {
         const char* want[] = {"Testing features", "Finish crafting now", "Auto-stack", "Weather",
                               "Text speed", "Time of day", "Faster walking", "Complete item list", "Learn all moves", "Max friendship",
                               "Unlock emotes and photo styles", "Learn all recipes", "Complete the Pokedex", "Complete the habitats",
-                              "Complete the cooking list", "Longer days"};
+                              "Complete the cooking list", "Cheaters Chest", "Go home when stuck", "Longer days"};
         int k = 0;
         for (int pg = 0; pg < 3; ++pg) {
             te.store();
@@ -241,7 +241,7 @@ int main(int argc, char** argv) {
             assert(te.count() <= options_detail::kMaxRows - 3);   // the add rows still fit after this page's rows
             for (int r = 1; r < te.count(); ++r) assert(!std::strcmp(te.label(r), want[k++]));
         }
-        assert(k == 16);
+        assert(k == 18);
         te.store();
         te.pick(0, 0);
     }

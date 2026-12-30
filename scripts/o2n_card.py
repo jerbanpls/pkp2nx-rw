@@ -25,7 +25,7 @@ import card_folder
 import card_ftp
 import card_mtp
 import card_winmtp
-from card_core import (RESCUE_APP, RESCUE_DIR, ROOT_NEW, ROOT_OLD,  # noqa: F401
+from card_core import (RESCUE_APP, RESCUE_DIR, ROOT_NEW, ROOT_OLD, WAITING,  # noqa: F401
                        CardError, CardLost, Progress)
 from card_mtp import mtp_card
 from card_winmtp import win_mtp_helper  # noqa: F401 (tools/engine)

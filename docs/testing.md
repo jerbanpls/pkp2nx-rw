@@ -236,6 +236,11 @@ test also needs the log steps above.
     wait a while in the game.
   - **Add an Item:** pick an item you do not have, add a few, then use or place
     one.
+  - **Cheaters Chest** (PKP1.5): buy the extra Storage Box for 500 Life Coins in the
+    shop, place it, and put items on all six pages. Pick it up, place it in another town,
+    and look: the same items are in it. Save, restart, and look again.
+  - **Go home when stuck** (PKP1.5): hold L + R + ZL + ZR for 3 seconds, also with a
+    menu open. You arrive at home in the same town.
   - **Faster walking** (pre2): try 150% and 200%, walk and run along walls and
     ledges, then set Game's own again.
   - **Text speed** (pre2): try Fast, Faster and Instant in a few talks, including

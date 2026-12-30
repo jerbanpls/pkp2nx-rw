@@ -18,13 +18,15 @@ def events(version):
 
 
 class ProfileEvents(unittest.TestCase):
-    def test_the_gift_swap_is_only_in_300(self):
+    def test_the_newer_events_are_only_in_300(self):
         old, new = events(655360), events(720896)
-        self.assertFalse([label for _day, label in old if "Delibird" in label])
+        self.assertFalse([label for _day, label in old if "Delibird" in label or "Swirlix" in label])
         self.assertEqual([label for _day, label in new if "Delibird" in label],
                          ["Delibird's Gift Swap", "Delibird's Gift Swap Part 2"])
         self.assertEqual(new[:len(old)], old)
-        self.assertEqual(len(new), len(old) + 2)
+        self.assertEqual(len(new), len(old) + 7)
+        self.assertIn(("2027-01-17", "Zorua's Hide-and-Sneak Contest (2nd run)"), new)
+        self.assertIn(("2027-01-31", "Swirlix's Sweet Heart Swap"), new)
 
     def test_they_are_in_the_order_of_their_days(self):
         days = [day for day, _label in events(720896)]

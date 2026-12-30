@@ -109,17 +109,17 @@ int main(int argc, char** argv) {
     mods_ini(argv[1], "time_zone = -5\n");
     tab.open(nullptr);
 
-    // Layout: Back to real time, Game clock, Page, then 7 events a page (12: two pages) and on the last page the custom date and the time
+    // Layout: Back to real time, Game clock, Page, then 7 events a page (17: three pages) and on the last page the custom date and the time
     // zone; at most kMaxRows rows on each (the game keeps ids 0x26, 0x27, 0x28 and 0x2b for itself).
-    assert(options_detail::kMaxRows == 10 && tab.shape(row("Page")).hi == 2);
+    assert(options_detail::kMaxRows == 10 && tab.shape(row("Page")).hi == 3);
     int events = 0;
-    for (int page = 0; page < 3; ++page) {
+    for (int page = 0; page < 4; ++page) {
         press("Page", page);
         assert(row("Back to real time") == 0 && row("Game clock") == 1 && row("Page") == 2 && tab.cur[2] == page);
-        assert(tab.count() == (page == 0 ? 10 : page == 1 ? 8 : 9) && !tab.changed());
-        if (page < 2) events += tab.count() - 3;
+        assert(tab.count() == (page < 2 ? 10 : page == 2 ? 6 : 9) && !tab.changed());
+        if (page < 3) events += tab.count() - 3;
     }
-    assert(events == 12 && row("Year") == 3 && row("Minute") == 7 && row("Time zone") == 8);
+    assert(events == 17 && row("Year") == 3 && row("Minute") == 7 && row("Time zone") == 8);
     events_page();
     for (int i = 0; i < tab.count(); ++i) assert(tab.shape(i).use == Use::Rows || tab.shape(i).use == Use::ReadOnly);
     assert(value("Back to real time") == "Already real time" && tab.shape(0).use == Use::ReadOnly);
@@ -137,6 +137,9 @@ int main(int argc, char** argv) {
     // The events, current and next first; "Now" by the local date (the 17th at UTC-5 is inside 11-26 Dec).
     assert(std::string(tab.label(3)) == "Delibird's Gift Swap" && value(3) == "Now");
     assert(std::string(tab.label(4)) == "Delibird's Gift Swap Part 2" && value(4) == "Dec 26 - Jan 10");
+    assert(std::string(tab.label(5)) == "Zorua's Hide-and-Sneak Contest" && value(5) == "Jan 17 - 25");
+    assert(std::string(tab.label(6)) == "Swirlix's Sweet Heart Swap" && value(6) == "Jan 31 - Feb 15");
+    assert(std::string(tab.label(7)) == "Bulbasaur's Jump Rope Contest" && value(7) == "Apr 18 - 26");
     assert(std::strstr(tab.desc(4), "Move to Travel here to pick it") && std::strstr(tab.desc(4), "Dec 26, 2026 to Jan 10, 2027, from 05:00"));
 
     // Picking an event: travel to its first day at 12:00 local, the row says Picked, the clock line and notes say what happens.
@@ -173,10 +176,16 @@ int main(int argc, char** argv) {
     assert(value("Delibird's Gift Swap") == "Now" && value("Delibird's Gift Swap Part 2") != "Now");
     tab.revert();
 
+    // An event of the next year: its first day at 12:00 local, "Now" there.
+    tab.open(nullptr);
+    press("Swirlix's Sweet Heart Swap");
+    assert(value("Game clock") == "Travel to Jan 31, 2027, 12:00");
+    tab.revert();
+
     // An event page change keeps the pick visible state and moves nothing.
     tab.open(nullptr);
     press("Page", 1);
-    assert(value("Page") == "Page 2 of 3" && !tab.changed());
+    assert(value("Page") == "Page 2 of 4" && !tab.changed());
     date_page();
 
     // A time zone change alone converts the shown date, is saved, and never reloads.

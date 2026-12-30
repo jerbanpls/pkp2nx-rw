@@ -53,6 +53,11 @@ class CardProgress:
             CardProgress.last = now
             core.progress("copy", done, self.total, "bytes", self.name)
 
+    def quiet(self):
+        """The console has taken nothing for a while."""
+        core.progress("copy", self.before + self.skip + self.sent, self.total, "bytes",
+                      "%s: %s" % (self.name, core.sdftp().o2n_card.WAITING))
+
 
 def _way_help(way):
     """What helps depends on how the card is reached."""

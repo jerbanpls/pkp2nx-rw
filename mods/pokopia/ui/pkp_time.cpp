@@ -132,7 +132,7 @@ void calendar_of(int64_t posix, int v[6]) {
 
 int parse_events(const char* text, int today, TimeEvent* out, int limit) {
     constexpr int kAll = 64;
-    static_assert(kAll >= 12, "room for the built-in list");
+    static_assert(kAll >= 17, "room for the built-in list");
     TimeEvent all[kAll];   // Switch port: on the caller's stack (about 3 KB)
     int n = 0;
     const char* p = text;
@@ -175,8 +175,9 @@ int parse_events(const char* text, int today, TimeEvent* out, int limit) {
     return keep;
 }
 
-// Dates as the event guides list them (Serebii's event list); each event starts at 5:00 local time on its first day. Bulbasaur's Jump
-// Rope Contest ran twice.
+// Dates as the event guides list them (Serebii's event list); each event starts at 5:00 local time on its first day. Those
+// of 2027 are from the calendar of game version 3.0.0: a contest starts on the third Sunday of its two months, each year. The name of
+// Swirlix's event is ours.
 const char* builtin_events() {
     return "2026-03-10\t2026-03-25\tMore Spores for Hoppip\n"
            "2026-04-01\t2026-04-01\tCopycat Challenge\n"
@@ -189,7 +190,12 @@ const char* builtin_events() {
            "2026-10-17\t2026-11-01\tPumpkaboo's Sweet Surprises\n"
            "2026-11-16\t2026-12-01\tApples to Applin\n"
            "2026-12-11\t2026-12-26\tDelibird's Gift Swap\n"
-           "2026-12-26\t2027-01-10\tDelibird's Gift Swap Part 2\n";
+           "2026-12-26\t2027-01-10\tDelibird's Gift Swap Part 2\n"
+           "2027-01-17\t2027-01-25\tZorua's Hide-and-Sneak Contest\n"
+           "2027-01-31\t2027-02-15\tSwirlix's Sweet Heart Swap\n"
+           "2027-04-18\t2027-04-26\tBulbasaur's Jump Rope Contest\n"
+           "2027-07-18\t2027-07-26\tZorua's Hide-and-Sneak Contest\n"
+           "2027-09-19\t2027-09-27\tBulbasaur's Jump Rope Contest\n";
 }
 
 void event_dates(const TimeEvent& e, int today, char* out, size_t n) {

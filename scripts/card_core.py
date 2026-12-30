@@ -119,6 +119,9 @@ def without_folder(made, folder):
     return {m for m in made if not (m == folder or m.startswith(inside))}
 
 
+WAITING = "waiting for the console. Is its USB app still open?"
+
+
 class Progress:
     """Called with the number of bytes that just went; prints how far the
     copy is, at most once in 30 seconds. `skip` is what an earlier copy had
@@ -147,6 +150,10 @@ class Progress:
         print("    %s: %.0f/%.0f MB, %.1f MB/s, all files %.1f/%.1f GB, ~%d min left" % (
             self.name, here / 1e6, self.size / 1e6, speed, overall / 1e9, self.total / 1e9,
             minutes), flush=True)
+
+    def quiet(self):
+        """The console has taken nothing for a while."""
+        print("    %s: %s" % (self.name, WAITING), flush=True)
 
 
 class Card:

@@ -1280,6 +1280,9 @@ constexpr uint64_t kNaturalTableGot = M(0x35fa640);
 constexpr uint64_t kPartPool = 0x6c050b0, kPartPoolCap = 0x640020, kPartPoolIndex = 0x18;
 constexpr uint64_t kPartRecordsGot = M(0x35fa528), kPartHandlesGot = M(0x35fa520), kPartLayer = 0x6001038, kPartLayerStride = 0xc040;
 constexpr uint64_t kPartAnchor = M(0x8a7c4);
+// kPartHandleAt(pool, chunk, x >> 5, y, z >> 5, x & 31, z & 31) -> the handle at a cell, 0 for none; chunk = u16 of kWorldChunkMap.
+// Record +12 u32: paint (bits 0..8), second color (9..13), third color (14..18).
+constexpr uint64_t kPartHandleAt = M(0x1c49f4);
 // kPartAdd(world, &rec, x2 out u8*, x3 desc (null: the default), w4, x5, x6, x7 out pos u16*, [sp] u8) -> 1 placed. rec (kPartRecBytes):
 // +0 u16 part id, +2/+4/+6 u16 x, y, z, +0xa u8 direction, +0xe..+0x10 the variant bytes, +0x11 flags. The player's placement
 // kPartPlace (0x594da0) calls it at kPartAddFromPlace (its return address) and the part remove kPartRemove (the replaceable parts in the

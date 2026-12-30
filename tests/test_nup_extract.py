@@ -16,6 +16,9 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/host"))
 import o2n_nup as nup  # noqa: E402
 import o2n_nupfile as fmt  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/engine"))
+import engine_core  # noqa: E402
+import engine_nup  # noqa: E402
 
 
 def container(data=b"program"):
@@ -56,6 +59,18 @@ class Extract(unittest.TestCase):
         code, text = self.run_extract(container())
         self.assertEqual(code, 0)
         self.assertIn("wrote 0 of 1 files", text)
+
+    def test_a_path_too_long_for_windows_is_named(self):
+        long = "/" + "a" * 250 + "/game.nup"
+        for system, path, words in (("nt", long, "260"), ("nt", "/gone.nup", "is not there"),
+                                    ("posix", long, "is not there")):
+            with self.subTest(system=system, path=path[-20:]), \
+                    mock.patch.object(engine_nup.core, "full", lambda p: p), \
+                    mock.patch.object(engine_nup.os, "name", system), \
+                    mock.patch.object(engine_nup.os.path, "isfile", lambda p: False), \
+                    self.assertRaises(engine_core.Failure) as raised:
+                engine_nup._paths(["folder", path])
+            self.assertIn(words, str(raised.exception))
 
     def test_refused(self):
         good = container()
