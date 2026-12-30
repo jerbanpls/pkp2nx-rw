@@ -1,4 +1,4 @@
-<!-- i18n source: 50addaaf5f225ea0a89c44cc566540cffd77ccdcf3183f56f80cc5218ee60897 -->
+<!-- i18n source: 51dc4b8ad94004f36acb038b3d289890c0b02b45a705f3fcb7ae4a22c5407c5f -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -70,7 +70,7 @@ Tritt dem NX2NX1-Discord unter [discord.pkp2nx.com](https://discord.pkp2nx.com) 
 
 ### Neue Mods zum Ausprobieren
 
-Alle sind aus, bis du sie im Spiel unter **Settings → Testing** einschaltest. Sie brauchen Spielversion 3.0.0. [Was jede einzelne macht (Englisch)](docs/settings.md).
+Alle sind aus. Öffne im Spiel **Settings → Testing**, schalte **Testing Features** ein und dann die Mods, die du möchtest. Sie brauchen Spielversion 3.0.0. [Was jede einzelne macht (Englisch)](docs/settings.md).
 
 | Wofür | Mods |
 |---|---|
@@ -180,7 +180,7 @@ Alle Änderungen, Fehlerbehebungen und bekannten Probleme stehen im
 
 Die Pläne können sich bis zur Veröffentlichung ändern.
 
-<a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+<a id="updating-to-pkp15"></a><a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
 ## Update auf PKP1.5
 
 Dein Spielstand, deine Einstellungen und deine Shader bleiben erhalten. Sichere zuerst deinen Spielstand: Geh in der PKP2NX-App zu **Saves → Back Up Now**.
@@ -195,7 +195,7 @@ Dein Spielstand, deine Einstellungen und deine Shader bleiben erhalten. Sichere 
 | **PKP1.2.3 oder älter** | <a id="updating-to-pkp13"></a>Mach zuerst einmal die [Schritte für PKP1.3](https://pkp2nx.com/install#update-13). Sie bauen den Titel neu, damit dein Spielstand über 64 MiB wachsen kann. |
 | **Spielversion 2.0.1a** | Aktualisiere die Desktop-App und kopiere das Spiel dann erneut auf die Konsole. Updates auf der Konsole brauchen Spielversion 3.0.0. |
 | **Danach, für das kleinere Paket** | Starte das Spiel einmal auf deiner Switch. Wähle dann in der Desktop-App **Copy and Install**. |
-| **Danach, für alles aus Lighter Shaders** | Wähle in der Desktop-App **See Every Step → Shader Pack → Build Again** und dann **Copy and Install**. Das dauert Minuten. |
+| **Danach, für alles aus Lighter Shaders** | Wähle in der Desktop-App **See Every Step → Shader Pack → Build Again** und dann **Copy and Install**. Mit einem Paket von PKP1.4 oder neuer dauert das Minuten, mit einem älteren länger. |
 | **Neu bei PKP2NX** | Fang mit dem [Schnellstart](#quick-start) an. |
 
 Diese Seite heißt in der App ab PKP1.4.1 **App Settings**, in PKP1.4 **This App** und davor
@@ -347,8 +347,7 @@ Stelle die Zeile **Time zone** im Time-Tab des Mods-Menüs auf die Zeitzone
 deiner Konsole (Spielversion 3.0.0).
 
 **Läuft es im Dock? Auf einer OLED?**
-Im Dock: ja, laut einem Discord-Mitglied, das viele Stunden ohne Fehler im Dock
-spielt. Selbst getestet haben wir das nicht. OLED: Sie hat denselben Chip und
+Im Dock: ja. Wir und ein Discord-Mitglied haben es ohne Probleme ausprobiert. OLED: Sie hat denselben Chip und
 Speicher wie die Switch V2 und sollte gleich laufen; ausprobiert haben wir es noch
 nicht. Wir testen im Handheld-Modus auf Switch V1, V2 und Lite.
 

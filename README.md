@@ -84,8 +84,8 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 
 ### New Mods to Try
 
-All of these are off until you turn them on in the game's **Settings → Testing**. They need game
-version 3.0.0. [What each one does](docs/settings.md).
+All of these are off. In the game, open **Settings → Testing**, turn on **Testing Features**, then turn
+on the ones you want. They need game version 3.0.0. [What each one does](docs/settings.md).
 
 | For | Mods |
 |---|---|
@@ -203,7 +203,7 @@ Your save, settings, and shaders are kept. Back up your save first: in the PKP2N
 | **PKP1.2.3 or older** | <a id="updating-to-pkp13"></a>Follow the [PKP1.3 steps](https://pkp2nx.com/install#update-13) once first. They rebuild the title so that your save can grow past 64 MiB. |
 | **Game version 2.0.1a** | Update the desktop app, then copy the game to the console again. Updates on the console need game version 3.0.0. |
 | **Any of these, for the smaller pack** | Start the game once on your Switch. Then, in the desktop app, select **Copy and Install**. |
-| **Any of these, for all of Lighter Shaders** | In the desktop app, select **See Every Step → Shader Pack → Build Again**, then **Copy and Install**. It takes minutes. |
+| **Any of these, for all of Lighter Shaders** | In the desktop app, select **See Every Step → Shader Pack → Build Again**, then **Copy and Install**. It takes minutes with a pack from PKP1.4 or newer, and longer with an older one. |
 | **New to PKP2NX** | Start with the [Quick Start](#quick-start). |
 
 The app calls this page **App Settings** from PKP1.4.1 on, **This App** in PKP1.4, and **System**
@@ -469,8 +469,7 @@ These pictures come from the apps running on a computer with a test SD card, not
   updates on the console: those need 3.0.0.
 - **Tested on firmware 22.5.0**, on three consoles: a Switch V1 (Erista), a
   Switch V2 and a Switch Lite (both Mariko), all with Atmosphère 1.12.3 on
-  emuMMC. A Discord member reports many hours
-  of docked play without errors; we have not tested docked play ourselves. OLED
+  emuMMC. We and a Discord member have also played docked with no issues. OLED
   and other firmware are untested.
 - **Firmware 19.0.1:** PKP1.3.2 stopped at startup on the one Switch V2 we
   tried, twice out of two. The same console started it after its update to
@@ -530,8 +529,7 @@ Set the **Time zone** row in the Mods menu's Time tab to your console's time
 zone (game version 3.0.0).
 
 **Does it run docked? On an OLED?**
-**Docked:** Yes, going by a report from a Discord member who plays docked for many
-hours without errors. We have not tested it ourselves. **OLED:** It should run like
+**Docked:** Yes. We and a Discord member have both tried it with no issues. **OLED:** It should run like
 the Switch V2, which has the same chip and memory, but we have not tried one. We
 test handheld on a Switch V1, a Switch V2, and a Switch Lite.
 

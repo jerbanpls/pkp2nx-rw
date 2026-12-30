@@ -1,4 +1,4 @@
-<!-- i18n source: 50addaaf5f225ea0a89c44cc566540cffd77ccdcf3183f56f80cc5218ee60897 -->
+<!-- i18n source: 51dc4b8ad94004f36acb038b3d289890c0b02b45a705f3fcb7ae4a22c5407c5f -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -70,7 +70,7 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 
 ### 試せる新しいMod
 
-ゲームの **Settings → Testing** でオンにするまで、すべてオフです。ゲームバージョン3.0.0が必要です。[それぞれの内容（英語）](docs/settings.md)。
+すべて最初はオフです。ゲーム内で **Settings → Testing** を開き、**Testing Features** をオンにしてから、使いたいものをオンにします。ゲームバージョン3.0.0が必要です。[それぞれの内容（英語）](docs/settings.md)。
 
 | 目的 | Mod |
 |---|---|
@@ -166,7 +166,7 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 
 リリースまでに予定が変わることがあります。
 
-<a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+<a id="updating-to-pkp15"></a><a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
 ## PKP1.5 へのアップデート
 
 セーブ、設定、シェーダーはそのまま残ります。先にセーブをバックアップしてください。PKP2NXアプリで **Saves → Back Up Now** を開きます。
@@ -181,7 +181,7 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 | **PKP1.2.3 以前** | <a id="updating-to-pkp13"></a>先に [PKP1.3 の手順](https://pkp2nx.com/install#update-13)を一度行ってください。タイトルをビルドし直して、セーブデータが 64 MiB を超えられるようにします。 |
 | **ゲームのバージョン 2.0.1a** | デスクトップアプリをアップデートしてから、ゲームをもう一度本体にコピーします。本体上でのアップデートには、ゲームのバージョン 3.0.0 が必要です。 |
 | **更新後、小さいパックにするには** | Switchでゲームを一度起動します。その後、デスクトップアプリで **Copy and Install** を選びます。 |
-| **更新後、Lighter Shadersをすべて使うには** | デスクトップアプリで **See Every Step → Shader Pack → Build Again** を選び、次に **Copy and Install** を選びます。数分で終わります。 |
+| **更新後、Lighter Shadersをすべて使うには** | デスクトップアプリで **See Every Step → Shader Pack → Build Again** を選び、次に **Copy and Install** を選びます。PKP1.4以降のパックなら数分で終わり、古いパックではもっと時間がかかります。 |
 | **PKP2NX を初めて使う** | [クイックスタート](#quick-start)から始めてください。 |
 
 このページの名前は、PKP1.4.1 以降のアプリでは **App Settings**、PKP1.4 では **This App**、
@@ -333,8 +333,7 @@ Mods メニューの Time タブにある **Time zone** の行を、本体のタ
 合わせてください（ゲームのバージョン 3.0.0）。
 
 **TV モードで動きますか？ 有機 EL モデルでは？**
-TV モード：はい。長時間 TV モードで遊んでいる Discord メンバーから、エラーは出ていないと
-報告がありました。私たち自身ではテストしていません。有機 EL モデル：Switch V2 とチップと
+TV モード：はい。私たちと Discord メンバーが試し、問題はありませんでした。有機 EL モデル：Switch V2 とチップと
 メモリが同じなので同じように動くはずですが、まだ試していません。私たちは Switch V1、V2、
 Lite の携帯モードでテストしています。
 

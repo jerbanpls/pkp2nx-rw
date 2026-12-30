@@ -1,4 +1,4 @@
-<!-- i18n source: 50addaaf5f225ea0a89c44cc566540cffd77ccdcf3183f56f80cc5218ee60897 -->
+<!-- i18n source: 51dc4b8ad94004f36acb038b3d289890c0b02b45a705f3fcb7ae4a22c5407c5f -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -70,7 +70,7 @@ Entre no Discord NX2NX1 em [discord.pkp2nx.com](https://discord.pkp2nx.com): um 
 
 ### Novos mods para testar
 
-Todos ficam desligados até você ligá-los no jogo em **Settings → Testing**. Eles precisam da versão 3.0.0 do jogo. [O que cada um faz (em inglês)](docs/settings.md).
+Todos começam desligados. No jogo, abra **Settings → Testing**, ligue **Testing Features** e depois os que você quiser. Eles precisam da versão 3.0.0 do jogo. [O que cada um faz (em inglês)](docs/settings.md).
 
 | Para | Mods |
 |---|---|
@@ -179,7 +179,7 @@ Todas as mudanças, correções e problemas conhecidos estão no
 
 Os planos podem mudar antes do lançamento.
 
-<a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+<a id="updating-to-pkp15"></a><a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
 ## Atualizar para o PKP1.5
 
 Seu save, suas configurações e seus shaders são mantidos. Faça backup do save primeiro: no app PKP2NX, vá em **Saves → Back Up Now**.
@@ -194,7 +194,7 @@ Seu save, suas configurações e seus shaders são mantidos. Faça backup do sav
 | **PKP1.2.3 ou anterior** | <a id="updating-to-pkp13"></a>Siga antes, uma vez, os [passos do PKP1.3](https://pkp2nx.com/install#update-13). Eles geram o título de novo para que seu save possa passar de 64 MiB. |
 | **Versão 2.0.1a do jogo** | Atualize o app de desktop e copie o jogo para o console de novo. As atualizações pelo console precisam da versão 3.0.0 do jogo. |
 | **Depois, para o pacote menor** | Inicie o jogo uma vez no Switch. Depois, no app de desktop, escolha **Copy and Install**. |
-| **Depois, para todo o Lighter Shaders** | No app de desktop, escolha **See Every Step → Shader Pack → Build Again** e depois **Copy and Install**. Leva alguns minutos. |
+| **Depois, para todo o Lighter Shaders** | No app de desktop, escolha **See Every Step → Shader Pack → Build Again** e depois **Copy and Install**. Leva alguns minutos com um pacote do PKP1.4 ou mais recente, e mais tempo com um mais antigo. |
 | **Novo no PKP2NX** | Comece pelo [Início rápido](#quick-start). |
 
 O app chama essa página de **App Settings** a partir do PKP1.4.1, de **This App** no PKP1.4 e de
@@ -345,8 +345,7 @@ Ajuste a linha **Time zone** na aba Time do menu Mods para o fuso horário do
 seu console (versão 3.0.0 do jogo).
 
 **Funciona na dock? Num OLED?**
-Na dock: sim, segundo um membro do Discord que joga assim por muitas horas sem erros.
-Nós mesmos não testamos. OLED: tem o mesmo chip e a mesma memória do Switch V2, então
+Na dock: sim. Nós e um membro do Discord testamos sem problemas. OLED: tem o mesmo chip e a mesma memória do Switch V2, então
 deve rodar igual, mas ainda não experimentamos. Testamos no modo portátil num Switch
 V1, num V2 e num Lite.
 

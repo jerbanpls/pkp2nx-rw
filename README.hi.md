@@ -1,4 +1,4 @@
-<!-- i18n source: 50addaaf5f225ea0a89c44cc566540cffd77ccdcf3183f56f80cc5218ee60897 -->
+<!-- i18n source: 51dc4b8ad94004f36acb038b3d289890c0b02b45a705f3fcb7ae4a22c5407c5f -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -69,7 +69,7 @@ NX2NX1 Discord से जुड़ें: [discord.pkp2nx.com](https://discord.p
 
 ### आज़माने के लिए नए मॉड
 
-जब तक आप इन्हें गेम के **Settings → Testing** में चालू नहीं करते, ये सभी बंद रहते हैं। इनके लिए गेम संस्करण 3.0.0 चाहिए। [हर मॉड क्या करता है (अंग्रेज़ी में)](docs/settings.md)।
+ये सभी बंद रहते हैं। गेम में **Settings → Testing** खोलें, **Testing Features** चालू करें, फिर अपनी पसंद के मॉड चालू करें। इनके लिए गेम संस्करण 3.0.0 चाहिए। [हर मॉड क्या करता है (अंग्रेज़ी में)](docs/settings.md)।
 
 | किसके लिए | मॉड |
 |---|---|
@@ -172,7 +172,7 @@ NX2NX1 Discord से जुड़ें: [discord.pkp2nx.com](https://discord.p
 
 रिलीज़ से पहले योजनाएँ बदल सकती हैं।
 
-<a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+<a id="updating-to-pkp15"></a><a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
 ## PKP1.5 पर अपडेट करना
 
 आपका सेव, सेटिंग और शेडर बने रहते हैं। पहले अपने सेव का बैकअप लें: PKP2NX ऐप में **Saves → Back Up Now** पर जाएँ।
@@ -187,7 +187,7 @@ NX2NX1 Discord से जुड़ें: [discord.pkp2nx.com](https://discord.p
 | **PKP1.2.3 या पुराना** | <a id="updating-to-pkp13"></a>पहले एक बार [PKP1.3 के क़दम](https://pkp2nx.com/install#update-13) पूरे करें। इनसे टाइटल फिर से बिल्ड होता है, ताकि आपका सेव 64 MiB से आगे बढ़ सके। |
 | **गेम वर्शन 2.0.1a** | डेस्कटॉप ऐप अपडेट करें, फिर गेम को दोबारा कंसोल पर कॉपी करें। कंसोल पर अपडेट के लिए गेम वर्शन 3.0.0 चाहिए। |
 | **इसके बाद, छोटे पैक के लिए** | अपने Switch पर गेम एक बार शुरू करें। फिर डेस्कटॉप ऐप में **Copy and Install** चुनें। |
-| **इसके बाद, पूरे Lighter Shaders के लिए** | डेस्कटॉप ऐप में **See Every Step → Shader Pack → Build Again** चुनें, फिर **Copy and Install**। इसमें कुछ मिनट लगते हैं। |
+| **इसके बाद, पूरे Lighter Shaders के लिए** | डेस्कटॉप ऐप में **See Every Step → Shader Pack → Build Again** चुनें, फिर **Copy and Install**। PKP1.4 या नए पैक के साथ कुछ मिनट लगते हैं, पुराने पैक के साथ ज़्यादा समय। |
 | **PKP2NX पहली बार** | [क्विक स्टार्ट](#quick-start) से शुरू करें। |
 
 ऐप में इस पेज का नाम PKP1.4.1 से **App Settings** है, PKP1.4 में **This App** था और उससे पहले
@@ -333,8 +333,7 @@ Mods मेन्यू के Time टैब में **Time zone** वाल�
 ज़ोन पर सेट करें (गेम वर्शन 3.0.0)।
 
 **क्या यह डॉक में चलता है? OLED पर?**
-डॉक: हाँ, Discord के एक सदस्य के अनुसार, जो डॉक में कई घंटे बिना किसी एरर के खेलते हैं।
-हमने इसे खुद टेस्ट नहीं किया है। OLED: इसमें Switch V2 जैसी ही चिप और मेमोरी है, इसलिए
+डॉक: हाँ। हमने और Discord के एक सदस्य ने इसे बिना किसी समस्या के आज़माया है। OLED: इसमें Switch V2 जैसी ही चिप और मेमोरी है, इसलिए
 इसे वैसे ही चलना चाहिए, पर हमने अभी इसे आज़माया नहीं है। हम Switch V1, V2 और Lite पर
 हैंडहेल्ड मोड में टेस्ट करते हैं।
 

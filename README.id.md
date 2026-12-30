@@ -1,4 +1,4 @@
-<!-- i18n source: 50addaaf5f225ea0a89c44cc566540cffd77ccdcf3183f56f80cc5218ee60897 -->
+<!-- i18n source: 51dc4b8ad94004f36acb038b3d289890c0b02b45a705f3fcb7ae4a22c5407c5f -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -70,7 +70,7 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
 
 ### Mod Baru untuk Dicoba
 
-Semuanya nonaktif sampai kamu mengaktifkannya di **Settings → Testing** di dalam game. Mod ini memerlukan versi game 3.0.0. [Fungsi masing-masing (bahasa Inggris)](docs/settings.md).
+Semuanya nonaktif. Di dalam game, buka **Settings → Testing**, aktifkan **Testing Features**, lalu mod yang kamu mau. Mod ini memerlukan versi game 3.0.0. [Fungsi masing-masing (bahasa Inggris)](docs/settings.md).
 
 | Untuk | Mod |
 |---|---|
@@ -180,7 +180,7 @@ Semua perubahan, perbaikan, dan masalah yang diketahui ada di [changelog](CHANGE
 
 Rencana dapat berubah sebelum rilis.
 
-<a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+<a id="updating-to-pkp15"></a><a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
 ## Memperbarui ke PKP1.5
 
 Data simpanan, pengaturan, dan shadermu tetap ada. Cadangkan data simpananmu dulu: di aplikasi PKP2NX, buka **Saves → Back Up Now**.
@@ -195,7 +195,7 @@ Data simpanan, pengaturan, dan shadermu tetap ada. Cadangkan data simpananmu dul
 | **PKP1.2.3 atau lebih lama** | <a id="updating-to-pkp13"></a>Ikuti dulu [langkah PKP1.3](https://pkp2nx.com/install#update-13) sekali. Langkah itu mem-build ulang title agar save-mu bisa melewati 64 MiB. |
 | **Versi game 2.0.1a** | Perbarui aplikasi desktop, lalu salin lagi game ke konsol. Pembaruan langsung dari konsol memerlukan versi game 3.0.0. |
 | **Setelah itu, untuk paket yang lebih kecil** | Jalankan game sekali di Switch kamu. Lalu, di aplikasi desktop, pilih **Copy and Install**. |
-| **Setelah itu, untuk seluruh Lighter Shaders** | Di aplikasi desktop, pilih **See Every Step → Shader Pack → Build Again**, lalu **Copy and Install**. Perlu beberapa menit. |
+| **Setelah itu, untuk seluruh Lighter Shaders** | Di aplikasi desktop, pilih **See Every Step → Shader Pack → Build Again**, lalu **Copy and Install**. Perlu beberapa menit dengan paket dari PKP1.4 atau lebih baru, dan lebih lama dengan paket yang lebih lama. |
 | **Baru memakai PKP2NX** | Mulai dari [Mulai cepat](#quick-start). |
 
 Aplikasi menamai halaman ini **App Settings** mulai PKP1.4.1, **This App** di PKP1.4, dan **System**
@@ -344,8 +344,7 @@ Atur baris **Time zone** di tab Time pada menu Mods ke zona waktu konsolmu
 (versi game 3.0.0).
 
 **Apakah jalan saat di-dock? Di OLED?**
-Di dock: ya, menurut seorang anggota Discord yang bermain berjam-jam di dock tanpa
-error. Kami sendiri belum mengujinya. OLED: chip dan memorinya sama dengan Switch V2,
+Di dock: ya. Kami dan seorang anggota Discord sudah mencobanya tanpa masalah. OLED: chip dan memorinya sama dengan Switch V2,
 jadi seharusnya berjalan sama, tetapi kami belum mencobanya. Kami menguji dalam mode
 genggam di Switch V1, V2, dan Lite.
 

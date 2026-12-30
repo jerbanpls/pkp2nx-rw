@@ -1,4 +1,4 @@
-<!-- i18n source: 50addaaf5f225ea0a89c44cc566540cffd77ccdcf3183f56f80cc5218ee60897 -->
+<!-- i18n source: 51dc4b8ad94004f36acb038b3d289890c0b02b45a705f3fcb7ae4a22c5407c5f -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -68,7 +68,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
 
 ### 可以试用的新模组
 
-在你于游戏的 **Settings → Testing** 中开启之前，它们全部关闭。它们需要游戏版本 3.0.0。[每个模组的作用（英文）](docs/settings.md)。
+它们默认全部关闭。在游戏中打开 **Settings → Testing**，先开启 **Testing Features**，再开启你想要的模组。它们需要游戏版本 3.0.0。[每个模组的作用（英文）](docs/settings.md)。
 
 | 用途 | 模组 |
 |---|---|
@@ -151,7 +151,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
 
 发布前计划可能会有变化。
 
-<a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+<a id="updating-to-pkp15"></a><a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
 ## 更新到 PKP1.5
 
 你的存档、设置和着色器都会保留。请先备份存档：在 PKP2NX 应用中，进入 **Saves → Back Up Now**。
@@ -166,7 +166,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
 | **PKP1.2.3 或更早版本** | <a id="updating-to-pkp13"></a>请先按 [PKP1.3 的步骤](https://pkp2nx.com/install#update-13)操作一次。这些步骤会重新构建标题，让你的存档能超过 64 MiB。 |
 | **游戏版本 2.0.1a** | 更新桌面应用，然后把游戏重新复制到主机。在主机上直接更新需要游戏版本 3.0.0。 |
 | **更新之后，想要更小的包** | 在 Switch 上启动一次游戏。然后在桌面应用中选择 **Copy and Install**。 |
-| **更新之后，想要完整的 Lighter Shaders** | 在桌面应用中选择 **See Every Step → Shader Pack → Build Again**，然后选择 **Copy and Install**。只需几分钟。 |
+| **更新之后，想要完整的 Lighter Shaders** | 在桌面应用中选择 **See Every Step → Shader Pack → Build Again**，然后选择 **Copy and Install**。使用 PKP1.4 或更新版本的包只需几分钟，更旧的包需要更长时间。 |
 | **第一次使用 PKP2NX** | 从[快速开始](#quick-start)开始。 |
 
 这个页面在 PKP1.4.1 及之后的应用中叫 **App Settings**，在 PKP1.4 中叫 **This App**，更早的版本中叫 **System**。
@@ -304,7 +304,7 @@ SD 卡上缺少游戏文件时，Switch 会提示你：在桌面应用中再次�
 把 Mods 菜单 Time 标签页中的 **Time zone** 一行设为你主机的时区（游戏版本 3.0.0）。
 
 **能在底座模式下运行吗？OLED 版呢？**
-底座模式：可以。一位 Discord 成员反馈，长时间在底座模式下游玩没有出现错误；我们自己还没有测试。OLED：芯片和内存与 Switch V2 相同，运行情况应该一样，但我们还没有试过。我们在 Switch V1、V2 和 Lite 的掌机模式下测试。
+底座模式：可以。我们和一位 Discord 成员都试过，没有问题。OLED：芯片和内存与 Switch V2 相同，运行情况应该一样，但我们还没有试过。我们在 Switch V1、V2 和 Lite 的掌机模式下测试。
 
 **原版系统能用吗？**
 不能。游戏以未签名的 NSP 安装，需要带签名补丁的 Atmosphère。

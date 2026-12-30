@@ -1,4 +1,4 @@
-<!-- i18n source: 50addaaf5f225ea0a89c44cc566540cffd77ccdcf3183f56f80cc5218ee60897 -->
+<!-- i18n source: 51dc4b8ad94004f36acb038b3d289890c0b02b45a705f3fcb7ae4a22c5407c5f -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -70,7 +70,7 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 
 ### 사용해 볼 새 모드
 
-게임의 **Settings → Testing**에서 켜기 전까지 모두 꺼져 있습니다. 게임 버전 3.0.0이 필요합니다. [각 모드의 기능(영어)](docs/settings.md).
+모두 꺼져 있습니다. 게임에서 **Settings → Testing**을 열고 **Testing Features**를 켠 다음 원하는 모드를 켜세요. 게임 버전 3.0.0이 필요합니다. [각 모드의 기능(영어)](docs/settings.md).
 
 | 용도 | 모드 |
 |---|---|
@@ -111,7 +111,7 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
   더 선명해 보입니다. 윤곽이 가장 또렷한 **SGSR 1**과 **Catmull-Rom**입니다. **Bilinear +
   Sharpening**은 이제 실제로 화면을 선명하게 합니다.
   [속도와 사용 방법](docs/settings.md#upscaling)(영어).
-- **완전한 세이브 편집기**: **PokoHexNX (Beta)**가 이제 **Extras**와 **Saves**에 있습니다. 가방, 주민,
+- **완전한 세이브 편집기**: **PokoHexNX**(Beta)가 이제 **Extras**와 **Saves**에 있습니다. 가방, 주민,
   기술, 업그레이드, 컬렉션을 바꿀 수 있고 모든 변경은 되돌릴 수 있습니다. 먼저 세이브를
   백업하며, 변경한 내용을 게임에 대신 넣어 줄 수도 있습니다.
 - **더 알기 쉬운 이름**: **Picture**는 이제 **Graphics Settings**, **This App**은 **App Settings**,
@@ -161,7 +161,7 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 
 출시 전에 계획이 바뀔 수 있습니다.
 
-<a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+<a id="updating-to-pkp15"></a><a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
 ## PKP1.5로 업데이트
 
 세이브, 설정, 셰이더는 그대로 유지됩니다. 먼저 세이브를 백업하세요. PKP2NX 앱에서 **Saves → Back Up Now**로 이동합니다.
@@ -176,7 +176,7 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 | **PKP1.2.3 이하** | <a id="updating-to-pkp13"></a>먼저 [PKP1.3 단계](https://pkp2nx.com/install#update-13)를 한 번 진행하세요. 세이브가 64 MiB를 넘을 수 있도록 타이틀을 다시 빌드하는 단계입니다. |
 | **게임 버전 2.0.1a** | 데스크톱 앱을 업데이트한 다음 게임을 본체에 다시 복사합니다. 본체에서 하는 업데이트에는 게임 버전 3.0.0이 필요합니다. |
 | **업데이트 후, 더 작은 팩을 쓰려면** | Switch에서 게임을 한 번 시작하세요. 그런 다음 데스크톱 앱에서 **Copy and Install**을 선택하세요. |
-| **업데이트 후, Lighter Shaders를 모두 쓰려면** | 데스크톱 앱에서 **See Every Step → Shader Pack → Build Again**을 선택한 다음 **Copy and Install**을 선택하세요. 몇 분이면 됩니다. |
+| **업데이트 후, Lighter Shaders를 모두 쓰려면** | 데스크톱 앱에서 **See Every Step → Shader Pack → Build Again**을 선택한 다음 **Copy and Install**을 선택하세요. PKP1.4 이상에서 만든 팩은 몇 분이면 되고, 더 오래된 팩은 더 오래 걸립니다. |
 | **PKP2NX가 처음인 경우** | [빠른 시작](#quick-start)부터 시작하세요. |
 
 앱에서 이 페이지의 이름은 PKP1.4.1부터 **App Settings**이고, PKP1.4에서는 **This App**, 그
@@ -320,8 +320,7 @@ SD 카드에 게임 파일이 빠져 있으면 Switch가 알려 줍니다. 데�
 Mods 메뉴 Time 탭의 **Time zone** 줄을 본체의 시간대로 맞추세요(게임 버전 3.0.0).
 
 **독 모드에서 되나요? OLED 모델에서는요?**
-독 모드: 됩니다. 한 Discord 멤버가 독 모드로 오랜 시간 오류 없이 플레이한다고
-알려 주었습니다. 저희가 직접 테스트하지는 않았습니다. OLED: Switch V2와 칩과 메모리가
+독 모드: 됩니다. 저희와 한 Discord 멤버가 문제없이 사용해 보았습니다. OLED: Switch V2와 칩과 메모리가
 같아서 똑같이 실행될 것으로 보지만, 아직 시험해 보지 않았습니다. 저희는 Switch V1, V2,
 Lite의 휴대 모드에서 테스트합니다.
 

@@ -17,7 +17,8 @@ Back up your save first: in the PKP2NX app, go to **Saves → Back Up Now**.
 
 1. On your Switch, open the PKP2NX app and go to **App Settings → Updates**.
 2. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**.
-3. On the computer, open the desktop app and accept its update.
+3. On the computer, open the desktop app and accept its update. **On Windows with PKP1.4.3 or older,**
+   download the new desktop app below and extract it to a new folder instead.
 
 **If the update stops on Windows:** PKP1.4.4 still has the old updater. Close the app, download this
 version, and extract it over the app's folder. Your settings and shaders stay. If you use a portable copy
@@ -44,13 +45,13 @@ For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
   own dump, so your computer does not have to run for hours. It cannot go online and never asks for console
   keys. You still need a computer once, for the game's title. [How it works](docs/phone-app.md).
 - **Events Through 2027:** Five more events from the game's own calendar are in the **Time** tab. The
-  Hide-and-Sneak Contest in January and Swirlix's Sweet Heart Swap in February come first. The second name
-  is ours, not the game's.
+  Hide-and-Sneak Contest on January 17 and Swirlix's Sweet Heart Swap on January 31 come first. The second
+  name is ours, not the game's.
 
 ### New Mods to Try
 
-All of these are off until you turn them on in the game's **Settings → Testing**. They need game version
-3.0.0. Most of them do nothing in Link Play. [All the details](docs/settings.md).
+All of these are off. In the game, open **Settings → Testing**, turn on **Testing Features**, then turn on
+the ones you want. They need game version 3.0.0. Most of them do nothing in Link Play. [All the details](docs/settings.md).
 
 **Building**
 

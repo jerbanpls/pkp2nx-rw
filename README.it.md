@@ -1,4 +1,4 @@
-<!-- i18n source: 50addaaf5f225ea0a89c44cc566540cffd77ccdcf3183f56f80cc5218ee60897 -->
+<!-- i18n source: 51dc4b8ad94004f36acb038b3d289890c0b02b45a705f3fcb7ae4a22c5407c5f -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -60,9 +60,9 @@ Unisciti al Discord NX2NX1 su [discord.pkp2nx.com](https://discord.pkp2nx.com): 
 
 ## Novità di PKP1.5
 
-- **Pacchetto shader molto più piccolo:** circa un quarto della dimensione, con tutti gli shader ancora dentro. Un pacchetto completo è passato da 4,15 GB a 0,97 GB. I nuovi pacchetti nascono piccoli. Se ne hai uno più vecchio, l'app per computer lo rimpicciolisce la prossima volta che copi sulla Switch. [Dettagli (in inglese)](docs/faq.md#can-the-shader-pack-be-smaller).
+- **Pacchetto shader molto più piccolo:** circa un quarto della dimensione, con tutti gli shader ancora dentro. Un pacchetto completo è passato da 4,15 GB a 0,97 GB. I nuovi pacchetti nascono piccoli. Se ne hai uno più vecchio, l'app desktop lo rimpicciolisce la prossima volta che copi sulla Switch. [Dettagli (in inglese)](docs/faq.md#can-the-shader-pack-be-smaller).
 - **Lighter Shaders fa di più:** l'illuminazione e l'immagine finale ora richiedono meno lavoro al chip grafico. È attivo per i nuovi giocatori. Se giochi già, resta come lo avevi impostato. [Cosa fa e perché (in inglese)](docs/settings.md#lighter-shaders).
-- **Vanilla Mode (modalità originale):** gioca a Pokopia così com'è, senza mod, trucchi o schede in più. Attivala in **Extras**, oppure nell'app per computer in **Settings → Open Setup**.
+- **Vanilla Mode (modalità originale):** gioca a Pokopia così com'è, senza mod, trucchi o schede in più. Attivala in **Extras**, oppure nell'app desktop in **Settings → Open Setup**.
 - **Pacchetti shader sul tuo telefono Android (beta):** niente computer per il passaggio lungo? La nuova app PKP2NX per telefono crea il pacchetto dal tuo dump. Non ha accesso a Internet e non chiede mai le chiavi della console. Un computer serve comunque una volta, per il titolo del gioco. [Come funziona (in inglese)](docs/phone-app.md).
 - **Eventi fino a tutto il 2027:** altri cinque eventi dal calendario del gioco sono nella scheda **Time**. Il primo è l'Hide-and-Sneak Contest di gennaio.
 - **Aggiornamenti più sicuri su Windows:** l'app non si ferma più a metà quando un antivirus blocca un file.
@@ -70,7 +70,7 @@ Unisciti al Discord NX2NX1 su [discord.pkp2nx.com](https://discord.pkp2nx.com): 
 
 ### Nuove mod da provare
 
-Sono tutte disattivate finché non le attivi nel gioco in **Settings → Testing**. Richiedono la versione 3.0.0 del gioco. [Cosa fa ognuna (in inglese)](docs/settings.md).
+Sono tutte disattivate. Nel gioco, apri **Settings → Testing**, attiva **Testing Features** e poi quelle che vuoi. Richiedono la versione 3.0.0 del gioco. [Cosa fa ognuna (in inglese)](docs/settings.md).
 
 | Per | Mod |
 |---|---|
@@ -181,22 +181,22 @@ inglese).
 
 I piani possono cambiare prima dell'uscita.
 
-<a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+<a id="updating-to-pkp15"></a><a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
 ## Aggiornare a PKP1.5
 
 Il salvataggio, le impostazioni e gli shader restano. Prima fai un backup del salvataggio: nell'app PKP2NX vai in **Saves → Back Up Now**.
 
 | Hai | Fai così |
 |---|---|
-| **PKP1.4.4** | Sulla Switch, apri l'app PKP2NX e vai in **App Settings → Updates → Check for Update**. Se gli aggiornamenti sono disattivati, scegli prima **Turn Updates On / Off**. Dopo l'aggiornamento apri l'app una volta. Sul computer, apri l'app per computer e accetta il suo aggiornamento. |
-| **Da PKP1.4.1 a PKP1.4.3** | Lo stesso. **Su Windows, scarica la nuova app per computer** dalla [pagina delle versioni](../../releases) ed estraila in una cartella nuova. Il pulsante **Update Now** funziona su Windows da PKP1.4.4 in poi. |
+| **PKP1.4.4** | Sulla Switch, apri l'app PKP2NX e vai in **App Settings → Updates → Check for Update**. Se gli aggiornamenti sono disattivati, scegli prima **Turn Updates On / Off**. Dopo l'aggiornamento apri l'app una volta. Sul computer, apri l'app desktop e accetta il suo aggiornamento. |
+| **Da PKP1.4.1 a PKP1.4.3** | Lo stesso. **Su Windows, scarica la nuova app desktop** dalla [pagina delle versioni](../../releases) ed estraila in una cartella nuova. Il pulsante **Update Now** funziona su Windows da PKP1.4.4 in poi. |
 | **PKP1.4** | Sulla Switch, apri l'app PKP2NX e vai su **This App → Updates**. Se gli aggiornamenti sono disattivati, scegli prima **Turn Updates On / Off**. Poi scegli **Check for Update**. Su Mac e Linux, apri l'app desktop e accetta il suo aggiornamento. **Su Windows, scarica la nuova app desktop** dalla [pagina delle versioni](../../releases) ed estraila in una nuova cartella. Il pulsante **Update Now** funziona su Windows a partire da PKP1.4.4. |
 | **Da PKP1.3 a PKP1.3.2** | Sulla Switch, apri l'app PKP2NX e vai su **System → Updates**. Se gli aggiornamenti sono disattivati, scegli prima **Turn Updates On / Off**. Poi scegli **Check for Update**. Su Mac e Linux, apri l'app desktop e accetta il suo aggiornamento. **Su Windows, scarica la nuova app desktop** dalla [pagina delle versioni](../../releases) ed estraila in una nuova cartella. Il pulsante **Update Now** funziona su Windows a partire da PKP1.4.4. |
 | **Da PKP1.3 a PKP1.3.2, e usi il Link Play** | Fai il passo qui sopra. Poi, nell'app desktop, seleziona **Prepare Pokopia** (prepara Pokopia) e **Copy and Install** (copia e installa). Sulla Switch, apri l'app PKP2NX e seleziona **Install** (installa). Fallo su ogni console con cui giochi: una console con il vecchio titolo non può vederne una con il nuovo titolo. |
 | **PKP1.2.3 o precedente** | <a id="updating-to-pkp13"></a>Segui prima, una volta, i [passaggi di PKP1.3](https://pkp2nx.com/install#update-13). Ricreano il titolo, così il tuo salvataggio può superare i 64 MiB. |
 | **Versione del gioco 2.0.1a** | Aggiorna l'app desktop, poi copia di nuovo il gioco sulla console. Gli aggiornamenti dalla console richiedono la versione 3.0.0 del gioco. |
-| **Dopo, per il pacchetto più piccolo** | Avvia il gioco una volta sulla Switch. Poi, nell'app per computer, scegli **Copy and Install**. |
-| **Dopo, per tutto Lighter Shaders** | Nell'app per computer, scegli **See Every Step → Shader Pack → Build Again**, poi **Copy and Install**. Ci vogliono pochi minuti. |
+| **Dopo, per il pacchetto più piccolo** | Avvia il gioco una volta sulla Switch. Poi, nell'app desktop, scegli **Copy and Install**. |
+| **Dopo, per tutto Lighter Shaders** | Nell'app desktop, scegli **See Every Step → Shader Pack → Build Again**, poi **Copy and Install**. Ci vogliono pochi minuti con un pacchetto di PKP1.4 o più recente, di più con uno più vecchio. |
 | **Nuovo su PKP2NX** | Inizia dall'[Avvio rapido](#quick-start). |
 
 L'app chiama questa pagina **App Settings** da PKP1.4.1 in poi, **This App** in PKP1.4 e **System**
@@ -327,7 +327,7 @@ PKP1.2.3 o precedente, ti serve una volta l'app desktop: vedi
 [Aggiornare a PKP1.5](#updating-to-pkp15).
 
 <a id="rebuild-141"></a>**Devo ricreare il pacchetto shader per PKP1.5?**
-No. Ma per avere tutto **Lighter Shaders**, aggiungi una volta i nuovi shader: nell'app per computer apri **See Every Step → Shader Pack** e scegli **Build Again** (crea di nuovo), poi torna alla prima pagina e scegli **Copy and Install**. Se il pacchetto è di PKP1.4 o più recente, ci vogliono pochi minuti. Con uno più vecchio ci vuole di più. Se l'hai creato prima di PKP1.4.1, questo aggiunge anche **SGSR 1** e **Catmull-Rom**, e **Bilinear + Sharpening**, l'impostazione predefinita, rende davvero più nitida l'immagine sotto 1280x720.
+No. Ma per avere tutto **Lighter Shaders**, aggiungi una volta i nuovi shader: nell'app desktop apri **See Every Step → Shader Pack** e scegli **Build Again** (crea di nuovo), poi torna alla prima pagina e scegli **Copy and Install**. Se il pacchetto è di PKP1.4 o più recente, ci vogliono pochi minuti. Con uno più vecchio ci vuole di più. Se l'hai creato prima di PKP1.4.1, questo aggiunge anche **SGSR 1** e **Catmull-Rom**, e **Bilinear + Sharpening**, l'impostazione predefinita, rende davvero più nitida l'immagine sotto 1280x720.
 
 **Il salvataggio è fallito con "not enough free storage space".**
 È il limite di 64 MiB che c'era prima di PKP1.3 ([#5](../../issues/5)). Fai un backup con JKSV, poi
@@ -348,8 +348,7 @@ Imposta la riga **Time zone** nella scheda Time del menu Mods sul fuso orario
 della tua console (versione 3.0.0 del gioco).
 
 **Funziona in dock? Su una OLED?**
-Nel dock: sì, secondo un membro di Discord che ci gioca per molte ore senza errori.
-Noi non l'abbiamo provato. OLED: ha lo stesso chip e la stessa memoria della Switch
+Nel dock: sì. Noi e un membro del nostro Discord l'abbiamo provato senza problemi. OLED: ha lo stesso chip e la stessa memoria della Switch
 V2, quindi dovrebbe funzionare allo stesso modo, ma non l'abbiamo ancora provata.
 Noi proviamo in modalità portatile su Switch V1, V2 e Lite.
 
