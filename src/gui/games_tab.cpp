@@ -1357,6 +1357,10 @@ class ShaderStep : public EngineStep
                         " of the dump's shaders could not be read, so the pack goes without. "
                         "extract/summary.txt in the work folder lists them.";
         }
+        if (l.done && step["to_add"].num() > 0) {
+            l.detail += "\nSome shaders of this version are not in the pack yet. Build Again adds only "
+                        "those. It takes minutes.";
+        }
         l.detail += "\nWork folder: " + work;
         // A pack goes to the work folder too, unless Setup has an output
         // folder.

@@ -133,6 +133,21 @@ def can_shrink(info):
     return False
 
 
+def shaders_to_add(info, folder, good):
+    """The game's shaders for which this version has a replacement that a good
+    pack lacks. They can be built alone. A pack that is not good, or that lies in
+    a folder which is not in use any more, is built again."""
+    pack = profiles.local_path(info, "shader_pack")
+    if not (good and os.path.isfile(pack) and
+            os.path.realpath(pack) == os.path.realpath(work.new_pack(folder))):
+        return []
+    try:
+        lacks, known = core.sdftp().missing_swaps(profiles.profile_dir(folder), pack)
+    except (Exception, SystemExit):  # no pack, or a profile that the build then names
+        return []
+    return sorted({old for olds in lacks.values() for old in olds if int(old, 16) in known})
+
+
 def pack_state(info, folder):
     """(good, what to show, shaders that failed) for the game's shader pack."""
     pack = profiles.local_path(info, "shader_pack")

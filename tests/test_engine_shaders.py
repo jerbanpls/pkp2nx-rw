@@ -6,6 +6,7 @@ extractor and the builder: what counts as built, and what is done again."""
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -34,6 +35,16 @@ os.makedirs(sys.argv[-1], exist_ok=True)
 open(os.path.join(sys.argv[-1], "failed.txt"), "w").write("two\\n" if status else "")
 sys.exit(status)
 """
+# Writes a pack whose index has shader 1111..., or what replaces it if keys are named.
+PACKING_BUILDER = """import json, os, struct, sys
+def value(name):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else None
+keys = open(value("--keys")).read().split() if value("--keys") else []
+with open(value("--pack"), "wb") as f:
+    f.write(struct.pack("<8sIIQQ", b"O2NSHPK1", 1, 0, int(("2" if keys else "1") * 16, 16), 0))
+with open(os.path.join(os.path.dirname(sys.argv[0]), "runs"), "a") as f:
+    f.write(json.dumps([value("--pack"), value("--base"), *keys]) + "\\n")
+"""
 
 
 class Job(unittest.TestCase):
@@ -45,6 +56,8 @@ class Job(unittest.TestCase):
         os.makedirs(os.path.join(self.tmp, "dump/romfs"))
         self.write("repo/games/made-up/profile.ini", "name = Made Up\nfolder = made-up\nversion = 0\n")
         self.write("repo/games/made-up/local.ini", "exefs = %s\n" % os.path.join(self.tmp, "dump/exefs"))
+        for part in ("tools", "scripts"):
+            os.symlink(os.path.join(ROOT, part), os.path.join(self.tmp, "repo", part))
         self.extractor = self.write("tools/o2n_shextract.py", EXTRACTOR)
         self.reader = self.write("tools/shaderfind/files.py", "")
         self.builder = self.write("tools/o2n_shbuild.py", BUILDER)
@@ -98,6 +111,31 @@ class Job(unittest.TestCase):
         self.build()
         self.build()
         self.assertEqual(self.extractions(), 2)
+
+    def test_a_good_pack_gets_only_what_it_lacks(self):
+        old, new, kept = "1" * 16, "2" * 16, "3" * 16
+        self.builder = self.write("tools/o2n_shbuild.py", PACKING_BUILDER)
+        _said, job = self.build()
+        pack, fix = job["pack"], os.path.join(os.path.dirname(job["pack"]), "shaders.fix.pack")
+        self.assertEqual(self.runs()[-1][:2], [pack, None])
+        profile = os.path.join(self.tmp, "repo/games/made-up")
+        with open(os.path.join(profile, "profile.ini"), "a") as f:
+            f.write("option = light off Light\nshader_swap = @light %s %s\n"
+                    "shader_swap = @light %s %s\n" % (old, new, "4" * 16, "5" * 16))
+        # The fix pack there has a shader of its own, which stays.
+        with open(fix, "wb") as f:
+            f.write(struct.pack("<8sIIQQ", b"O2NSHPK1", 1, 0, int(kept, 16), 0))
+        said, job = self.build()
+        self.assertEqual((job["state"], job["pack"], job["built"]["pack"]), ("done", pack, pack), said)
+        self.assertEqual(self.runs()[-1], [fix, fix, old])
+        # Nothing is left to add (4444... is no shader of this game): all of it again.
+        self.build()
+        self.assertEqual(self.runs()[-1][:2], [pack, None])
+
+    def runs(self):
+        """[pack, base, *keys] of each run of the builder."""
+        with open(os.path.join(self.tmp, "tools/runs")) as f:
+            return [json.loads(line) for line in f]
 
 
 class ReplaceText(unittest.TestCase):

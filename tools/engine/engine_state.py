@@ -133,6 +133,7 @@ def cmd_state(args):
                         shader_job.BUILD_NEEDS)
     shaders["failed"] = failed
     shaders["can_shrink"] = packs.can_shrink(info)
+    shaders["to_add"] = len(packs.shaders_to_add(info, folder, good))
     shaders["waits"] = ["modules"] if modules_missing else []  # shaders refuses without
     upcoming = steps.next()
     movies = movie.movies_state(info, folder)
@@ -148,7 +149,6 @@ def cmd_state(args):
             "work": work.job_dir(folder), "work_root": work.work_root(), "copy": copy,
             "nsp": profiles.nsp_path(info),
             "dump_choices": dumps.dump_choices(info),
-            "pack_target": work.pack_target(folder, work.work_version(folder)) or
-            os.path.join(work.job_dir(folder), "shaders.pack"),
+            "pack_target": work.new_pack(folder),
             "remove": {"card": [{"id": p, "title": t} for p, t in removal.REMOVE_TITLES],
                        "local": removal.local_remove_state(folder, info)}}

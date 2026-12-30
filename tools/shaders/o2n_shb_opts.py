@@ -27,6 +27,7 @@ FLAGS = {
 # option: (attribute, how its value is read)
 VALUED = {
     "--pack": ("pack", str),
+    "--base": ("base", str),
     "--profile": ("profile", str),
     "--part-mib": ("part_mib", str),
     "--uam": ("uam", str),
@@ -107,7 +108,7 @@ class Opts:
 
     def __init__(self, argv, usage):
         self.extract = self.work = None
-        self.profile = self.pack = self.part_mib = self.uam = self.host = None
+        self.profile = self.pack = self.base = self.part_mib = self.uam = self.host = None
         self.no_profile = self.fix_pack = self.second = False
         self.keys, self.images, self.maxregs = [], [], {}
         self.j, self.timeout, self.mem = default_jobs(), 3600, None

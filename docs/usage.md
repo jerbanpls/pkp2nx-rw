@@ -121,6 +121,8 @@ Use the second before you go back to PKP1.4.4 or older, then copy the pack again
    | `-j N` | work on at most N shaders at the same time. By default, the number of processor threads minus two, or minus one if there are four or fewer |
    | `--mem-gib N` | let them use at most N GiB of memory. By default, what is free, minus a quarter of the memory (2 GiB at least) |
    | `--best-of-two` | compile each in two ways and take the faster result. Far slower, for very little gain |
+   | `--keys FILE` | build only the shaders named in this file, one key per line, and what replaces them |
+   | `--base PACK` | also take from this pack the shaders that are not built now |
    | `--fix-pack` | leave a finished pack alone and write what is new into a small file, see below |
 
    The finished shaders are in sixteen files in `<work dir>/store`. A work folder

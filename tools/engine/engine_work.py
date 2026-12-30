@@ -76,6 +76,11 @@ def pack_target(folder, version=None):
     return core.profile_mod().pack_path(folder, version, _game(folder))
 
 
+def new_pack(folder):
+    """Where the next build writes the shader pack."""
+    return pack_target(folder, work_version(folder)) or os.path.join(job_dir(folder), "shaders.pack")
+
+
 def game_versions(folder):
     """The versions of a game, [None] for a profile of one."""
     return core.profile_mod().versions(_game(folder)) or [None]

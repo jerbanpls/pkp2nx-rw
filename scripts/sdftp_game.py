@@ -162,38 +162,42 @@ def pack_keys(path):
     return {key for key, in struct.iter_unpack("<Q8x", index)}
 
 
+def missing_swaps(profile, pack):
+    """{new key: [old keys]} of the profile's shader_swap lines whose new shader
+    is neither in the pack nor in the fix pack beside it, and all keys there."""
+    lines = checks.Lines(profile)
+    options, _ = checks.options_and_patches(lines)
+    swaps = {}
+    for m in map(checks.SWAP.fullmatch, checks.shader_swaps(lines, options)):
+        swaps.setdefault(m["new"].lower(), []).append(m["old"].lower())
+    if not swaps:
+        return {}, set()
+    files = pack_parts(pack)
+    fix = os.path.join(os.path.dirname(pack), PACK_FIX_NAME)
+    if os.path.isfile(fix):
+        files.append(fix)
+    known = set().union(*map(pack_keys, files))
+    return {new: olds for new, olds in swaps.items() if int(new, 16) not in known}, known
+
+
 def check_swap_targets(profile):
     """Stops when a shader_swap names a shader that no pack for the console
     has: the option would do nothing, without a word. Not checked when the
     pack is not on this computer. An edit of the game's own shader may be
     missing: a pack from before the edit stays good, the console then draws
     with the game's shader."""
-    prof = read_profile(profile)
-    lines = checks.Lines(profile)
-    options, _ = checks.options_and_patches(lines)
-    swaps = checks.shader_swaps(lines, options)
-    pack = os.path.expanduser(prof.get("shader_pack", ""))
-    if not swaps or not os.path.isfile(pack):
+    pack = os.path.expanduser(read_profile(profile).get("shader_pack", ""))
+    if not os.path.isfile(pack):
         return
-    folder = os.path.dirname(pack)
-    files = pack_parts(pack)
-    if os.path.isfile(os.path.join(folder, PACK_FIX_NAME)):
-        files.append(os.path.join(folder, PACK_FIX_NAME))
-    known = set().union(*map(pack_keys, files))
-    missing, edits = set(), 0
-    for m in map(checks.SWAP.fullmatch, swaps):
-        if int(m["new"], 16) in known:
-            continue
-        if o2n_profile.shader_source(profile, m["new"].lower()).endswith(".edit"):
-            edits += 1
-        else:
-            missing.add("%s (%s)" % (m["new"].lower(), "@" + m["option"] if m["option"] else
-                                     "always"))
+    lacks, _known = missing_swaps(profile, pack)
+    edits = [new for new in lacks if o2n_profile.shader_source(profile, new).endswith(".edit")]
+    missing = sorted(set(lacks) - set(edits))
     if edits:
         print("%d edited shader(s) are not in this shader pack: the settings for them do nothing until "
-              "the pack is built again. The game runs as before." % edits)
+              "they are added (Every Step, Shader Pack, Build Again: minutes, not hours). The game runs "
+              "as before." % len(edits))
     if missing:
-        print("Shaders that are not in %s: %s" % (folder, ", ".join(sorted(missing))))
+        print("Shaders that are not in %s: %s" % (os.path.dirname(pack), ", ".join(missing)))
         die("the shader pack is from an older version of PKP2NX: %d shader(s) that this version needs "
             "are not in it. Build the shader pack again (Every Step, Shader Pack), then copy again."
             % len(missing))

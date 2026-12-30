@@ -108,7 +108,7 @@ from sdftp_checks import Lines, options_and_patches  # noqa: E402
 from sdftp_common import (DRAWDUMP_NAME, GSFOLD_NAME, MODULE_DIR, MOVIES_NAME,  # noqa: E402,F401
                           PACK_FIX_NAME, RECEIPT_SUFFIX, SBUF_NAME, die, game_folder, local_path,
                           read_profile, take_flag, take_value)
-from sdftp_game import (MODULES, card_sub, pack_parts, park_updates,  # noqa: E402,F401
+from sdftp_game import (MODULES, card_sub, missing_swaps, pack_parts, park_updates,  # noqa: E402,F401
                         receipt_there, retire_old_settings)
 from sdftp_ini import ini_text  # noqa: E402
 from sdftp_fetch import pull_modules  # noqa: E402

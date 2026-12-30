@@ -22,6 +22,8 @@ options:
                     are translated for the formats the game binds. The lines
                     are remembered in <extract dir>/shader-images.txt
   --pack OUT        write the pack (first part named OUT) and shaders.gsfold
+  --base PACK       the pack also gets the shaders of this one that are not
+                    built here
   --part-mib N      size of a pack part
   --fix-pack        next to an existing pack, write only the changed shaders,
                     as shaders.fix.pack
@@ -185,6 +187,8 @@ def write_pack(opts, picked):
     folder = os.path.dirname(os.path.abspath(opts.pack))
     os.makedirs(folder, exist_ok=True)
     args = ["--part-mib", opts.part_mib] if opts.part_mib else []
+    if opts.base:
+        args += ["--base", opts.base]
     if opts.fix_pack:
         args.append("--fix-pack")
     args.append(opts.pack)

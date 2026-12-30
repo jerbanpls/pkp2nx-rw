@@ -319,6 +319,28 @@ def _count_failed(build_dir):
         return 0
 
 
+def _add(folder, info, keys, failed, extract_dir):
+    """Builds only the replacements that a good pack lacks, from the shaders
+    `keys` they stand in for, into the fix pack beside it. That takes minutes,
+    also when the work files of the pack are gone."""
+    pack = profiles.local_path(info, "shader_pack")
+    fix = os.path.join(os.path.dirname(os.path.abspath(pack)), core.sdftp().PACK_FIX_NAME)
+    build_dir = os.path.join(work.job_dir(folder), "build", "added")
+    os.makedirs(build_dir, exist_ok=True)
+    listed = os.path.join(build_dir, "keys.txt")
+    core.replace_text(listed, "".join(key + "\n" for key in keys))
+    core.say("The pack stays. %d shader(s) get a replacement of this version." % len(keys))
+    _extractor, builder, python = tool_paths()
+    if not os.path.isfile(python):
+        python = sys.executable
+    run_tool(folder, "build", core.python_argv(
+        python, builder, "--profile", profiles.profile_dir(folder), "--keys", listed, "--pack", fix,
+        *(["--base", fix] if os.path.isfile(fix) else []),
+        *(option for option in build_options() if option != "--fix-pack"), extract_dir, build_dir))
+    work.write_job(folder, state="done", step="done", failed=failed, pack=pack, ended=time.time())
+    return {"pack": pack, "failed": failed}
+
+
 def _build(folder, info):
     """Extracts, translates, compiles and packs; returns the job's result."""
     home = work.job_dir(folder)
@@ -327,8 +349,7 @@ def _build(folder, info):
     build_dir = os.path.join(home, "build")
     packs.keep_built_uam(folder, build_dir)
     # The output folder as chosen now holds for all of this build.
-    pack = work.pack_target(folder, work.work_version(folder)) or \
-        os.path.join(home, "shaders.pack")
+    pack = work.new_pack(folder)
     os.makedirs(os.path.dirname(pack), exist_ok=True)
     _extract(folder, info, stamp, extract_dir)
     skipped = summary_skipped(os.path.join(extract_dir, "summary.txt"))
@@ -338,6 +359,10 @@ def _build(folder, info):
     if _shaders_found(extract_dir) <= 0:
         raise core.Failure("no_shaders", "The extractor found no shaders in the dump.",
                            "Is it a whole dump of this game? Choose or extract it again.")
+    good, _detail, failed = packs.pack_state(info, folder)
+    alone = packs.shaders_to_add(info, folder, good)
+    if alone:
+        return _add(folder, info, alone, failed, extract_dir)
     _extractor, builder, python = tool_paths()
     if not os.path.isfile(python):  # without its zstd the pack comes out plain
         python = sys.executable
