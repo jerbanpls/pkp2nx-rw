@@ -1984,4 +1984,17 @@ constexpr uint64_t kStampCardWriteA = M(0x6cada0), kStampCardWriteB = M(0x6cb78c
 constexpr uint32_t kStampCurrent = V300(0x75ab92u, 0x73ce4eu), kStampCurrentSize = 5;
 constexpr uint16_t kClassStampRally = 0x127;
 
+// ---- Pokedex Teleport (ui/pkp_dex_teleport.cpp), game 3.0.0 only ----
+// The Pokedex's entry page (class 0xc4, vtable main + 0x34affb8): kDexPageFrame its per-frame function (slot 5, x0 = page); +kDexPageState
+// u32, 1 it opens, 2 it is open; +kDexPageKind u32, 0 from the list, 1 from a habitat, others a new registration; +kDexPageCreature u16.
+constexpr uint64_t kDexPageFrame = M(0x10a70c0), kDexPageState = 0x90, kDexPageKind = 0xa4, kDexPageCreature = 0xa8;
+// (&actor id) -> u16, the creature a live resident is, the Pokedex's number (0x3f5614 hands it to the Pokedex 0xb7c084).
+constexpr uint64_t kActorCreature = M(0x2ac698);
+// (&position) -> the room there, 0 outdoors; (&position) -> bit 0, the place off the map where hidden characters wait. World + kWorldRoom
+// u32: the room the player is in (0x2a048c).
+constexpr uint64_t kRoomAt = M(0x80e2d8), kParkedAt = M(0xa3fdd4), kWorldRoom = 0x8bdff44;
+// (cell x, y, z) -> bit 0: the cell is solid; it and the one above are free; it holds no liquid. Cell = (position + 102400) / 100 for x
+// and z, position / 100 for y.
+constexpr uint64_t kCellSolid = M(0xc93ec), kCellRoom = M(0xc9590), kCellDry = M(0x290f0);
+
 }  // namespace nxrt::games::pkp::layout

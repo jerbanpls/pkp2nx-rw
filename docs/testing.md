@@ -245,6 +245,9 @@ test also needs the log steps above.
     menu open. You arrive at home in the same town.
   - **Skip Movies** (PKP1.5): turn it on, then play to a story movie.
     The game goes on after about a second, with its sound and controls as usual.
+  - **Pokedex Teleport** (PKP1.5): open a resident's Pokedex entry, press Minus, and close
+    the menus. You stand beside it. Try one that is indoors and one that is not in this
+    town: the prompt says why you stay where you are.
   - **Faster walking** (pre2): try 150% and 200%, walk and run along walls and
     ledges, then set Game's own again.
   - **Text speed** (pre2): try Fast, Faster and Instant in a few talks, including

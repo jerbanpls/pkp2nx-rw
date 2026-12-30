@@ -176,6 +176,8 @@ Off by default, single player, Pokopia 3.0.0 only. Turn on **Testing features** 
 - **Camera Distance** and **Building Camera**, in the game's *Testing* tab, move the outdoor
   camera farther away, always or only while you hold a block or furniture. Both are off by
   default and off in Link Play. More of the town is in view, so the game can run slower.
+- **Pokedex Teleport** is in the game's own Settings, on the *Testing* tab. Off by default. Press
+  Minus on a Pokedex entry, then close the menus to stand beside that resident. Not in Link Play.
 
 ## Saves
 

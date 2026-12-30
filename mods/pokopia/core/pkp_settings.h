@@ -42,6 +42,7 @@ enum class Key : uint8_t {
     Achievements,        // Testing tab: goals counted from the save, with a tab of their own (that tab: from the next start)
     CameraDistance,      // Camera Distance (Testing tab): the outdoor camera's distance in percent, 100 = the game's own
     BuildingCamera,      // Testing tab: the camera higher and farther away while a block or furniture is in hand
+    DexTeleport,         // Testing tab: Minus on a Pokedex entry goes to that resident
     HideModTabs,         // no Mods, Cheats and Testing tabs in the game's Settings; set outside the game (no row), read at the start
     Vanilla,             // Vanilla Mode: only features marked in_vanilla are installed; set outside the game (no row), read at the start
     Count,
