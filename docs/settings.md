@@ -156,7 +156,8 @@ only the short list of changes.
   save editor stay in the apps, and each is still your choice there. Your mods keep
   their settings for when you turn it off. Our repairs stay on: the fixes for bugs of
   game 3.0.0 itself, no "connection is unstable" banner, and the aim of a USB mouse.
-  In Link Play, visitors can only look around in story towns, as the game has it. A Cheaters
+  In Link Play, visitors can only look around in story towns, as the game has it. With the mode
+  off, they can build there, even though the game still announces Spectator Mode. A Cheaters
   Chest is an ordinary box in this mode, and its own items wait in your save. Take out what
   you put in here before you use it as a chest again. The desktop app has the same choice
   under **Settings**, **Open Setup**. Version 2.0.1a never has mods, so it plays this way

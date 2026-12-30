@@ -36,6 +36,20 @@ comparisons, too.
 - **Honest words:** "Tested" means on a real console with the release files. Anything else is called
   "test build only" or "not tested".
 
+### What We Tested for PKP1.5
+
+These rows were seen on real devices with late test builds, on game version 3.0.0.
+
+| What | How | Result |
+| --- | --- | --- |
+| Mods and cheats | Each one used on a Switch V1, V2, or Lite. Then all of them on together on the V1, with a save and a restart | Worked |
+| Vanilla Mode | Switch V1 and Lite: on, off, save, and restart. Also set from the Windows app over Wi-Fi | Worked |
+| Link Play | Switch V1 and V2: visits both ways, with Vanilla Mode on, and with the mods on. Then saving and restarting | Worked, and no items were lost |
+| Small shader pack and Lighter Shaders | Switch V2, as a new player and as someone who updates | Worked |
+| Updating the Windows app | Windows laptop: from PKP1.4.4, and from PKP1.5 to a newer test version | Worked |
+| Connection message kept off the screen | Switch V1 and V2: we could not make the message appear, even without the fix | Not proven |
+| Docked mode, OLED models, and Cloud Islands in this version | | Not tested |
+
 ### What We Tested for PKP1.4.1
 
 | What | How | Result |
