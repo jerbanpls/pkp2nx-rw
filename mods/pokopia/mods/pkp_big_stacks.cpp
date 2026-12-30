@@ -8,8 +8,9 @@
 //
 // The game relies on "no count is above the limit": it writes min(count, limit) whenever it stores a bag or a box (0xf651e0, 0xf653e0,
 // 0x61b8e0, 0x250738), and a merge into a larger stack loses the rest (0x61c4d4). So the high limit stays for as long as the save holds
-// one stack above 99, whatever the switch says, in Link Play and in Vanilla Mode too: nothing is ever cut. Without the switch such
-// stacks are split into free slots of the same bag or box; once none is left, the limit is the game's own again.
+// one stack above 99, whatever the switch says, in Link Play and in Vanilla Mode too, and none of them is cut. Without the switch such
+// stacks are split into free slots of the same bag or box; once none is left, the limit is the game's own again
+// (also for a large stack that another player brings in after that: the row's text warns of it).
 #include "mods/pkp_big_stacks.h"
 
 #include <atomic>
