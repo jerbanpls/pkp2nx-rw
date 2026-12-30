@@ -20,9 +20,9 @@ Back up your save first: in the PKP2NX app, go to **Saves → Back Up Now**.
 3. On the computer, open the desktop app and accept its update. **On Windows with PKP1.4.3 or older,**
    download the new desktop app below and extract it to a new folder instead.
 
-**If the update stops on Windows:** PKP1.4.4 still has the old updater. Close the app, download this
-version, and extract it over the app's folder. Your settings and shaders stay. If you use a portable copy
-and its `bin` folder has no `portable.txt` any more, first move `data` and `portable.txt` there from
+**If the update stops on Windows:** PKP1.4.4 still has the old updater. If it says "the app did not
+close", select **Update Now** again. If that does not help, close the app, download this version, and
+extract it over the app's folder. Your settings and shaders stay. If you use a portable copy and its `bin` folder has no `portable.txt` any more, first move `data` and `portable.txt` there from
 `.pkp2nx-previous/bin`.
 
 For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for

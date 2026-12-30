@@ -1,4 +1,4 @@
-<!-- i18n source: c08d6d927116396064305c49939cb7b80f83f73090c00870422f529bdb005fcd -->
+<!-- i18n source: 342b276247e3c7d8e7f78de19cb140312bcd29e5ff3021b4a157ea82947199df -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -149,7 +149,7 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 
 ### PKP1.5의 알려진 문제
 
-- **Windows에서 PKP1.4.4로부터 업데이트:** PKP1.4.4에는 아직 이전 업데이트 프로그램이 있습니다. 백신 프로그램이 파일을 붙잡고 있으면 업데이트가 중간에 멈출 수 있습니다. 그럴 때는 [새 앱을 다운로드](../../releases/latest)해 앱 폴더에 덮어써서 압축을 푸세요.
+- **Windows에서 PKP1.4.4로부터 업데이트:** PKP1.4.4에는 아직 이전 업데이트 프로그램이 있습니다. "the app did not close"라고 나오면 **Update Now**를 다시 선택하세요. 백신 프로그램이 파일을 붙잡고 있으면 업데이트가 중간에 멈출 수 있습니다. 그럴 때는 [새 앱을 다운로드](../../releases/latest)해 앱 폴더에 덮어써서 압축을 푸세요.
 - **작아진 셰이더 팩:** Switch에는 다음 업데이트까지 큰 팩이 남아 있을 수 있습니다. **PKP2NX Rescue**가 PKP1.5 이전 버전을 되돌릴 수 있는 동안에는 그 버전에 큰 팩이 필요합니다.
 - **새 모드:** 새로 나온 기능이므로 먼저 세이브를 백업하세요. 작동하지 않는 것이 있으면 알려 주세요.
 - **게임 버전 3.0.1:** 아직 지원하지 않습니다. 지금은 3.0.0을 유지하세요.

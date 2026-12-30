@@ -1,4 +1,4 @@
-<!-- i18n source: c08d6d927116396064305c49939cb7b80f83f73090c00870422f529bdb005fcd -->
+<!-- i18n source: 342b276247e3c7d8e7f78de19cb140312bcd29e5ff3021b4a157ea82947199df -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -168,7 +168,7 @@ Semua perubahan, perbaikan, dan masalah yang diketahui ada di [changelog](CHANGE
 
 ### Masalah yang Diketahui di PKP1.5
 
-- **Memperbarui dari PKP1.4.4 di Windows:** PKP1.4.4 masih memakai pembaru lama. Jika antivirus menahan sebuah file, pembaruan bisa berhenti di tengah jalan. Jika itu terjadi, [unduh aplikasi baru](../../releases/latest) dan ekstrak menimpa folder aplikasi.
+- **Memperbarui dari PKP1.4.4 di Windows:** PKP1.4.4 masih memakai pembaru lama. Jika muncul "the app did not close", pilih **Update Now** sekali lagi. Jika antivirus menahan sebuah file, pembaruan bisa berhenti di tengah jalan. Jika itu terjadi, [unduh aplikasi baru](../../releases/latest) dan ekstrak menimpa folder aplikasi.
 - **Paket Shader Lebih Kecil:** Switch kamu bisa tetap memakai paket besar sampai pembaruan berikutnya. Selama **PKP2NX Rescue** masih bisa mengembalikan versi sebelum PKP1.5, versi itu membutuhkannya.
 - **Mod Baru:** Semuanya masih baru, jadi cadangkan data simpananmu dulu. Beri tahu kami apa yang tidak berfungsi.
 - **Versi game 3.0.1:** Belum didukung. Untuk sekarang, tetaplah di 3.0.0.

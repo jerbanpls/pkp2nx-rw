@@ -221,8 +221,8 @@ There are no files to copy, and you do not need to restart.
 
 ### What are the known issues in PKP1.5, and what is being worked on?
 
-- **Updating From PKP1.4.4 on Windows:** PKP1.4.4 still has the old updater. If a virus scanner holds a
-  file, the update can stop halfway. Then download the new app and extract it over the app's folder.
+- **Updating From PKP1.4.4 on Windows:** PKP1.4.4 still has the old updater. If it says "the app did
+  not close", select **Update Now** again. If a virus scanner holds a file, the update can stop halfway. Then download the new app and extract it over the app's folder.
 - **Smaller Shader Pack:** Your Switch can keep the large pack until your next update, also
   after a copy from the computer. The game plays the same with either pack ([why](#can-the-shader-pack-be-smaller)).
 - **New Mods:** The mods in the **Testing** tab are new and off by default. Back up your save first.

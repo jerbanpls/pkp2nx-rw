@@ -1,4 +1,4 @@
-<!-- i18n source: c08d6d927116396064305c49939cb7b80f83f73090c00870422f529bdb005fcd -->
+<!-- i18n source: 342b276247e3c7d8e7f78de19cb140312bcd29e5ff3021b4a157ea82947199df -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -139,7 +139,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
 
 ### PKP1.5 的已知問題
 
-- **在 Windows 上從 PKP1.4.4 更新**：PKP1.4.4 仍然使用舊的更新程式。如果防毒軟體占用檔案，更新可能中途停止。這時請[下載新應用程式](../../releases/latest)，並解壓縮覆蓋到應用程式的資料夾。
+- **在 Windows 上從 PKP1.4.4 更新**：PKP1.4.4 仍然使用舊的更新程式。如果它顯示「the app did not close」，請再次選擇 **Update Now**。如果防毒軟體占用檔案，更新可能中途停止。這時請[下載新應用程式](../../releases/latest)，並解壓縮覆蓋到應用程式的資料夾。
 - **較小的著色器包**：你的 Switch 可能會保留大的包，直到你下一次更新。只要 **PKP2NX Rescue** 還能恢復 PKP1.5 之前的版本，那個版本就需要它。
 - **新模組**：它們是新的，所以請先備份存檔。如果有什麼不正常，請告訴我們。
 - **遊戲版本 3.0.1：** 尚不支援。目前請繼續使用 3.0.0。
