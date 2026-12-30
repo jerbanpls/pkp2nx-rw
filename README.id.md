@@ -1,4 +1,4 @@
-<!-- i18n source: 0f30b8cb7807e445d811a122aa18983f68df440ac256983586d5a113017a5f03 -->
+<!-- i18n source: 50addaaf5f225ea0a89c44cc566540cffd77ccdcf3183f56f80cc5218ee60897 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -63,7 +63,7 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
 - **Paket Shader Jauh Lebih Kecil:** Sekitar seperempat ukurannya, dan semua shader tetap ada di dalamnya. Paket penuh turun dari 4,15 GB menjadi 0,97 GB. Paket baru langsung dibuat kecil. Jika kamu punya paket lama, aplikasi desktop mengecilkannya saat kamu menyalin ke Switch berikutnya. [Detail (bahasa Inggris)](docs/faq.md#can-the-shader-pack-be-smaller).
 - **Lighter Shaders Berbuat Lebih Banyak:** Pencahayaan dan gambar akhir kini lebih ringan bagi chip grafis. Fitur ini aktif untuk pemain baru. Jika kamu sudah bermain, pengaturanmu tetap seperti semula. [Apa fungsinya dan mengapa (bahasa Inggris)](docs/settings.md#lighter-shaders).
 - **Vanilla Mode (mode asli):** Mainkan Pokopia apa adanya, tanpa mod, cheat, atau tab tambahan. Aktifkan di **Extras**, atau di aplikasi desktop pada **Settings → Open Setup**.
-- **Paket Shader di Ponsel Android Kamu (Beta):** Tidak punya komputer untuk langkah yang lama? Aplikasi ponsel PKP2NX yang baru membuat paket dari dump milikmu sendiri. Aplikasi ini tidak punya akses internet dan tidak pernah meminta kunci konsol.
+- **Paket Shader di Ponsel Android Kamu (Beta):** Tidak punya komputer untuk langkah yang lama? Aplikasi ponsel PKP2NX yang baru membuat paket dari dump milikmu sendiri. Aplikasi ini tidak punya akses internet dan tidak pernah meminta kunci konsol. Kamu tetap butuh komputer satu kali, untuk judul game. [Cara kerjanya (bahasa Inggris)](docs/phone-app.md).
 - **Acara hingga Akhir 2027:** Lima acara lagi dari kalender game itu sendiri ada di tab **Time**. Yang pertama adalah Hide-and-Sneak Contest pada bulan Januari.
 - **Pembaruan Lebih Aman di Windows:** Aplikasi tidak lagi berhenti di tengah jalan saat antivirus menahan sebuah file.
 - **Perbaikan Kecil:** Penyalinan lewat USB memberi tahu lebih cepat saat Switch tidak menerima apa pun, penyalinan dengan versi game 2.0.1a tidak lagi berhenti, dan Extra Memory lebih aman di konsol 8 GB.

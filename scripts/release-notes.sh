@@ -48,6 +48,7 @@ You need only one file: the desktop app for your computer. It copies the Switch 
 | `PKP2NX-windows-x86_64.zip` | The desktop app for Windows (64-bit). Extract it to a short path such as `C:\PKP2NX`, then run `bin\pkp2nx-gui.exe`. | Windows users |
 | `PKP2NX-x86_64.AppImage` | The desktop app for Linux (x86-64). It also runs in WSL2 on Windows. | Linux users, and Windows users who cannot run the Windows app |
 | `PKP2NX-macos-arm64.zip` | The desktop app for Macs with Apple silicon. It may be added shortly after the other files. | Mac users |
+| `PKP2NX-android-arm64.apk` | The phone app (beta). It builds the shader pack from your own dump on an Android phone. | Players with Android 11 or newer who do not want to build the pack on a computer |
 | `PKP2NX.nro`, `pkp2nx-game.nso` | The Switch files: the PKP2NX app and the game's runtime. | No download needed. The desktop app and the console's Updates page get them for you. |
 | `pkp2nx-switch-update.json`, `pkp2nx-switch-update.json.sig` | The signed list of Switch files. | Used automatically by the console's Updates page |
 | `pkp2nx-toolkit-linux-x86_64.zip`, `pkp2nx-toolkit-windows-x86_64.zip`, `pkp2nx-toolkit-macos-arm64.zip` | The command-line tools and their licenses. | Advanced users who write scripts or build the app themselves |

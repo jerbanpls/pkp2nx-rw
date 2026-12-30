@@ -40,6 +40,9 @@ For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
 - **Vanilla Mode:** Play Pokopia as it came, with no mods, no cheats, and none of our tabs or buttons in
   the game. Turn it on in **Extras** in the PKP2NX app, or in the desktop app under **Settings → Open
   Setup**. Graphics settings and frame generation stay in the apps.
+- **Shader Packs on Your Android Phone (Beta):** The new PKP2NX phone app builds the shader pack from your
+  own dump, so your computer does not have to run for hours. It cannot go online and never asks for console
+  keys. You still need a computer once, for the game's title. [How it works](docs/phone-app.md).
 - **Events Through 2027:** Five more events from the game's own calendar are in the **Time** tab. The
   Hide-and-Sneak Contest in January and Swirlix's Sweet Heart Swap in February come first. The second name
   is ours, not the game's.

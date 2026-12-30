@@ -1,4 +1,4 @@
-<!-- i18n source: 0f30b8cb7807e445d811a122aa18983f68df440ac256983586d5a113017a5f03 -->
+<!-- i18n source: 50addaaf5f225ea0a89c44cc566540cffd77ccdcf3183f56f80cc5218ee60897 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -58,13 +58,13 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
 
 ## PKP1.5 新內容
 
-- **著色器包小得多：**大小約為原來的四分之一，所有著色器都還在裡面。完整的包從 4.15 GB 變成 0.97 GB。新的包一開始就是小的。如果你有舊的包，桌面應用程式會在你下次複製到 Switch 時把它變小。[詳細說明（英文）](docs/faq.md#can-the-shader-pack-be-smaller)。
-- **Lighter Shaders（較輕的著色器）做得更多：**光照和最終畫面現在讓圖形晶片的工作更少。新玩家預設開啟。如果你已經在玩，則維持你原來的設定。[它的作用和原因（英文）](docs/settings.md#lighter-shaders)。
-- **Vanilla Mode（原版模式）：**照原樣遊玩 Pokopia，沒有模組、作弊功能或額外的分頁。在 **Extras** 中開啟，或在桌面應用程式的 **Settings → Open Setup** 中開啟。
-- **在 Android 手機上建立著色器包（測試版）：**沒有電腦來完成最耗時的一步？新的 PKP2NX 手機應用程式用你自己的轉儲建立著色器包。它沒有網路權限，也從不要求主機金鑰。
-- **活動一直到 2027 年底：****Time** 分頁中新增了遊戲內建行事曆裡的五個活動。最先到來的是一月的 Hide-and-Sneak Contest。
-- **Windows 上的更新更安全：**當防毒軟體占用檔案時，應用程式不再中途停止。
-- **較小的修正：**當 Switch 沒有接收資料時，USB 複製會更早提醒你；使用遊戲版本 2.0.1a 複製時不再中斷；Extra Memory 在 8 GB 主機上更安全。
+- **著色器包小得多**：大小約為原來的四分之一，所有著色器都還在裡面。完整的包從 4.15 GB 變成 0.97 GB。新的包一開始就是小的。如果你有舊的包，桌面應用程式會在你下次複製到 Switch 時把它變小。[詳細說明（英文）](docs/faq.md#can-the-shader-pack-be-smaller)。
+- **Lighter Shaders（較輕的著色器）做得更多**：光照和最終畫面現在讓圖形晶片的工作更少。新玩家預設開啟。如果你已經在玩，則維持你原來的設定。[它的作用和原因（英文）](docs/settings.md#lighter-shaders)。
+- **Vanilla Mode（原版模式）**：照原樣遊玩 Pokopia，沒有模組、作弊功能或額外的分頁。在 **Extras** 中開啟，或在桌面應用程式的 **Settings → Open Setup** 中開啟。
+- **在 Android 手機上建立著色器包（測試版）**：沒有電腦來完成最耗時的一步？新的 PKP2NX 手機應用程式用你自己的轉儲建立著色器包。它沒有網路權限，也從不要求主機金鑰。但打包遊戲的安裝檔（NSP）仍需要用一次電腦。[使用方法（英文）](docs/phone-app.md)。
+- **活動一直到 2027 年底**：**Time** 分頁中新增了遊戲內建行事曆裡的五個活動。最先到來的是一月的 Hide-and-Sneak Contest。
+- **Windows 上的更新更安全**：當防毒軟體占用檔案時，應用程式不再中途停止。
+- **較小的修正**：當 Switch 沒有接收資料時，USB 複製會更早提醒你；使用遊戲版本 2.0.1a 複製時不再中斷；Extra Memory 在 8 GB 主機上更安全。
 
 ### 可以試用的新模組
 
@@ -80,7 +80,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
 | **趣味** | Play as a Resident, Resident Battle, Your Own Music |
 | **作弊** | Free Crafting, Gathering Boost, Longer Food Power-Ups |
 
-**Bigger Stacks：**在使用 Link Play 之前，或在沒有 PKP2NX 的情況下使用該存檔之前，請先關閉它，並確認沒有超過 99 的堆疊。遊戲本身會把更大的堆疊減到 99。
+**Bigger Stacks**：在使用 Link Play 之前，或在沒有 PKP2NX 的情況下使用該存檔之前，請先關閉它，並確認沒有超過 99 的堆疊。遊戲本身會把更大的堆疊減到 99。
 
 <details>
 <summary><b>PKP1.4.1 至 PKP1.4.4 新內容</b></summary>
@@ -139,9 +139,9 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基�
 
 ### PKP1.5 的已知問題
 
-- **在 Windows 上從 PKP1.4.4 更新：**PKP1.4.4 仍然使用舊的更新程式。如果防毒軟體占用檔案，更新可能中途停止。這時請[下載新應用程式](../../releases/latest)，並解壓縮覆蓋到應用程式的資料夾。
-- **較小的著色器包：**如果你直接在 Switch 上更新，它可能會保留大的包，直到你下一次更新。只要 **PKP2NX Rescue** 還能恢復 PKP1.5 之前的版本，那個版本就需要它。
-- **新模組：**它們是新的，所以請先備份存檔。如果有什麼不正常，請告訴我們。
+- **在 Windows 上從 PKP1.4.4 更新**：PKP1.4.4 仍然使用舊的更新程式。如果防毒軟體占用檔案，更新可能中途停止。這時請[下載新應用程式](../../releases/latest)，並解壓縮覆蓋到應用程式的資料夾。
+- **較小的著色器包**：如果你直接在 Switch 上更新，它可能會保留大的包，直到你下一次更新。只要 **PKP2NX Rescue** 還能恢復 PKP1.5 之前的版本，那個版本就需要它。
+- **新模組**：它們是新的，所以請先備份存檔。如果有什麼不正常，請告訴我們。
 - **遊戲版本 3.0.1：** 尚不支援。目前請繼續使用 3.0.0。
 
 ### 正在進行的工作

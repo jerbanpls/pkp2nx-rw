@@ -1,4 +1,4 @@
-<!-- i18n source: 0f30b8cb7807e445d811a122aa18983f68df440ac256983586d5a113017a5f03 -->
+<!-- i18n source: 50addaaf5f225ea0a89c44cc566540cffd77ccdcf3183f56f80cc5218ee60897 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -64,7 +64,7 @@ Rejoignez le Discord NX2NX1 sur [discord.pkp2nx.com](https://discord.pkp2nx.com)
 - **Pack de shaders bien plus petit :** environ un quart de la taille, avec tous les shaders. Un pack complet est passé de 4,15 Go à 0,97 Go. Les nouveaux packs sont petits dès le départ. Si vous en avez un plus ancien, l'app de bureau le réduit la prochaine fois que vous copiez vers votre Switch. [Détails (en anglais)](docs/faq.md#can-the-shader-pack-be-smaller).
 - **Lighter Shaders en fait plus :** l'éclairage et l'image finale demandent maintenant moins de travail à la puce graphique. L'option est activée pour les nouveaux joueurs. Si vous jouez déjà, elle reste comme vous l'aviez réglée. [Ce qu'elle fait et pourquoi (en anglais)](docs/settings.md#lighter-shaders).
 - **Vanilla Mode (mode d'origine) :** jouez à Pokopia tel quel, sans mods, sans triches et sans onglets en plus. Activez-le dans **Extras**, ou dans l'app de bureau sous **Settings → Open Setup**.
-- **Packs de shaders sur votre téléphone Android (bêta) :** pas d'ordinateur pour la longue étape ? La nouvelle app PKP2NX pour téléphone construit le pack à partir de votre propre dump. Elle n'a pas accès à Internet et ne demande jamais les clés de la console.
+- **Packs de shaders sur votre téléphone Android (bêta) :** pas d'ordinateur pour la longue étape ? La nouvelle app PKP2NX pour téléphone construit le pack à partir de votre propre dump. Elle n'a pas accès à Internet et ne demande jamais les clés de la console. Il vous faut tout de même un ordinateur une fois, pour le titre du jeu. [Fonctionnement (en anglais)](docs/phone-app.md).
 - **Événements jusqu'à fin 2027 :** cinq événements de plus, tirés du calendrier du jeu, sont dans l'onglet **Time**. Le Hide-and-Sneak Contest de janvier arrive en premier.
 - **Mises à jour plus sûres sous Windows :** l'app ne s'arrête plus à mi-chemin quand un antivirus bloque un fichier.
 - **Petites corrections :** les copies USB vous préviennent plus tôt quand la Switch ne reçoit rien, les copies avec la version 2.0.1a du jeu ne s'arrêtent plus, et Extra Memory est plus sûr sur les consoles de 8 Go.

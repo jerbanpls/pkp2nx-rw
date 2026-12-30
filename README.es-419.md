@@ -1,4 +1,4 @@
-<!-- i18n source: 0f30b8cb7807e445d811a122aa18983f68df440ac256983586d5a113017a5f03 -->
+<!-- i18n source: 50addaaf5f225ea0a89c44cc566540cffd77ccdcf3183f56f80cc5218ee60897 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -63,7 +63,7 @@ Pokopia a encontrar PKP2NX.
 - **Paquete de shaders mucho más pequeño:** cerca de un cuarto del tamaño, con todos los shaders. Un paquete completo pasó de 4.15 GB a 0.97 GB. Los paquetes nuevos ya son pequeños. Si tienes uno anterior, la app de escritorio lo reduce la próxima vez que copies a tu Switch. [Detalles (en inglés)](docs/faq.md#can-the-shader-pack-be-smaller).
 - **Lighter Shaders hace más:** la iluminación y la imagen final ahora le dan menos trabajo al chip gráfico. Está activado para jugadores nuevos. Si ya juegas, queda como lo tenías. [Qué hace y por qué (en inglés)](docs/settings.md#lighter-shaders).
 - **Vanilla Mode (modo original):** juega Pokopia tal como vino, sin mods, trucos ni pestañas extra. Actívalo en **Extras**, o en la app de escritorio en **Settings → Open Setup**.
-- **Paquetes de shaders en tu teléfono Android (beta):** ¿no tienes computadora para el paso largo? La nueva app PKP2NX para teléfono crea el paquete a partir de tu propio dump. No tiene acceso a internet y nunca pide las claves de la consola.
+- **Paquetes de shaders en tu teléfono Android (beta):** ¿no tienes computadora para el paso largo? La nueva app PKP2NX para teléfono crea el paquete a partir de tu propio dump. No tiene acceso a internet y nunca pide las claves de la consola. Aun así necesitas una computadora una vez, para el título del juego. [Cómo funciona (en inglés)](docs/phone-app.md).
 - **Eventos hasta fines de 2027:** cinco eventos más del calendario del propio juego están en la pestaña **Time**. El primero es el Hide-and-Sneak Contest de enero.
 - **Actualizaciones más seguras en Windows:** la app ya no se detiene a la mitad cuando un antivirus retiene un archivo.
 - **Correcciones menores:** las copias por USB avisan antes cuando la Switch no recibe nada, las copias con la versión 2.0.1a del juego ya no se detienen, y Extra Memory es más seguro en consolas de 8 GB.

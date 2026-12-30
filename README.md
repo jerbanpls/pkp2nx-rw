@@ -75,6 +75,7 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
   **Extras**, or in the desktop app under **Settings → Open Setup**.
 - **Shader Packs on Your Android Phone (Beta):** No computer for the long step? The new PKP2NX phone
   app builds the pack from your own dump. It has no internet access and never asks for console keys.
+  You still need a computer once, for the game's title. [How it works](docs/phone-app.md).
 - **Events Through 2027:** Five more events from the game's own calendar are in the **Time** tab. The
   Hide-and-Sneak Contest in January comes first.
 - **Safer Updates on Windows:** The app no longer stops halfway when a virus scanner holds a file.

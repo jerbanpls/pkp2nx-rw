@@ -1,4 +1,4 @@
-<!-- i18n source: 0f30b8cb7807e445d811a122aa18983f68df440ac256983586d5a113017a5f03 -->
+<!-- i18n source: 50addaaf5f225ea0a89c44cc566540cffd77ccdcf3183f56f80cc5218ee60897 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -63,7 +63,7 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 - **훨씬 작아진 셰이더 팩:** 크기는 약 4분의 1이며 모든 셰이더가 그대로 들어 있습니다. 전체 팩이 4.15 GB에서 0.97 GB로 줄었습니다. 새 팩은 처음부터 작게 만들어집니다. 이전 팩이 있으면 다음에 Switch로 복사할 때 데스크톱 앱이 작게 만듭니다. [자세히(영어)](docs/faq.md#can-the-shader-pack-be-smaller).
 - **Lighter Shaders(가벼운 셰이더) 강화:** 조명과 최종 화면 처리에서 그래픽 칩의 부담이 줄었습니다. 새 플레이어는 처음부터 켜져 있습니다. 이미 플레이 중이라면 설정이 그대로 유지됩니다. [기능과 이유(영어)](docs/settings.md#lighter-shaders).
 - **Vanilla Mode(원본 모드):** 모드, 치트, 추가 탭 없이 Pokopia를 원래 그대로 플레이하세요. **Extras**에서 켜거나, 데스크톱 앱의 **Settings → Open Setup**에서 켭니다.
-- **Android 휴대전화로 셰이더 팩 만들기(베타):** 오래 걸리는 단계를 위한 컴퓨터가 없나요? 새 PKP2NX 휴대전화 앱이 여러분의 덤프로 팩을 만듭니다. 인터넷에 접속하지 않으며 본체 키를 요구하지 않습니다.
+- **Android 휴대전화로 셰이더 팩 만들기(베타):** 오래 걸리는 단계를 위한 컴퓨터가 없나요? 새 PKP2NX 휴대전화 앱이 여러분의 덤프로 팩을 만듭니다. 인터넷에 접속하지 않으며 본체 키를 요구하지 않습니다. 게임 타이틀(NSP)을 만들려면 컴퓨터가 한 번은 필요합니다. [사용 방법(영어)](docs/phone-app.md).
 - **2027년 말까지의 이벤트:** 게임 자체 달력의 이벤트 다섯 개가 **Time** 탭에 추가되었습니다. 1월의 Hide-and-Sneak Contest가 가장 먼저 열립니다.
 - **Windows에서 더 안전한 업데이트:** 백신 프로그램이 파일을 붙잡고 있어도 앱이 더 이상 중간에 멈추지 않습니다.
 - **작은 수정:** Switch가 아무것도 받지 않을 때 USB 복사가 더 빨리 알려 주고, 게임 버전 2.0.1a로 복사할 때 더 이상 멈추지 않으며, 8 GB 본체에서 Extra Memory가 더 안전합니다.

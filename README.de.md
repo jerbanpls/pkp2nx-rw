@@ -1,4 +1,4 @@
-<!-- i18n source: 0f30b8cb7807e445d811a122aa18983f68df440ac256983586d5a113017a5f03 -->
+<!-- i18n source: 50addaaf5f225ea0a89c44cc566540cffd77ccdcf3183f56f80cc5218ee60897 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -63,7 +63,7 @@ Tritt dem NX2NX1-Discord unter [discord.pkp2nx.com](https://discord.pkp2nx.com) 
 - **Viel kleineres Shader-Paket:** Etwa ein Viertel der Größe, und jeder Shader ist noch darin. Ein volles Paket schrumpfte von 4,15 GB auf 0,97 GB. Neue Pakete sind gleich klein. Hast du ein älteres, verkleinert es die Desktop-App, wenn du das nächste Mal auf deine Switch kopierst. [Mehr dazu (Englisch)](docs/faq.md#can-the-shader-pack-be-smaller).
 - **Lighter Shaders kann mehr:** Beleuchtung und fertiges Bild machen dem Grafikchip jetzt weniger Arbeit. Für neue Spieler ist es an. Wenn du schon spielst, bleibt es, wie du es hattest. [Was es macht und warum (Englisch)](docs/settings.md#lighter-shaders).
 - **Vanilla Mode (Original-Modus):** Spiele Pokopia so, wie es geliefert wurde: ohne Mods, Cheats und zusätzliche Tabs. Schalte ihn unter **Extras** ein, oder in der Desktop-App unter **Settings → Open Setup**.
-- **Shader-Pakete auf deinem Android-Handy (Beta):** Kein Computer für den langen Schritt? Die neue PKP2NX-App für das Handy baut das Paket aus deinem eigenen Dump. Sie hat keinen Internetzugriff und fragt nie nach Konsolenschlüsseln.
+- **Shader-Pakete auf deinem Android-Handy (Beta):** Kein Computer für den langen Schritt? Die neue PKP2NX-App für das Handy baut das Paket aus deinem eigenen Dump. Sie hat keinen Internetzugriff und fragt nie nach Konsolenschlüsseln. Für den Titel des Spiels brauchst du trotzdem einmal einen Computer. [So geht es (Englisch)](docs/phone-app.md).
 - **Events bis Ende 2027:** Fünf weitere Events aus dem Kalender des Spiels stehen im Tab **Time**. Zuerst kommt im Januar der Hide-and-Sneak Contest.
 - **Sicherere Updates unter Windows:** Die App bleibt nicht mehr auf halbem Weg stehen, wenn ein Virenscanner eine Datei festhält.
 - **Kleinere Korrekturen:** Kopien über USB melden früher, wenn die Switch nichts annimmt, das Kopieren mit Spielversion 2.0.1a bricht nicht mehr ab, und Extra Memory ist auf Konsolen mit 8 GB sicherer.

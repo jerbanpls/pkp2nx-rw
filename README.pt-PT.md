@@ -1,4 +1,4 @@
-<!-- i18n source: 0f30b8cb7807e445d811a122aa18983f68df440ac256983586d5a113017a5f03 -->
+<!-- i18n source: 50addaaf5f225ea0a89c44cc566540cffd77ccdcf3183f56f80cc5218ee60897 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -63,7 +63,7 @@ Junta-te ao Discord NX2NX1 em [discord.pkp2nx.com](https://discord.pkp2nx.com): 
 - **Pacote de shaders muito mais pequeno:** cerca de um quarto do tamanho, ainda com todos os shaders. Um pacote completo passou de 4,15 GB para 0,97 GB. Os pacotes novos já são pequenos. Se tiveres um mais antigo, a aplicação de computador reduz o tamanho na próxima vez que copiares para a Switch. [Detalhes (em inglês)](docs/faq.md#can-the-shader-pack-be-smaller).
 - **O Lighter Shaders faz mais:** a iluminação e a imagem final dão agora menos trabalho ao chip gráfico. Está ligado para novos jogadores. Se já jogas, fica como o tinhas. [O que faz e porquê (em inglês)](docs/settings.md#lighter-shaders).
 - **Vanilla Mode (modo original):** joga Pokopia tal como veio, sem mods, batotas ou separadores extra. Liga-o em **Extras**, ou na aplicação de computador em **Settings → Open Setup**.
-- **Pacotes de shaders no teu telemóvel Android (beta):** sem computador para o passo demorado? A nova aplicação PKP2NX para telemóvel gera o pacote a partir do teu próprio dump. Não tem acesso à Internet e nunca pede as chaves da consola.
+- **Pacotes de shaders no teu telemóvel Android (beta):** sem computador para o passo demorado? A nova aplicação PKP2NX para telemóvel gera o pacote a partir do teu próprio dump. Não tem acesso à Internet e nunca pede as chaves da consola. Continuas a precisar de um computador uma vez, para o título do jogo. [Como funciona (em inglês)](docs/phone-app.md).
 - **Eventos até ao fim de 2027:** mais cinco eventos do calendário do próprio jogo estão no separador **Time**. O Hide-and-Sneak Contest, em janeiro, é o primeiro.
 - **Atualizações mais seguras no Windows:** a aplicação já não para a meio quando um antivírus bloqueia um ficheiro.
 - **Correções mais pequenas:** as cópias por USB avisam mais cedo quando a Switch não recebe nada, as cópias com a versão 2.0.1a do jogo já não param, e o Extra Memory está mais seguro em consolas de 8 GB.
