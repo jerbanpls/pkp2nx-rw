@@ -179,6 +179,37 @@ class Changed(Case):
         self.write("work/shaders.pack", b"O2NSHPK1" + b"plain" * 10)
         self.assertEqual(pack(), (["pack"], False, False))
 
+    def test_a_pack_of_another_dump_does_not_wait_for_rescue(self):
+        def other_dump():
+            path = self.repo / "games/demo/copied.json"
+            record = json.loads(path.read_text())
+            self.assertIn("dump", record["parts"]["pack"])
+            record["parts"]["pack"]["dump"] = {"main": "of another version of the game"}
+            path.write_text(json.dumps(record))
+
+        def pack():
+            data = self.run_engine("push", "demo", "changed")
+            kept = json.loads((self.repo / "games/demo/copied.json").read_text())["parts"]["pack"]
+            return (self.sd / "switch/pkp2nx/games/demo/shaders.pack").read_bytes()[:8], bool(data["pack_waits"]), "waits" in kept
+
+        self.write("dump/exefs/main", b"\0" * 0x40 + b"new".ljust(32, b"\0"))
+        self.write("dump/exefs/main.npdm", b"META")
+        self.write("dump/romfs/data.bin", b"data")
+        self.write("games/demo/local.ini", "shader_pack = %s\nexefs = %s\n" % (self.repo / "work/shaders.pack", self.repo / "dump/exefs"))
+        self.write("work/shaders.pack", b"O2NSHPK1" + b"plain" * 9)
+        self.assertEqual(pack(), (b"O2NSHPK1", False, False))
+        self.write("work/shaders.pack", b"PKPSHPK2" + b"small" * 9)
+        other_dump()
+        self.assertEqual(pack(), (b"O2NSHPK1", True, False))  # not started yet: asked for again, never "done"
+        build = b"new".ljust(8, b"\0").hex()
+        for name, data in (("../PKP2NX-Rescue/inventory", "rescue-v1 t g m - 21 %s %s\n0 9 - -\n" % ("0" * 16, build)),
+                           ("../PKP2NX-Rescue/original-1.bin", "NRO0\0PKP2NX PKP1.4.4\0"),
+                           ("games/demo/logs/runtime-version.txt", "PKP1.5 %s\n" % build)):
+            path = self.sd / "switch/pkp2nx" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(data)
+        self.assertEqual(pack(), (b"PKPSHPK2", False, False))
+
     def test_another_card_is_told_of(self):
         self.assertEqual(self.run_engine("card")["other_card"], [])
         shutil.rmtree(self.sd / "switch")
