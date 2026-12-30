@@ -41,6 +41,8 @@ You must own the game and supply your own dump. No game data is included.
   beside that resident. It must be outdoors in the town you are in.
 - **Gathering Boost (Testing tab, off):** breaking and picking natural things gives 2, 3, or 5 times as
   much. Things you placed give the normal amount. Single player only.
+- **Legendary Tracker (Testing tab, off):** its row tells you whether a legendary can appear on your next
+  Dream Island trip, and with which doll.
 
 ### Fixed
 

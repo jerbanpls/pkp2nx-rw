@@ -31,6 +31,7 @@
 #include "core/pkp_settings.h"
 #include "mods/pkp_cheats.h"
 #include "mods/pkp_finish_craft.h"
+#include "mods/pkp_legendary.h"
 #include "mods/pkp_skip_build.h"
 #include "nxrt/log.h"
 
@@ -199,6 +200,7 @@ constexpr Def kTestingDefs[] = {
      "Testing. The outdoor camera stays farther away: the game's own distance, or 125 to 200%. Set when you leave Settings. Off in Link Play."},
     {"Building Camera", Kind::Bool, Key::BuildingCamera, Key::Testing, nullptr, nullptr},
     {"Pokedex Teleport", Kind::Bool, Key::DexTeleport, Key::Testing, nullptr, nullptr},
+    {"Legendary Tracker", Kind::Bool, Key::LegendaryTracker, Key::Testing, nullptr, nullptr},   // on: desc() is what it found
     {"Longer days", Kind::Days, Key::DayLength, Key::Testing, nullptr,
      "Testing. The in-game clock runs slower; days last 1.5x to 3x (builds too). Off keeps the time reached. Off in Link Play."},
     {"Achievements", Kind::Bool, Key::Achievements, Key::Testing, nullptr, nullptr},
@@ -283,6 +285,8 @@ public:
     const char* desc(int i) const override {
         if (slot_def_[i] < 0) return "Move left or right to see the other page. Changes on every page are kept and apply when you leave Settings.";
         const Def& d = defs_[slot_def_[i]];
+        if (d.key == Key::LegendaryTracker && cur[i])
+            if (const char* now = legendary::status()) return now;
         return d.note ? d.note : srow(d).note;
     }
     const char* value_text(int i, int pos, char* out, size_t n) const override {

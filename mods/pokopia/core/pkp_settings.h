@@ -44,6 +44,7 @@ enum class Key : uint8_t {
     BuildingCamera,      // Testing tab: the camera higher and farther away while a block or furniture is in hand
     DexTeleport,         // Testing tab: Minus on a Pokedex entry goes to that resident
     GatheringBoost,      // Gathering Boost (Testing tab): natural things give this many times as much, 1 = the game's own
+    LegendaryTracker,    // Testing tab: the row says whether a legendary can appear on the next Dream Island trip
     HideModTabs,         // no Mods, Cheats and Testing tabs in the game's Settings; set outside the game (no row), read at the start
     Vanilla,             // Vanilla Mode: only features marked in_vanilla are installed; set outside the game (no row), read at the start
     Count,

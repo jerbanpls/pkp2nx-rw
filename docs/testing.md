@@ -251,6 +251,9 @@ test also needs the log steps above.
     town: the prompt says why you stay where you are.
   - **Gathering Boost** (PKP1.5): set 5x, then break tall grass, a natural rock, and a
     tree, and pick up sticks by hand. Place a block yourself and break it: you get one back.
+  - **Legendary Tracker** (PKP1.5): in a town, before today's trip, turn it on and read the row's
+    description. Take the trip with a doll it names, or with any doll when it says none. Tell us
+    what it said and who was there.
   - **Faster walking** (pre2): try 150% and 200%, walk and run along walls and
     ledges, then set Game's own again.
   - **Text speed** (pre2): try Fast, Faster and Instant in a few talks, including

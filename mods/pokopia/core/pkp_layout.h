@@ -1692,6 +1692,13 @@ constexpr uint64_t kDreamStateReq = 0x0, kDreamStatePhase = 0x4, kDreamStateLeav
 constexpr uint64_t kDreamStateParam = 0x1b8, kDreamStateScale = 0x1bc, kDreamStateThemed = 0x1dc, kDreamStateTarget = 0x1f0;
 constexpr uint64_t kDreamGenObj = V300(0xb8ull, 0x98ull), kDreamGenSeed = 0xa1ec, kDreamGenTheme = 0xa1f0, kDreamGenThemed = 0xa1f2;
 constexpr uint64_t kDreamReturnStage = V300(0x75f7c2ull, 0x7416daull);
+// 3.0.0 only. Game state u8, bit 1: this stage runs the Dream Island code (0xc5b80, asked before the seed is made at 0xa64b1c).
+constexpr uint64_t kStateDreams = 0xae;
+constexpr uint8_t kDreamsRun = 0x02;
+// Save root, own play: u8 bit 1 = a doll's island was visited today (read 0x62b8f8, set on arrival 0xa6649c), u8 that island's number
+// (row of table 0x14a, read 0x49fe8c, written 0x62d7a0).
+constexpr uint64_t kDreamUsed = 0x6ed4bb, kDreamToday = 0x75ee08;
+constexpr uint8_t kDreamUsedToday = 0x02;
 
 // ---- World server H11: home-return arrival flag ----
 // GM + kStateArriveHome u8: copied from kMoveByStage's w3 & 1 (rec+0x10 -> 0xbcde0 GM+0x68 -> GM+0x38 on load).
