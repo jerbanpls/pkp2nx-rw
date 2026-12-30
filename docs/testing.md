@@ -224,6 +224,7 @@ test also needs the log steps above.
   save you play every day: several rows change your save for good. In the game,
   open Settings → the **Testing** tab (the last one) and set **Testing
   features** to On. The tab has several pages (the **Page** row at the top). Use
+  features** to On. The tab has four pages (the **Page** row at the top). Use
   single player for the cheats: they do nothing in Link Play or at the title
   screen. If the tab is missing, turn on **Extras → Mods and Cheats Tabs** in the
   PKP2NX app and start the game again.
@@ -248,6 +249,8 @@ test also needs the log steps above.
   - **Pokedex Teleport** (PKP1.5): open a resident's Pokedex entry, press Minus, and close
     the menus. You stand beside it. Try one that is indoors and one that is not in this
     town: the prompt says why you stay where you are.
+  - **Gathering Boost** (PKP1.5): set 5x, then break tall grass, a natural rock, and a
+    tree, and pick up sticks by hand. Place a block yourself and break it: you get one back.
   - **Faster walking** (pre2): try 150% and 200%, walk and run along walls and
     ledges, then set Game's own again.
   - **Text speed** (pre2): try Fast, Faster and Instant in a few talks, including

@@ -39,6 +39,8 @@ You must own the game and supply your own dump. No game data is included.
   twice the game's own distance. Or let it move up and back only while you hold a block or furniture.
 - **Pokedex Teleport (Testing tab, off):** press Minus on a Pokedex entry, then close the menus to stand
   beside that resident. It must be outdoors in the town you are in.
+- **Gathering Boost (Testing tab, off):** breaking and picking natural things gives 2, 3, or 5 times as
+  much. Things you placed give the normal amount. Single player only.
 
 ### Fixed
 

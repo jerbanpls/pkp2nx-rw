@@ -49,6 +49,7 @@ constexpr Row kRows[] = {
     {"camera_distance", false, 100, 100, 200, true, "Testing: how far away the outdoor camera is, in percent (100: the game's own). Single player."},
     {"building_camera", true, 0, 0, 1, true, "Testing: outdoors, the camera moves up and back while you hold a block or furniture. Off in Link Play."},
     {"dex_teleport", true, 0, 0, 1, true, "Testing: press Minus on a Pokedex entry, then close the menus to stand beside it in this town. Not in Link Play."},
+    {"gathering_boost", false, 1, 1, 5, true, "Testing cheat: breaking and picking natural things gives this many times as much (1: the game's own). Single player."},
     {"hide_mod_tabs", true, 0, 0, 1, true, "Hides the Mods, Cheats and Testing tabs. Set in the PKP2NX app; the mods keep their settings."},
     {"vanilla", true, 0, 0, 1, true, "The game with our repairs only: no mods, cheats or tabs. Set in the PKP2NX app; the mods keep their settings."},
 };

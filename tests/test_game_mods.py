@@ -36,6 +36,8 @@ class GameModsTest(unittest.TestCase):
         self.run_program(ROOT / "tests/free_craft.cpp", MODS / "mods/pkp_free_craft.cpp")
     def test_dex_teleport(self):
         self.run_program(ROOT / "tests/dex_teleport.cpp", MODS / "ui/pkp_dex_teleport.cpp", MODS / "ui/pkp_key_guide.cpp")
+    def test_gathering_boost(self):
+        self.run_program(ROOT / "tests/gather.cpp", MODS / "mods/pkp_gather.cpp")
 
     def test_mouse_aim(self):
         self.run_program(ROOT / "tests/mouse_aim.cpp", MODS / "input/pkp_usb_mouse.cpp")

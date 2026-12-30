@@ -178,6 +178,8 @@ Off by default, single player, Pokopia 3.0.0 only. Turn on **Testing features** 
   default and off in Link Play. More of the town is in view, so the game can run slower.
 - **Pokedex Teleport** is in the game's own Settings, on the *Testing* tab. Off by default. Press
   Minus on a Pokedex entry, then close the menus to stand beside that resident. Not in Link Play.
+- **Gathering Boost**, in the game's *Testing* tab, makes breaking and picking natural things give 2, 3, or 5 times
+  as much. Off by default; things you placed give the normal amount. Single player only.
 
 ## Saves
 
