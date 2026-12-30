@@ -19,13 +19,14 @@ using pkp::settings::Key;
 
 namespace {
 constexpr uint64_t kA = 1 << 0, kX = 1 << 2, kZR = 1 << 9, kMayChange = 0x100, kInZone = 0x200;   // the last two: made-up addresses
-std::vector<uint8_t> g_main(0x3800000), g_manager(0x7000), g_player(layout::kPlayerObjectSize), g_near(0x5000), g_far(0x5000), g_ditto(0x5000);
+std::vector<uint8_t> g_main(0x3800000), g_manager(0x7000), g_player(layout::kPlayerObjectSize), g_near(0x5000), g_far(0x5000), g_ditto(0x5000), g_ui(0x2000);
 uint8_t g_body[0x40];
+uint64_t g_screens[2];   // data, count
 alignas(16) uint8_t g_stack[0x200];
 nxrt::SiteHookFn g_power;
 bool g_set, g_testing = true, g_online, g_may = true, g_zone, g_loaded;
 uint64_t g_buttons;
-int g_packs, g_changes;
+int g_packs, g_far_packs, g_changes;   // the motions of resident 77, of resident 88
 void quiet(const char*, ...) {}
 const O2nModHost g_test_host = [] { O2nModHost h{}; h.log = quiet; h.readable = [](uint64_t, uint64_t) { return true; }; return h; }();
 
@@ -40,7 +41,8 @@ void frame(int n = 1) {
         Ctx c{};
         pkp::kPlayAsFeature.game_frame(&c);
         if (const uint16_t want = get<uint16_t>(g_player, 0x39a8)) {
-            assert(want == 1 || g_packs == 1);   // never a body without its motions
+            assert(want == 1 || (want == 300 ? g_packs : g_far_packs) == 1);   // never a body without its motions
+            assert(!g_screens[1]);                                             // nor a change behind an open screen
             put<uint16_t>(g_player, 0x6874, want);
             put<uint16_t>(g_player, 0x39a8, 0);
             ++g_changes;
@@ -76,12 +78,15 @@ extern "C" void pkp_native_call(Ctx* c, uint64_t fn, uint64_t sp) {
     case layout::kIsOnline: c->x[0] = g_online; return;
     case kMayChange: assert(c->x[0] == at(g_player)); c->x[0] = g_may && g_body[0x22] == 2; return;
     case kInZone: assert(c->x[0] == at(g_player)); c->x[0] = g_zone; return;
-    case 0x98d300: assert(c->x[0] == packs && c->x[1] == 77); ++g_packs; return;
-    case 0x98cf84: assert(c->x[0] == packs && c->x[1] == 77 && g_packs == 1); c->x[0] = g_loaded; return;
-    case 0x98d620: assert(c->x[0] == packs && c->x[1] == 77 && c->x[2] == 1 && form() == 1); --g_packs; return;
+    case 0x98d300: assert(c->x[0] == packs && (c->x[1] == 77 || c->x[1] == 88)); ++(c->x[1] == 77 ? g_packs : g_far_packs); return;
+    case 0x98cf84: assert(c->x[0] == packs && (c->x[1] == 77 ? g_packs : g_far_packs) == 1); c->x[0] = g_loaded; return;
+    case 0x98d620:   // only what nobody plays: the player has another resident's body
+        assert(c->x[0] == packs && c->x[2] == 1 && g_body[0x22] == 2 && form() == (c->x[1] == 77 ? 400 : 300));
+        --(c->x[1] == 77 ? g_packs : g_far_packs);
+        return;
     case 0x320350: {
         const uint16_t number = static_cast<uint16_t>(c->x[1]);
-        assert(c->x[0] == at(g_player, 0x3998) && (number == 1 || number == 300));
+        assert(c->x[0] == at(g_player, 0x3998) && (number == 1 || number == 300 || number == 400));
         assert(c->x[2] == (number != 1) && c->x[5] == (number == 1 ? 0u : 0x64u) && !c->x[3] && !c->x[4] && !c->x[6] && !c->x[7]);
         assert(sp && !(sp & 15));
         for (int i = 0; i < 3; ++i) assert(*reinterpret_cast<uint8_t*>(sp + i * 8) == 0);   // read as bytes at sp, + 8, + 0x10
@@ -97,6 +102,8 @@ int main() {
     std::memset(g_stack, 0x5a, sizeof g_stack);
     put<uint64_t>(g_main, 0x36e3e70, at(g_manager));
     put<uint64_t>(g_main, 0x36e3c78, 0x5000000);
+    put<uint64_t>(g_main, layout::kUiOwner, at(g_ui));
+    put<uint64_t>(g_ui, layout::kUiStacks, reinterpret_cast<uint64_t>(g_screens));
     put<uint64_t>(g_main, 0x3399e18 + 0x4d8, at(g_main, kMayChange));
     put<uint64_t>(g_main, 0x3399e18 + 0x240, at(g_main, kInZone));
     put<uint64_t>(g_player, 0, at(g_main, 0x3399e18));
@@ -137,9 +144,7 @@ int main() {
     frame(300);
     assert(form() == 1 && drains());
     put<uint8_t>(g_player, 0x39ae, 0);
-    frame(170);
-    assert(form() == 1);
-    frame(20);
+    frame(2);
     assert(form() == 300 && !drains());     // no power is taken for our form
     resident(g_far, 3, 400, 88, 0.f);
     frame(500);
@@ -198,22 +203,40 @@ int main() {
     frame(15);
     assert(form() == 300 && g_packs == 1);
 
-    // Link Play or the switch: human first, then the motions go back once. On again: the resident nearest now, here the same.
+    // Behind an open screen nothing is asked, whatever is pressed or switched; what is left to do follows when it closes.
+    g_screens[1] = 1;
+    g_buttons = kA | kZR, frame(100), g_buttons = 0;
+    g_set = false, frame(400);
+    assert(form() == 300 && g_packs == 1);
+    g_screens[1] = 0, frame(1);
+    assert(form() == 1);
+
+    // Link Play or the switch: human, and the motions stay, as an action of the player may have them still. On again: the resident
+    // nearest now, here the same, with no second request.
     resident(g_far, 3, 400, 88, 900.f);
+    g_set = true;
+    frame(400);
+    assert(form() == 300 && g_packs == 1);
     for (bool* no : {&g_online, &g_set}) {
         *no = no == &g_online;
-        frame(1);
+        frame(400);
         assert(form() == 1 && g_packs == 1);
-        frame(50);
-        g_body[0x22] = 0, frame(200);   // still being built: something may play them yet
-        g_body[0x22] = 2, frame(50);
-        assert(g_packs == 1 && form() == 1);
-        frame(300);
-        assert(g_packs == 0 && form() == 1);
         *no = no != &g_online;
-        frame(200);
-        assert(form() == 300 && g_packs == 1);
+        frame(400);
+        assert(form() == 300 && g_packs == 1 && !g_far_packs);
     }
+
+    // Another resident: the motions of the one before go back when the new body has been worn for a while, not sooner.
+    g_set = false, frame(10);
+    resident(g_far, 3, 400, 88, 0.f);
+    g_set = true;
+    while (form() != 400) frame();
+    frame(50);
+    assert(g_packs == 1 && g_far_packs == 1);
+    g_body[0x22] = 0, frame(100);
+    assert(g_packs == 1);
+    g_body[0x22] = 2, frame(2);
+    assert(!g_packs && g_far_packs == 1 && form() == 400);
 
     // One of the game's own forms is not touched.
     put<uint16_t>(g_player, 0x6874, 0x1f);

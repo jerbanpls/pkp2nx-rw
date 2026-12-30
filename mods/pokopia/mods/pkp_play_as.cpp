@@ -8,9 +8,11 @@
 //    update (0x329ea0) then builds the new body in place (0x320f20) and clears the request (0x321a40). Offline nothing else is asked.
 //  * The body's builder (0x28ef00) loads model, voice, and collision of whatever number the player has now, and counts its uses. The
 //    motions are the one thing it does not load for a player: residents ask for theirs with their own id (0x98d300), so this does too,
-//    waits for them (0x98cf84), and gives them back once (0x98d620), but only when the human body has been complete for kSettled
-//    frames: a character that still plays one of them then stops the game (0x238b244; seen on the V2, 2026-12-30). The game keeps
-//    those counts from start to end, across towns.
+//    waits for them (0x98cf84), and gives them back once (0x98d620). A player that still has one of them in an action then stops the
+//    game (0x238b244 reads the motion's data, + 0x28, which is null; one crash on the V2, 2026-12-30, right after the switch-off). So they
+//    are kept, also while off, until the player has worn another resident for kSettled frames. The game keeps the counts from start to
+//    end, across towns.
+//  * While a screen is open (the menu, the bag, a talk) nothing is asked: the game never changes the body then.
 //  * 0x3205e0 (slot 0x4d8) says if the form may change now: standing or walking, no event, body complete. Slot 0x240 is the kind of
 //    place where the game itself turns a player back at once (0x32a5d4).
 //  * A talk or an event turns the player back itself (0x4a2f68), and a new town starts with the human body (0x2b1460).
@@ -25,6 +27,8 @@
 #include "core/pkp_layout.h"
 #include "core/pkp_settings.h"
 #include "nxrt/log.h"
+
+#include <bitset>
 
 extern "C" uint64_t pkp_pad_buttons(void);
 
@@ -47,11 +51,11 @@ constexpr uint32_t kAskFrames = 30, kQuiet = 180, kSettled = 60, kBuildLimit = 3
 
 struct State {
     uint64_t base = 0;
-    uint16_t number = 0, id = 0;   // the chosen resident; its motions are ours while number is set
+    uint16_t number = 0, id = 0;   // the chosen resident
+    std::bitset<kIdMax + 1> held;  // the residents whose motions were asked for and not given back
     uint32_t quiet = 0;            // frames without a work button
     uint32_t worn = 0;             // frames in its body
     uint32_t asked = 0;            // frames since A was pressed in it
-    uint32_t human = 0;            // frames in the complete human body
     bool back = false;             // the human body is wanted
     bool ready = false, told = false;
 } g;
@@ -86,7 +90,8 @@ void choose(::Ctx* c, uint64_t manager, uint64_t player) {
         best = far, g.number = number, g.id = id;
     }
     if (g.number) {
-        guest::call(c, g.base + kMotionsRequest, packs(), g.id);
+        if (!g.held[g.id]) guest::call(c, g.base + kMotionsRequest, packs(), g.id);
+        g.held.set(g.id);
         NXLOG_I(kTag, "play as: chose resident %u, number %u", g.id, g.number);
     } else if (!g.told) {
         NXLOG_I(kTag, "play as: no resident here");
@@ -96,6 +101,20 @@ void choose(::Ctx* c, uint64_t manager, uint64_t player) {
 
 bool holds(uint64_t player) {
     return rd<uint8_t>(player + kHandOut) || rd<uint32_t>(player + layout::kPressState) == layout::kPressStatePlacing;
+}
+
+bool screen_open() {
+    const uint64_t ui = guest::deref(g.base + layout::kUiOwner), screens = ui ? guest::deref(ui + layout::kUiStacks) : 0;
+    return !screens || rd<uint64_t>(screens + 8);
+}
+
+void give_back(::Ctx* c) {
+    for (uint64_t id = 0; id <= kIdMax; ++id) {
+        if (!g.held[id] || id == g.id) continue;
+        guest::call(c, g.base + kMotionsRelease, packs(), id, 1);
+        g.held.reset(id);
+        NXLOG_I(kTag, "play as: motions of resident %u given back", static_cast<unsigned>(id));
+    }
 }
 
 bool complete(uint64_t player) {
@@ -111,6 +130,7 @@ void frame(::Ctx* c) {
     const uint64_t manager = guest::deref(g.base + layout::kPlayerManager);
     const uint64_t player = manager ? rd<uint64_t>(manager + layout::kManagerPlayer) : 0;
     if (!player || rd<uint64_t>(player) != g.base + layout::kPlayerVtable) return;
+    if (screen_open()) return;
     const bool on = wanted && !(guest::call(c, g.base + layout::kIsOnline, 0) & 1);
     const uint64_t buttons = pkp_pad_buttons();
     g.quiet = buttons & (kAsk | kTools) ? 0 : g.quiet < kQuiet ? g.quiet + 1 : kQuiet;
@@ -119,19 +139,16 @@ void frame(::Ctx* c) {
     const bool busy = rd<uint16_t>(request + kRequestNumber) || rd<uint8_t>(request + kRequestScene);
 
     if (g.number && now == g.number) {
-        ++g.worn, g.human = 0;
+        if (++g.worn >= kSettled && g.held.count() > 1 && complete(player)) give_back(c);
         if (g.asked || buttons & kAsk) ++g.asked;
         g.back |= buttons & kTools || g.asked > kAskFrames || !on;
         if (g.back && !busy && (complete(player) || g.worn >= kBuildLimit)) ask(c, player, kHuman);
         return;
     }
+    if (g.worn || !complete(player)) g.quiet = 0;   // the quiet time starts with the complete human body
     g.worn = g.asked = 0, g.back = false;
-    g.human = now == kHuman && !busy && complete(player) ? g.human < kSettled ? g.human + 1 : kSettled : 0;
-    if (g.human <= 1) g.quiet = 0;   // the quiet time starts with the complete human body
-    if (!g.human) return;
+    if (now != kHuman || busy) return;
     if (!on) {
-        if (!g.number || g.human < kSettled) return;
-        guest::call(c, g.base + kMotionsRelease, packs(), g.id, 1);
         g.number = 0;
         return;
     }
