@@ -27,8 +27,10 @@ constexpr const char* kTag = "pkp";
 constexpr uint64_t kStickRead = M(0x789cf0);   // ucvtf s0, w0
 constexpr uint64_t kPad = 0xf5;                // controller: u8 pad, 0 the first player
 constexpr uint64_t kRest = 127, kUp = 0;
-// The player's input component (0x340000 to 0x352000) reads no action of this button; the photo camera (0x94510) does.
+// The player's input component (0x340000 to 0x352000) reads no action of this button; the photo camera (0x94510)
+// does, and the player walks there too: no start in photo mode.
 constexpr uint64_t kStickClick = 1ull << 4;
+constexpr uint64_t kPhotoCamera = M(0x3396e50);   // its table of functions
 // What starts a talk, a tool, a screen or a menu: A, X, Y, L, ZL, ZR, Plus, Minus. Not B and R: run and jump, either way round.
 constexpr uint64_t kOther = 1ull << 0 | 1ull << 2 | 1ull << 3 | 1ull << 6 | 1ull << 8 | 1ull << 9 | 1ull << 10 | 1ull << 11;
 constexpr uint32_t kShortPress = 15;           // frames; Hide Screen Info answers at 30
@@ -60,6 +62,13 @@ int hook_stick(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
+bool in_photo_mode() {
+    const uint64_t manager = guest::deref(g.base + layout::kCameraManager);
+    int8_t active = -1;
+    return manager && guest::read(manager + layout::kActiveCamera, active) && active >= 0 &&
+           guest::deref(guest::deref(manager + layout::kCameras + static_cast<uint64_t>(active) * 8)) == g.base + kPhotoCamera;
+}
+
 void frame(::Ctx* c) {
     const uint64_t buttons = pkp_pad_buttons(), pressed = buttons & ~g.buttons;
     g.buttons = buttons;
@@ -73,7 +82,7 @@ void frame(::Ctx* c) {
         return;
     }
     if (!let_go || !control || !settings::get_bool(settings::Key::AutoRun) || !settings::get_bool(settings::Key::Testing) ||
-        (guest::call(c, g.base + layout::kIsOnline, 0) & 1))
+        (guest::call(c, g.base + layout::kIsOnline, 0) & 1) || in_photo_mode())
         return;
     g.on = true;
     g.rested = false;

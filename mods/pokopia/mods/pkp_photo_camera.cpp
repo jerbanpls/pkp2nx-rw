@@ -36,7 +36,6 @@ constexpr uint64_t kPlaced = M(0x96498);        // mid: x19 = photo camera
 constexpr uint64_t kStickRead = M(0x789cf0);    // mid: x19 = the player's controller, w0 = y, s9 and [sp + 0x10] = x - 127
 constexpr uint64_t kPlayer = 8, kEye = 0x50, kLookAt = 0x60, kTilt = 0x88, kKind = 0x94, kTiltSpeed = 0xf0, kState = 0xf4;
 constexpr uint64_t kBusy = 0xfb;                // u16: u8 a picture or a change, u8 a list of the photo screen is open
-constexpr uint64_t kCameraManager = M(0x36e3e90), kCameras = 0xc98, kActiveCamera = 0xd08;   // [this]: the active one, 0x963b0..0x963c4
 constexpr uint64_t kViews = M(0x36e3c98), kViewEye = 0x49c0;   // [this]: the first player's view: eye, look-at
 constexpr uint64_t kStickX = 0x2d0, kStickY = 0x2d4;   // input manager: the first pad's left stick, -1 to 1, down is positive (0x126bd7c)
 constexpr uint64_t kPad = 0xf5;                 // controller: u8 pad
@@ -135,8 +134,8 @@ int hook_placed(::Ctx* c, uint64_t, void*) {
 
 int hook_stick(::Ctx* c, uint64_t, void*) {
     if (!g.cam || guest::rd<uint8_t>(c->x[19] + kPad)) return 0;
-    const uint64_t manager = guest::rd<uint64_t>(g.base + kCameraManager);
-    if (guest::rd<uint64_t>(manager + kCameras + guest::rd<uint8_t>(manager + kActiveCamera) * 8) != g.cam) {
+    const uint64_t manager = guest::rd<uint64_t>(g.base + layout::kCameraManager);
+    if (guest::rd<uint64_t>(manager + layout::kCameras + guest::rd<uint8_t>(manager + layout::kActiveCamera) * 8) != g.cam) {
         g.cam = 0;   // photo mode was cut off
         return 0;
     }

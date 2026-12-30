@@ -2010,6 +2010,8 @@ constexpr uint64_t kMapFace = M(0x107986c), kMapFaceSize = M(0x107999c), kCreatu
 // The camera manager: *(main + kCameraManager); + kFollowCamera the follow camera of the first player, embedded. In it: kCameraLook the
 // point it looks at, kCameraEye where it is (vec4 each).
 constexpr uint64_t kCameraManager = M(0x36e3e90), kFollowCamera = 0x10, kCameraLook = 0x50, kCameraEye = 0x60;
+// In the manager: the first player's cameras (pointers), and the i8 index of the active one (0x963b0..0x963c4).
+constexpr uint64_t kCameras = V300(0xc98ull, 0xc58ull), kActiveCamera = V300(0xd08ull, 0xcc8ull);
 // ---- Look-At Info (mods/pkp_look_at.cpp), game 3.0.0 only ----
 // The world HUD's Nearby Habitats box (vtable main + 0x34aeac0, frame function 0x107aa94). mid kHomeBoxFilled: x19 the box, w21 the player's
 // number, only while kHudAllows; the search 0xb7239c has just put the home and the room near the player (u32 each, 0 none) at
