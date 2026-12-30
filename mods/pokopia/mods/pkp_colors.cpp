@@ -12,9 +12,10 @@
 
 namespace nxrt::games::pkp {
 namespace {
-// All builds of that pass (plComposite2) in game 3.0.0 with the second table. The first is the one seen in play.
+// All builds of that pass (plComposite2) in game 3.0.0 with the second table. The first two are the ones seen
+// in play: for a scene that is made larger here, and for one at the full 1280x720.
 constexpr uint64_t kPasses[] = {
-    0x075fd7285c64b798, 0x099a85fe5d720b36, 0x8dfdfbb7ea851ae2, 0xaf42d59747187cd0, 0x15a3c6a25d4b6996, 0x19b9a1556f68d951,
+    0x075fd7285c64b798, 0xfabb12171c09d390, 0xff354b70c8f24ce4, 0x099a85fe5d720b36, 0x8dfdfbb7ea851ae2, 0xaf42d59747187cd0, 0x15a3c6a25d4b6996, 0x19b9a1556f68d951,
     0x430a7ad00ead38a4, 0x47deb220143d98b0, 0xa25c0b457ac664d2, 0xe49aedb1445b7260, 0x608db89b483c7333, 0x62bdf8846a1158bd,
     0x75b1fd932c6c72a5, 0x78e1ce2057952d67, 0x91da8485aca84ba7, 0xd2e26b1d5708ad30,
 };
