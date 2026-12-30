@@ -59,6 +59,9 @@ class GameModsTest(unittest.TestCase):
     def test_camera(self):
         self.run_program(ROOT / "tests/camera.cpp", MODS / "mods/pkp_camera.cpp")
 
+    def test_photo_camera(self):
+        self.run_program(ROOT / "tests/photo_camera.cpp", MODS / "mods/pkp_photo_camera.cpp")
+
     def test_vanilla_mode(self):
         self.run_program(ROOT / "tests/vanilla_mode.cpp", MODS / "pkp_mods.cpp", MODS / "pkp_settings.cpp", MODS / "input/pkp_usb_mouse.cpp",
                          MODS / "mods/pkp_game_fixes.cpp", MODS / "mods/pkp_net_banner.cpp")

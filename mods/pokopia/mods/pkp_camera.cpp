@@ -40,8 +40,6 @@ constexpr uint64_t kHeldBlock = 0x1ae, kHeldPart = 0x1b0;
 constexpr uint64_t kTuningRoot = M(0x3852568);       // [[this] + 0x40]: the camera tuning, whole numbers
 constexpr uint64_t kTuningHeight = 0x120, kTuningRadius = 0x6a8;
 constexpr uint64_t kTuningWanted[] = {0xd4, 0xd0, 0xd8};   // by mode 0..2 (0x29502c8)
-constexpr uint64_t kSphereTest = M(0x83ba0);         // ({x, y, z, w, radius}, flags) -> bit 0: it touches something solid
-constexpr uint32_t kSolid = 0x1180;                  // the function's own flags for it (0x7e3f8)
 
 constexpr float kBuildBack = 0.35f, kBuildUp = 60.f;   // Building Camera: this much farther, and this much higher (a block is 100)
 constexpr float kPerSecond = 2.f;                      // a change of the picture takes about half a second
@@ -79,7 +77,7 @@ int hook_placement(::Ctx* c, uint64_t, void*) {
     if (building) {   // not into a low ceiling
         const uint64_t p = player + layout::kPosition;
         const float sphere[8] = {guest::rd<float>(p), guest::rd<float>(p + 4) + height + kBuildUp, guest::rd<float>(p + 8), 1.f, tuned(kTuningRadius)};
-        raise = !(guest::call(c, g.base + kSphereTest, reinterpret_cast<uint64_t>(sphere), kSolid) & 1);
+        raise = !(guest::call(c, g.base + layout::kSphereTest, reinterpret_cast<uint64_t>(sphere), layout::kSphereSolid) & 1);
     }
 
     const float dt = c->v[8].f[0], step = kPerSecond * (dt > 0.f ? std::min(dt, 0.1f) : 0.f);

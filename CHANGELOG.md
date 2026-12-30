@@ -37,6 +37,8 @@ You must own the game and supply your own dump. No game data is included.
   play time. Goals wait while a cheat is on.
 - **Camera Distance and Building Camera (Testing tab, off):** keep the outdoor camera farther away, up to
   twice the game's own distance. Or let it move up and back only while you hold a block or furniture.
+- **Free Photo Camera (Testing tab, off):** press L + R in photo mode to move the camera anywhere in the
+  town for your picture. Press them again to put it back.
 - **Pokedex Teleport (Testing tab, off):** press Minus on a Pokedex entry, then close the menus to stand
   beside that resident. It must be outdoors in the town you are in.
 - **Resident Finder (Testing tab, off):** open a resident's Pokedex entry, and it gets a large picture on

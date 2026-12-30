@@ -41,6 +41,7 @@ PKP_FEATURE(kLinkInteractFeature)
 PKP_FEATURE(kWalkSpeedFeature)   // Faster walking (Testing tab)
 PKP_FEATURE(kFreeCraftFeature)   // Free Crafting (Testing tab)
 PKP_FEATURE(kCameraFeature)   // Camera Distance and Building Camera (Testing tab)
+PKP_FEATURE(kPhotoCameraFeature)   // Free Photo Camera (Testing tab)
 PKP_FEATURE(kNetBannerFeature)
 PKP_FEATURE(kHttpFeature)
 namespace skip_build { PKP_FEATURE(kSkipBuildFeature) }
@@ -88,6 +89,8 @@ const Feature* const kFeatures[] = {
     &legendary::kLegendaryFeature, &kFreeBuildFeature, &kPortalPodFeature, &kUsbMouseFeature, &kGameFixesFeature,
     &legendary::kLegendaryFeature, &kFreeBuildFeature, &kMinimapFeature, &kUsbMouseFeature, &kGameFixesFeature,
     &kOptionsFeature,
+    &legendary::kLegendaryFeature, &kFreeBuildFeature, &kPhotoCameraFeature, &kUsbMouseFeature,
+    &kGameFixesFeature, &kOptionsFeature,
 };
 constexpr size_t kCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
 

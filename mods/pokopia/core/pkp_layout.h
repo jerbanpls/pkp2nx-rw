@@ -73,6 +73,8 @@ constexpr uint64_t kWorld = M(0x3671fd8);         // the world ([GOT 0x3483b10] 
 constexpr uint64_t kWorldChunkMap = 0x6000030, kWorldCells = 0x6000018;
 constexpr uint64_t kChunkBytes = 0x60000;
 constexpr uint32_t kChunkSlots = 256, kChunkColumns = 64 * 64;
+constexpr uint64_t kSphereTest = M(0x83ba0);         // ({x, y, z, w, radius}, flags) -> bit 0: it touches something solid
+constexpr uint32_t kSphereSolid = 0x1180;            // the follow camera's own flags for it (0x7e3f8)
 constexpr uint64_t kWorldRequests = V300(0x923db98ull, 0x9218378ull);   // world: Link Play's request queue, u16 q[0..4] (visitor: q[0] sent, q[1] answers taken,
                                                  // q[4] the strict kind in flight, 0xffff none)
 

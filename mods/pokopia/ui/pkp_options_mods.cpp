@@ -177,6 +177,7 @@ constexpr Def kTestingDefs[] = {
     {"Camera Distance", Kind::Speed, Key::CameraDistance, Key::Testing, nullptr,
      "Testing. The outdoor camera stays farther away: the game's own distance, or 125 to 200%. Set when you leave Settings. Off in Link Play."},
     {"Building Camera", Kind::Bool, Key::BuildingCamera, Key::Testing, nullptr, nullptr},
+    {"Free Photo Camera", Kind::Bool, Key::PhotoCamera, Key::Testing, nullptr, nullptr},
     // (PKP1.3-pre2): every real item marked obtained in the item list; none go into the bag (cheats::complete_items).
     {"Complete item list", Kind::Action, Key::Count, Key::Testing, &do_complete_items,
      "Testing cheat. Use now marks every real item as obtained in your item list. Nothing goes into the bag. Shows Done or No change."},
