@@ -183,8 +183,7 @@ it again. To make it forget them:
 
 ### What about a TV, with the console in its dock?
 
-Yes, you can play docked. We and a Discord member have both tried it with no issues. The picture is
-1280x720 there, too; the console enlarges it for the TV.
+Yes, you can play docked. The picture is 1280x720 there, too; the console enlarges it for the TV.
 
 ### What is the PKP2NX app in the homebrew menu for?
 
@@ -239,8 +238,8 @@ PKP2NX app once after the update.
 
 ### Which consoles is PKP2NX tested on?
 
-A Switch V1, a Switch V2, and a Switch Lite, in handheld mode, on firmware 22.5.0 with game version
-3.0.0. We and a Discord member have also played docked with no issues. OLED models have the same
+A Switch V1, a Switch V2, and a Switch Lite, in handheld and docked mode, on firmware 22.5.0
+with game version 3.0.0. OLED models have the same
 chip and memory as the Switch V2, so PKP2NX should run the same there, but we have not tried one.
 [How we test](testing.md#how-we-test-a-release) lists our rules, and what we did and did not test
 for PKP1.4.1. You can help: pick a test there and send a report, also when everything worked.

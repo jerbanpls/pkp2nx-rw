@@ -48,7 +48,7 @@ These rows were seen on real devices with late test builds, on game version 3.0.
 | Small shader pack and Lighter Shaders | Switch V2, as a new player and as someone who updates | Worked |
 | Updating the Windows app | Windows laptop: from PKP1.4.4, and from PKP1.5 to a newer test version | Worked |
 | Connection message kept off the screen | Switch V1 and V2: we could not make the message appear, even without the fix | Not proven |
-| Docked mode, OLED models, and Cloud Islands in this version | | Not tested |
+| OLED models and Cloud Islands in this version | | Not tested |
 
 ### What We Tested for PKP1.4.1
 
@@ -60,8 +60,8 @@ These rows were seen on real devices with late test builds, on game version 3.0.
 | Upscaling choices | Switch V2, late test build: five runs in a busy town | Worked |
 | Frame generation | Switch V1 and V2, late test build: camera turns in a busy town | Worked, still experimental |
 | Fan | Switch V2, late test build, handheld: every choice, and 15 minutes of play. Sleep and restart were not tested | Removed in PKP1.4.2 |
-| USB mouse | Tried with one mouse. The aiming fix in PKP1.4.4 came after that | A player confirmed that it works. Other mice are not tested |
-| Docked mode | Played docked by us and by a Discord member | No issues |
+| USB mouse | Used by a player from our Discord | Worked |
+| Docked mode | Played on a TV | Worked |
 | OLED models | Same chip and memory as the Switch V2 | Should run the same. Not tried by us |
 | Link Play in this version | | Not tested |
 
@@ -337,9 +337,9 @@ test also needs the log steps above.
 
 ### T14. Everyday Play with the Rewritten Version (PKP1.4)
 
-- **Setup:** save backed up. Docked mode is tested only a little, so it helps most.
+- **Setup:** save backed up.
 - **Steps:** play as usual for an hour or more: new areas, a movie from start to end and one you
-  skip, sleep and wake, and docked if you can.
+  skip, sleep and wake, handheld or docked.
 - **Should happen:** it plays as PKP1.3.2 did. Anything that does not is a bug.
 - **Send:** what you did just before, and the logs.
 

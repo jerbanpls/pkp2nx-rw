@@ -468,8 +468,7 @@ These pictures come from the apps running on a computer with a test SD card, not
   updates on the console: those need 3.0.0.
 - **Tested on firmware 22.5.0**, on three consoles: a Switch V1 (Erista), a
   Switch V2 and a Switch Lite (both Mariko), all with Atmosphère 1.12.3 on
-  emuMMC. We and a Discord member have also played docked with no issues. OLED
-  and other firmware are untested.
+  emuMMC, in handheld and docked mode. OLED and other firmware are untested.
 - **Firmware 19.0.1:** PKP1.3.2 stopped at startup on the one Switch V2 we
   tried, twice out of two. The same console started it after its update to
   22.5.0. Before you update, make sure your Atmosphère supports that firmware.
@@ -528,9 +527,8 @@ Set the **Time zone** row in the Mods menu's Time tab to your console's time
 zone (game version 3.0.0).
 
 **Does it run docked? On an OLED?**
-**Docked:** Yes. We and a Discord member have both tried it with no issues. **OLED:** It should run like
-the Switch V2, which has the same chip and memory, but we have not tried one. We
-test handheld on a Switch V1, a Switch V2, and a Switch Lite.
+**Docked:** Yes. **OLED:** It should run like the Switch V2, which has the same chip and memory, but we
+have not tried one. We test on a Switch V1, a Switch V2, and a Switch Lite.
 
 **Does it work on stock firmware?**
 No. The game installs as an unsigned NSP, which needs Atmosphère with

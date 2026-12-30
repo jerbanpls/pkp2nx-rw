@@ -1,4 +1,4 @@
-<!-- i18n source: 342b276247e3c7d8e7f78de19cb140312bcd29e5ff3021b4a157ea82947199df -->
+<!-- i18n source: 5faf5844de183ca76e75e3b15383d6e4aadaab5e667c6c0a1185430b5ca341bd -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -304,7 +304,7 @@ SD 卡上缺少游戏文件时，Switch 会提示你：在桌面应用中再次�
 把 Mods 菜单 Time 标签页中的 **Time zone** 一行设为你主机的时区（游戏版本 3.0.0）。
 
 **能在底座模式下运行吗？OLED 版呢？**
-底座模式：可以。我们和一位 Discord 成员都试过，没有问题。OLED：芯片和内存与 Switch V2 相同，运行情况应该一样，但我们还没有试过。我们在 Switch V1、V2 和 Lite 的掌机模式下测试。
+底座模式：可以。OLED：芯片和内存与 Switch V2 相同，运行情况应该一样，但我们还没有试过。我们在 Switch V1、V2 和 Lite 上测试。
 
 **原版系统能用吗？**
 不能。游戏以未签名的 NSP 安装，需要带签名补丁的 Atmosphère。

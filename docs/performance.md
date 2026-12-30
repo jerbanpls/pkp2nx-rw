@@ -2,7 +2,7 @@
 
 These numbers come from our own consoles, as a reference point for your setup. Yours will differ
 with your settings, your clock speeds, and where you play. All of them are from handheld mode with
-Pokopia 3.0.0 and firmware 22.5.0. Docked mode and OLED models have not been measured.
+Pokopia 3.0.0 and firmware 22.5.0. OLED models have not been measured.
 
 **On this page:** [Clock Speeds](#clock-speeds) · [4th CPU Core Sharing](#4th-cpu-core-sharing) ·
 [Graphics Settings](#graphics-settings) · [Lighter Shaders](#lighter-shaders) ·
@@ -147,7 +147,7 @@ Switch V1, handheld, CPU 1224 MHz, GPU held at 768 MHz, memory 1833 MHz. With fr
 <summary><strong>Survey on Both Consoles (December 16 to 17, 2026)</strong></summary>
 
 **Data:** 55 game sessions, about 5.8 hours of play, December 16-17, 2026,
-handheld mode only. Docked play is not measured here.
+handheld mode only.
 
 ### Setup
 
@@ -230,7 +230,7 @@ headroom. Missed frames come from elsewhere: CPU time, loading or waits.
 - **Clocks during play.** The log has the clocks at boot only, before Horizon OC's
   game profile applies, so they are in the table for completeness, not as the
   overclock used. The overclock profile is in Setup above.
-- **Docked play, OLED models, other firmware.** Not measured.
+- **OLED models, other firmware.** Not measured.
 
 </details>
 

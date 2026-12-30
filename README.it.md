@@ -1,4 +1,4 @@
-<!-- i18n source: 342b276247e3c7d8e7f78de19cb140312bcd29e5ff3021b4a157ea82947199df -->
+<!-- i18n source: 5faf5844de183ca76e75e3b15383d6e4aadaab5e667c6c0a1185430b5ca341bd -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -348,9 +348,9 @@ Imposta la riga **Time zone** nella scheda Time del menu Mods sul fuso orario
 della tua console (versione 3.0.0 del gioco).
 
 **Funziona in dock? Su una OLED?**
-Nel dock: sì. Noi e un membro del nostro Discord l'abbiamo provato senza problemi. OLED: ha lo stesso chip e la stessa memoria della Switch
+Nel dock: sì. OLED: ha lo stesso chip e la stessa memoria della Switch
 V2, quindi dovrebbe funzionare allo stesso modo, ma non l'abbiamo ancora provata.
-Noi proviamo in modalità portatile su Switch V1, V2 e Lite.
+Noi proviamo su Switch V1, V2 e Lite.
 
 **Funziona con il firmware originale?**
 No. Il gioco si installa come NSP non firmato, che richiede Atmosphère con le

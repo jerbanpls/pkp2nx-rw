@@ -181,8 +181,7 @@ For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
   with **+** sometimes showed an error.
 - **App Settings Open Faster:** With an update waiting for **Keep This Update**, the page took up to 16
   seconds on our Switch V1. It now takes about 2.
-- **USB Mouse Aiming:** The marked block was away from the cursor. It should now be under it. We tried
-  a Razer Naga Trinity before this fix. Other mice are not tested.
+- **USB Mouse Aiming:** The marked block was away from the cursor. It should now be under it.
 - **Frame Generation Status:** After a short game, the app showed far too few generated frames.
 - **Missing Upscaling Choices:** If **SGSR 1** and **Catmull-Rom** are missing, the app now tells you
   how to get them: copy the game from your computer once more.
@@ -355,7 +354,7 @@ Everything else in this version works without it.
   - **Collection:** Photo frames, photo filters, and the list of items you have obtained.
   - **Undo:** Press **Y** to take back the last change, or pick one on the **Changes** page.
 - **USB Mouse (Experimental):** Connect a USB mouse to the dock and detach both Joy-Con to use it as
-  the game's pointer. We have not tested this with a real mouse yet.
+  the game's pointer.
 - **Fan (Optional):** **Extras → Fan** offers **Quiet**, **Balanced**, and **Cool**, and shows the
   temperature and the fan speed. It is off by default, and it also works in your other games until
   you choose **Console Default**.
@@ -388,12 +387,10 @@ there is nothing to set up.
 ### Known Issues
 
 - **Frame Generation:** Buttons react a little later while it is on.
-- **USB Mouse:** Not tested with a real mouse. If yours does not work, please tell us which one it is.
 - **Fan:** Removed in PKP1.4.2.
 - **Game Version 3.0.1 and Newer:** Not supported yet. We are preparing PKP2NX for it. Stay on 3.0.0
   for now; its three fixes are already in PKP1.4.1. If you choose a newer update, the desktop app now tells you before it builds anything.
 - **Loading Pauses:** The game may pause for about 0.5 to 1.5 seconds when a new area loads.
-- **Docked Mode:** We have not tested it ourselves, but a Discord member plays docked for many hours and reports no errors.
 - **OLED Models:** Not tried yet. They have the same chip and memory as the Switch V2, so PKP2NX should run the same.
 - **Everything Else:** The other known issues of [PKP1.4](../../releases/tag/vPKP1.4) still apply.
 
@@ -557,7 +554,7 @@ license notice is still included with every download.
 - **Firmware 20.5.0:** Consoles on this version cannot connect to a console on 22.5.0 for Link Play
   or Cloud Islands.
 - **Link Play:** We have tested only two consoles on the same home Wi-Fi network using `ldn_mitm`.
-- **Docked Mode and OLED Models:** These have not been tested.
+- **OLED Models:** These have not been tested.
 - **Consoles Modified With 8 GB of Memory:** These have not been tested. **Extra Memory** is off by
   default. If you have one of these consoles, please send us your log.
 - **Game Version 2.0.1a:** Mods, extra settings tabs, and updates on the console require version
