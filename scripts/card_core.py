@@ -295,8 +295,12 @@ class Card:
         if found != path:
             self.rename(found, path)
 
+        folder, name = posixpath.split(path)
+        if name.isdigit():  # a part of a file too large for the card: shown as that file
+            name = posixpath.basename(folder)
+
         def progress():
-            return self.progress(posixpath.basename(path), size, done_before,
+            return self.progress(name, size, done_before,
                                  size if total is None else total)
 
         there = self.size(path) == size

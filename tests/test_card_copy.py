@@ -431,6 +431,13 @@ class Folder(Case):
         self.assertEqual([p and p[:8] for p in there], [b"O2NSHPK1"] * 2, said)
         self.assertIn(told, said)
 
+    def test_a_part_is_shown_under_the_name_of_its_file(self):
+        card = LocalCard(str(self.sd))
+        with patch.object(card, "progress", wraps=card.progress) as shown:
+            for path in ("/switch/pkp2nx/big.bin/0", "/switch/pkp2nx/small.bin"):
+                card.put(str(self.tmp / "dump/romfs/a/1.bin"), path)
+        self.assertEqual([call.args[0] for call in shown.call_args_list], ["big.bin", "small.bin"])
+
     def test_a_small_pack_goes_to_a_version_that_reads_it(self):
         there, said = self.small_pack("PKP1.5-pre1")
         self.assertEqual(there, (SMALL_MAGIC + b"small" * 9, None), said)
