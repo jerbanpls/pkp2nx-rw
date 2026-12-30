@@ -6,7 +6,7 @@
 # not use there: OpenSSL, tests, and the parts for windows and pip.
 #
 # usage: scripts/build-phone-python.sh <work folder>
-#   makes <work folder>/home, the tree for PYTHONHOME, and <work folder>/python
+#   makes <work folder>/root, the tree for PYTHONHOME, and <work folder>/python
 #
 # Needs ANDROID_NDK_HOME (r27 or newer) and curl for the two archives.
 set -euo pipefail
@@ -37,24 +37,24 @@ mkdir -p "$archives"
 fetch "https://www.python.org/ftp/python/$short.10/$python" "$python" "$python_sum"
 fetch "https://files.pythonhosted.org/packages/source/l/lz4/$lz4" "$lz4" "$lz4_sum"
 
-rm -rf "${work:?}/home" "$work/unpacked" "$work/python"
-mkdir -p "$work/home/lib" "$work/unpacked"
+rm -rf "${work:?}/root" "$work/unpacked" "$work/python"
+mkdir -p "$work/root/lib" "$work/unpacked"
 tar -xzf "$archives/$python" -C "$work/unpacked" ./prefix
 tar -xzf "$archives/$lz4" -C "$work/unpacked"
 prefix=$work/unpacked/prefix
 source=$work/unpacked/${lz4%.tar.gz}
 link=(-I"$prefix/include/python$short" -L"$prefix/lib" "-lpython$short")
 
-cp "$prefix"/lib/lib{python$short,sqlite3_python}.so "$work/home/lib/"
+cp "$prefix"/lib/lib{python$short,sqlite3_python}.so "$work/root/lib/"
 tar -C "$prefix/lib" --exclude=test --exclude=tests --exclude=idlelib --exclude=tkinter \
     --exclude=turtledemo --exclude=ensurepip --exclude=venv --exclude=pydoc_data --exclude=__pycache__ \
     --exclude='config-*' --exclude='_ssl.*' \
     --exclude='_hashlib.*' --exclude='_test*' --exclude='_ctypes_test*' --exclude='xx*' \
-    --exclude='_xx*' -cf - "python$short" | tar -xf - -C "$work/home/lib"
+    --exclude='_xx*' -cf - "python$short" | tar -xf - -C "$work/root/lib"
 
 "$bin/clang" "${flags[@]}" -fPIE -pie android/python/launcher.c "${link[@]}" -o "$work/python"
 
-packages=$work/home/lib/python$short/site-packages
+packages=$work/root/lib/python$short/site-packages
 mkdir -p "$packages/lz4/block"
 cp "$source"/lz4/{__init__,version}.py "$source/LICENSE" "$packages/lz4/"
 cp "$source/lz4/block/__init__.py" "$packages/lz4/block/"
