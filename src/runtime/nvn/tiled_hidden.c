@@ -761,7 +761,7 @@ void o2n_nvn_pkg_status(bool final, int (*copy)(void *dst, const void *src, size
     const uint32_t events = COUNTED(g_watch_events);
     if (count && (final || events != events_seen)) {
         events_seen = events;
-        watch_summary(final ? "at the stop" : "status");
+        watch_summary(final ? "at the stop" : "status", true);
     }
     tiled_summary(final);
     late_summary(final);

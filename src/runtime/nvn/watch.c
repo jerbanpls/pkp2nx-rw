@@ -27,7 +27,8 @@ enum {
     WATCH_FLUSHED = 1u << 4,    /* the game flushed some of it */
     WATCH_COPIED = 1u << 5,     /* CopyBufferToBuffer wrote some of it */
     WATCH_TEX_WRITE = 1u << 6,  /* written as a texture */
-    WATCH_BITS = 7
+    WATCH_BITS = 7,             /* those above are counted in the summary */
+    WATCH_WAITING = 1u << 7     /* a summary found it changed, and no flush yet */
 };
 
 typedef struct WatchTex {
@@ -142,11 +143,12 @@ static bool watch_readable(const WatchTex *w)
     return true;
 }
 
-static void watch_summary(const char *why)
+/* judge: at a status check, which are seconds apart. */
+static void watch_summary(const char *why, bool judge)
 {
     uint32_t tracked = watch_count(), have[WATCH_BITS] = {0}, missed = 0;
     for (uint32_t i = 0; i < tracked; i++) {
-        const WatchTex *w = watch_at(i);
+        WatchTex *w = watch_at(i);
         if (!w) {
             continue;
         }
@@ -155,9 +157,11 @@ static void watch_summary(const char *why)
             have[b] += (s >> b) & 1;
         }
         /* The CPU can see it, so data there at init was converted then and
-           flushed data at the flush. A change with neither went unnoticed. */
-        missed += w->cpu && (s & (WATCH_CHANGED | WATCH_FLUSHED | WATCH_COPIED |
-                                  WATCH_TEX_WRITE)) == WATCH_CHANGED;
+           flushed data at the flush. A change with neither went unnoticed. The
+           first time, the game may be about to flush what it is still writing. */
+        const bool open = w->cpu && (s & (WATCH_CHANGED | WATCH_FLUSHED | WATCH_COPIED |
+                                          WATCH_TEX_WRITE)) == WATCH_CHANGED;
+        missed += judge && open && !watch_set(w, WATCH_WAITING);
     }
     if (missed) {
         ONCE("NVN: %u packaged texture(s) that the CPU can write got new data after "
@@ -208,7 +212,7 @@ static void watch_add(const NvnTex *t, uint64_t skip)
 {
     const uint32_t made = __atomic_add_fetch(&g_watch_total, 1, __ATOMIC_RELAXED);
     if (made % 4096 == 0 || made == 512 || made == 64) {
-        watch_summary("so far");
+        watch_summary("so far", false);
     }
     if (!t->pool || t->pool->magic != NVN_POOL_MAGIC) {
         return;
@@ -327,7 +331,7 @@ static void watch_registered(uint32_t tex)
             O2N_INFO("NVN: watched texture %u registered; storage %s", tex, storage);
         }
         if (i == 15) {
-            watch_summary("16 tracked registered");
+            watch_summary("16 tracked registered", false);
         }
     }
 }
