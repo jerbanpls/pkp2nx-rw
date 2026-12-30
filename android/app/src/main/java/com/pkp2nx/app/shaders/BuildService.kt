@@ -116,12 +116,14 @@ class BuildService : Service() {
         if (worker == null) return stopSelf()
         stopped = true
         memory.wanted = false
+        memory.phase(Phase.Stopping) // before the worker can say that it ended
         thread(name = "stop") { builder.stop() }
     }
 
     override fun onDestroy() {
         watcher.shutdownNow()
         wake.release()
+        if (memory.status.value.phase == Phase.Stopping) memory.phase(Phase.Idle)
         super.onDestroy()
     }
 

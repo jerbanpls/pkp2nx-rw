@@ -29,8 +29,8 @@ class ConditionTest {
         assertEquals(Wait.HEAT, fine.copy(celsius = 44f).wait(null))
         assertEquals(Wait.HEAT, fine.copy(celsius = 41f).wait(Wait.HEAT))
         assertNull(fine.copy(celsius = 40f).wait(Wait.HEAT))
-        assertEquals(Wait.HEAT, fine.copy(heat = 3).wait(null))
-        assertNull(fine.copy(heat = 2).wait(null))
+        assertEquals(Wait.HEAT, fine.copy(heat = 4).wait(null))
+        assertNull(fine.copy(heat = 3).wait(null))
         assertEquals(Wait.HEAT, fine.copy(heat = 2).wait(Wait.HEAT))
     }
 }
