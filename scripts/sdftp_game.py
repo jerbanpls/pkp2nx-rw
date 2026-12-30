@@ -280,11 +280,11 @@ def small_pack_waits(card, prof, other_game=False):
     if card.size("%s/%s" % (folder, PACK_NAME)) is None:
         return None
     first = "PKP%d.%d" % SMALL_SINCE
-    start = "Install the new version on the console, start the game once, then copy again."
+    start = "Install the new version, start the game once, then copy again."
     said = (card.read(folder + "/logs/" + RUNTIME_VERSION_NAME) or b"").decode("utf-8", "replace")
     found = re.fullmatch(r"\D*(\d+)\.(\d+)\S* ([0-9a-f]{16})\s*", said)
     if not found or (int(found[1]), int(found[2])) < SMALL_SINCE:
-        return "The game on the console last ran with a version from before %s. %s" % (first, start)
+        return "The game last ran with a version from before %s. %s" % (first, start)
     code = "/atmosphere/contents/%016x/exefs/main" % prof["title_id"]
     module = card.read(code)
     if module is not None and module[0x40:0x48].hex() != found[3]:
