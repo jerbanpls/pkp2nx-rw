@@ -70,10 +70,10 @@ Got drop_set(uint64_t from, bool placed, uint32_t id, uint8_t count) {
     return finish(0x838928, c);
 }
 // The item a broken block or part turns back into (0x478598).
-Got broken(uint64_t from, bool placed, uint8_t mode, uint32_t id) {
+Got broken(bool placed, uint8_t mode, uint32_t id) {
     Ctx c{};
     c.x[1] = slot(id, 1), c.x[25] = objects() + 0x33000, c.x[29] = objects() + 0x34000;
-    at<uint8_t>(c.x[25] + 0x1a) = mode, at<uint64_t>(c.x[29] + 8) = base() + from;
+    at<uint8_t>(c.x[25] + 0x1a) = mode;
     at<uint32_t>(c.x[29] + 0x10 + 0x6c) = placed;
     return finish(0x478598, c);
 }
@@ -141,13 +141,13 @@ int main() {
 
     // Natural things: one drop with the whole count.
     assert(is(drop_set(0x4778b8, false, kStick, 3), 0, 1, 15) && is(drop_set(0x47af00, false, kBerry, 10), 0, 1, 50));
-    assert(is(broken(0x47795c, false, 0, kStick), 0, 1, 5) && is(area(false, 0, kStick), 0, 1, 5));
+    assert(is(broken(false, 0, kStick), 0, 1, 5) && is(area(false, 0, kStick), 0, 1, 5));
     g_times = 2;
     assert(is(drop_set(0x4778b8, false, kStick, 3), 0, 1, 6));
     g_times = 5;
     // The player's own things, another caller of the same code, and "picked up whole": the game's own amount, as single drops.
     assert(is(drop_set(0x4778b8, true, kStick, 3), 0, 3, 3) && is(drop_set(0xaad4d4, false, kStick, 3), 0, 3, 3));
-    assert(is(broken(0x47795c, true, 0, kStick), 0, 1, 1) && is(broken(0x1234, false, 0, kStick), 0, 1, 1) && is(broken(0x47795c, false, 3, kStick), 0, 1, 1));
+    assert(is(broken(true, 0, kStick), 0, 1, 1) && is(broken(false, 3, kStick), 0, 1, 1));
     assert(is(area(true, 0, kStick), 0, 1, 1) && is(area(false, 3, kStick), 0, 1, 1));
     // Parts, blocks and important items are never multiplied.
     for (const uint32_t id : {kChair, kBlock, kKeyStone, 4000u}) assert(is(drop_set(0x4778b8, false, id, 2), 0, 2, 2));
@@ -159,7 +159,7 @@ int main() {
     // Off, Testing off, Link Play: the game's own amounts.
     for (int k = 0; k < 3; ++k) {
         g_times = k == 0 ? 1 : 5, g_testing = k != 1, g_online = k == 2;
-        assert(is(drop_set(0x4778b8, false, kStick, 3), 0, 3, 3) && is(broken(0x47795c, false, 0, kStick), 0, 1, 1) && is(area(false, 0, kStick), 0, 1, 1));
+        assert(is(drop_set(0x4778b8, false, kStick, 3), 0, 3, 3) && is(broken(false, 0, kStick), 0, 1, 1) && is(area(false, 0, kStick), 0, 1, 1));
         assert(by_hand(kStick) && take().bag == 1);
     }
 }

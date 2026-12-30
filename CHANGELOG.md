@@ -51,12 +51,13 @@ For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
 ### New Mods to Try
 
 All of these are off. In the game, open **Settings → Testing**, turn on **Testing Features**, then turn on
-the ones you want. They need game version 3.0.0. Most of them do nothing in Link Play. [All the details](docs/settings.md).
+the ones you want. They need game version 3.0.0 and are off in Link Play. [All the details](docs/settings.md).
 
 **Building**
 
 - **Building Camera:** The camera moves up and back while you hold a block or furniture.
-- **Free Building:** A building needs no materials and only one helper.
+- **Free Building:** A building needs no materials and only one helper. Kits that ask for a
+  certain helper keep all of theirs.
 - **Undo Last Block:** Takes back the last block you placed or broke, up to ten in a row.
 - **Look-At Info:** Shows the name of the block, furniture, or resident you look at.
 
@@ -120,8 +121,9 @@ the ones you want. They need game version 3.0.0. Most of them do nothing in Link
 
 ### Known Issues
 
-- **Smaller Shader Pack:** If you update on the Switch itself, it can keep the large pack until your next
-  update. As long as **PKP2NX Rescue** can bring back a version from before PKP1.5, that version needs it.
+- **Smaller Shader Pack:** Your Switch can keep the large pack until your next update, also after a
+  copy from the computer. The game plays the same with either pack. As long as
+  **PKP2NX Rescue** can bring back a version from before PKP1.5, that version needs it.
 - **New Mods:** They are new, so back up your save first. Please tell us what does not work.
 - **Game Version 3.0.1:** Not supported yet. Stay on 3.0.0 for now.
 

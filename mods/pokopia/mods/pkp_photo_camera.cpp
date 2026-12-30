@@ -4,7 +4,7 @@
 // and R raises it; L + R again, or leaving photo mode, puts it back. Read from the 3.0.0 code only; not run on a console yet.
 //
 // How the game's photo camera works (main 3.0.0, static reading):
-//  * One object per player (vtable 0x3396e50). 0x94040 updates it once a frame (called at 0xc25d8 for the active camera only, s0 =
+//  * One object per player (vtable 0x3396e60). 0x94040 updates it once a frame (called at 0xc25d8 for the active camera only, s0 =
 //    seconds): state + 0xf4 is 1 while it opens, 2 in use, 3 to 6 while it changes side, kind or height, 7 and 8 while it closes.
 //  * 0x96370 then places it: by its kind (+ 0x94: 0 through the player's eyes, 1 selfie, 2 left standing, 3 through another's) the eye
 //    (+ 0x50) and the look-at (+ 0x60) are made anew from the player's place and copied to the player's view (0x49c0, 0x49d0).

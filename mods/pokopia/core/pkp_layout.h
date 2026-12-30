@@ -1356,6 +1356,7 @@ constexpr uint64_t kTalkedNotice = M(0x147c6c), kGameContents = V300(0xf8ull, 0x
 // Component + kPressPickup / kPressCarry (+0x36 / +0xc9) route to pickups first.
 constexpr uint64_t kPressHandler = M(0x3432a8), kPressMover = V300(0x19c8ull, 0x18a8ull), kPressBusy = V300(0x67e0ull, 0x5a10ull),
                    kPressState = V300(0x57c8ull, 0x53a8ull);
+constexpr uint32_t kPressStatePlacing = 2;   // a block or furniture is out, to be placed
 constexpr uint64_t kPressTalk = 0x436, kPressTarget = V300(0x674ull, 0x66cull), kPressPickup = 0x36, kPressCarry = 0xc9,
                    kPressCameraBusy = V300(0xd0cull, 0xcccull);
 // comp + kPressPopSlot: the population target slot of the press handler's newcomer branch (0x314284: 0x1cc5d8 check, then 0x1ca554

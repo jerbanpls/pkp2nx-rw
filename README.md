@@ -175,8 +175,7 @@ Every change, fix, and known issue is in the [changelog](CHANGELOG.md#pkp15).
 - **Updating From PKP1.4.4 on Windows:** PKP1.4.4 still has the old updater. If a virus scanner holds
   a file, the update can stop halfway. Then [download the new app](../../releases/latest) and extract
   it over the app's folder.
-- **Smaller Shader Pack:** If you update on the Switch itself, it can keep the large pack until your next
-  update. As long as **PKP2NX Rescue** can bring back a version from before PKP1.5, that version needs it.
+- **Smaller Shader Pack:** Your Switch can keep the large pack until your next update. As long as **PKP2NX Rescue** can bring back a version from before PKP1.5, that version needs it.
 - **New Mods:** They are new, so back up your save first. Please tell us what does not work.
 - **Game Version 3.0.1:** Not supported yet. Stay on 3.0.0 for now.
 

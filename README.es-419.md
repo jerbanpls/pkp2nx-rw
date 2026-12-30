@@ -1,4 +1,4 @@
-<!-- i18n source: 51dc4b8ad94004f36acb038b3d289890c0b02b45a705f3fcb7ae4a22c5407c5f -->
+<!-- i18n source: c08d6d927116396064305c49939cb7b80f83f73090c00870422f529bdb005fcd -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -171,7 +171,7 @@ Todos los cambios, correcciones y problemas conocidos están en el
 ### Problemas conocidos en PKP1.5
 
 - **Actualizar desde PKP1.4.4 en Windows:** PKP1.4.4 todavía tiene el actualizador anterior. Si un antivirus retiene un archivo, la actualización puede detenerse a la mitad. En ese caso, [descarga la nueva app](../../releases/latest) y extráela sobre la carpeta de la app.
-- **Paquete de shaders más pequeño:** si actualizas en la propia Switch, puede conservar el paquete grande hasta tu próxima actualización. Mientras **PKP2NX Rescue** pueda recuperar una versión anterior a PKP1.5, esa versión lo necesita.
+- **Paquete de shaders más pequeño:** tu Switch puede conservar el paquete grande hasta tu próxima actualización. Mientras **PKP2NX Rescue** pueda recuperar una versión anterior a PKP1.5, esa versión lo necesita.
 - **Nuevos mods:** son nuevos, así que primero respalda tu partida. Cuéntanos qué no funciona.
 - **Versión 3.0.1 del juego:** Todavía no es compatible. Por ahora, quédate en la 3.0.0.
 

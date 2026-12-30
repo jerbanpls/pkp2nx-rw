@@ -268,12 +268,14 @@ def goes_back_to(card, running):
     return (int(found[1]), int(found[2])) if found else (0, 0)
 
 
-def small_pack_waits(card, prof):
+def small_pack_waits(card, prof, other_game=False):
     """Why this card should keep its shader pack for now, or None. A version of
     the console's part from before small packs draws nothing with one, and what
     runs is known only from its last start. So the card gets a small pack once
     a version that reads it has run, and nothing there brings an older one back. A card
-    without a pack gets it at once: the title comes with the same copy."""
+    without a pack gets it at once: the title comes with the same copy.
+    other_game: the card's pack is of another version of the game. It is no good
+    to an older version of the console's part either, so Rescue does not count."""
     folder = game_folder(card, prof)
     if card.size("%s/%s" % (folder, PACK_NAME)) is None:
         return None
@@ -287,21 +289,21 @@ def small_pack_waits(card, prof):
     module = card.read(code)
     if module is not None and module[0x40:0x48].hex() != found[3]:
         return "The version on the console has not run yet. " + start
-    before = goes_back_to(card, found[3])
+    before = None if other_game else goes_back_to(card, found[3])
     if before and before < SMALL_SINCE:
         return ("PKP2NX Rescue on the console can still bring back a version from before %s, which "
                 "cannot read the new pack. It can be copied after the next update." % first)
     return None
 
 
-def push_pack(card, prof, remade=False):
+def push_pack(card, prof, remade=False, other_game=False):
     """The shader pack with all that belongs to it. remade: not the one copied
     before. A shader made again can leave its size and most bytes as they were."""
     parts = pack_parts(os.path.expanduser(local_path(prof, "shader_pack")))
     names = [PACK_NAME] + [PACK_PART_FMT % n for n in range(1, PACK_PARTS)]
     folder = game_folder(card, prof)
     if any([need_pack(path) for path in parts]):
-        card.pack_waits = small_pack_waits(card, prof)
+        card.pack_waits = small_pack_waits(card, prof, other_game)
         if card.pack_waits:
             print("  kept     %s/%s as it is. %s" % (folder, PACK_NAME, card.pack_waits))
             if beside_pack(prof, PACK_FIX_NAME, False):  # every version reads it

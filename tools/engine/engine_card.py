@@ -261,6 +261,12 @@ class _Push:
         """Whether the pack is known not to be the one that was copied."""
         return any(p["id"] == "pack" and p["status"] in ("changed", "waiting") for p in self.state())
 
+    def pack_of_other_game(self):
+        """Whether the pack that was copied is known to be of another dump."""
+        entry = record.read_copied(self.folder).get("pack")
+        dump, now = entry.get("dump") if isinstance(entry, dict) else None, record.copied_dump(self.info)
+        return None not in (dump, now) and not work.old_stamp(dump) and dump != now
+
     def copy(self, sd, card):
         self.check_card(sd, card)
         send = card.send
@@ -281,6 +287,9 @@ class _Push:
             words = [self.place]
             if push in ("game", "pack") and self.pack_remade():
                 words.append("--remade")
+            other_game = self.pack_of_other_game()
+            if push in ("game", "pack") and other_game:
+                words.append("--other-game")
             card.pack_waits = None
             getattr(sd, PUSH[push])(card, words)
             self.pack_waits = card.pack_waits or self.pack_waits
@@ -290,7 +299,7 @@ class _Push:
             record.write_copied(self.folder, now, parts,
                                 {"title": {"icon": icon, "receipt": True}, "pack": {"dump": dump},
                                  "movies": {"dump": dump}})
-            if card.pack_waits:
+            if card.pack_waits and not other_game:  # that one would not do for this game
                 record.pack_waits(self.folder, now["pack"])
         # The settings app goes with every copy (push game sends it itself):
         # an old one would hide the rows of a newer runtime.
