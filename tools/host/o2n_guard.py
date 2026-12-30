@@ -32,6 +32,7 @@ TRY_AGAIN = 60            # seconds until a program that was stopped though it r
 MORE = 256 * MIB          # or as soon as this much more is free than at its last start
 QUIET = 2 * 60            # seconds with enough free until one more runs at once again
 WAIT_AT_MOST = 30 * 60    # seconds without getting on before the build gives up
+JOBS_FILE_ENV = "O2N_JOBS_FILE"  # names a file with the number of programs allowed at once now
 KILLED = -9               # by the system, on Linux, when memory ran out
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -195,6 +196,7 @@ class Guard:
     def __init__(self, jobs=None, limit=None, folder=None, say=print, look=memory,
                  clock=time.monotonic):
         self.jobs = self.most = jobs or default_jobs()
+        self.jobs_file = os.environ.get(JOBS_FILE_ENV)
         self.quiet_since = 0  # memory was last short, or one more was let in
         self.limit, self.folder, self.say = limit, folder, say
         self.look, self.clock = look, clock
@@ -329,9 +331,21 @@ class Guard:
         finally:
             self._end_all()
 
+    def _allowed(self):
+        """Programs at once, now. Whoever started the build may lower the number
+        meanwhile, down to 0, which lets those that run finish and starts none:
+        the phone app does so by the phone's heat."""
+        if not self.jobs_file:
+            return self.jobs
+        try:
+            with open(self.jobs_file) as stream:
+                return min(self.jobs, int(stream.read()))
+        except (OSError, ValueError):
+            return self.jobs
+
     def _start(self, waiting, work):
         """Starts what there is room for."""
-        while waiting and len(self.turns) < self.jobs:
+        while waiting and len(self.turns) < self._allowed():
             if not self._drive_has_room():
                 return
             place = self._next(waiting)

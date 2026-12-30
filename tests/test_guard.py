@@ -74,6 +74,35 @@ class Guarding(Quick):
         watch = self.make(4, Memory(32 * GIB, 30 * GIB))
         self.assertEqual(self.most_at_once(watch, range(12), lambda _: GIB), 4)
 
+    def test_fewer_while_a_file_says_so(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "jobs")
+            with mock.patch.dict(os.environ, {guard.JOBS_FILE_ENV: path}):
+                watch = self.make(4, Memory(16 * GIB, 12 * GIB))
+            self.assertEqual(self.most_at_once(watch, range(12), lambda _: GIB), 4)
+            for said, most in (("2", 2), ("9", 4), ("", 4)):
+                with open(path, "w") as stream:
+                    stream.write(said)
+                self.assertEqual(self.most_at_once(watch, range(12), lambda _: GIB), most)
+
+    def test_none_starts_at_zero_and_nothing_is_lost(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "jobs")
+
+            def allow(number):
+                with open(path, "w") as stream:
+                    stream.write(str(number))
+
+            allow(0)
+            with mock.patch.dict(os.environ, {guard.JOBS_FILE_ENV: path}):
+                watch = self.make(4, Memory(16 * GIB, 12 * GIB))
+            started = []
+            timer = threading.Timer(0.3, lambda: (self.assertEqual(started, []), allow(1)))
+            timer.start()
+            done = [item for item, _ in watch.each(range(5), lambda _: GIB, started.append)]
+            timer.join()
+            self.assertEqual(sorted(done), list(range(5)))
+
     def test_only_what_fits(self):
         # 8 GiB: 2 stay free, so 5 less 2 leaves room for three of 1 GiB.
         watch = self.make(8, Memory(8 * GIB, 5 * GIB))
