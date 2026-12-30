@@ -45,6 +45,7 @@ bool hook_remove(uint32_t) { return true; }
 
 namespace nxrt::games::pkp {
 namespace options_detail { void time_sample() {} }
+namespace achievements { void background() {} }
 static void installed(const FeatureInstall& in) { ++g_installed; in.hooks.add_mid(in.base + 0x1000 + 4 * g_installed, nullptr); }
 static void framed(::Ctx*) { ++g_frames; }
 // A mod, Link Play building, and our tabs.

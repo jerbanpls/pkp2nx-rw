@@ -170,6 +170,9 @@ only the short list of changes.
 Off by default, single player, Pokopia 3.0.0 only. Turn on **Testing features** there first.
 
 - **Free Crafting** (cheat) lets you craft with no materials and takes none.
+- **Achievements** is a row of the *Testing* tab in the game's own Settings. Off by default. It
+  counts 20 goals from your save, and from the game's next start a tab of its own shows them and your play
+  time. Single player only. Goals wait while a cheat is on, and one that a cheat reaches does not count.
 
 ## Saves
 

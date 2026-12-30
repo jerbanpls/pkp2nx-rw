@@ -189,6 +189,7 @@ constexpr Def kTestingDefs[] = {
     {"Hide Screen Info", Kind::Bool, Key::HideInfo, Key::Testing, nullptr, nullptr},
     {"Longer days", Kind::Days, Key::DayLength, Key::Testing, nullptr,
      "Testing. The in-game clock runs slower; days last 1.5x to 3x (builds too). Off keeps the time reached. Off in Link Play."},
+    {"Achievements", Kind::Bool, Key::Achievements, Key::Testing, nullptr, nullptr},
 };
 constexpr int kModDefs = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
 constexpr int kCheatCount = static_cast<int>(sizeof kCheatDefs / sizeof kCheatDefs[0]);

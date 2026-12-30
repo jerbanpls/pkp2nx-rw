@@ -49,6 +49,10 @@ class GameModsTest(unittest.TestCase):
     def test_time_tab(self):
         self.run_program(ROOT / "tests/time_tab.cpp", MODS / "pkp_settings.cpp", MODS / "ui/pkp_options_time.cpp", MODS / "ui/pkp_time.cpp")
 
+    def test_achievements(self):
+        self.run_program(ROOT / "tests/achievements.cpp", MODS / "ui/pkp_achievements.cpp", MODS / "ui/pkp_options_achievements.cpp",
+                         MODS / "pkp_settings.cpp")
+
     def test_options_tabs(self):
         self.run_program(ROOT / "tests/options_tabs.cpp", MODS / "pkp_settings.cpp")
 

@@ -43,6 +43,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <utility>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_items.h"
@@ -101,15 +102,22 @@ bool enabled() { return settings::get_bool(settings::Key::Cheats); }
 // The Testing tab's cheats follow its own switch, not Key::Cheats; `on` true: the Settings screen shows it on.
 bool testing(bool on) { return on || settings::get_bool(settings::Key::Testing); }
 
+}  // namespace
+
 // A world is loaded and no Link Play session is open: the game manager's permission mask is nonzero and its online flag bit 0 clear
 // (the game's own IsOnline, layout::kIsOnline, reads that flag; read here directly so a hook handler need not call game code).
-bool offline_now() {
+bool cheats::offline_now() {
     const uint64_t mgr = guest::deref(g_base + layout::kGameState);
     uint32_t permissions = 0;
     uint8_t online = 0;
     return mgr && guest::read(mgr + kGameMgrPermissions, permissions) && permissions && guest::read(mgr + kGameMgrOnline, online) &&
            !(online & 1);
 }
+
+namespace {
+
+using cheats::offline_now;
+bool g_used = false;   // cheats::take_used
 
 // The same, for the actions: the master switch is on (`on`: the switch to check, Cheats by default), and layout::kIsOnline (the game's
 // check, Link Play host and visitor alike) says offline. Returns the save root, 0 when the action must not run.
@@ -120,6 +128,7 @@ uint64_t save_if_allowed(::Ctx* c, const char* what, bool on) {
         NXLOG_I(kTag, "%s: refused, no world or a Link Play session is open", what);
         return 0;
     }
+    g_used = true;
     return guest::deref(g_base + layout::kSaveRoot);
 }
 
@@ -191,6 +200,9 @@ void install(const FeatureInstall& in) {
 const Feature kCheatsFeature = {.name = "cheats", .install = &install, .game_frame = &game_frame};
 
 namespace cheats {
+
+bool any_on() { return enabled() || settings::get_bool(settings::Key::ItemEditor) || g_weather; }
+bool take_used() { return std::exchange(g_used, false); }
 
 bool add_coins(::Ctx* c, uint32_t amount) {
     if (!amount) return false;

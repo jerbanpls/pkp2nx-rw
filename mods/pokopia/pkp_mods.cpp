@@ -10,6 +10,7 @@
 #include "core/pkp_settings.h"
 #include "nxrt/host.h"
 #include "nxrt/log.h"
+#include "ui/pkp_achievements.h"
 #include "ui/pkp_options_model.h"
 
 namespace nxrt {
@@ -45,6 +46,7 @@ PKP_FEATURE(kAutoRunFeature)
 namespace day_length { PKP_FEATURE(kDayLengthFeature) }   // Longer days (Testing tab)
 PKP_FEATURE(kSkipMoviesFeature)   // Skip Movies (Testing tab)
 PKP_FEATURE(kHideInfoFeature)   // Hide Screen Info (Testing tab)
+PKP_FEATURE(kAchievementsFeature)   // Achievements (Testing tab)
 PKP_FEATURE(kUsbMouseFeature)   // a USB mouse aims where its cursor is, always on
 PKP_FEATURE(kGameFixesFeature)   // bugs of game 3.0.0 itself, always on
 PKP_FEATURE(kVibTraceFeature)   // rumble check: log only, kept for later; out of the list while rumble is on hold
@@ -63,7 +65,7 @@ constexpr uint8_t kMain300[16] = {0x24, 0xb7, 0xf2, 0x79, 0x35, 0x53, 0xd9, 0xd2
 // sort: both hook the bag's screen, and the box tabs look at the game's own code there first.
 const Feature* const kFeatures[] = {
     &key_guide::kKeyGuideFeature, &kJumpFeature, &kAimFeature, &kBoxTabsFeature, &kSortFeature, &kSaveNowFeature, &kItemEditFeature,
-    &kCraftFeature, &kCraftRangeFeature, &kCheatersChestFeature, &kRescueFeature, &kCheatsFeature, &kLinkInteractFeature, &kNetBannerFeature, &kHttpFeature, &skip_build::kSkipBuildFeature, &finish_craft::kFinishCraftFeature, &title_continue::kTitleContinueFeature, &text_speed::kTextSpeedFeature, &kWalkSpeedFeature, &day_length::kDayLengthFeature, &kSkipMoviesFeature, &kAutoRunFeature, &kHideInfoFeature, &kFreeCraftFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
+    &kCraftFeature, &kCraftRangeFeature, &kCheatersChestFeature, &kRescueFeature, &kCheatsFeature, &kLinkInteractFeature, &kNetBannerFeature, &kHttpFeature, &skip_build::kSkipBuildFeature, &finish_craft::kFinishCraftFeature, &title_continue::kTitleContinueFeature, &text_speed::kTextSpeedFeature, &kWalkSpeedFeature, &day_length::kDayLengthFeature, &kSkipMoviesFeature, &kAutoRunFeature, &kHideInfoFeature, &kFreeCraftFeature, &kAchievementsFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
 };
 constexpr size_t kCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
 
@@ -116,6 +118,7 @@ extern "C" bool o2n_mods_want_log(const char* game_dir) {
 // to mods.ini here, never on a game thread.
 extern "C" void o2n_mods_background(void) {
     nxrt::games::pkp::options_detail::time_sample();   // time travel: the console's time for the Time tab (game threads cannot read it)
+    nxrt::games::pkp::achievements::background();
     // Testing features on: this run logs at Normal (testers' reports need the log). Once a run; the runtime never lowers it.
     static bool log_forced;
     if (!log_forced && !g_vanilla && nxrt::g_host && nxrt::g_host->force_log && settings::get_bool(settings::Key::Testing))

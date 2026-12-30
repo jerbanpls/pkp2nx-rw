@@ -39,6 +39,7 @@ enum class Key : uint8_t {
     AutoRun,             // Testing tab: a press of the left stick keeps the player going forward
     HideInfo,            // Testing tab: the left stick held in hides the world's on-screen info
     FreeCraft,           // Free Crafting (Testing tab): the crafting screen needs and takes no materials
+    Achievements,        // Testing tab: goals counted from the save, with a tab of their own (that tab: from the next start)
     HideModTabs,         // no Mods, Cheats and Testing tabs in the game's Settings; set outside the game (no row), read at the start
     Vanilla,             // Vanilla Mode: only features marked in_vanilla are installed; set outside the game (no row), read at the start
     Count,

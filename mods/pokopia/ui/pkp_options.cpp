@@ -18,6 +18,7 @@
 // written below the game's sp). Only the screens the game opens as "general options" for the first player get our tabs (the second
 // player's and the online screens keep the game's rows only).
 #include "ui/pkp_options.h"
+#include "ui/pkp_achievements.h"
 #include "ui/pkp_options_model.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
@@ -127,7 +128,7 @@ struct Tab {
     TabModel* model;        // nullptr: none of our rows
 };
 
-// Filled when the feature installs (the models are functions of their files). Groups 1..4 are the game's; 13 is its Notes: ours 14..17.
+// Filled when the feature installs (the models are functions of their files). Groups 1..4 are the game's; 13 is its Notes: ours 14..18.
 Tab g_tab_list[kMaxTabs];
 int g_tabs = kGameTabs;
 
@@ -570,6 +571,7 @@ void install(const FeatureInstall& in) {
     tab({"Time", 16, &time_tab()});
     // new mods and cheats sit in a Testing tab, behind its own switch, until reports show them bug free.
     if (all) tab({"Testing", 17, &testing_tab()});
+    if (all && achievements::on()) tab({"Achievements", 18, &achievements_tab()});
     time_tab_base(base);
     in.hooks.add_entry(base + kOpen, &hook_open);
     in.hooks.add_entry(base + kOption, &hook_option);

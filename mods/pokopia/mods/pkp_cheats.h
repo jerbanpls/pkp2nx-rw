@@ -15,6 +15,13 @@ extern const Feature kCheatsFeature;
 
 namespace cheats {
 
+// A world is loaded and no Link Play session is open.
+bool offline_now();
+// A cheat is on: the Cheats or the Item editor switch, or a weather held. A new cheat's switch is added here.
+bool any_on();
+// Whether an action below ran since the last call.
+bool take_used();
+
 // Adds `amount` Life Coins (capped at the game's own limit, layout::kMoneyMax = 999,999). True when coins were added.
 bool add_coins(::Ctx* c, uint32_t amount);
 
