@@ -51,6 +51,7 @@ PKP_FEATURE(kSkipMoviesFeature)   // Skip Movies (Testing tab)
 PKP_FEATURE(kHideInfoFeature)   // Hide Screen Info (Testing tab)
 PKP_FEATURE(kAchievementsFeature)   // Achievements (Testing tab)
 PKP_FEATURE(kGatherFeature)   // Gathering Boost (Testing tab)
+PKP_FEATURE(kPowerUpsFeature)   // Longer Food Power-Ups (Testing tab)
 namespace legendary { PKP_FEATURE(kLegendaryFeature) }   // Legendary Tracker (Testing tab)
 PKP_FEATURE(kUsbMouseFeature)   // a USB mouse aims where its cursor is, always on
 PKP_FEATURE(kGameFixesFeature)   // bugs of game 3.0.0 itself, always on
@@ -75,7 +76,7 @@ const Feature* const kFeatures[] = {
     &finish_craft::kFinishCraftFeature, &title_continue::kTitleContinueFeature, &text_speed::kTextSpeedFeature,
     &kWalkSpeedFeature, &day_length::kDayLengthFeature, &kSkipMoviesFeature, &kAutoRunFeature, &kHideInfoFeature,
     &kFreeCraftFeature, &kAchievementsFeature, &kCameraFeature, &kDexTeleportFeature, &kGatherFeature,
-    &legendary::kLegendaryFeature, &kFreeBuildFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
+    &legendary::kLegendaryFeature, &kFreeBuildFeature, &kPowerUpsFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
 };
 constexpr size_t kCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
 

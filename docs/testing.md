@@ -250,6 +250,8 @@ test also needs the log steps above.
     town: the prompt says why you stay where you are.
   - **Gathering Boost** (PKP1.5): set 5x, then break tall grass, a natural rock, and a
     tree, and pick up sticks by hand. Place a block yourself and break it: you get one back.
+  - **Longer Food Power-Ups** (PKP1.5): with the row off, eat a meal that powers up a move and note the
+    number of uses. Use them up, set 5x, and eat the same meal: the number is five times as large.
   - **Legendary Tracker** (PKP1.5): in a town, before today's trip, turn it on and read the row's
     description. Take the trip with a doll it names, or with any doll when it says none. Tell us
     what it said and who was there.

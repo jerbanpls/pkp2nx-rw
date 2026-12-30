@@ -101,12 +101,12 @@ constexpr int kWeatherHi = 4;                 // 0 (the game's own), then weathe
 constexpr int kHourHi = 24, kHourFirst = 6;   // 0 (the game's own), then 24 hours from 6:00 (the developer's list starts in the morning)
 int hour_of(int pos) { return (pos - 1 + kHourFirst) % 24; }
 constexpr int kSpeedBase = 100, kSpeedStep = 25, kSpeedHi = 4;   // Faster walking, Camera Distance: 100 (the game's own), 125, 150, 175, 200 %
-// A slider over a few fixed values: Longer days (the game's own, then 1.5x, 2x, 3x as long) and Gathering Boost.
+// A slider over a few fixed values: Longer days (the game's own, then 1.5x, 2x, 3x as long), Gathering Boost, and Longer Food Power-Ups.
 struct List { int values[4]; const char* names[4]; };
 constexpr int kListHi = 3;
 constexpr List kDayList = {{100, 150, 200, 300}, {"Game's own", "1.5x", "2x", "3x"}};
-constexpr List kGatherList = {{1, 2, 3, 5}, {"Off", "2x", "3x", "5x"}};
-const List& list_of(const Def& d) { return d.key == Key::GatheringBoost ? kGatherList : kDayList; }
+constexpr List kTimesList = {{1, 2, 3, 5}, {"Off", "2x", "3x", "5x"}};
+const List& list_of(const Def& d) { return d.key == Key::DayLength ? kDayList : kTimesList; }
 int list_pos(const List& l, double v) {   // the nearest position at or below the value (a hand-written 250 shows as 2x)
     int p = 0;
     for (int k = 1; k <= kListHi; ++k) if (v + 0.5 >= l.values[k]) p = k;
@@ -162,6 +162,8 @@ constexpr Def kTestingDefs[] = {
      "Testing cheat. Breaking and picking natural things gives 2, 3, or 5 times as much. Set when you leave Settings. Off in Link Play."},
     {"Free Building", Kind::Bool, Key::FreeBuild, Key::Testing, nullptr, nullptr},
     {"Auto-stack", Kind::Bool, Key::AutoStack, Key::Testing, nullptr, nullptr},
+    {"Longer Food Power-Ups", Kind::List, Key::LongPowerUps, Key::Testing, nullptr,
+     "Testing cheat. A move powered up by a meal stays so for 2, 3, or 5 times as many uses. Set when you leave Settings. Off in Link Play."},
     {"Weather", Kind::Weather, Key::Count, Key::Testing, nullptr,
      "Testing cheat. Pick a weather (3 is rain; 1, 2 and 4 looked clear so far). Set when you leave Settings, held until Game's own."},
     {"Text speed", Kind::TextSpeed, Key::TextSpeed, Key::Testing, nullptr,

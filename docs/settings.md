@@ -165,6 +165,8 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
 - **Free Crafting** (cheat): crafting needs no materials and takes none.
 - **Gathering Boost** (cheat): breaking and picking natural things gives 2, 3, or 5 times as much. Things
   you placed give the normal amount.
+- **Longer Food Power-Ups** (cheat): a move powered up by a meal stays powered up for 2, 3, or 5 times as many
+  uses. Turn it off, and what you have left still counts down to zero.
 - **Free Building** (cheat): a building needs no materials and one helper, the builder. Items you already
   put in a kit are used up as always.
 - **Auto-Run:** press the left stick in shortly to keep going forward, and turn with the camera. It stops

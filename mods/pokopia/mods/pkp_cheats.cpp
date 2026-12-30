@@ -204,7 +204,8 @@ namespace cheats {
 bool any_on() {
     using settings::Key;
     const bool testing = settings::get_bool(Key::Testing) &&
-                         (settings::get_bool(Key::FreeCraft) || settings::get_bool(Key::FreeBuild) || settings::get_int(Key::GatheringBoost) > 1);
+                         (settings::get_bool(Key::FreeCraft) || settings::get_bool(Key::FreeBuild) || settings::get_int(Key::GatheringBoost) > 1 ||
+                          settings::get_int(Key::LongPowerUps) > 1);
     return enabled() || settings::get_bool(Key::ItemEditor) || g_weather || testing;
 }
 bool take_used() { return std::exchange(g_used, false); }

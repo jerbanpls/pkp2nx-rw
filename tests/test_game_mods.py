@@ -38,6 +38,8 @@ class GameModsTest(unittest.TestCase):
         self.run_program(ROOT / "tests/dex_teleport.cpp", MODS / "ui/pkp_dex_teleport.cpp", MODS / "ui/pkp_key_guide.cpp")
     def test_gathering_boost(self):
         self.run_program(ROOT / "tests/gather.cpp", MODS / "mods/pkp_gather.cpp")
+    def test_longer_power_ups(self):
+        self.run_program(ROOT / "tests/power_ups.cpp", MODS / "mods/pkp_power_ups.cpp")
     def test_legendary_tracker(self):
         self.run_program(ROOT / "tests/legendary.cpp", MODS / "mods/pkp_legendary.cpp")
     def test_free_building(self):

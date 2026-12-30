@@ -45,6 +45,8 @@ You must own the game and supply your own dump. No game data is included.
   Dream Island trip, and with which doll.
 - **Free Building (Testing tab, off):** a building needs no materials and only one helper, the builder.
   Kits that ask for a certain helper keep all of theirs. Not in Link Play.
+- **Longer Food Power-Ups (Testing tab, off):** a cheat. A move powered up by a meal stays powered up for
+  2, 3, or 5 times as many uses. Not in Link Play.
 
 ### Fixed
 
