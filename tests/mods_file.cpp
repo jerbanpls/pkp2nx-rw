@@ -30,6 +30,7 @@ int main(int argc, char** argv)
     assert(!modSwitch(dir, "hide_mod_tabs", true));
     std::ofstream(file) << "craft_range = on";           // no line end: the new line still stands alone
     assert(setModSwitch(dir, "hide_mod_tabs", true) && text(file) == "craft_range = on\nhide_mod_tabs = on\n");
+    assert(setModSwitch(dir, "vanilla", true) && text(file) == "craft_range = on\nhide_mod_tabs = on\nvanilla = on\n");
     std::filesystem::remove(file);
     std::ofstream(file.string() + ".new") << "testing = true\n";   // a save cut before its last step
     assert(modSwitch(dir, "testing"));

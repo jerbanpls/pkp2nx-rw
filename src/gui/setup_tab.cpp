@@ -116,12 +116,12 @@ class SetupTab : public brls::Box
         page.column->addView(checksArea);
 
         buildLoadingScreen(page.column);
-        buildModTabs(page.column);
+        buildModSwitches(page.column);
 
         refreshCheckout();
         refreshChecks();
         refreshLoadingScreen();
-        refreshModTabs();
+        refreshModSwitches();
 
         listener = tasksChanged().listen([this](const std::string& key) { taskChanged(key); });
     }
@@ -139,7 +139,7 @@ class SetupTab : public brls::Box
         if (all || isCardTask(key))
         {
             refreshLoadingScreen();
-            refreshModTabs();
+            refreshModSwitches();
         }
     }
 
@@ -168,10 +168,6 @@ class SetupTab : public brls::Box
     std::vector<desk::Button*> loadingBtns;
     desk::StatusLine* loadingSt = nullptr;
     Problem* loadingProb        = nullptr;
-
-    std::vector<desk::Button*> modTabBtns;
-    desk::StatusLine* modTabSt = nullptr;
-    Problem* modTabProb        = nullptr;
 
     static constexpr float PICTURE_WIDTH = 180.0f;
 
@@ -264,48 +260,70 @@ class SetupTab : public brls::Box
                           "On the card: " + t.result["loading_screen"].str() + ".");
     }
 
-    // The same switch as in the console's settings app. It needs the card.
-    void buildModTabs(brls::Box* col)
+    // A switch of the console's settings app that a task writes to the card.
+    struct CardSwitch
     {
-        auto* h = desk::heading("Mods and Cheats Tabs");
+        std::vector<desk::Button*> buttons;
+        desk::StatusLine* status = nullptr;
+        Problem* problem         = nullptr;
+    };
+    CardSwitch vanilla, modTabs;
+
+    // `task` is also the engine's word; each choice is a button's name and the engine's value.
+    static void buildCardSwitch(brls::Box* col, CardSwitch& made, const std::string& title, const std::string& about,
+                                const std::string& task, const std::vector<std::pair<std::string, std::string>>& choices)
+    {
+        auto* h = desk::heading(title);
         h->setMarginTop(desk::gap::xxl);
         h->setMarginBottom(desk::gap::m);
         col->addView(h);
 
         auto* p = desk::panel();
-        p->addView(desk::body("Pokopia's Settings screen has tabs for mods and cheats. Hide them if you "
-                              "would rather not see them. Mods that are on stay on, and you can show the "
-                              "tabs again here or in the PKP2NX app on your Switch. The next start of the "
-                              "game uses your choice. Close the game first."));
+        p->addView(desk::body(about));
         auto* r = desk::hbox();
         r->setMarginTop(desk::gap::m);
-        static const char* const choices[][2] = {{"Show the Tabs", "shown"}, {"Hide the Tabs", "hidden"}};
         for (const auto& choice : choices)
         {
-            const std::string value = choice[1];
-            auto* b = desk::button(choice[0], desk::Kind::Secondary, [value]() {
-                startTask("mod-tabs", {"mod-tabs", "pokopia", value});
-            });
+            auto* b = desk::button(choice.first, desk::Kind::Secondary,
+                                   [task, value = choice.second]() { startTask(task, {task, "pokopia", value}); });
             b->setWidth(PICTURE_WIDTH);
             b->setMarginRight(desk::gap::m);
-            modTabBtns.push_back(b);
+            made.buttons.push_back(b);
             r->addView(b);
         }
         p->addView(r);
-        modTabSt = new desk::StatusLine();
-        modTabSt->setMarginTop(desk::gap::s);
-        p->addView(modTabSt);
-        modTabProb = new Problem();
-        modTabProb->setMarginTop(desk::gap::s);
-        p->addView(modTabProb);
+        made.status = new desk::StatusLine();
+        made.status->setMarginTop(desk::gap::s);
+        p->addView(made.status);
+        made.problem = new Problem();
+        made.problem->setMarginTop(desk::gap::s);
+        p->addView(made.problem);
         col->addView(p);
     }
 
-    void refreshModTabs()
+    void buildModSwitches(brls::Box* col)
     {
-        const Task& t = task("mod-tabs");
-        refreshCardChoice(modTabBtns, t, modTabSt, modTabProb,
-                          t.result["mod_tabs"].str() == "hidden"
+        buildCardSwitch(col, vanilla, "Vanilla Mode",
+                        "Play Pokopia as it came: no mods, no cheats, and none of our tabs or buttons in the game. "
+                        "Graphics settings and frame generation stay in the apps. Your mods keep their settings for "
+                        "when you turn this off. The next start of the game uses your choice. Close the game first.",
+                        "vanilla", {{"Turn On", "on"}, {"Turn Off", "off"}});
+        buildCardSwitch(col, modTabs, "Mods and Cheats Tabs",
+                        "Pokopia's Settings screen has tabs for mods and cheats. Hide them if you "
+                        "would rather not see them. Mods that are on stay on, and you can show the "
+                        "tabs again here or in the PKP2NX app on your Switch. The next start of the "
+                        "game uses your choice. Close the game first.",
+                        "mod-tabs", {{"Show the Tabs", "shown"}, {"Hide the Tabs", "hidden"}});
+    }
+
+    void refreshModSwitches()
+    {
+        const Task& mode = task("vanilla");
+        refreshCardChoice(vanilla.buttons, mode, vanilla.status, vanilla.problem,
+                          mode.result["vanilla"].str() == "on" ? "Vanilla Mode is on." : "Vanilla Mode is off.");
+        const Task& tabs = task("mod-tabs");
+        refreshCardChoice(modTabs.buttons, tabs, modTabs.status, modTabs.problem,
+                          tabs.result["mod_tabs"].str() == "hidden"
                               ? "The Mods, Cheats, and Testing tabs are hidden."
                               : "The Mods, Cheats, and Testing tabs are shown.");
     }

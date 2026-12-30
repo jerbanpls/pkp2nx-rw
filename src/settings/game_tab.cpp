@@ -103,6 +103,9 @@ std::vector<uint8_t> readBinaryPrefix(const std::string& path, size_t maxBytes)
     return data;
 }
 
+// The line of mods.ini for the game without our mods (mods/pokopia/pkp_mods.cpp).
+const char* const VANILLA = "vanilla";
+
 // The game's mods.ini has "testing = on" (Pokopia's Testing features
 // switch; other games have no such line), and the mods work with the version
 // of the game that is here.
@@ -113,7 +116,7 @@ bool testingOn(const std::string& dir)
     if (version && std::string(version->label) != "3.0.0") {
         return false;
     }
-    return modSwitch(dir, "testing");
+    return modSwitch(dir, "testing") && !modSwitch(dir, VANILLA);
 }
 
 std::string buildDetailsText(const Game& game)
@@ -701,14 +704,23 @@ class GameTab : public Page
     void addModTabs()
     {
         static const char* const HIDE = "hide_mod_tabs";
+        const auto keep = [this](const char* name, bool on) {
+            if (!setModSwitch(game.dir, name, on))
+                alert("Couldn't Save", "Could not write " + game.dir + "/mods.ini.");
+        };
+        addSwitch(
+            "Vanilla Mode", [this] { return modSwitch(game.dir, VANILLA); },
+            [keep](bool on) { keep(VANILLA, on); },
+            always("Play the game as it came: no mods, no cheats, and none of our tabs or buttons in it. Your mods "
+                   "keep their settings for when you turn this off. The next start of the game uses it"));
         addSwitch(
             "Mods and Cheats Tabs", [this] { return !modSwitch(game.dir, HIDE); },
-            [this](bool shown) {
-                if (!setModSwitch(game.dir, HIDE, !shown))
-                    alert("Couldn't Save", "Could not write " + game.dir + "/mods.ini.");
-            },
-            always("Off hides the Mods, Cheats, and Testing tabs in the game's Settings. Mods that are on "
-                   "stay on. The next start of the game uses it"));
+            [keep](bool shown) { keep(HIDE, !shown); }, [this] {
+                if (modSwitch(game.dir, VANILLA))
+                    return Remark{"Vanilla Mode is on, so the game has none of these tabs"};
+                return Remark{"Off hides the Mods, Cheats, and Testing tabs in the game's Settings. Mods that are on "
+                              "stay on. The next start of the game uses it"};
+            });
     }
 
     void addSaveEditor()

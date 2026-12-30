@@ -39,9 +39,10 @@ class ModsFileTest(unittest.TestCase):
     def test_one_name_everywhere(self):
         """The mods read the line that the apps write."""
         for path in ("mods/pokopia/pkp_settings.cpp", "src/settings/game_tab.cpp", "tools/engine/engine_card.py"):
-            self.assertRegex((ROOT / path).read_text(encoding="utf-8"), r'"hide_mod_tabs[="]')
+            for name in ("hide_mod_tabs", "vanilla"):
+                self.assertRegex((ROOT / path).read_text(encoding="utf-8"), r'"%s[="]' % name)
         names = {word.partition("=")[0] for word in sdftp_edit.MODS_LINES}
-        self.assertEqual(names, {"hide_mod_tabs"})
+        self.assertEqual(names, {"hide_mod_tabs", "vanilla"})
         self.assertTrue(re.search(r"HideModTabs", (ROOT / "mods/pokopia/ui/pkp_options.cpp").read_text(encoding="utf-8")))
 
 

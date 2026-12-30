@@ -66,12 +66,15 @@ constexpr size_t kCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
 HookSet g_sets[kCount];
 HookSet g_tick;
 nxrt::play::GameFrame g_frame;
+bool g_vanilla;   // Vanilla Mode, as it was at the start
+
+bool runs(const Feature* f) { return f && (!g_vanilla || f->in_vanilla); }
 
 int hook_game_frame(::Ctx* c, uint64_t, void*) {
     for (size_t i = 0; i < kCount; ++i)
-        if (kFeatures[i] && kFeatures[i]->game_frame) kFeatures[i]->game_frame(c);
+        if (runs(kFeatures[i]) && kFeatures[i]->game_frame) kFeatures[i]->game_frame(c);
     for (size_t i = 0; i < kCount; ++i)
-        if (kFeatures[i] && kFeatures[i]->frame) kFeatures[i]->frame(true, 1.0 / 30.0, &g_frame);
+        if (runs(kFeatures[i]) && kFeatures[i]->frame) kFeatures[i]->frame(true, 1.0 / 30.0, &g_frame);
     return 0;
 }
 
@@ -89,9 +92,11 @@ extern "C" void o2n_mods_install(const O2nModHost* host) {
         return;
     }
     settings::load(host->game_dir);
+    g_vanilla = settings::get_bool(settings::Key::Vanilla);
+    if (g_vanilla) NXLOG_I("mods", "Vanilla Mode: no mods, cheats or tabs");
     g_tick.add_mid(host->main_base + layout::kFrameStep, &hook_game_frame);
     for (size_t i = 0; i < kCount; ++i) {
-        if (!kFeatures[i]) continue;
+        if (!runs(kFeatures[i])) continue;
         const FeatureInstall in{host->main_base, g_sets[i]};
         if (kFeatures[i]->install) kFeatures[i]->install(in);
         NXLOG_I("mods", "%s: %u hook(s)", kFeatures[i]->name, static_cast<unsigned>(g_sets[i].size()));
@@ -99,7 +104,9 @@ extern "C" void o2n_mods_install(const O2nModHost* host) {
 }
 
 // At boot, before the log opens (o2n/modhook.h): Testing features on in mods.ini means this run logs at Normal.
-extern "C" bool o2n_mods_want_log(const char* game_dir) { return settings::file_bool(game_dir, settings::Key::Testing); }
+extern "C" bool o2n_mods_want_log(const char* game_dir) {
+    return settings::file_bool(game_dir, settings::Key::Testing) && !settings::file_bool(game_dir, settings::Key::Vanilla);
+}
 
 // The runtime's background thread (o2n/modhook.h), about once a second: settings changed in the game's Settings tab are saved
 // to mods.ini here, never on a game thread.
@@ -107,7 +114,7 @@ extern "C" void o2n_mods_background(void) {
     nxrt::games::pkp::options_detail::time_sample();   // time travel: the console's time for the Time tab (game threads cannot read it)
     // Testing features on: this run logs at Normal (testers' reports need the log). Once a run; the runtime never lowers it.
     static bool log_forced;
-    if (!log_forced && nxrt::g_host && nxrt::g_host->force_log && settings::get_bool(settings::Key::Testing))
+    if (!log_forced && !g_vanilla && nxrt::g_host && nxrt::g_host->force_log && settings::get_bool(settings::Key::Testing))
         log_forced = nxrt::g_host->force_log("Testing features turned on");
     static unsigned wait;  // calls (seconds) until the next try, after one that failed
     if (wait && --wait) return;

@@ -82,8 +82,9 @@ where finished titles and packs go, and where there is room for the work on a
 shader pack. **Build PKP2NX Itself** is there only when the app works from your own
 copy of the source, on Linux and Mac; you do not need that to play.
 
-**Mods and Cheats Tabs** shows or hides the Mods, Cheats, and Testing tabs in the
-game's own Settings. The app must reach your Switch for this. Close the game first;
+**Vanilla Mode** plays Pokopia as it came: no mods, no cheats, and none of our tabs or
+buttons in the game. It is off unless you turn it on. **Mods and Cheats Tabs** shows or hides the Mods, Cheats, and Testing tabs in the
+game's own Settings. The app must reach your Switch for both. Close the game first;
 the next start uses your choice.
 
 ### Every Step

@@ -42,6 +42,7 @@ constexpr Row kRows[] = {
     {"cheaters_chest", true, 0, 0, 1, true, "Testing: the shop sells a Storage Box for 500 Life Coins that has the same 120 slots in every town. Off keeps its items. Not in Link Play."},
     {"go_home", true, 0, 0, 1, true, "Testing: stuck? Hold L + R + ZL + ZR for 3 seconds to go home in the town you are in. Not in Link Play."},
     {"hide_mod_tabs", true, 0, 0, 1, true, "Hides the Mods, Cheats and Testing tabs. Set in the PKP2NX app; the mods keep their settings."},
+    {"vanilla", true, 0, 0, 1, true, "The game as it came: no mods, cheats or tabs. Set in the PKP2NX app; the mods keep their settings."},
 };
 static_assert(sizeof(kRows) / sizeof(kRows[0]) == static_cast<size_t>(Key::Count));
 
@@ -189,9 +190,8 @@ bool save() {
     if (!g_path[0]) return false;
     // First, so that a change made from here on is saved the next time.
     g_dirty = false;
-    // Only the apps change this one, perhaps while the game is open: the file is right, not what was read at the start.
-    const bool hide = switch_in(g_path, Key::HideModTabs, get_bool(Key::HideModTabs));
-    g_val[static_cast<size_t>(Key::HideModTabs)] = hide ? 1.0 : 0.0;
+    // Only the apps change these, perhaps while the game is open: the file is right, not what was read at the start.
+    for (Key k : {Key::HideModTabs, Key::Vanilla}) g_val[static_cast<size_t>(k)] = switch_in(g_path, k, get_bool(k)) ? 1.0 : 0.0;
     static char text[96 * (kN + 1)];
     size_t len = 0;
     const auto line = [&len](const char* form, const auto... values) {

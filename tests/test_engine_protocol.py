@@ -75,6 +75,19 @@ class EngineProtocol(unittest.TestCase):
             with open(os.path.join(card, "switch", "pkp2nx", "games", "pokopia", "mods.ini")) as f:
                 self.assertIn("hide_mod_tabs = " + wanted, f.read())
 
+    def test_vanilla_mode_on_a_card(self):
+        self.repo = ROOT
+        card = os.path.join(self.tmp, "card")
+        game = os.path.join(card, "switch", "pkp2nx", "games", "pokopia")
+        os.makedirs(game)
+        with open(os.path.join(game, "mods.ini"), "w") as f:
+            f.write("camera_aim = on\n")
+        for word in ("on", "off"):
+            data = self.run_engine("--via", card, "vanilla", "pokopia", word)
+            self.assertEqual(data.get("data", data).get("vanilla"), word, data)
+            with open(os.path.join(game, "mods.ini")) as f:
+                self.assertEqual(f.read(), "camera_aim = on\nvanilla = %s\n" % word)
+
     def test_state_names_the_work_folder_of_all_games(self):
         """The app offers it as the folder to change; "work" is this game's own, deeper in it."""
         self.repo = ROOT  # needs the shader tools; it only reads

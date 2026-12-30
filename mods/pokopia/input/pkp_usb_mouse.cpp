@@ -50,6 +50,6 @@ void install(const FeatureInstall& in) {
 }  // namespace
 
 extern const Feature kUsbMouseFeature;
-const Feature kUsbMouseFeature = {.name = "usb_mouse", .install = &install};
+const Feature kUsbMouseFeature = {.name = "usb_mouse", .install = &install, .in_vanilla = true};
 
 }  // namespace nxrt::games::pkp

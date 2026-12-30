@@ -14,7 +14,7 @@ SETTINGS_KEYS = """log_level svc_trace ipc_trace boot_stop retry_stop overlay vi
     online_events cloud_host cloud_time_port clock_date docked_output fps_limit diagnostics draw_timing gpu_timing draw_dump_sticks""".split()
 
 # What the apps set in mods.ini (mods/pokopia/pkp_settings.cpp); the rest of that file is the game's.
-MODS_LINES = ("hide_mod_tabs=on", "hide_mod_tabs=off")
+MODS_LINES = ("hide_mod_tabs=on", "hide_mod_tabs=off", "vanilla=on", "vanilla=off")
 
 
 def mods_edits(word):

@@ -142,6 +142,14 @@ only the short list of changes.
   delete it to have it saved again. *Off* leaves the game's own black screen. It
   does not make the start shorter. The desktop app has the same choice under
   **Settings**, **Open Setup**.
+- **Vanilla Mode** plays the game as it came: no mods, no cheats, and none of our tabs
+  or buttons in it. Off by default. Graphics settings, frame generation, and the
+  save editor stay in the apps, and each is still your choice there. Your mods keep
+  their settings for when you turn it off. Some small things go back to the game's
+  own way too: our fixes for bugs of game 3.0.0 itself, building in story areas in
+  Link Play, and the "connection is unstable" banner. Items in a Cheaters Chest wait
+  in your save. The desktop app has the same choice under **Settings**, **Open
+  Setup**. Version 2.0.1a never has mods, so it plays this way already.
 - **Mods and Cheats Tabs** shows or hides the *Mods*, *Cheats*, and *Testing* tabs
   in the game's own Settings. On by default. Mods that are on stay on when the
   tabs are hidden. The desktop app has the same choice under **Settings**, **Open

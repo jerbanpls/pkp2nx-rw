@@ -59,6 +59,7 @@ The card:
   loading-screen <folder> <light|dark|ditto|off>
   mod-tabs <folder> <shown|hidden>
                               the Mods, Cheats and Testing tabs in the game
+  vanilla <folder> <on|off>   the game without any mod, cheat or tab of ours
   saves <dir>                 save backups on the card, and copies in <dir>
                               ("local": the name of a backup's copy there, ""
                               without one)
@@ -180,6 +181,7 @@ CARD_COMMANDS = {
     "push-settings": engine_card.cmd_push_settings,
     "loading-screen": engine_card.cmd_loading_screen,
     "mod-tabs": engine_card.cmd_mod_tabs,
+    "vanilla": engine_card.cmd_vanilla,
     "remove": engine_remove.cmd_remove,
     "saves": engine_saves.cmd_saves,
     "save-get": engine_saves.cmd_save_get,

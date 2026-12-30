@@ -19,6 +19,9 @@ You must own the game and supply your own dump. No game data is included.
 - **The Time tab goes on to 2027 (game version 3.0.0):** five more events, from the game's own calendar.
   The Hide-and-Sneak Contest in January and Swirlix's Sweet Heart Swap in February come first. That
   event's name is ours, not the game's.
+- **Vanilla Mode (off):** play Pokopia as it came, with no mods, no cheats, and none of our tabs or
+  buttons in the game. Turn it on in **Extras** in the PKP2NX app, or in the desktop app under
+  **Settings → Open Setup**. Graphics settings and frame generation stay in the apps.
 - **Cheaters Chest (Testing tab, off):** the shop sells an extra Storage Box for 500 Life Coins. It has
   120 slots, and the same items are in it in every town. Turn it off, and its items wait in your save.
   Take out what you put in while it is off before you turn it on again.

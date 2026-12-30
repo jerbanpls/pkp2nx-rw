@@ -163,11 +163,11 @@ int main(int argc, char** argv) {
         std::filesystem::create_directories(open);
         std::ofstream(open / "mods.ini") << "hide_mod_tabs = off\ntesting = off\n";
         settings::load(open.c_str());
-        std::ofstream(open / "mods.ini") << "hide_mod_tabs = on\ntesting = off\n";
+        std::ofstream(open / "mods.ini") << "hide_mod_tabs = on\ntesting = off\nvanilla = on\n";
         settings::set_bool(settings::Key::BoxTabs, true);
         assert(settings::save());
         settings::load(open.c_str());
-        assert(settings::get_bool(settings::Key::HideModTabs) && settings::get_bool(settings::Key::BoxTabs));
+        assert(settings::get_bool(settings::Key::HideModTabs) && settings::get_bool(settings::Key::Vanilla) && settings::get_bool(settings::Key::BoxTabs));
     }
     settings::load(argv[1]);
     // The retired switch: an old mods.ini that still has it on reads as before, and no row shows it.

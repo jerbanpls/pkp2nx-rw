@@ -72,6 +72,9 @@ const Feature kHelloFeature = {.name = "hello", .install = &install};
 Then, in `pkp_mods.cpp`, declare it with `PKP_FEATURE(kHelloFeature)` and
 add `&kHelloFeature` to `kFeatures`.
 
+In **Vanilla Mode** (`vanilla = on` in `mods.ini`) no feature is installed, except one with
+`.in_vanilla = true`. That is only for what this console needs to act as the original.
+
 ### Hooks
 
 | Call | Runs | Return 0 | Return nonzero |
