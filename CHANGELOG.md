@@ -4,9 +4,9 @@ What is new in each version. The text of a release on GitHub is made from the
 list here (`scripts/release-notes.sh`), so a version without one cannot be
 released.
 
-## PKP1.5-pre1
+## PKP1.5
 
-A test build. Back up your save first: in the PKP2NX app, go to **Saves → Back Up Now**.
+Back up your save first: in the PKP2NX app, go to **Saves → Back Up Now**.
 
 You must own the game and supply your own dump. No game data is included.
 
@@ -80,10 +80,10 @@ You must own the game and supply your own dump. No game data is included.
 
 ### Fixed
 
-- **Updating the Windows app:** it often stopped with "the app did not close" although the app had closed.
+- **Updating the Windows app:** it could stop with "the app did not close" although the app had closed.
   And if a virus scanner held a file for a moment, it could stop halfway and damage the old app. Both are
-  fixed. PKP1.4.4 still has the old updater. If it stops, close the app, download this version, and extract
-  it over the app's folder.
+  fixed. PKP1.4.4 still has the old updater. If the update does not install, close the app, download this
+  version, and extract it over the app's folder.
 - **USB copies on Windows:** when the Switch takes nothing for 15 seconds, the app now asks you to look
   at the console's USB app. Before, the bar stood still for a minute and a half.
 - **NUP files on Windows:** if a file's path is too long for Windows, the app says so and tells you what to do.

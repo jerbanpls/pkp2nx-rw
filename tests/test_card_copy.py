@@ -439,7 +439,7 @@ class Folder(Case):
         self.assertEqual([call.args[0] for call in shown.call_args_list], ["big.bin", "small.bin"])
 
     def test_a_small_pack_goes_to_a_version_that_reads_it(self):
-        there, said = self.small_pack("PKP1.5-pre1")
+        there, said = self.small_pack("PKP1.5")
         self.assertEqual(there, (SMALL_MAGIC + b"small" * 9, None), said)
 
     def test_a_small_pack_waits_for_a_newer_version(self):
