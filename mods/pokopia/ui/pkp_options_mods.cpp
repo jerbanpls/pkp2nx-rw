@@ -33,6 +33,7 @@
 #include "mods/pkp_finish_craft.h"
 #include "mods/pkp_legendary.h"
 #include "mods/pkp_skip_build.h"
+#include "mods/pkp_undo.h"
 #include "nxrt/log.h"
 #include "ui/pkp_resident_finder.h"
 
@@ -94,6 +95,7 @@ bool do_complete_dex(::Ctx* c) { return cheats::complete_catalogue(c, cheats::Ca
 bool do_complete_habitats(::Ctx* c) { return cheats::complete_catalogue(c, cheats::Catalogue::Habitats, mods_testing_pending()); }
 bool do_complete_cooking(::Ctx* c) { return cheats::complete_catalogue(c, cheats::Catalogue::Cooking, mods_testing_pending()); }
 bool do_finish_buildings(::Ctx* c) { return skip_build::finish_all(c); }
+bool do_undo(::Ctx* c) { return undo::last_block(c); }
 bool do_finish_crafting(::Ctx* c) { return finish_craft::finish_all(c); }
 constexpr int kWaterStep = 25, kWaterHi = 4;   // 0 (the game's own), 25, 50, 75, 100 cells
 constexpr const char* kTextSpeedNames[] = {"Game's own", "Fast", "Faster", "Instant"};   // Key::TextSpeed 0..3 (pkp_text_speed.cpp)
@@ -210,6 +212,8 @@ constexpr Def kTestingDefs[] = {
     {"Your Own Music", Kind::Bool, Key::OwnMusic, Key::Testing, nullptr, nullptr},
     {"Item Finder", Kind::Bool, Key::ItemFinder, Key::Testing, nullptr, nullptr},
     {"Achievements", Kind::Bool, Key::Achievements, Key::Testing, nullptr, nullptr},
+    {"Undo Last Block", Kind::Action, Key::Count, Key::Testing, &do_undo,
+     "Testing. Use now takes back the last block you placed or broke, up to ten. Its item goes to your bag or comes from it."},
     {"Longer days", Kind::List, Key::DayLength, Key::Testing, nullptr,
      "Testing. The in-game clock runs slower; days last 1.5x to 3x (builds too). Off keeps the time reached. Off in Link Play."},
 };
@@ -318,6 +322,7 @@ public:
                 if (result_[slot_def_[i]] == kNotUsed) return "Not used";
                 // Building time skip says why (a "No change" report on a Gray Hut, issue #4).
                 if (d.action == &do_finish_buildings) return skip_build::result_text();
+                if (d.action == &do_undo) return undo::result_text();
                 return result_[slot_def_[i]] == kDone ? "Done" : "No change";
             case Kind::Gated: {
                 if (pos <= 0) return "Off";

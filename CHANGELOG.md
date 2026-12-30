@@ -63,6 +63,7 @@ You must own the game and supply your own dump. No game data is included.
   items on the extra pages wait in your save. Not in Link Play.
 - **Minimap (Testing tab, off):** shows the pause menu's town map while you walk outdoors.
 - **Look-At Info (Testing tab, off):** shows the name of the block, furniture, or resident you look at.
+- **Undo Last Block (Testing tab, off):** takes back the last block you placed or broke, up to ten in a row.
 
 ### Fixed
 

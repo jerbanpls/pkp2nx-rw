@@ -56,6 +56,9 @@ class GameModsTest(unittest.TestCase):
     def test_look_at(self):
         self.run_program(ROOT / "tests/look_at.cpp", MODS / "mods/pkp_look_at.cpp", MODS / "input/pkp_aim.cpp")
 
+    def test_undo(self):
+        self.run_program(ROOT / "tests/undo.cpp", MODS / "mods/pkp_undo.cpp")
+
     def test_mouse_aim(self):
         self.run_program(ROOT / "tests/mouse_aim.cpp", MODS / "input/pkp_usb_mouse.cpp")
 

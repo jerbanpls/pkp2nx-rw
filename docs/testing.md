@@ -264,6 +264,8 @@ test also needs the log steps above.
   - **Your Own Music** (PKP1.5): put two WAV files in the `music` folder and walk around in a town.
     Change the music volume, put the console to sleep and wake it, and start an event or a music
     player: the game's own music comes back for it. Is yours too loud or too quiet?
+  - **Undo Last Block** (PKP1.5): place three blocks and break one, then press **Use now** four
+    times. The town and your bag are as before. Try it with a full bag, and after you change a block.
   - **Faster walking** (pre2): try 150% and 200%, walk and run along walls and
     ledges, then set Game's own again.
   - **Text speed** (pre2): try Fast, Faster and Instant in a few talks, including

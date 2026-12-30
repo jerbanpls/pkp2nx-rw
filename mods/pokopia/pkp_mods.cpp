@@ -56,6 +56,7 @@ PKP_FEATURE(kMinimapFeature)   // Minimap (Testing tab)
 PKP_FEATURE(kAchievementsFeature)   // Achievements (Testing tab)
 PKP_FEATURE(kGatherFeature)   // Gathering Boost (Testing tab)
 PKP_FEATURE(kPowerUpsFeature)   // Longer Food Power-Ups (Testing tab)
+namespace undo { PKP_FEATURE(kUndoFeature) }   // Undo Last Block (Testing tab)
 namespace legendary { PKP_FEATURE(kLegendaryFeature) }   // Legendary Tracker (Testing tab)
 namespace resident_finder { PKP_FEATURE(kResidentFinderFeature) }   // Resident Finder (Testing tab)
 PKP_FEATURE(kOwnMusicFeature)   // Your Own Music (Testing tab)
@@ -86,7 +87,7 @@ const Feature* const kFeatures[] = {
     &kFreeCraftFeature, &kAchievementsFeature, &kCameraFeature, &kDexTeleportFeature, &kGatherFeature,
     &legendary::kLegendaryFeature, &kFreeBuildFeature, &kPowerUpsFeature, &resident_finder::kResidentFinderFeature,
     &kOwnMusicFeature, &kPortalPodFeature, &kMinimapFeature, &kPhotoCameraFeature, &kItemFinderFeature,
-    &kLookAtFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
+    &kLookAtFeature, &undo::kUndoFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
 };
 constexpr size_t kCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
 

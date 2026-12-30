@@ -177,6 +177,8 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
   uses. Turn it off, and what you have left still counts down to zero.
 - **Free Building** (cheat): a building needs no materials and one helper, the builder. Items you already
   put in a kit are used up as always.
+- **Undo Last Block:** **Use now** takes back the last block you placed or broke, up to ten, one at a time.
+  The item goes to your bag or comes from it. It says why when a step cannot be undone. Blocks only, no furniture.
 - **Auto-Run:** press the left stick in shortly to keep going forward, and turn with the camera. It stops
   when you move the stick, press it in again, or use another button, except B, R, the right stick, and the
   D-pad. It also stops when a talk, an event, or a loading screen takes over.
