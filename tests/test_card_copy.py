@@ -7,7 +7,6 @@ the old file or the whole new one, and the next run finishes the copy.
 Run: python3 -I tests/test_card_copy.py (made-up files, this computer only)
 """
 import contextlib
-import hashlib
 import importlib.util
 import io
 import os
@@ -405,18 +404,17 @@ class Folder(Case):
         card.put(str(local), HOME + "/pack", quiet=True, remade=True)
         self.assertEqual((self.sd / "switch/pkp2nx/pack").read_bytes(), new)
 
-    def small_pack(self, version, updates=(), runs=b"new"):
+    def small_pack(self, version, before=None, kit_for=b"new", runs=b"new"):
         """What is on a card with a plain pack after a copy of a small one."""
         game = "card%s/games/demo/" % HOME
         code = "card/atmosphere/contents/0100000000abc000/exefs/main"
         self.write(game + "shaders.pack", b"O2NSHPK1" + b"plain" * 9)
         self.write(game + "shaders.1.pack", b"O2NSHPK1" + b"more" * 9)
         self.write(code, b"\0" * 0x40 + runs.ljust(32, b"\0"))
-        for gen, state in enumerate(updates, 1):
-            self.write(code + ".prev", b"before")  # there after Keep, too
-            said = ("%d 21 %s 0123456789abcdef - -" % (gen, state) + " -" * 6).encode()
-            self.write("card%s/updates/journal.%d" % (HOME, gen % 2),
-                       hashlib.sha256(said).hexdigest().encode() + said)
+        if before:  # what the updater on the console keeps for Rescue
+            kit = "card/switch/PKP2NX-Rescue/"
+            self.write(kit + "inventory", "rescue-v1 t g m - 21 %s %s\n0 9 - -\n" % ("0" * 16, kit_for.ljust(8, b"\0").hex()))
+            self.write(kit + "original-1.bin", b"NRO0\0PKP2NX %s\0" % before)
         if version:
             self.write(game + "logs/runtime-version.txt",
                        "%s %s\n" % (version, b"new".ljust(8, b"\0").hex()))
@@ -443,11 +441,15 @@ class Folder(Case):
     def test_a_small_pack_waits_for_the_first_start(self):
         self.keeps("start the game once", None)
 
-    def test_a_small_pack_waits_while_the_update_can_be_undone(self):
-        self.keeps("Keep This Update", "PKP1.5", updates=("install", "pending"))
+    def test_a_small_pack_waits_while_rescue_has_an_older_version(self):
+        self.keeps("PKP2NX Rescue", "PKP1.5", before=b"PKP1.4.4")
+        self.keeps("PKP2NX Rescue", "PKP1.5", before=b"no version")
 
-    def test_a_small_pack_goes_after_the_update_was_kept(self):
-        there, said = self.small_pack("PKP1.5", updates=("install", "pending", "closed"))
+    def test_a_small_pack_goes_when_rescue_has_one_that_reads_it(self):
+        self.assertEqual(self.small_pack("PKP1.6", before=b"PKP1.5.1")[0], (SMALL_MAGIC + b"small" * 9, None))
+
+    def test_a_small_pack_goes_when_the_kit_is_of_another_update(self):
+        there, said = self.small_pack("PKP1.5", before=b"PKP1.4.4", kit_for=b"other")
         self.assertEqual(there, (SMALL_MAGIC + b"small" * 9, None), said)
 
     def test_a_small_pack_waits_until_the_copied_version_has_run(self):
