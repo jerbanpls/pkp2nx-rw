@@ -44,6 +44,7 @@ constexpr Row kRows[] = {
     {"skip_movies", true, 0, 0, 1, true, "Testing: skips the two story movies. Not in Link Play."},
     {"auto_run", true, 0, 0, 1, true, "Testing: press the left stick in to keep going forward. Move the stick or press it again to stop. Not in Link Play."},
     {"hide_info", true, 0, 0, 1, true, "Testing: hold the left stick in for a second to hide or show all on-screen info. Menus and talks bring it back. Not in Link Play."},
+    {"free_craft", true, 0, 0, 1, true, "Testing cheat: crafting needs no materials and takes none. The amounts shown stay your own. Not in Link Play."},
     {"hide_mod_tabs", true, 0, 0, 1, true, "Hides the Mods, Cheats and Testing tabs. Set in the PKP2NX app; the mods keep their settings."},
     {"vanilla", true, 0, 0, 1, true, "The game with our repairs only: no mods, cheats or tabs. Set in the PKP2NX app; the mods keep their settings."},
 };

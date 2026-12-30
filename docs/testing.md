@@ -230,6 +230,8 @@ test also needs the log steps above.
 - **Steps:** try one row at a time and leave Settings after each:
   - **Finish crafting now:** start an item, then move the row to **Use now**.
     (**Building time skip** is in the **Cheats** tab since PKP1.4.)
+  - **Free Crafting** (PKP1.5): turn it on and craft something you have no materials for.
+    Turn it off: it is gray again.
   - **Auto-stack:** turn it on, then open the bag with two partial stacks of one
     item.
   - **Weather:** pick **Rain (3)**, then **Clear (1)**, then **Game's own**, and

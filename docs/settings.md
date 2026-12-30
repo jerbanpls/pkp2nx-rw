@@ -165,6 +165,12 @@ only the short list of changes.
 - **Hide Screen Info** (in the game: **Settings → Testing**) hides or shows all on-screen info when
   you hold the left stick in for a second. A menu or a talk brings it back. Off by default.
 
+### In the Game's Testing Tab
+
+Off by default, single player, Pokopia 3.0.0 only. Turn on **Testing features** there first.
+
+- **Free Crafting** (cheat) lets you craft with no materials and takes none.
+
 ## Saves
 
 ![The Saves page](img/switch-saves.png)

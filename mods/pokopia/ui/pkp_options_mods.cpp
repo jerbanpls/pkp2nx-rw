@@ -153,6 +153,7 @@ constexpr Def kTestingDefs[] = {
     {"Testing features", Kind::Bool, Key::Testing, kAlways, nullptr, nullptr},
     {"Finish crafting now", Kind::Action, Key::Count, Key::Testing, &do_finish_crafting,
      "Testing. Use now finishes every item-making job in progress within a moment. Game 3.0.0; Link Play: host only."},
+    {"Free Crafting", Kind::Bool, Key::FreeCraft, Key::Testing, nullptr, nullptr},
     {"Auto-stack", Kind::Bool, Key::AutoStack, Key::Testing, nullptr, nullptr},
     {"Weather", Kind::Weather, Key::Count, Key::Testing, nullptr,
      "Testing cheat. Pick a weather (3 is rain; 1, 2 and 4 looked clear so far). Set when you leave Settings, held until Game's own."},

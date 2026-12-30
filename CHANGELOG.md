@@ -31,6 +31,7 @@ You must own the game and supply your own dump. No game data is included.
 - **Auto-Run (Testing tab, off):** press the left stick in to keep going forward. Turn with the camera.
 - **Hide Screen Info (Testing tab, off):** hold the left stick in for a second to clear the screen for a
   picture, and again to bring everything back.
+- **Free Crafting (Testing tab, off):** a cheat. Crafting needs no materials and takes none.
 
 ### Fixed
 

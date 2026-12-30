@@ -1704,6 +1704,8 @@ constexpr uint64_t kHomeRecord = V300(0xa54360ull, 0xa316a0ull);
 // kCraftExecute(x0 workbench, w1 recipe_id 1..1499, w2 count, w3 consume, w4 skip_online): runs local craft, updates
 // craft count (R+kCraftCountSave), challenge progress (kChallengeCraft), and reports (kCraftReport).
 constexpr uint64_t kCraftExecute = M(0x7d5c00);
+// (w0 player, w1 recipe_id, w2 how many at a time) -> w0: how many times the materials in the bag and the station's boxes allow, 0..99.
+constexpr uint64_t kCraftableCount = M(0xb9b8a8);
 constexpr uint64_t kCraftRecipeTable = M(0x35fa4c0);        // GOT: data-table manager (**); recipe table at +0x330 (+0x10)
 constexpr uint64_t kCraftResultNullRec = M(0x35fa618);    // GOT: fallback recipe record when [entry+8] == 0
 constexpr uint32_t kCraftCountSave = V300(0x75f798u, 0x7416b0u);          // save root +: u16 total craft count (clamped to 9999 = 0x270f)

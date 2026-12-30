@@ -38,6 +38,7 @@ enum class Key : uint8_t {
     SkipMovies,          // Testing tab: the game's movies end about a second after they are called for
     AutoRun,             // Testing tab: a press of the left stick keeps the player going forward
     HideInfo,            // Testing tab: the left stick held in hides the world's on-screen info
+    FreeCraft,           // Free Crafting (Testing tab): the crafting screen needs and takes no materials
     HideModTabs,         // no Mods, Cheats and Testing tabs in the game's Settings; set outside the game (no row), read at the start
     Vanilla,             // Vanilla Mode: only features marked in_vanilla are installed; set outside the game (no row), read at the start
     Count,
