@@ -43,7 +43,8 @@ Mods and cheats are in the game's own **Settings** menu, not in these apps.
 
 More: [Desktop App](docs/gui.md) · [Switch Settings](docs/settings.md) · [Phone App](docs/phone-app.md)
 
-These pictures come from the apps running on a computer with a test SD card, not from a console.
+The Switch and desktop pictures come from the apps running on a computer with a test SD card, not from
+a console. The phone app pictures come from a real Android phone.
 
 | How the Game Runs | Picture Settings |
 |---|---|
@@ -52,6 +53,12 @@ These pictures come from the apps running on a computer with a test SD card, not
 | Saves on the Switch | Saves on the Computer |
 |---|---|
 | ![The Saves page on the Switch: Back up now, and a list of three backups](docs/img/switch-saves.png) | ![The Saves page of the desktop app: copy backups to the computer or back to the Switch](docs/img/pc-saves.png) |
+
+**The phone app, step by step** ([guide](docs/phone-app.md)):
+
+| Choose Your Dump | Build the Pack | Save It to the SD Card | Add New Shaders Later |
+|---|---|---|---|
+| ![The phone app's first page: what you need, and the button to choose the folder with your dump](docs/img/phone-start.png) | ![The phone app while it builds the shader pack, with the progress and a Stop button](docs/img/phone-build.png) | ![The phone app with a finished pack that was saved to the SD card](docs/img/phone-save.png) | ![The phone app offers to add new shaders to a finished pack](docs/img/phone-add.png) |
 
 <details>
 <summary><strong>More Pictures</strong></summary>
