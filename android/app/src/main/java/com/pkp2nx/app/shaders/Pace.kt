@@ -8,13 +8,14 @@ import android.os.PowerManager
  * How many of the build's programs may run at once, by the phone's heat, so that it works steadily instead of at full speed
  * and then not at all. None while the heat is severe, then one fewer than before; one more after a while without that.
  * "Moderate" is no reason to slow down: a phone of 8 cores measured there with 2 programs already (41.6 C), and with 3 just
- * below severe (42.5 C). The engine reads the number from a file (tools/host/o2n_guard.py, O2N_JOBS_FILE).
+ * below severe (42.5 C). It begins with that many, and tries one more later. The engine reads the number from a file
+ * (tools/host/o2n_guard.py, O2N_JOBS_FILE).
  */
 class Pace(cores: Int, private var changed: Long) {
-    val most = (cores * 3 / 8).coerceAtLeast(1)
-    private var before = most
-    var allowed = most
+    val most = (cores / 2).coerceAtLeast(1)
+    var allowed = (cores * 3 / 8).coerceAtLeast(1)
         private set
+    private var before = allowed
 
     /** [heat] is Android's thermal status, [now] a clock in milliseconds. */
     fun look(heat: Int, now: Long): Int {

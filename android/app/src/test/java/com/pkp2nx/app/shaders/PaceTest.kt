@@ -8,13 +8,14 @@ import org.junit.Test
 class PaceTest {
     private val pace = Pace(cores = 8, changed = 0)
 
-    @Test fun neverMoreThanAPhoneHolds() {
+    @Test fun oneMoreAtMostThanItBeginsWith() {
         assertEquals(3, pace.allowed)
-        assertEquals(3, pace.look(0, 10 * Pace.WARM))
-        assertEquals(1, Pace(cores = 2, changed = 0).allowed)
+        assertEquals(3, pace.look(2, Pace.WARM - 1))
+        assertEquals(4, pace.look(2, Pace.WARM))
+        assertEquals(4, pace.look(2, 10 * Pace.WARM))
+        assertEquals(4, pace.most)
+        assertEquals(1, Pace(cores = 2, changed = 0).look(0, 10 * Pace.WARM))
     }
-
-    @Test fun keepsOnWhileItIsWarm() = assertEquals(3, pace.look(2, 10 * Pace.WARM))
 
     @Test fun noneWhenTooHotAndOneFewerAfterwards() {
         assertEquals(0, pace.look(3, 1000))
