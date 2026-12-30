@@ -17,12 +17,11 @@
 // One mid hook at 0x7d9d4, before any of these are used: the wanted and the longest distance are multiplied, the look-at is raised. The walls,
 // the easing and the angles stay the game's work, and because the follow camera itself moves, Camera aim (pkp_aim.cpp), which casts its ray
 // from this camera's eye through its look-at, still aims at the middle of the picture.
-// What the player would place is the item in hand, asked of the game itself: "Put Away" takes it out of the hand, and its slot stays selected. The
-// record the hook's own instruction reads (0x26b7f0, + 0x1ae and + 0x1b0) is what a character carries: it stays empty while a block or
-// furniture is chosen (console run on the V1, 2026-12-30).
+// A block or furniture in hand is the player's state 2 (layout::kPressState): taking one out sets it (0x327404, which also empties the hand
+// that holds food and materials, + 0x6927), "Put Away" ends it (0x32e5d0: 2 -> 0). The selected slot alone says nothing: it
+// stays selected after "Put Away".
 #include "mods/pkp_camera.h"
 #include "core/pkp_guest.h"
-#include "core/pkp_items.h"
 #include "core/pkp_layout.h"
 #include "core/pkp_settings.h"
 
@@ -38,7 +37,6 @@ constexpr const char* kTag = "pkp";
 constexpr uint64_t kPlacement = M(0x7d9d4);          // mid: x19 = player index, x20 = player, x23 = world, x26 = camera, s8 = seconds
 constexpr uint64_t kSpWanted = 0x90, kSpLongest = 0x4c;   // the function's copies of the two distances
 constexpr uint64_t kCamWanted = 0xb4, kCamHeight = 0xe0, kCamMode = 0x11a;
-constexpr uint64_t kHandItem = M(0x3173e4);          // (player) -> the item slot in hand, 0 if none is out (player + 0x6927; 0x305abc sets it)
 constexpr uint64_t kTuningRoot = M(0x3852568);       // [[this] + 0x40]: the camera tuning, whole numbers
 constexpr uint64_t kTuningHeight = 0x120, kTuningRadius = 0x6a8;
 constexpr uint64_t kTuningWanted[] = {0xd4, 0xd0, 0xd8};   // by mode 0..2 (0x29502c8)
@@ -57,15 +55,6 @@ State g;
 
 float toward(float v, float target, float step) { return v < target ? std::min(v + step, target) : std::max(v - step, target); }
 
-// The item in hand is a block or furniture.
-bool building_in_hand(::Ctx* c, uint64_t player) {
-    const uint64_t slot = guest::call(c, g.base + kHandItem, player);
-    const uint32_t id = slot ? items::id_of(guest::rd<uint64_t>(slot + items::kSlotPayload)) : 0;
-    const uint64_t record = id ? items::record(c, g.base, id) : 0;
-    const uint8_t kind = record ? guest::rd<uint8_t>(record + layout::kItemUseKind) : 0;
-    return kind == layout::kItemKindBlock || kind == layout::kItemKindPart;
-}
-
 int hook_placement(::Ctx* c, uint64_t, void*) {
     if (c->x[19]) return 0;   // a second player on this console
     const int percent = settings::get_int(settings::Key::CameraDistance);
@@ -81,7 +70,7 @@ int hook_placement(::Ctx* c, uint64_t, void*) {
     const float height = tuned(kTuningHeight);
     const bool on = wanted && mode < 3 && !guest::rd<uint8_t>(c->x[23] + layout::kWorldIndoorFlagOff) &&
                     !(guest::call(c, g.base + layout::kIsOnline, 0) & 1);
-    const bool building = on && build && building_in_hand(c, player);
+    const bool building = on && build && guest::rd<uint32_t>(player + layout::kPressState) == layout::kPressStatePlacing;
     bool raise = building;
     if (building) {   // not into a low ceiling
         const uint64_t p = player + layout::kPosition;

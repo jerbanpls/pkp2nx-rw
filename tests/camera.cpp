@@ -36,10 +36,7 @@ uint64_t cam() { return base() + 0x4000010; }                 // manager + index
 uint64_t tuning() { return base() + 0x4002000; }
 uint64_t player() { return base() + 0x4004000; }
 uint64_t hold() { return player() + 0x2300; }
-uint64_t items_at() { return base() + 0x4020000; }                // the item table, its rows, and their records
-uint64_t bag_slot() { return base() + 0x4018000; }
-bool g_out;   // the item is in hand, not put away
-uint32_t& in_slot() { return at<uint32_t>(bag_slot() + 8); }
+uint32_t& state() { return at<uint32_t>(player() + 0x57c8); }   // 0 = nothing, 1 and 3 = others of the game's, 2 = a block or furniture is out
 uint64_t sp() { return base() + 0x4008000; }
 uint64_t world() { return base() + 0x4010000; }
 
@@ -82,11 +79,6 @@ uint64_t guest::scratch_top() { return 0; }
 extern "C" void pkp_native_call(Ctx* c, uint64_t fn, uint64_t) {
     ++g_calls;
     if (fn - base() == layout::kIsOnline) c->x[0] = g_online;
-    else if (fn - base() == 0x3173e4) {   // the item in hand
-        assert(c->x[0] == player());
-        c->x[0] = g_out ? bag_slot() : 0;
-    } else if (fn == base() + 0x100) c->x[0] = items_at();
-    else if (fn == base() + 0x200) c->x[0] = items_at() + 0x1000 + c->x[1] * 16;
     else {
         assert(fn - base() == 0x83ba0 && c->x[1] == 0x1180);   // {x, y, z, w, radius}, as 0x7e3f0..0x7e408 fills it
         const float* s = reinterpret_cast<const float*>(c->x[0]);
@@ -111,14 +103,6 @@ int main() {
     float* pos = &at<float>(player() + layout::kPosition);
     pos[0] = 1000.f, pos[1] = 2000.f, pos[2] = 3000.f;
     mode(0);
-    at<uint64_t>(base() + layout::kTables) = items_at() + 0x8000, at<uint32_t>(items_at() + 0x8000 + layout::kTableCount) = 2000;
-    at<uint64_t>(items_at() + 0x8000 + 0x10 + layout::kItemTable) = items_at();
-    at<uint64_t>(items_at()) = items_at() + 0x100;
-    at<uint64_t>(items_at() + 0x100 + 0x38) = base() + 0x100, at<uint64_t>(items_at() + 0x100 + 0x30) = base() + 0x200;
-    for (uint32_t id : {1, 2, 7}) {   // a block, furniture, food: the item's use (0xb1e268, 0xb1e29c)
-        at<uint64_t>(items_at() + 0x1000 + id * 16 + 8) = items_at() + 0x4000 + id * 0x40;
-        at<uint8_t>(items_at() + 0x4000 + id * 0x40 + 0x2e) = id;
-    }
 
     // Off, or only Testing off: nothing is written and no function of the game is called.
     at<float>(cam() + 0xe0) = 7.f, at<float>(cam() + 0xb4) = 8.f;
@@ -158,18 +142,14 @@ int main() {
     g_calls = 0, frames(3);
     assert(g_calls == 0);
 
-    // Building Camera: only with a block or furniture in hand.
-    g_build = true, frames();
-    assert(own());
-    g_out = true, in_slot() = 0, frames();   // an empty slot
-    assert(own());
-    in_slot() = 7, frames();
-    assert(own());
-    in_slot() = 1 | 3 << 13, frames();   // a dyed block
+    // Building Camera: only while a block or furniture is out.
+    g_build = true;
+    for (const uint32_t other : {0, 1, 3}) state() = other, frames(), assert(own());
+    state() = 2, frames();
     assert(is(575 * 1.35f, 900 * 1.35f, kHeight + 60) && std::fabs(g_sphere_y - 2170.f) < 0.01f);
-    g_out = false, frames();             // "Put Away": its slot stays selected
+    state() = 0, frames();   // "Put Away"
     assert(own());
-    g_out = true, in_slot() = 2, g_percent = 200, frames();
+    state() = 2, g_percent = 200, frames();
     assert(is(575 * 2.7f, 900 * 2.7f, kHeight + 60));
     g_ceiling = true, frames();   // no room above: farther back only
     assert(is(575 * 2.7f, 900 * 2.7f, kHeight));
