@@ -621,8 +621,9 @@ CopyState::CopyState(const json::Value& state, bool otherCard)
 void CopyState::add(const std::string& id, const std::string& status, const std::string& name)
 {
     const bool changed = status == "changed", removed = status == "removed";
-    if (status == "copied") {
-        any = true;
+    if (status == "copied" || status == "waiting") {
+        any   = true;
+        waits = waits || status == "waiting";
         return;
     }
     all = false;

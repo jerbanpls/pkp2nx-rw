@@ -162,6 +162,23 @@ class Changed(Case):
         self.assertEqual((data["pushed"], data["installable"]), (["nsp"], True))
         self.assert_vouched(self.title, "PKP9.1")
 
+    def test_a_pack_that_waits_is_asked_for_again(self):
+        def pack():
+            data = self.run_engine("push", "demo", "changed")
+            kept = json.loads((self.repo / "games/demo/copied.json").read_text())["parts"]["pack"]
+            return data["pushed"], bool(data["pack_waits"]), "waits" in kept
+
+        self.write("games/demo/local.ini", "shader_pack = %s\n" % (self.repo / "work/shaders.pack"))
+        self.write("work/shaders.pack", b"O2NSHPK1" + b"plain" * 9)
+        self.assertEqual(pack(), (["pack"], False, False))
+        self.write("work/shaders.pack", b"PKPSHPK2" + b"small" * 9)  # the game has not run since
+        for _again in range(2):
+            self.assertEqual(pack(), (["pack"], True, True))
+        self.write("work/shaders.pack", b"PKPSHPK2" + b"other" * 10)
+        self.assertEqual(pack(), (["pack"], True, True))
+        self.write("work/shaders.pack", b"O2NSHPK1" + b"plain" * 10)
+        self.assertEqual(pack(), (["pack"], False, False))
+
     def test_another_card_is_told_of(self):
         self.assertEqual(self.run_engine("card")["other_card"], [])
         shutil.rmtree(self.sd / "switch")

@@ -1240,7 +1240,7 @@ class ModulesStep : public EngineStep
         // Its Stop takes its place while the copy runs. With nothing to copy
         // it is not visible, but the place stays.
         const bool copying = run.busy && run.is("push:");
-        const bool useful  = !copied || !copy.stale.empty() || !copy.known;
+        const bool useful  = !copied || copy.waits || !copy.stale.empty() || !copy.known;
         send->setVisibility(copying  ? Visibility::GONE
                             : useful ? Visibility::VISIBLE
                                      : Visibility::INVISIBLE);
@@ -1808,6 +1808,8 @@ class CopyStep : public GameStep
             sign = glyph::WARN;
             c    = color::warn();
             say  = status == "changed" ? "Changed since the copy" : "Removed since the copy";
+        } else if (status == "waiting") {
+            say = "The console keeps its own for now";
         } else if (status == "never") {
             say = "Not copied yet";
         } else if (id == "title") {

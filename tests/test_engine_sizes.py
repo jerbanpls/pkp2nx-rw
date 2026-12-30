@@ -121,6 +121,18 @@ class NewDumpInTheSameFolder(unittest.TestCase):
         doc["parts"]["romfs"]["stamp"] = str(self.romfs)
         path.write_text(json.dumps(doc))
 
+    def test_a_pack_that_waits_is_no_change_until_it_is_another_one(self):
+        def pack(stamp):
+            return next(p["status"] for p in eng.copy_state(self.info, "g", {**self.now(), "pack": stamp}) if p["id"] == "pack")
+
+        eng.pack_waits("g", ("small", 1))    # the card has a pack of its own
+        self.assertEqual((pack(("small", 1)), pack(("small", 2))), ("waiting", "changed"))
+        eng.write_copied("g", {"pack": ("plain", 1)}, ("pack",))
+        eng.pack_waits("g", ("small", 2))
+        self.assertEqual([pack(("plain", 1)), pack(("small", 1)), pack(("small", 2))], ["copied", "changed", "waiting"])
+        eng.write_copied("g", {"pack": ("small", 2)}, ("pack",))
+        self.assertEqual((pack(("small", 2)), pack(("plain", 1))), ("copied", "changed"))
+
     def test_other_files_at_the_same_place_are_a_change(self):
         eng.write_copied("g", self.now(), ("code", "romfs"))
         self.assertEqual(self.status()["romfs"], "copied")

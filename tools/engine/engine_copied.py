@@ -75,6 +75,14 @@ def write_copied(folder, now, parts, extra=None):
     save_copied(folder, record, _recorded_card(folder))
 
 
+def pack_waits(folder, stamp):
+    """Notes that the pack as it is here did not go: the console keeps its own
+    for now, and nothing is left to do here until one of them changes."""
+    record = read_copied(folder)
+    record["pack"] = {**(record.get("pack") or {}), "waits": stamp}
+    save_copied(folder, record, _recorded_card(folder))
+
+
 def drop_copied(folder, parts, keep_title=True):
     """Takes parts off the record. keep_title False is an uninstall: the
     installed title is deleted too, so the next copy asks for an install."""
@@ -309,8 +317,9 @@ def movie_pack_chosen(info):
 
 
 def _status(info, folder, pid, current, old, modules):
-    """never, changed, copied, missing (nothing to copy yet), removed (to take
-    off the card); None: not a part of the game yet."""
+    """never, changed, copied, waiting (the console keeps its own for now),
+    missing (nothing to copy yet), removed (to take off the card); None: not a
+    part of the game yet."""
     recorded = isinstance(old, dict)
     if current is None:
         if pid == "movies" and recorded:
@@ -323,7 +332,9 @@ def _status(info, folder, pid, current, old, modules):
     stamp = old.get("stamp")
     if pid == "code":
         stamp = copied_code_stamp(stamp, modules, folder)
-    return "copied" if stamp == current else "changed"
+    if stamp == current:
+        return "copied"
+    return "waiting" if old.get("waits") == current else "changed"
 
 
 def copy_state(info, folder, now=None):
@@ -348,7 +359,7 @@ def copy_state(info, folder, now=None):
                 completed = True
         parts.append({"id": pid, "title": COPY_TITLES[pid], "status": status,
                       "time": entry.get("time"),
-                      "bytes": size if status in ("copied", "changed") else None})
+                      "bytes": size if status in ("copied", "changed", "waiting") else None})
     if completed:
         save_copied(folder, record, _recorded_card(folder))
     return parts
@@ -356,7 +367,7 @@ def copy_state(info, folder, now=None):
 
 def card_bytes(parts):
     """[bytes the copies put on the console, whether every one is known]"""
-    sizes = [p["bytes"] for p in parts if p["status"] in ("copied", "changed")]
+    sizes = [p["bytes"] for p in parts if p["status"] in ("copied", "changed", "waiting")]
     return [sum(size or 0 for size in sizes), None not in sizes]
 
 
