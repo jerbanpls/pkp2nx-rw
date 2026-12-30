@@ -495,7 +495,7 @@ static bool open_log(O2nLogPrint mirror)
     boot_apply_network();
     boot_log_header();
     if (level != g_boot.cfg->log_level) {
-        O2N_INFO("log: Normal for this run because Testing features is on in the game; Log "
+        O2N_INFO("log: Normal for this run because Testing Features is on in the game; Log "
                  "detail is %s and stays so in the settings",
                  o2n_setting_word(O2N_WORDS_LOG_LEVEL, g_boot.cfg->log_level));
     }

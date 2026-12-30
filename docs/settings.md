@@ -168,7 +168,7 @@ only the short list of changes.
 ### In the Game's Testing Tab
 
 For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open **Settings**, go to the
-**Testing** tab, and turn on **Testing features** first.
+**Testing** tab, and turn on **Testing Features** first.
 
 - **Free Crafting** (cheat): crafting needs no materials and takes none.
 - **Gathering Boost** (cheat): breaking and picking natural things gives 2, 3, or 5 times as much. Things

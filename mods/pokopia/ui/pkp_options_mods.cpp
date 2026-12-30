@@ -131,23 +131,23 @@ int list_pos(const List& l, double v) {   // the nearest position at or below th
 }
 
 constexpr Def kDefs[] = {
-    {"Jump momentum", Kind::Gated, Key::JumpMomentum, kAlways, nullptr,
+    {"Jump Momentum", Kind::Gated, Key::JumpMomentum, kAlways, nullptr,
      "A running jump keeps running speed in the air. Move left or right: Off, or how much of the speed it keeps.",
      Kind::Percent, Key::JumpMomentumStrength, 1},   // 0 % would be on but do nothing
-    {"Camera aim", Kind::Gated, Key::CameraAim, kAlways, nullptr,
+    {"Camera Aim", Kind::Gated, Key::CameraAim, kAlways, nullptr,
      "Abilities and tools aim where the camera looks. Move left or right: Off, the game's own reach, or 1 to 4 extra cells.",
      Kind::Int, Key::CameraAimReach, 0},
-    {"Inventory sort", Kind::Bool, Key::InventorySort, kAlways, nullptr, nullptr},
-    {"Inventory auto-sort", Kind::Bool, Key::InventoryAutosort, Key::InventorySort, nullptr, nullptr},
-    {"Box tabs", Kind::Bool, Key::BoxTabs, kAlways, nullptr, nullptr},
-    {"Box tab pages", Kind::Int, Key::BoxTabPages, Key::BoxTabs, nullptr, nullptr},
-    {"Big box tabs", Kind::Int, Key::BigBoxTabs, Key::BoxTabs, nullptr, nullptr},
-    {"Crafting search", Kind::Bool, Key::CraftSearch, kAlways, nullptr, nullptr},
-    {"Save now", Kind::Gated, Key::SaveNow, kAlways, nullptr,
+    {"Inventory Sort", Kind::Bool, Key::InventorySort, kAlways, nullptr, nullptr},
+    {"Inventory Auto-Sort", Kind::Bool, Key::InventoryAutosort, Key::InventorySort, nullptr, nullptr},
+    {"Box Tabs", Kind::Bool, Key::BoxTabs, kAlways, nullptr, nullptr},
+    {"Box Tab Pages", Kind::Int, Key::BoxTabPages, Key::BoxTabs, nullptr, nullptr},
+    {"Big Box Tabs", Kind::Int, Key::BigBoxTabs, Key::BoxTabs, nullptr, nullptr},
+    {"Crafting Search", Kind::Bool, Key::CraftSearch, kAlways, nullptr, nullptr},
+    {"Save Now", Kind::Gated, Key::SaveNow, kAlways, nullptr,
      "A Save prompt in the pause menu that keeps you in the world. Move left or right: Off, asks first, or saves as soon as you press it.",
      Kind::Int, Key::SaveNowAtOnce, 0},
-    {"Crafting range", Kind::Bool, Key::CraftRange, kAlways, nullptr, nullptr},
-    {"Skip the title", Kind::Bool, Key::TitleSkip, kAlways, nullptr, nullptr},
+    {"Crafting Range", Kind::Bool, Key::CraftRange, kAlways, nullptr, nullptr},
+    {"Skip the Title", Kind::Bool, Key::TitleSkip, kAlways, nullptr, nullptr},
     // Link Play: interact everywhere is locked on (2026-12-17); no row, so it cannot be turned off.
     // Finish crafting now and Auto-stack: the Testing tab (kTestingDefs). Building time skip: Cheats, out of Testing since PKP1.4.
 };
@@ -155,23 +155,23 @@ constexpr Def kDefs[] = {
 // Switch port: no Save action here; the pause menu's Y Save (the game's own popup) does it.
 constexpr Def kCheatDefs[] = {
     {"Cheats", Kind::Bool, Key::Cheats, kAlways, nullptr, nullptr},
-    {"Cheat: Add coins", Kind::Coins, Key::Count, Key::Cheats, nullptr,
+    {"Cheat: Add Coins", Kind::Coins, Key::Count, Key::Cheats, nullptr,
      "Cheat. Move left or right to choose how many Life Coins to add. They are added when you leave Settings, up to the game's limit."},
     {"Cheat: Refill PP", Kind::Action, Key::Count, Key::Cheats, &do_refill_pp,
      "Cheat. Move to Use now: refills ability PP to your maximum at once. Shows Done or No change."},
-    {"Cheat: Bag stacks to 99", Kind::Action, Key::Count, Key::Cheats, &do_refill_bag,
+    {"Cheat: Bag Stacks to 99", Kind::Action, Key::Count, Key::Cheats, &do_refill_bag,
      "Cheat. Move to Use now: raises every item stack in the bag to 99 at once. Empty slots stay empty. Shows Done or No change."},
-    {"Cheat: Water Gun area", Kind::Water, Key::Count, Key::Cheats, nullptr,
+    {"Cheat: Water Gun Area", Kind::Water, Key::Count, Key::Cheats, nullptr,
      "Cheat. Move left or right to pick the Water Gun's area: the game's own, or 25 to 100 cells. Set when you leave Settings, until a restart."},
-    {"Cheat: Building time skip", Kind::Action, Key::Count, Key::Cheats, &do_finish_buildings,
+    {"Cheat: Building Time Skip", Kind::Action, Key::Count, Key::Cheats, &do_finish_buildings,
      "Cheat. Use now skips the build time of buildings already started (materials in, Pokemon there). Game 3.0.0; Link Play: host only."},
-    {"Item editor", Kind::Bool, Key::ItemEditor, kAlways, nullptr, nullptr},   // its rows: pkp_options_items.cpp (JoinTab)
+    {"Item Editor", Kind::Bool, Key::ItemEditor, kAlways, nullptr, nullptr},   // its rows: pkp_options_items.cpp (JoinTab)
 };
 // The Testing tab: the switch, then what it shows, a page (9 rows) for each theme; the item editor's add rows follow (JoinTab).
 // Building time skip (issue #4), a one-press action, replaced the Y-Y skip (Key::SkipBuild has no row any more); it moved to Cheats in
 // PKP1.4 after a player's report that it works.
 constexpr Def kTestingDefs[] = {
-    {"Testing features", Kind::Bool, Key::Testing, kAlways, nullptr, nullptr},
+    {"Testing Features", Kind::Bool, Key::Testing, kAlways, nullptr, nullptr},
     // Items and crafting.
     {"Free Crafting", Kind::Bool, Key::FreeCraft, Key::Testing, nullptr, nullptr},
     {"Free Building", Kind::Bool, Key::FreeBuild, Key::Testing, nullptr, nullptr},
@@ -180,23 +180,23 @@ constexpr Def kTestingDefs[] = {
     {"Bigger Stacks", Kind::Bool, Key::BigStacks, Key::Testing, nullptr, nullptr},
     {"Longer Food Power-Ups", Kind::List, Key::LongPowerUps, Key::Testing, nullptr,
      "Testing cheat. A move powered up by a meal stays so for 2, 3, or 5 times as many uses. Set when you leave Settings. Off in Link Play."},
-    {"Auto-stack", Kind::Bool, Key::AutoStack, Key::Testing, nullptr, nullptr},
+    {"Auto-Stack", Kind::Bool, Key::AutoStack, Key::Testing, nullptr, nullptr},
     {"Cheaters Chest", Kind::Bool, Key::CheatersChest, Key::Testing, nullptr, nullptr},
     {"Bigger Portal Pod", Kind::Bool, Key::PortalPod, Key::Testing, nullptr, nullptr},
     // The player and time.
     {"Auto-Run", Kind::Bool, Key::AutoRun, Key::Testing, nullptr, nullptr},
-    {"Faster walking", Kind::Speed, Key::WalkSpeed, Key::Testing, nullptr,
+    {"Faster Walking", Kind::Speed, Key::WalkSpeed, Key::Testing, nullptr,
      "Testing. Walk and run faster on the ground: the game's own, or 125 to 200%. Set when you leave Settings. Off in Link Play."},
-    {"Go home when stuck", Kind::Bool, Key::GoHome, Key::Testing, nullptr, nullptr},
+    {"Go Home When Stuck", Kind::Bool, Key::GoHome, Key::Testing, nullptr, nullptr},
     {"Undo Last Block", Kind::Action, Key::Count, Key::Testing, &do_undo,
      "Testing. Use now takes back the last block you placed or broke, up to ten. Its item goes to your bag or comes from it."},
     {"Weather", Kind::Weather, Key::Count, Key::Testing, nullptr,
      "Testing cheat. Pick a weather (3 is rain; 1, 2 and 4 looked clear so far). Set when you leave Settings, held until Game's own."},
-    {"Time of day", Kind::Hour, Key::Count, Key::Testing, nullptr,
+    {"Time of Day", Kind::Hour, Key::Count, Key::Testing, nullptr,
      "Testing cheat. Moves the clock on to that hour (next day if passed). Close Settings, stay on the pause menu: it saves and reloads. Time tab undoes it."},
-    {"Longer days", Kind::List, Key::DayLength, Key::Testing, nullptr,
+    {"Longer Days", Kind::List, Key::DayLength, Key::Testing, nullptr,
      "Testing. The in-game clock runs slower; days last 1.5x to 3x (builds too). Off keeps the time reached. Off in Link Play."},
-    {"Text speed", Kind::TextSpeed, Key::TextSpeed, Key::Testing, nullptr,
+    {"Text Speed", Kind::TextSpeed, Key::TextSpeed, Key::Testing, nullptr,
      "Testing. Message text appears faster, letter by letter: Fast x2, Faster x4, Instant. Each message still waits for your press."},
     {"Skip Movies", Kind::Bool, Key::SkipMovies, Key::Testing, nullptr, nullptr},
     // How it looks and sounds.
@@ -224,23 +224,23 @@ constexpr Def kTestingDefs[] = {
     {"Daily Checklist", Kind::Bool, Key::Checklist, Key::Testing, nullptr, nullptr},
     {"Achievements", Kind::Bool, Key::Achievements, Key::Testing, nullptr, nullptr},
     // Once, with Use now: cheats, marks in the item list and catalogues (issue #4), never items for the bag.
-    {"Finish crafting now", Kind::Action, Key::Count, Key::Testing, &do_finish_crafting,
+    {"Finish Crafting Now", Kind::Action, Key::Count, Key::Testing, &do_finish_crafting,
      "Testing. Use now finishes every item-making job in progress within a moment. Game 3.0.0; Link Play: host only."},
-    {"Complete item list", Kind::Action, Key::Count, Key::Testing, &do_complete_items,
+    {"Complete Item List", Kind::Action, Key::Count, Key::Testing, &do_complete_items,
      "Testing cheat. Use now marks every real item as obtained in your item list. Nothing goes into the bag. Shows Done or No change."},
-    {"Learn all moves", Kind::Action, Key::Count, Key::Testing, &do_learn_moves,
+    {"Learn All Moves", Kind::Action, Key::Count, Key::Testing, &do_learn_moves,
      "Testing cheat. Use now learns every move ability the game has that you do not know yet. Shows Done or No change. Keep a save backup."},
-    {"Max friendship", Kind::Action, Key::Count, Key::Testing, &do_max_friendship,
+    {"Max Friendship", Kind::Action, Key::Count, Key::Testing, &do_max_friendship,
      "Testing cheat. Use now fills friendship for each Pokemon you have met that is loaded nearby, as the game raises it. Shows Done or No change."},
-    {"Unlock emotes and photo styles", Kind::Action, Key::Count, Key::Testing, &do_unlock_emotes_styles,
+    {"Unlock Emotes and Photo Styles", Kind::Action, Key::Count, Key::Testing, &do_unlock_emotes_styles,
      "Testing cheat. Use now learns every emote and unlocks every photo frame and filter. Shows Done or No change. Keep a save backup."},
-    {"Learn all recipes", Kind::Action, Key::Count, Key::Testing, &do_learn_recipes,
+    {"Learn All Recipes", Kind::Action, Key::Count, Key::Testing, &do_learn_recipes,
      "Testing cheat. Use now learns every recipe the game has. Shows Done or No change. Keep a save backup."},
     {"Complete the Pokedex", Kind::Action, Key::Count, Key::Testing, &do_complete_dex,
      "Testing cheat. Use now registers every real Pokedex entry. Shows Done or No change. Keep a save backup."},
-    {"Complete the habitats", Kind::Action, Key::Count, Key::Testing, &do_complete_habitats,
+    {"Complete the Habitats", Kind::Action, Key::Count, Key::Testing, &do_complete_habitats,
      "Testing cheat. Use now registers every real habitat. Shows Done or No change. Keep a save backup."},
-    {"Complete the cooking list", Kind::Action, Key::Count, Key::Testing, &do_complete_cooking,
+    {"Complete the Cooking List", Kind::Action, Key::Count, Key::Testing, &do_complete_cooking,
      "Testing cheat. Use now marks every real dish as cooked. Shows Done or No change. Keep a save backup."},
 };
 constexpr int kModDefs = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);

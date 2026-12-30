@@ -375,7 +375,7 @@ key: **Reset to Defaults** opens them again. The main ones:
 | `loading_screen` | `light`, `dark`, `ditto`, `off` | the picture while the game starts; `ditto` is the game's own loading screen, which your console saves the first time you load a world and shows from the next start on (`light` until then; the default); `off` leaves the game's own black screen |
 | `video_capture` | `off`, `on` | lets the console record videos, for which the game gets 96 MiB less |
 | `system_language` | `on`, `off` | experimental, default on: tell the game the console's own language (fixes Korean and Chinese consoles starting in English; no rebuild needed) |
-| `log_level` | `off`, `error`, `info`, `debug`, `trace` | how much goes into the log; Pokopia logs at `info` or more anyway while its Testing features switch (`mods.ini` `testing = on`) is on, without changing this value |
+| `log_level` | `off`, `error`, `info`, `debug`, `trace` | how much goes into the log; Pokopia logs at `info` or more anyway while its Testing Features switch (`mods.ini` `testing = on`) is on, without changing this value |
 | `diagnostics` | `off`, `on` | writes down what is drawn. Slow; not for playing |
 | `gpu_timing` | `auto`, `on`, `off` | GPU timestamps for the log's frame pacing summary; `auto` (the default) takes them only when `log_level` is `info` or more, so with no log they cost nothing |
 
@@ -404,7 +404,7 @@ delete the `gifts` folder or turn Online events off.
 
 A game writes a log only if you want one: turn on **Log Detail** in its
 **Troubleshooting** settings, play, and fetch it. (Pokopia: while the
-Testing tab's **Testing features** switch is on, the game logs at Normal
+Testing tab's **Testing Features** switch is on, the game logs at Normal
 anyway.)
 
 ```bash

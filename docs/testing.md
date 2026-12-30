@@ -63,7 +63,7 @@ You can help most with the rows that say "not tested": see tests T8 and T16 to T
 **Logs are off by default.** A report without a log tells us little, and the
 log of a run you did not record cannot be made afterward. Before every test:
 
-**Testing tab (T10):** while **Testing features** is on, the game writes a
+**Testing tab (T10):** while **Testing Features** is on, the game writes a
 Normal log by itself (PKP1.3.2 and newer). For every other test, turn the log
 on yourself:
 
@@ -229,10 +229,10 @@ test also needs the log steps above.
   PKP2NX app and start the game again.
 - **Steps:** try one row at a time and leave Settings after each:
   - **Finish crafting now:** start an item, then move the row to **Use now**.
-    (**Building time skip** is in the **Cheats** tab since PKP1.4.)
+    (**Building Time Skip** is in the **Cheats** tab since PKP1.4.)
   - **Free Crafting** (PKP1.5): turn it on and craft something you have no materials for.
     Turn it off: it is gray again.
-  - **Auto-stack:** turn it on, then open the bag with two partial stacks of one
+  - **Auto-Stack:** turn it on, then open the bag with two partial stacks of one
     item.
   - **Weather:** pick **Rain (3)**, then **Clear (1)**, then **Game's own**, and
     wait a while in the game.
@@ -243,7 +243,7 @@ test also needs the log steps above.
     and look: the same items are in it. Save, restart, and look again.
   - **Bigger Portal Pod** (PKP1.5): put different items on pages 5, 6, and 7, move some between pages,
     then save and restart. Turn it off and open the pod: four pages. Turn it on again: every item is back.
-  - **Go home when stuck** (PKP1.5): hold L + R + ZL + ZR for 3 seconds, also with a
+  - **Go Home When Stuck** (PKP1.5): hold L + R + ZL + ZR for 3 seconds, also with a
     menu open. You arrive at home in the same town.
   - **Skip Movies** (PKP1.5): turn it on, then play to a story movie.
     The game goes on after about a second, with its sound and controls as usual.
@@ -272,23 +272,23 @@ test also needs the log steps above.
     and indoors. Only the world changes, not the menus. Set both back: the picture is as before.
   - **Bigger Stacks** (PKP1.5): use a copy of your save. Put two stacks of 99 together, sort, move the
     stack to a box and back, save, and restart. Turn it off: it splits into free slots, and no item is lost.
-  - **Faster walking** (pre2): try 150% and 200%, walk and run along walls and
+  - **Faster Walking** (pre2): try 150% and 200%, walk and run along walls and
     ledges, then set Game's own again.
-  - **Text speed** (pre2): try Fast, Faster and Instant in a few talks, including
+  - **Text Speed** (pre2): try Fast, Faster and Instant in a few talks, including
     long, multi-page ones and choice boxes.
-  - **Time of day** (pre2): pick an hour, close Settings and stay on the pause
+  - **Time of Day** (pre2): pick an hour, close Settings and stay on the pause
     menu (it saves and reloads), then check the sky and the clock.
-  - **Longer days** (pre2): set 2x for a while with a building in progress, then
+  - **Longer Days** (pre2): set 2x for a while with a building in progress, then
     Game's own. The sky must not jump and the building must not finish early.
-  - **Complete item list**, **Learn all moves** (pre2): **Use now**, then look at
+  - **Complete Item List**, **Learn All Moves** (pre2): **Use now**, then look at
     the item list, the move wheel, Surf and Glide.
-  - **Max friendship** (pre2): stand near creatures you have met, **Use now**, then
+  - **Max Friendship** (pre2): stand near creatures you have met, **Use now**, then
     talk to them. Go elsewhere and use it again.
-  - **Unlock emotes and photo styles** (1.3.2): **Use now**, then open the emote
+  - **Unlock Emotes and Photo Styles** (1.3.2): **Use now**, then open the emote
     wheel and try a few new emotes, and look through the photo mode's frames
     and filters.
-  - **Learn all recipes**, **Complete the Pokedex**, **Complete the habitats**,
-    **Complete the cooking list** (1.4; one row in 1.3.2): **Use now**, then look
+  - **Learn All Recipes**, **Complete the Pokedex**, **Complete the Habitats**,
+    **Complete the Cooking List** (1.4; one row in 1.3.2): **Use now**, then look
     at that list. Save, restart and check it is still complete.
 - **Should happen:** each row does what its text says. The rows answer at once,
   and the list does not flicker much.

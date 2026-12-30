@@ -158,7 +158,7 @@ TabModel& checklist_tab();    // pkp_options_checklist.cpp: what is left to do t
 TabModel& missing_tab();      // pkp_missing.cpp: what the save still lacks, by name
 void time_tab_base(uint64_t base);   // pkp_options_time.cpp: main's base, for its Link Play check
 TabModel& time_tab();     // pkp_options_time.cpp: time travel (the game clock offset) and the game's events
-// The Testing tab's "Time of day" (pkp_options_time.cpp): asks the time travel that puts the game at `hour`:00
+// The Testing tab's "Time of Day" (pkp_options_time.cpp): asks the time travel that puts the game at `hour`:00
 // (pkp_time.h hour_offset), applied like the Time tab's at the next idle pause menu. Refuses at the title and in Link Play. True when a
 // travel was asked or a waiting one changed.
 bool time_of_day(::Ctx* c, int hour);

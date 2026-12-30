@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
-// Runs two of the Pokopia mods on a made-up game memory: "Crafting range" with the Portal Pod, and "Refill PP".
+// Runs two of the Pokopia mods on a made-up game memory: "Crafting Range" with the Portal Pod, and "Refill PP".
 // The game functions they call are small stand-ins (pkp_native_call below).
 #include <sys/mman.h>
 

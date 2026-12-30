@@ -850,10 +850,10 @@ class GameTab : public Page
             [this] { return static_cast<uint32_t>(cfg.log_level + 1); },
             [this](uint32_t chosen) { cfg.log_level = static_cast<int>(chosen) - 1; },
             [this] {
-                // The runtime logs at Normal anyway while the game's Testing features switch is
+                // The runtime logs at Normal anyway while the game's Testing Features switch is
                 // on (o2n_mods_want_log).
                 const bool forced = cfg.log_level < O2N_LOG_INFO && testingOn(game.dir);
-                return Remark{forced ? "Normal while Testing features is on in the game"
+                return Remark{forced ? "Normal while Testing Features is on in the game"
                                      : cfg.log_level < 0
                                          ? "Nothing is written but a short summary of the last run"
                                          : "How much goes into the log. Choose Normal before you send one"};

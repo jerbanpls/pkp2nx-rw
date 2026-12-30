@@ -295,7 +295,7 @@ int main(int argc, char** argv) {
         assert(!mine.empty() && mine == builtin);
     }
 
-    // The Testing tab's "Time of day" (PKP1.3-pre2): the same clock offset, set so the game's time of day is the hour.
+    // The Testing tab's "Time of Day" (PKP1.3-pre2): the same clock offset, set so the game's time of day is the hour.
     // Pure part first (pkp_time.cpp hour_offset): forward to the next such hour, the next day once passed; within a minute: no change;
     // with a travel waiting, its day kept.
     assert(hour_offset(0, false, 0, 10 * 3600.0, 15) == 5 * 3600);

@@ -72,7 +72,7 @@ const char* result_text() { return "Undone"; }
 }
 namespace nxrt::games::pkp::battle { bool start(Ctx*) { return false; } }
 
-// The Time tab's travel to an hour (pkp_options_time.cpp), as the Testing tab's "Time of day" calls it.
+// The Time tab's travel to an hour (pkp_options_time.cpp), as the Testing tab's "Time of Day" calls it.
 namespace nxrt::games::pkp::options_detail {
 int g_hour = -1, g_hour_calls = 0;
 bool time_of_day(Ctx*, int hour) { g_hour = hour; ++g_hour_calls; return true; }
@@ -234,32 +234,32 @@ int main(int argc, char** argv) {
     auto set_testing = [&](int v) {
         int at = -1;
         for (int k = 0; k < te.count() && at < 0; ++k)
-            if (!std::strcmp(te.label(k), "Testing features")) at = k;
+            if (!std::strcmp(te.label(k), "Testing Features")) at = k;
         if (at < 0 && !std::strcmp(te.label(0), "Page")) { te.store(); te.pick(0, 0); at = 1; }
-        assert(at >= 0 && !std::strcmp(te.label(at), "Testing features"));
+        assert(at >= 0 && !std::strcmp(te.label(at), "Testing Features"));
         te.cur[at] = v;
         te.store();
         return options_detail::pick_keep(te, at, v);
     };
     te.open(nullptr);
-    assert(!settings::get_bool(Key::Testing) && te.count() == 1 && !std::strcmp(te.label(0), "Testing features"));
+    assert(!settings::get_bool(Key::Testing) && te.count() == 1 && !std::strcmp(te.label(0), "Testing Features"));
     assert(te.shape(0).use == options_detail::Use::Rows && std::strlen(settings::row(Key::Testing).note) < 160);
     assert(!options_detail::mods_testing_on());
     // Testing on: 45 rows, 9 a page and a last page for the item editor's add rows; the switch keeps the cursor.
     assert(set_testing(1) == 1 && !std::strcmp(te.label(0), "Page") && te.shape(0).hi == 5 && options_detail::mods_testing_on());
     {
-        const char* want[] = {"Testing features", "Free Crafting", "Free Building", "Gathering Boost",
-                              "Bigger Stacks", "Longer Food Power-Ups", "Auto-stack", "Cheaters Chest",
-                              "Bigger Portal Pod", "Auto-Run", "Faster walking", "Go home when stuck",
-                              "Undo Last Block", "Weather", "Time of day", "Longer days", "Text speed",
+        const char* want[] = {"Testing Features", "Free Crafting", "Free Building", "Gathering Boost",
+                              "Bigger Stacks", "Longer Food Power-Ups", "Auto-Stack", "Cheaters Chest",
+                              "Bigger Portal Pod", "Auto-Run", "Faster Walking", "Go Home When Stuck",
+                              "Undo Last Block", "Weather", "Time of Day", "Longer Days", "Text Speed",
                               "Skip Movies", "Play as a Resident", "Resident Battle", "Camera Distance",
                               "Building Camera", "Free Photo Camera", "Color Presets", "Colorblind Assist",
                               "Hide Screen Info", "Your Own Music", "Minimap", "Look-At Info", "Resident Finder",
                               "Pokedex Teleport", "Legendary Tracker", "Item Finder", "What's Missing",
-                              "Daily Checklist", "Achievements", "Finish crafting now", "Complete item list",
-                              "Learn all moves", "Max friendship", "Unlock emotes and photo styles",
-                              "Learn all recipes", "Complete the Pokedex", "Complete the habitats",
-                              "Complete the cooking list"};
+                              "Daily Checklist", "Achievements", "Finish Crafting Now", "Complete Item List",
+                              "Learn All Moves", "Max Friendship", "Unlock Emotes and Photo Styles",
+                              "Learn All Recipes", "Complete the Pokedex", "Complete the Habitats",
+                              "Complete the Cooking List"};
         int k = 0;
         for (int pg = 0; pg < 6; ++pg) {
             te.store();
@@ -274,7 +274,7 @@ int main(int argc, char** argv) {
     te.commit(nullptr);
     te.accept();
     assert(settings::get_bool(Key::Testing));
-    {   // "Cheat: Building time skip": an action row, Not used / Use now, then the result
+    {   // "Cheat: Building Time Skip": an action row, Not used / Use now, then the result
         using options_detail::Use;
         using skip_build::g_finish_calls;
         auto& tab = options_detail::cheat_rows_tab();   // behind the Cheats switch (out of Testing since PKP1.4)
@@ -283,7 +283,7 @@ int main(int argc, char** argv) {
         tab.store();
         tab.pick(0, 1);
         int i = 0;
-        while (i < tab.count() && std::strcmp(tab.label(i), "Cheat: Building time skip")) ++i;
+        while (i < tab.count() && std::strcmp(tab.label(i), "Cheat: Building Time Skip")) ++i;
         assert(i < tab.count() && tab.shape(i).use == Use::Press);
         assert(std::strstr(tab.desc(i), "Use now") && std::strstr(tab.desc(i), "host") && std::strlen(tab.desc(i)) < 160);
         char b[64];
@@ -308,15 +308,15 @@ int main(int argc, char** argv) {
         assert(tab.count() == 2);   // the switch and the item editor's
     }
 
-    {   // "Finish crafting now": an action row, same shape as Building time skip
+    {   // "Finish Crafting Now": an action row, same shape as Building time skip
         using options_detail::Use;
         auto& tab = te;
         int i = 0;
-        while (i < tab.count() && std::strcmp(tab.label(i), "Finish crafting now")) ++i;
+        while (i < tab.count() && std::strcmp(tab.label(i), "Finish Crafting Now")) ++i;
         for (int pg = 0; i == tab.count() && pg <= tab.shape(0).hi; ++pg) {   // on another page
             tab.store(); tab.pick(0, pg);
             i = 0;
-            while (i < tab.count() && std::strcmp(tab.label(i), "Finish crafting now")) ++i;
+            while (i < tab.count() && std::strcmp(tab.label(i), "Finish Crafting Now")) ++i;
         }
         assert(i < tab.count() && tab.shape(i).use == Use::Press);
         const std::string d = tab.desc(i);
@@ -336,7 +336,7 @@ int main(int argc, char** argv) {
         auto& tab = te;
         tab.open(nullptr);
         int k = 0;
-        while (k < tab.count() && std::strcmp(tab.label(k), "Auto-stack")) ++k;
+        while (k < tab.count() && std::strcmp(tab.label(k), "Auto-Stack")) ++k;
         assert(k < tab.count());
         assert(!settings::get_bool(Key::AutoStack) && !tab.cur[k]);
         assert(std::strlen(settings::row(Key::AutoStack).note) < 160 && std::strstr(settings::row(Key::AutoStack).note, "Testing"));
@@ -385,28 +385,28 @@ int main(int argc, char** argv) {
     {
         tab.open(nullptr);
         assert(std::strcmp(tab.label(0), "Page") && tab.count() == 9);
-        assert(find("Skip the title") >= 0 && !settings::get_bool(Key::TitleSkip) && std::strlen(settings::row(Key::TitleSkip).note) < 160);
+        assert(find("Skip the Title") >= 0 && !settings::get_bool(Key::TitleSkip) && std::strlen(settings::row(Key::TitleSkip).note) < 160);
         int bt = 0;
-        while (std::strcmp(tab.label(bt), "Box tabs")) ++bt;
+        while (std::strcmp(tab.label(bt), "Box Tabs")) ++bt;
         tab.cur[bt] = 1;
         tab.store();
         options_detail::pick_keep(tab, bt, 1);
         assert(!std::strcmp(tab.label(0), "Page") && tab.shape(0).hi == 1 && tab.cur[0] == 0 && tab.count() == 10);
-        assert(!std::strcmp(tab.label(bt + 1), "Box tabs") && !std::strcmp(tab.label(bt + 2), "Box tab pages") &&
-               !std::strcmp(tab.label(bt + 3), "Big box tabs") && tab.cur[bt + 1] == 1);
-        assert(find("Crafting range") == 1 && find("Skip the title") == 2 && tab.count() == 3);
-        assert(find("Finish crafting now") < 0 && find("Auto-stack") < 0 && find("Building time skip") < 0);   // Testing tab
+        assert(!std::strcmp(tab.label(bt + 1), "Box Tabs") && !std::strcmp(tab.label(bt + 2), "Box Tab Pages") &&
+               !std::strcmp(tab.label(bt + 3), "Big Box Tabs") && tab.cur[bt + 1] == 1);
+        assert(find("Crafting Range") == 1 && find("Skip the Title") == 2 && tab.count() == 3);
+        assert(find("Finish Crafting Now") < 0 && find("Auto-Stack") < 0 && find("Building time skip") < 0);   // Testing tab
         tab.revert();
         tab.open(nullptr);
     }
 
     // Mods: settings only; the cheats have their own tab.
     tab.open(nullptr);
-    assert(find("Cheats") < 0 && find("Cheat: Add coins") < 0);
-    assert(find("Box tab pages") < 0);   // Box tabs off by default
+    assert(find("Cheats") < 0 && find("Cheat: Add Coins") < 0);
+    assert(find("Box Tab Pages") < 0);   // Box tabs off by default
     {   //: a switch with one value is one slider, Off first (no "strength" / "reach" rows)
         assert(find("Jump momentum strength") < 0 && find("Camera aim reach") < 0);
-        const int jump = find("Jump momentum"), aim = find("Camera aim");
+        const int jump = find("Jump Momentum"), aim = find("Camera Aim");
         assert(jump >= 0 && aim >= 0 && tab.shape(jump).choices == 0 && tab.shape(jump).use == Use::Value);
         auto at = [&](int k, int pos) { char b[32]; return std::string(tab.value_text(k, pos, b, sizeof b)); };
         assert(tab.shape(jump).hi == 4 && at(jump, 0) == "Off" && at(jump, 1) == "25%" && at(jump, 4) == "100%");
@@ -421,26 +421,26 @@ int main(int argc, char** argv) {
         assert(settings::get_bool(Key::JumpMomentum) && settings::get_double(Key::JumpMomentumStrength) == 0.5);
         assert(!settings::get_bool(Key::CameraAim) && settings::get_double(Key::CameraAimReach) == 0);
         tab.open(nullptr);
-        assert(tab.cur[find("Jump momentum")] == 2 && tab.cur[find("Camera aim")] == 0);
-        tab.cur[find("Jump momentum")] = 0;
-        tab.cur[find("Camera aim")] = 3;   // +2 cells
+        assert(tab.cur[find("Jump Momentum")] == 2 && tab.cur[find("Camera Aim")] == 0);
+        tab.cur[find("Jump Momentum")] = 0;
+        tab.cur[find("Camera Aim")] = 3;   // +2 cells
         tab.commit(nullptr);
         tab.accept();
         assert(!settings::get_bool(Key::JumpMomentum) && settings::get_double(Key::JumpMomentumStrength) == 0.5);
         assert(settings::get_bool(Key::CameraAim) && settings::get_double(Key::CameraAimReach) == 2);
         tab.open(nullptr);
-        tab.cur[find("Jump momentum")] = 4;
-        tab.cur[find("Camera aim")] = 1;
+        tab.cur[find("Jump Momentum")] = 4;
+        tab.cur[find("Camera Aim")] = 1;
         tab.commit(nullptr);
         tab.accept();
         assert(settings::get_bool(Key::JumpMomentum) && settings::get_double(Key::JumpMomentumStrength) == 1.0);
         assert(settings::get_bool(Key::CameraAim) && settings::get_double(Key::CameraAimReach) == 0);
         tab.open(nullptr);
     }
-    const int box = find("Box tabs");
+    const int box = find("Box Tabs");
     assert(tab.shape(box).use == Use::Rows);
     {   // the cursor stays on the switch, on or off, for every parent switch: pick_keep() (what the screen uses) names its new row
-        for (const char* name : {"Box tabs"})
+        for (const char* name : {"Box Tabs"})
             for (int v : {1, 0, 1, 0}) {
                 const int at = find(name);
                 assert(at >= 0);
@@ -460,14 +460,14 @@ int main(int argc, char** argv) {
     auto& ch = options_detail::cheat_rows_tab();
     ch.open(nullptr);
     assert(ch.count() == 2 && !std::strcmp(ch.label(0), "Cheats") && ch.shape(0).use == Use::Rows);
-    assert(!std::strcmp(ch.label(1), "Item editor") && ch.shape(1).use == Use::Rows);   // its rows follow it (JoinTab)
-    assert(find("Item editor") < 0);                                                    // no longer in Mods
+    assert(!std::strcmp(ch.label(1), "Item Editor") && ch.shape(1).use == Use::Rows);   // its rows follow it (JoinTab)
+    assert(find("Item Editor") < 0);                                                    // no longer in Mods
     ch.cur[0] = 1;
     ch.store();
     assert(options_detail::pick_keep(ch, 0, 1) == 0 && ch.count() == 7);       // cursor stays on Cheats, 5 cheats appear below
-    assert(!std::strcmp(ch.label(6), "Item editor"));
+    assert(!std::strcmp(ch.label(6), "Item Editor"));
     assert(find_in(ch, "Cheat: Unlock all recipes") < 0 && find_in(ch, "Cheat: Weather") < 0);   // the Testing tab's
-    const int water = find_in(ch, "Cheat: Water Gun area"), coins = find_in(ch, "Cheat: Add coins");
+    const int water = find_in(ch, "Cheat: Water Gun Area"), coins = find_in(ch, "Cheat: Add Coins");
     assert(coins == 1 && water >= 0 && ch.shape(coins).use == Use::Value);       // a slider
     assert(value_in(ch, coins) == "None" && value_in(ch, water) == "Game's own");
     {   // Water Gun area: a slider, set when the screen commits
@@ -511,7 +511,7 @@ int main(int argc, char** argv) {
         ch.commit(nullptr);
         assert(nxrt::games::pkp::cheats::g_coin_calls == 1);   // committing again adds nothing
         ch.open(nullptr);
-        const int k = find_in(ch, "Cheat: Add coins");
+        const int k = find_in(ch, "Cheat: Add Coins");
         assert(k >= 0 && ch.cur[k] == 0 && value_in(ch, k) == "None");
         ch.cur[k] = 2;   // +500 chosen, then B: nothing is added
         ch.store();
@@ -534,7 +534,7 @@ int main(int argc, char** argv) {
         it.open(nullptr);
         assert(it.count() == 1 && it.shape(0).use == Use::ReadOnly);   // not editable: one row that says why
         ch.open(nullptr);
-        const int ie = find_in(ch, "Item editor");
+        const int ie = find_in(ch, "Item Editor");
         ch.cur[ie] = 1;   // the Cheats tab shows Item editor on: the real tab reads it as on
         ch.store();
         ch.pick(ie, 1);
@@ -581,7 +581,7 @@ int main(int argc, char** argv) {
         join.open(nullptr);
         const int na = ch.count();
         assert(join.count() == na);                                    // Item editor off: no bag rows
-        const int ie = find_in(join, "Item editor");
+        const int ie = find_in(join, "Item Editor");
         join.cur[ie] = 1;
         join.store();
         g_bag_on = true;                                               // the switch as the screen shows it
@@ -629,7 +629,7 @@ int main(int argc, char** argv) {
         using namespace nxrt::games::pkp::cheats;
         te.open(nullptr);
         set_testing(1);
-        const int mf = find_in(te, "Max friendship");
+        const int mf = find_in(te, "Max Friendship");
         assert(mf >= 0 && te.shape(mf).use == Use::Press && value_in(te, mf) == "Not used");
         assert(!std::strncmp(te.desc(mf), "Testing cheat.", 14) && std::strlen(te.desc(mf)) < 160 && std::strstr(te.desc(mf), "met") &&
                std::strstr(te.desc(mf), "nearby"));
@@ -648,11 +648,11 @@ int main(int argc, char** argv) {
         te.open(nullptr);
         set_testing(1);
         struct { const char* row; int* calls[2]; } rows[] = {
-            {"Unlock emotes and photo styles", {&g_emote_calls, &g_style_calls}},
-            {"Learn all recipes", {&g_recipe_calls, &g_recipe_calls}},
+            {"Unlock Emotes and Photo Styles", {&g_emote_calls, &g_style_calls}},
+            {"Learn All Recipes", {&g_recipe_calls, &g_recipe_calls}},
             {"Complete the Pokedex", {&g_list_calls[0], &g_list_calls[0]}},
-            {"Complete the habitats", {&g_list_calls[1], &g_list_calls[1]}},
-            {"Complete the cooking list", {&g_list_calls[2], &g_list_calls[2]}}};
+            {"Complete the Habitats", {&g_list_calls[1], &g_list_calls[1]}},
+            {"Complete the Cooking List", {&g_list_calls[2], &g_list_calls[2]}}};
         for (const auto& want : rows) {
             const int r = find_in(te, want.row);
             assert(r >= 0 && te.shape(r).use == Use::Press && value_in(te, r) == "Not used");
@@ -671,7 +671,7 @@ int main(int argc, char** argv) {
     {   // Text speed: a 4-value choice of the Testing tab, off (Game's own) by default, set on commit, saved and loaded
         te.open(nullptr);
         set_testing(1);
-        const int ts = find_in(te, "Text speed");
+        const int ts = find_in(te, "Text Speed");
         char b[32];
         assert(ts >= 0 && te.shape(ts).use == Use::Value && te.shape(ts).choices == 4 && te.shape(ts).hi == 3);
         assert(settings::get_int(Key::TextSpeed) == 0 && settings::row(Key::TextSpeed).opt_in && value_in(te, ts) == "Game's own");
@@ -688,8 +688,8 @@ int main(int argc, char** argv) {
         settings::load(argv[1]);
         assert(settings::get_int(Key::TextSpeed) == 2);
         te.open(nullptr);
-        assert(te.cur[find_in(te, "Text speed")] == 2);
-        te.cur[find_in(te, "Text speed")] = 0;   // back to the game's own
+        assert(te.cur[find_in(te, "Text Speed")] == 2);
+        te.cur[find_in(te, "Text Speed")] = 0;   // back to the game's own
         te.commit(nullptr);
         te.accept();
         set_testing(0);
@@ -703,9 +703,9 @@ int main(int argc, char** argv) {
         set_testing(1);   // Testing on again (the block above left it off)
         te.commit(nullptr);
         te.accept();
-        const int hr = find_in(te, "Time of day");
+        const int hr = find_in(te, "Time of Day");
         char b[32];
-        assert(hr > 0 && (hr + 1 == te.count() || !std::strcmp(te.label(hr + 1), "Longer days")));   // Longer days follows it
+        assert(hr > 0 && (hr + 1 == te.count() || !std::strcmp(te.label(hr + 1), "Longer Days")));   // Longer days follows it
         assert(te.shape(hr).use == Use::Value && te.shape(hr).lo == 0 && te.shape(hr).hi == 24 && te.def(hr) == 0);
         assert(value_in(te, hr) == "Game's own");
         assert(std::string(te.value_text(hr, 1, b, sizeof b)) == "6:00" && std::string(te.value_text(hr, 7, b, sizeof b)) == "12:00");
@@ -725,14 +725,14 @@ int main(int argc, char** argv) {
         te.accept();
         assert(g_hour_calls == 1);   // an unchanged slider asks nothing
         te.open(nullptr);
-        assert(te.cur[find_in(te, "Time of day")] == 0);
-        te.cur[find_in(te, "Time of day")] = 19;   // 0:00, then the screen discarded: nothing asked
+        assert(te.cur[find_in(te, "Time of Day")] == 0);
+        te.cur[find_in(te, "Time of Day")] = 19;   // 0:00, then the screen discarded: nothing asked
         te.store();
         te.revert();
         te.commit(nullptr);
         te.accept();
         assert(g_hour_calls == 1);
-        te.cur[find_in(te, "Time of day")] = 3;   // 8:00 picked, but Testing switched off in the same visit: nothing asked
+        te.cur[find_in(te, "Time of Day")] = 3;   // 8:00 picked, but Testing switched off in the same visit: nothing asked
         te.store();
         set_testing(0);
         te.commit(nullptr);
@@ -744,7 +744,7 @@ int main(int argc, char** argv) {
         set_testing(1);   // Testing on again (the Weather block above turned it off)
         te.commit(nullptr);
         te.accept();
-        const int ws = find_in(te, "Faster walking");
+        const int ws = find_in(te, "Faster Walking");
         char b[32];
         assert(ws >= 0 && te.shape(ws).use == Use::Value && te.shape(ws).lo == 0 && te.shape(ws).hi == 4);
         assert(settings::get_int(Key::WalkSpeed) == 100 && settings::row(Key::WalkSpeed).opt_in && te.def(ws) == 0 && te.cur[ws] == 0);
@@ -761,12 +761,12 @@ int main(int argc, char** argv) {
         settings::load(argv[1]);
         assert(settings::get_int(Key::WalkSpeed) == 150);
         te.open(nullptr);
-        assert(te.cur[find_in(te, "Faster walking")] == 2);
-        te.cur[find_in(te, "Faster walking")] = 4;
+        assert(te.cur[find_in(te, "Faster Walking")] == 2);
+        te.cur[find_in(te, "Faster Walking")] = 4;
         te.commit(nullptr);
         te.accept();
         assert(settings::get_int(Key::WalkSpeed) == 200);
-        te.cur[find_in(te, "Faster walking")] = 0;   // back to the game's own
+        te.cur[find_in(te, "Faster Walking")] = 0;   // back to the game's own
         te.commit(nullptr);
         te.accept();
         assert(settings::get_int(Key::WalkSpeed) == 100);
@@ -784,9 +784,9 @@ int main(int argc, char** argv) {
         using nxrt::games::pkp::cheats::g_last_on;
         te.open(nullptr);
         set_testing(1);
-        const int ci = find_in(te, "Complete item list");
+        const int ci = find_in(te, "Complete Item List");
         char b[32];
-        assert(ci > 0 && !std::strcmp(te.label(ci + 1), "Learn all moves") && te.shape(ci).use == Use::Press && value_in(te, ci) == "Not used");
+        assert(ci > 0 && !std::strcmp(te.label(ci + 1), "Learn All Moves") && te.shape(ci).use == Use::Press && value_in(te, ci) == "Not used");
         assert(std::string(te.value_text(ci, 1, b, sizeof b)) == "Use now");
         const std::string d = te.desc(ci);
         assert(!d.compare(0, 14, "Testing cheat.") && d.size() < 160 && d.find("bag") != std::string::npos);
@@ -804,8 +804,8 @@ int main(int argc, char** argv) {
         using cheats::g_move_calls;
         te.open(nullptr);
         set_testing(1);   // pressed before the screen commits: the switch as shown (on) is passed
-        const int lm = find_in(te, "Learn all moves");
-        assert(lm > 0 && !std::strcmp(te.label(lm + 1), "Max friendship") && te.shape(lm).use == Use::Press && value_in(te, lm) == "Not used");
+        const int lm = find_in(te, "Learn All Moves");
+        assert(lm > 0 && !std::strcmp(te.label(lm + 1), "Max Friendship") && te.shape(lm).use == Use::Press && value_in(te, lm) == "Not used");
         assert(!std::strncmp(te.desc(lm), "Testing cheat.", 14) && std::strlen(te.desc(lm)) < 160);
         cheats::g_last_on = false;
         te.press(nullptr, lm, 1);
@@ -874,7 +874,7 @@ int main(int argc, char** argv) {
         set_testing(1);
         te.commit(nullptr);
         te.accept();
-        const int dl = find_in(te, "Longer days");
+        const int dl = find_in(te, "Longer Days");
         char b[32];
         assert(dl > 0);   // the last row of its page
         assert(te.shape(dl).use == Use::Value && te.shape(dl).lo == 0 && te.shape(dl).hi == 3);
@@ -892,16 +892,16 @@ int main(int argc, char** argv) {
         settings::load(argv[1]);
         assert(settings::get_int(Key::DayLength) == 200);
         te.open(nullptr);
-        assert(te.cur[find_in(te, "Longer days")] == 2);
-        te.cur[find_in(te, "Longer days")] = 1;
+        assert(te.cur[find_in(te, "Longer Days")] == 2);
+        te.cur[find_in(te, "Longer Days")] = 1;
         te.commit(nullptr);
         te.accept();
         assert(settings::get_int(Key::DayLength) == 150);
-        te.cur[find_in(te, "Longer days")] = 3;
+        te.cur[find_in(te, "Longer Days")] = 3;
         te.commit(nullptr);
         te.accept();
         assert(settings::get_int(Key::DayLength) == 300);
-        te.cur[find_in(te, "Longer days")] = 0;   // back to the game's own
+        te.cur[find_in(te, "Longer Days")] = 0;   // back to the game's own
         te.commit(nullptr);
         te.accept();
         assert(settings::get_int(Key::DayLength) == 100);
@@ -909,11 +909,11 @@ int main(int argc, char** argv) {
         settings::load(argv[1]);
         assert(settings::get_int(Key::DayLength) == 300);
         te.open(nullptr);
-        assert(te.cur[find_in(te, "Longer days")] == 3);
+        assert(te.cur[find_in(te, "Longer Days")] == 3);
         std::ofstream(std::filesystem::path(argv[1]) / "mods.ini") << "day_length = 250\ntesting = on\n";   // between: shown as 2x
         settings::load(argv[1]);
         te.open(nullptr);
-        assert(te.cur[find_in(te, "Longer days")] == 2);
+        assert(te.cur[find_in(te, "Longer Days")] == 2);
         settings::set_int(Key::DayLength, 100);
         te.open(nullptr);
         set_testing(0);
@@ -929,10 +929,10 @@ int main(int argc, char** argv) {
     // Save now: Off, asks first (the default, also for a mods.ini from before), saves at once.
     {
         const std::filesystem::path f = std::filesystem::path(argv[1]) / "mods.ini";
-        auto from = [&](const char* text) { std::ofstream(f) << text; settings::load(argv[1]); tab.open(nullptr); return tab.cur[find_in(tab, "Save now")]; };
+        auto from = [&](const char* text) { std::ofstream(f) << text; settings::load(argv[1]); tab.open(nullptr); return tab.cur[find_in(tab, "Save Now")]; };
         assert(from("save_now = on\n") == 1 && from("save_now = off\n") == 0 && from("save_now = off\nsave_now_at_once = on\n") == 0);
         assert(from("save_now_at_once = on\n") == 2 && from("cheats = off\n") == 1);
-        const int row = find_in(tab, "Save now");
+        const int row = find_in(tab, "Save Now");
         char b[32];
         assert(tab.shape(row).hi == 2 && tab.def(row) == 0 && !std::strcmp(tab.value_text(row, 0, b, sizeof b), "Off"));
         assert(!std::strcmp(tab.value_text(row, 1, b, sizeof b), "Asks first") && !std::strcmp(tab.value_text(row, 2, b, sizeof b), "Saves at once"));
@@ -975,14 +975,14 @@ int main(int argc, char** argv) {
         for (int pass = 0; pass < 2; ++pass) {   // pass 1: the bag can be read (the item editor's rows are all there)
             Ctx* c = pass ? &fake : nullptr;
             tab.open(c); check(tab, "Mods");
-            flip(tab, "Box tabs", 1); check(tab, "Mods"); tab.revert();
+            flip(tab, "Box Tabs", 1); check(tab, "Mods"); tab.revert();
             cj.open(c); check(cj, "Cheats");
             flip(cj, "Cheats", 1); check(cj, "Cheats");
-            flip(cj, "Item editor", 1); cj.shown(c); check(cj, "Cheats");
+            flip(cj, "Item Editor", 1); cj.shown(c); check(cj, "Cheats");
             flip(cj, "Cheats", 0); check(cj, "Cheats");
             cj.revert();
             tj.open(c); check(tj, "Testing");
-            flip(tj, "Testing features", 1); tj.shown(c); check(tj, "Testing");
+            flip(tj, "Testing Features", 1); tj.shown(c); check(tj, "Testing");
             assert(tj.count() == options_detail::kMaxRows);   // page 1: Page and 9 rows
             tj.store(); tj.pick(0, tj.shape(0).hi); check(tj, "Testing");
             assert(tj.count() == (pass ? 4 : 2));   // the last page: Item list, Item to add, Add count (or one "why" row)
@@ -997,7 +997,7 @@ int main(int argc, char** argv) {
                 assert(!options_detail::add_items_tab().changed());
             }
             tj.store(); tj.pick(0, 0);
-            flip(tj, "Testing features", 0); check(tj, "Testing");
+            flip(tj, "Testing Features", 0); check(tj, "Testing");
             assert(tj.count() == 1);
             tj.revert();
         }

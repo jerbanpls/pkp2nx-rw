@@ -419,7 +419,7 @@ constinit TimeTab g_time;
 
 TabModel& time_tab() { return g_time; }
 
-// The Testing tab's "Time of day". It moves the same clock offset as this tab (no game memory is written): the
+// The Testing tab's "Time of Day". It moves the same clock offset as this tab (no game memory is written): the
 // travel waits for the pause menu like any other, and the Time tab shows it afterwards ("Waiting: ..." / the travelled clock; Back to
 // real time undoes it). The Testing tab commits after this one, so a date picked here in the same visit keeps its day and takes the
 // hour. The game's own seconds of the day (**(main + kCharaStatusRoot) + kDaytime, read by 0x451cc) give the hour in the game's time

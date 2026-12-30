@@ -10,7 +10,7 @@
 //    "continue" (state 9 of the sequence then loads the save: GM+104 = 0x1ffffffff, then the world load, kind 3).
 //  * The game stores the answer together with state kTitleClosed through kTitleSetState, which also hides the title's key guide.
 //  * 0x10848b0 (kTitleNameMissing) bit 0: the player has no name yet; the title then goes to the name entry, which is left to the player.
-// Switch port: armed by save_now::save_and_quit() and, with "Skip the title" on, for the first title of a run; each time for one title,
+// Switch port: armed by save_now::save_and_quit() and, with "Skip the Title" on, for the first title of a run; each time for one title,
 // not for every title as on the world server.
 #include "ui/pkp_title_continue.h"
 

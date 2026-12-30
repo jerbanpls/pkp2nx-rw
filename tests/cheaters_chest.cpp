@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
-// Runs the Cheaters Chest and "Go home when stuck" on a made-up game memory; the game functions they call are small stand-ins.
+// Runs the Cheaters Chest and "Go Home When Stuck" on a made-up game memory; the game functions they call are small stand-ins.
 #include <sys/mman.h>
 
 #include <cassert>
