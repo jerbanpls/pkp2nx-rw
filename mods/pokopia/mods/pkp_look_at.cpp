@@ -16,6 +16,7 @@
 #include "core/pkp_feature.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
+#include "core/pkp_parts.h"
 #include "core/pkp_settings.h"
 #include "input/pkp_aim.h"
 #include "nxrt/log.h"
@@ -57,7 +58,7 @@ uint32_t look(::Ctx* c) {
         const float middle[3] = {static_cast<float>(x) * 100.f - 102350.f, static_cast<float>(y) * 100.f + 50.f, static_cast<float>(z) * 100.f - 102350.f};
         const float at = along(middle);
         if (at > nearest || ++steps > 3 * kReach) return true;
-        if (const uint64_t part = cells::part_at(c, g_base, x, y, z)) seen = 1u << 16 | (rd<uint32_t>(part + 4) & 0xfff);
+        if (const uint64_t part = parts::record_at(c, g_base, x, y, z)) seen = 1u << 16 | (rd<uint32_t>(part + 4) & 0xfff);
         else if (const uint16_t block = cells::block_at(g_base, x, y, z)) seen = 2u << 16 | block;
         if (seen) nearest = at + 50.f;      // a resident can stand in the cell's front half
         return seen != 0;

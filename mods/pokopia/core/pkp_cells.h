@@ -23,21 +23,6 @@ inline uint16_t block_at(uint64_t base, int x, int y, int z) {
     return guest::rd<uint16_t>(cells + chunk * layout::kChunkBytes + static_cast<uint64_t>((x & 31) | ((z & 31) << 5) | (y << 10)) * 3) & 0x7ff;
 }
 
-// The record (16 bytes, layout::kPartPool) of the part placed at a cell, 0 for none.
-inline uint64_t part_at(::Ctx* c, uint64_t base, int x, int y, int z) {
-    if (!inside(x, y, z)) return 0;
-    const uint64_t world = guest::deref(base + layout::kWorld), records = guest::deref(guest::deref(base + layout::kPartRecordsGot));
-    const uint64_t pool = world ? guest::deref(world + layout::kPartPool) : 0, map = world ? guest::deref(world + layout::kWorldChunkMap) : 0;
-    if (!pool || !map || !records) return 0;
-    const auto cx = static_cast<uint32_t>(x >> 5), cz = static_cast<uint32_t>(z >> 5);
-    const auto chunk = guest::rd<uint16_t>(map + (cx + (cz << 6)) * 2);
-    const auto handle = static_cast<uint32_t>(guest::call_n<7>(c, base + layout::kPartHandleAt,
-                                                              {pool, chunk, cx, static_cast<uint64_t>(y), cz, static_cast<uint64_t>(x & 31), static_cast<uint64_t>(z & 31)}));
-    if (handle - 1 >= 0xc7fff || handle >= guest::rd<uint32_t>(pool + layout::kPartPoolCap)) return 0;
-    const uint64_t part = records + uint64_t{guest::rd<uint32_t>(pool + layout::kPartPoolIndex + handle * 4)} * 16;
-    return guest::ok(part, 16) ? part : 0;
-}
-
 // Calls at(x, y, z) for each cell the line from `from` along `dir` enters, not for the one it starts in, until at() says true or 128 cells.
 template <class At>
 void walk(const float from[3], const float dir[3], At&& at) {
