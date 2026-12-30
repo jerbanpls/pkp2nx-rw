@@ -101,7 +101,7 @@ public:
                 put_str(put_int(out, n, goods_), end, " Left");
                 return out;
             case kStamp: {
-                if (!rally_) return "No Stamp Rally";
+                if (!rally_) return "Check a Computer";   // the game asks for this week's rally only there
                 char* o = put_str(out, end, can_stamp_ ? "Ready, " : stamp_why_ == layout::kStampDoneToday ? "Stamped, " : "Not Now, ");
                 put_str(put_int(o, static_cast<size_t>(end - o), stamps_), end, " of 5");
                 return out;

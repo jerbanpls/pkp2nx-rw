@@ -165,7 +165,7 @@ int main() {
     assert(value_now("Shop: Today Only") == "2 Left");
 
     // The stamp card.
-    assert(value("Stamp Card") == "No Stamp Rally");
+    assert(value("Stamp Card") == "Check a Computer");
     at<uint8_t>(save() + kRally) = 8;
     at<uint8_t>(save() + kStamps) = 1, at<uint8_t>(save() + kStamps + 1) = 24, at<uint8_t>(save() + kStamps + 2) = 25;
     assert(value_now("Stamp Card") == "Ready, 2 of 5");
