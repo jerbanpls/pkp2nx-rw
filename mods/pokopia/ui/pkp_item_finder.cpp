@@ -91,7 +91,7 @@ int box_of(const Kind& k, uint32_t id, uint32_t count) {
 template <class F> bool walk(::Ctx* c, Cursor& at, int slots, F&& f) {
     for (; at.kind < kKindCount; ++at.kind, at.id = 0) {
         const Kind& k = kKinds[at.kind];
-        if (k.type == kChestType && !settings::get_bool(settings::Key::CheatersChest)) continue;
+        if (k.type == kChestType && !(settings::get_bool(settings::Key::CheatersChest) && settings::get_bool(settings::Key::Testing))) continue;
         const uint64_t sp = guest::scratch(c), first = sp + 0x10, size = sp + 0x14;
         const uint64_t store = guest::call_n<6>(c, g_base + layout::kStoreSlice, {0, k.type, 0, 0, first, size}, sp);
         const uint32_t n = rd<uint32_t>(size), boxes = k.shared ? 1 : table(layout::kCabinetCounts, k.type);
