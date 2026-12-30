@@ -65,7 +65,10 @@ struct State {
     bool ready = false, in_init = false, on = false;
 } g;
 
-bool active(::Ctx* c) { return g.ready && settings::get_bool(settings::Key::CheatersChest) && !(call(c, g.base + layout::kIsOnline, 0) & 1); }
+bool active(::Ctx* c) {
+    return g.ready && settings::get_bool(settings::Key::CheatersChest) && settings::get_bool(settings::Key::Testing) &&
+           !(call(c, g.base + layout::kIsOnline, 0) & 1);
+}
 
 int hook_shop_give(::Ctx* c, uint64_t, void*) {
     if (static_cast<uint16_t>(c->x[20]) != kEntry || !g.on) return 0;

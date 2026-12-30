@@ -450,7 +450,7 @@ def write_whole(out, shaders, limit, form=Plain):
         raise
     if form is not Plain:
         form.close()    # Windows replaces no file that is open
-    for path in ready:
+    for path in reversed(ready):    # the first last: it says which form the pack has
         put_in_place(fresh(path), path)
     remove_longer(out, len(files))
     return total

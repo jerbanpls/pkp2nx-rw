@@ -186,6 +186,7 @@ def check_translator():
 # The libraries the runtime may be linked with, by the part they belong to.
 RUNTIME_LIBRARIES = {
     "libvpx": ["libo2nvpx.a"],
+    "Zstandard": ["libzstd.a"],
     "deko3d": ["libdeko3d.a"],
     "libnx": ["libnx.a"],
     "newlib": ["libg.a", "libc.a", "libm.a", "libsysbase.a"],

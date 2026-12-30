@@ -6,93 +6,124 @@ released.
 
 ## PKP1.5
 
-Back up your save first: in the PKP2NX app, go to **Saves → Back Up Now**.
+**New mods to try, a shader pack about a quarter of the size, and less work for the graphics chip.** Do
+you want the game just as it came? Turn on Vanilla Mode.
 
 You must own the game and supply your own dump. No game data is included.
 
+### How to Update
+
+Back up your save first: in the PKP2NX app, go to **Saves → Back Up Now**.
+
+1. On your Switch, open the PKP2NX app and go to **App Settings → Updates**.
+2. If updates are off, select **Turn Updates On / Off** first. Then select **Check for Update**.
+3. On the computer, open the desktop app and accept its update. **On Windows with PKP1.4.3 or older,**
+   download the new desktop app below and extract it to a new folder instead.
+
+**If the update stops on Windows:** PKP1.4.4 still has the old updater. Close the app, download this
+version, and extract it over the app's folder. Your settings and shaders stay. If you use a portable copy
+and its `bin` folder has no `portable.txt` any more, first move `data` and `portable.txt` there from
+`.pkp2nx-previous/bin`.
+
+For PKP1.4.1 or older, or game version 2.0.1a, follow the steps for
+[PKP1.4.2](../../releases/tag/vPKP1.4.2) first. You do not need a new shader pack.
+
 ### What's New
 
-- **Smaller shader pack:** about a quarter of the size, with every shader still in it. A full pack went
-  from 4.15 GB to 0.97 GB. You do not have to do anything: new packs are made small, and the desktop app
-  makes an older one smaller the next time you copy to your Switch. It takes minutes, not hours. Your
-  Switch gets it once it can read it, and the app tells you if it has to wait.
-- **Lighter Shaders does more, and is on for new players:** four more of the game's shaders have a lighter copy, for lighting
-  and the final picture. At one spot outdoors our Switch V2 needed about 4 ms less graphics time per frame
-  at 1280x720 with Shadows Off. If you have a shader pack, select **See Every Step → Shader Pack → Build Again** once,
-  then **Copy and Install**. Only the new shaders are built, which takes minutes, even if the work files are gone.
-- **The Time tab goes on to 2027 (game version 3.0.0):** five more events, from the game's own calendar.
-  The Hide-and-Sneak Contest in January and Swirlix's Sweet Heart Swap in February come first. That
-  event's name is ours, not the game's.
-- **Vanilla Mode (off):** play Pokopia as it came, with no mods, no cheats, and none of our tabs or
-  buttons in the game. Turn it on in **Extras** in the PKP2NX app, or in the desktop app under
-  **Settings → Open Setup**. Graphics settings and frame generation stay in the apps.
-- **Cheaters Chest (Testing tab, off):** the shop sells an extra Storage Box for 500 Life Coins. It has
-  120 slots, and the same items are in it in every town. Turn it off, and its items wait in your save.
-  Take out what you put in while it is off before you turn it on again.
-- **Go Home When Stuck (Testing tab, off):** hold L + R + ZL + ZR for 3 seconds to go home in the town
-  you are in.
-- **Skip Movies (Testing tab, off):** skips the two story movies. Each one ends after about a second.
-- **Auto-Run (Testing tab, off):** press the left stick in shortly to keep going forward. Turn with the camera.
-- **Play as a Resident (Testing tab, off):** you look like the resident nearest to you when you turn it on.
-  A, B, Y, ZL, or ZR turns you back for a moment. Nothing about it is saved. Not in Link Play.
-- **Hide Screen Info (Testing tab, off):** hold the left stick in for a second to clear the screen for a
-  picture, and again to bring everything back.
-- **Free Crafting (Testing tab, off):** a cheat. Crafting needs no materials and takes none.
-- **Item Finder (Testing tab, off):** pick an item to see which boxes in this town hold it, how many, and
-  where they are. From the game's next start, it has a tab of its own in the game's Settings.
-- **Achievements (Testing tab, off):** 20 goals read from your save, such as items found and habitats
-  discovered. From the game's next start, an **Achievements** tab in the game's Settings shows them and your
-  play time. Goals wait while a cheat is on.
-- **Daily Checklist (Testing tab, off):** from the game's next start, a **Checklist** tab in the game's Settings
-  shows today's daily challenges with your progress, the shop's Today Only goods that are left, your stamp card,
-  your Dream Island trip, and the event that is on.
-- **What's Missing (Testing tab, off):** the items, habitats, dishes, and Pokedex entries your save still
-  lacks, by name. From the game's next start, it has a tab of its own in the game's Settings.
-- **Camera Distance and Building Camera (Testing tab, off):** keep the outdoor camera farther away, up to
-  twice the game's own distance. Or let it move up and back only while you hold a block or furniture.
-- **Free Photo Camera (Testing tab, off):** press L + R in photo mode to move the camera anywhere in the
-  town for your picture. Press them again to put it back.
-- **Pokedex Teleport (Testing tab, off):** press Minus on a Pokedex entry, then close the menus to stand
-  beside that resident. It must be outdoors in the town you are in.
-- **Resident Finder (Testing tab, off):** open a resident's Pokedex entry, and it gets a large picture on
-  the pause menu's map.
-- **Gathering Boost (Testing tab, off):** breaking and picking natural things gives 2, 3, or 5 times as
-  much. Things you placed give the normal amount. Single player only.
-- **Legendary Tracker (Testing tab, off):** its row tells you whether a legendary can appear on your next
-  Dream Island trip, and with which doll.
-- **Free Building (Testing tab, off):** a building needs no materials and only one helper, the builder.
-  Kits that ask for a certain helper keep all of theirs. Not in Link Play.
-- **Longer Food Power-Ups (Testing tab, off):** a cheat. A move powered up by a meal stays powered up for
-  2, 3, or 5 times as many uses. Not in Link Play.
-- **Your Own Music (Testing tab, off):** plays your own WAV files in place of a town's music. Put them in
-  `/switch/pkp2nx/games/pokopia/music/` on the SD card. Not in Link Play.
-- **Bigger Portal Pod (Testing tab, off):** the Portal Pod has 140 slots in place of 80. Turn it off, and
-  items on the extra pages wait in your save. Not in Link Play.
-- **Minimap (Testing tab, off):** shows the pause menu's town map while you walk outdoors.
-- **Look-At Info (Testing tab, off):** shows the name of the block, furniture, or resident you look at.
-- **Undo Last Block (Testing tab, off):** takes back the last block you placed or broke, up to ten in a row.
-- **Resident Battle (Testing tab):** the two residents nearest to you have a friendly match, and one of
-  them wins. Single player only.
-- **Color Presets and Colorblind Assist (Testing tab, off):** show the world in Vivid, Warm, Cool, or Black
-  and White, or move colors apart that look alike to you. Menus and text keep their colors.
-- **Bigger Stacks (Testing tab, off):** one slot holds up to 255 of an item. Before Link Play or playing
-  this save without PKP2NX, turn it off and check that no stack is above 99: the game itself cuts those.
+- **Smaller Shader Pack:** About a quarter of the size, with every shader still in it. A full pack went
+  from 4.15 GB to 0.97 GB. New packs are made small, and the desktop app makes an older one small the
+  next time you copy to your Switch. That takes minutes, not hours.
+- **Lighter Shaders Does More:** Four more of the game's shaders have a lighter copy, for lighting and the
+  final picture. At one spot outdoors, our Switch V2 needed 34.5 ms of graphics time per frame with the
+  setting on, and 41.8 ms with it off (1280x720, Shadows Off, CPU 1224 MHz, GPU 768 MHz). It is on for new
+  players. If you already play, it stays the way you had it. To add the new shaders to your pack, select
+  **See Every Step → Shader Pack → Build Again**, then **Copy and Install**.
+- **Vanilla Mode:** Play Pokopia as it came, with no mods, no cheats, and none of our tabs or buttons in
+  the game. Turn it on in **Extras** in the PKP2NX app, or in the desktop app under **Settings → Open
+  Setup**. Graphics settings and frame generation stay in the apps.
+- **Shader Packs on Your Android Phone (Beta):** The new PKP2NX phone app builds the shader pack from your
+  own dump, so your computer does not have to run for hours. It cannot go online and never asks for console
+  keys. You still need a computer once, for the game's title. [How it works](docs/phone-app.md).
+- **Events Through 2027:** Five more events from the game's own calendar are in the **Time** tab. The
+  Hide-and-Sneak Contest on January 17 and Swirlix's Sweet Heart Swap on January 31 come first. The second
+  name is ours, not the game's.
+
+### New Mods to Try
+
+All of these are off. In the game, open **Settings → Testing**, turn on **Testing Features**, then turn on
+the ones you want. They need game version 3.0.0. Most of them do nothing in Link Play. [All the details](docs/settings.md).
+
+**Building**
+
+- **Building Camera:** The camera moves up and back while you hold a block or furniture.
+- **Free Building:** A building needs no materials and only one helper.
+- **Undo Last Block:** Takes back the last block you placed or broke, up to ten in a row.
+- **Look-At Info:** Shows the name of the block, furniture, or resident you look at.
+
+**Getting Around**
+
+- **Auto-Run:** Press the left stick in to keep going forward.
+- **Minimap:** Shows the town map while you walk outdoors.
+- **Resident Finder:** Open a resident's Pokedex entry, and the pause menu's map shows where it is.
+- **Pokedex Teleport:** Press Minus on a Pokedex entry to stand beside that resident.
+- **Go Home When Stuck:** Hold L + R + ZL + ZR for 3 seconds.
+
+**Keeping Track** (each with its own tab in the game's Settings after a restart)
+
+- **Daily Checklist:** Today's challenges, the shop's Today Only goods, your stamp card, and more.
+- **Achievements:** 20 goals and your play time. Goals wait while a cheat is on.
+- **What's Missing:** The items, habitats, dishes, and Pokedex entries your save still lacks, by name.
+- **Item Finder:** Pick an item to see which boxes in this town hold it.
+- **Legendary Tracker:** Tells you whether a legendary can appear on your next Dream Island trip. This one
+  is a row in the Testing tab.
+
+**Storage**
+
+- **Cheaters Chest:** The shop sells an extra Storage Box for 500 Life Coins. It holds the same items in
+  every town.
+- **Bigger Portal Pod:** 140 slots in place of 80. Turn it off, and items on the extra pages wait in your save.
+- **Bigger Stacks:** One slot holds up to 255 of an item. Before Link Play, or before you play this save
+  without PKP2NX, turn it off and check that no stack is above 99. The game itself cuts larger ones.
+
+**Pictures and Colors**
+
+- **Free Photo Camera:** Press L + R in photo mode to move the camera anywhere in the town.
+- **Hide Screen Info:** Hold the left stick in for a second to clear the screen for a picture.
+- **Camera Distance:** Keeps the outdoor camera up to twice as far away.
+- **Color Presets:** Vivid, Warm, Cool, or Black and White.
+- **Colorblind Assist:** Moves colors apart that look alike to you.
+
+**Fun**
+
+- **Play as a Resident:** You look like the resident nearest to you. Nothing about it is saved.
+- **Resident Battle:** The two residents nearest to you have a friendly match.
+- **Your Own Music:** Plays your own WAV files in place of a town's music. Put them in
+  `/switch/pkp2nx/games/pokopia/music/` on the SD card.
+
+**Cheats**
+
+- **Free Crafting:** Crafting needs no materials.
+- **Gathering Boost:** Breaking and picking natural things gives 2, 3, or 5 times as much.
+- **Longer Food Power-Ups:** A move powered up by a meal lasts 2, 3, or 5 times as long.
 
 ### Fixed
 
-- **Updating the Windows app:** it could stop with "the app did not close" although the app had closed.
-  And if a virus scanner held a file for a moment, it could stop halfway and damage the old app. Both are
-  fixed. PKP1.4.4 still has the old updater. If the update does not install, close the app, download this
-  version, and extract it over the app's folder. If you use a
-  portable copy and its `bin` folder has no `portable.txt` any more, first move `data` and `portable.txt`
-  there from `.pkp2nx-previous/bin`.
-- **USB copies on Windows:** when the Switch takes nothing for 15 seconds, the app now asks you to look
-  at the console's USB app. Before, the bar stood still for a minute and a half.
-- **NUP files on Windows:** if a file's path is too long for Windows, the app says so and tells you what to do.
-- **Copying with game version 2.0.1a:** a new shader pack could stop the copy, because it had no replacement
-  for shaders that only 3.0.0 has. The app now skips those.
-- **Extra Memory on 8 GB consoles:** it stops just before the graphics driver's limit of 4 GB, so the game
-  no longer asks the driver for memory it would refuse.
+- **Updating the Windows App:** It could stop with "the app did not close" although the app had closed, or
+  stop halfway when a virus scanner held a file. Both are fixed for updates from this version on.
+- **USB Copies on Windows:** When the Switch takes nothing for 15 seconds, the app now asks you to look at
+  the console's USB app. Before, the bar stood still for a minute and a half.
+- **NUP Files on Windows:** If a file's path is too long for Windows, the app says so and tells you what to do.
+- **Copying With Game Version 2.0.1a:** A new shader pack could stop the copy.
+- **Extra Memory on 8 GB Consoles:** It now stops just before the graphics driver's limit of 4 GB.
+- **Your Island Server:** The app now accepts an address with capital letters or spaces.
+- **Connection Page:** It now shows when the connection to your Switch is lost.
+
+### Known Issues
+
+- **Smaller Shader Pack:** If you update on the Switch itself, it can keep the large pack until your next
+  update. As long as **PKP2NX Rescue** can bring back a version from before PKP1.5, that version needs it.
+- **New Mods:** They are new, so back up your save first. Please tell us what does not work.
+- **Game Version 3.0.1:** Not supported yet. Stay on 3.0.0 for now.
 
 ## PKP1.4.4
 

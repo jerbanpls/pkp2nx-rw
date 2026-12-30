@@ -62,7 +62,7 @@ int main() {
     assert(g_calls == 0);
     g_online = false, frame();
     frame();
-    assert(g_calls == 1 && g_on && g_table.shader_count == 16 && g_table.texture == 4 && g_table.uniform == 2 && g_table.weight == 0x14);
+    assert(g_calls == 1 && g_on && g_table.shader_count == 18 && g_table.texture == 4 && g_table.uniform == 2 && g_table.weight == 0x14);
     g_online = true, frame();   // Link Play begins, and ends
     assert(g_calls == 2 && !g_on);
     g_online = false, frame();

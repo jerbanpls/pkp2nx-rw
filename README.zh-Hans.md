@@ -1,4 +1,4 @@
-<!-- i18n source: d019b0efb95f6502ecf39d3f9706e227e71d5dacf221f9ab344d337b8a74bdf0 -->
+<!-- i18n source: 51dc4b8ad94004f36acb038b3d289890c0b02b45a705f3fcb7ae4a22c5407c5f -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -25,7 +25,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
   <img alt="Switch 上的 PKP2NX 应用，有 Graphics Settings、Saves、Extras、Something Wrong 和 App Settings 几个方块" src="docs/img/switch-home.png">
 </picture>
 
-**最新版本：[PKP1.4.4](../../releases/latest)** ·
+**最新版本：[PKP1.5](../../releases/latest)** ·
 **网站：[pkp2nx.com](https://pkp2nx.com/)** ·
 **[报告问题](../../issues)**
 
@@ -56,14 +56,43 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
 - **分享你的成果**:在 Discord 发一张你在 PKP2NX 上运行的岛屿截图或视频。
 - **提交测试结果或错误报告**([方法](https://pkp2nx.com/testing))。每份报告都会让下一个版本更好。
 
-## PKP1.4.4 新内容
+## PKP1.5 新内容
+
+- **着色器包小得多**：大小约为原来的四分之一，所有着色器都还在里面。完整的包从 4.15 GB 变成 0.97 GB。新的包一开始就是小的。如果你有旧的包，桌面应用会在你下次复制到 Switch 时把它变小。[详情（英文）](docs/faq.md#can-the-shader-pack-be-smaller)。
+- **Lighter Shaders（更轻的着色器）做得更多**：光照和最终画面现在让图形芯片的工作更少。新玩家默认开启。如果你已经在玩，则保持你原来的设置。[它的作用和原因（英文）](docs/settings.md#lighter-shaders)。
+- **Vanilla Mode（原版模式）**：按原样游玩 Pokopia，没有模组、作弊功能或额外的标签页。在 **Extras** 中开启，或在桌面应用的 **Settings → Open Setup** 中开启。
+- **在 Android 手机上构建着色器包（测试版）**：没有电脑来完成最耗时的一步？新的 PKP2NX 手机应用用你自己的转储构建着色器包。它没有网络权限，也从不要求主机密钥。但打包游戏的安装文件（NSP）仍需要用一次电脑。[使用方法（英文）](docs/phone-app.md)。
+- **活动一直到 2027 年底**：**Time** 标签页中新增了游戏自带日历里的五个活动。最先到来的是一月的 Hide-and-Sneak Contest。
+- **Windows 上的更新更安全**：当杀毒软件占用文件时，应用不再中途停止。
+- **较小的修正**：当 Switch 没有接收数据时，USB 复制会更早提醒你；使用游戏版本 2.0.1a 复制时不再中断；Extra Memory 在 8 GB 主机上更安全。
+
+### 可以试用的新模组
+
+它们默认全部关闭。在游戏中打开 **Settings → Testing**，先开启 **Testing Features**，再开启你想要的模组。它们需要游戏版本 3.0.0。[每个模组的作用（英文）](docs/settings.md)。
+
+| 用途 | 模组 |
+|---|---|
+| **建造** | Building Camera, Free Building, Undo Last Block, Look-At Info |
+| **移动** | Auto-Run, Minimap, Resident Finder, Pokedex Teleport, Go Home When Stuck |
+| **记录** | Daily Checklist, Achievements, What's Missing, Item Finder, Legendary Tracker |
+| **收纳** | Cheaters Chest, Bigger Portal Pod, Bigger Stacks |
+| **画面与颜色** | Free Photo Camera, Hide Screen Info, Camera Distance, Color Presets, Colorblind Assist |
+| **趣味** | Play as a Resident, Resident Battle, Your Own Music |
+| **作弊** | Free Crafting, Gathering Boost, Longer Food Power-Ups |
+
+**Bigger Stacks**：在使用 Link Play 之前，或在没有 PKP2NX 的情况下使用该存档之前，请先关闭它，并确认没有超过 99 的堆叠。游戏本身会把更大的堆叠减到 99。
+
+<details>
+<summary><b>PKP1.4.1 至 PKP1.4.4 新内容</b></summary>
+
+#### PKP1.4.4
 
 - **Windows 桌面应用更新**：**Update Now** 按钮从此版本开始可以使用。你现在的应用还不能用它，所以请再[手动下载一次新应用](#updating-to-pkp144)。
 - **在 Switch 上制作 Frame Generation 文件**：现在 PKP2NX 应用也能制作这些文件，无需电脑应用。你仍然需要自己的 Lossless Scaling 中的 Lossless.dll。[步骤（英文）](docs/settings.md#experimental-frame-generation-lsfg)。
 - **关闭应用时的错误**：如果从 HOME 菜单上的专用图标打开 PKP2NX 应用，关闭时有时会出现错误。此问题已修复。
 - **USB 鼠标瞄准**：以前标记的方块不在光标处。现在应该就在光标下方。
 
-### PKP1.4.3 新内容
+#### PKP1.4.3
 
 - **一键支持 Link Play**：在 Switch 上打开 PKP2NX 应用，进入 **Extras → Link Play Support**，选择 **Install**（安装），然后重启主机。Link Play 所需的程序，即 spacemeowx2 的 **ldn_mitm**，现在已随 PKP2NX 提供。
 - **轻松设置 Cloud Islands**：如果你有自己的岛屿服务器，进入 **Extras → Cloud Islands → Your Island Server**，选择 **Find It for Me**（帮我查找）。无需复制文件，也无需重启。
@@ -71,7 +100,7 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
 - **新玩家的所有模组默认关闭**：在游戏的 **Settings → Mods** 中选择你想要的模组。如果你已经在玩，你的模组设置保持不变。
 - **Box Tabs 现在可以使用了**：这个模组为收纳箱增加额外的页面。以前它从未真正开启过。
 
-### PKP1.4.1 新内容
+#### PKP1.4.1
 
 - **更流畅的 Frame Generation（帧生成）**：现在几乎每个额外的帧都能显示到屏幕上。在我们的 Switch V1
   测试中，以前有一半会丢失。此功能仍处于实验阶段，默认关闭。
@@ -85,6 +114,8 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
 - **USB 鼠标（实验性）**：主机插入底座时，可以用 USB 鼠标作为游戏中的指针。请先把两个 Joy-Con 从主机上取下。
 - **Custom 保持选中**：选择 **Custom** 后，应用不再显示成其他选项。
 - **修复三个游戏错误**：雪花派对的烹饪锅现在可以马上使用，巨蔓藤博士的饰品可以再次取下，100,000 分的拍照挑战在英文版中会显示正确的数字。
+
+</details>
 
 <details>
 <summary><b>PKP1.4 新内容</b></summary>
@@ -104,12 +135,13 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
 
 </details>
 
-所有改动、修复和已知问题都在[更新日志](CHANGELOG.md#pkp144)（英文）中。
+所有改动、修复和已知问题都在[更新日志](CHANGELOG.md#pkp15)（英文）中。
 
-### PKP1.4.4 的已知问题
+### PKP1.5 的已知问题
 
-- **Frame Generation（帧生成）：** 此功能仍处于实验阶段。开启时，按键反应会稍慢一点。
-- **USB 鼠标：** 只用 Razer Naga Trinity 试过，而且是在修复瞄准之前。其他鼠标没有测试过。如果你的鼠标无法使用，请告诉我们是哪一款。
+- **在 Windows 上从 PKP1.4.4 更新**：PKP1.4.4 仍然使用旧的更新程序。如果杀毒软件占用文件，更新可能中途停止。这时请[下载新应用](../../releases/latest)，并解压覆盖到应用的文件夹。
+- **更小的着色器包**：如果你直接在 Switch 上更新，它可能会保留大的包，直到你下一次更新。只要 **PKP2NX Rescue** 还能恢复 PKP1.5 之前的版本，那个版本就需要它。
+- **新模组**：它们是新的，所以请先备份存档。如果有什么不正常，请告诉我们。
 - **游戏版本 3.0.1：** 尚不支持。目前请继续使用 3.0.0。
 
 ### 正在进行的工作
@@ -119,21 +151,22 @@ PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 为基�
 
 发布前计划可能会有变化。
 
-<a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
-## 更新到 PKP1.4.4
+<a id="updating-to-pkp15"></a><a id="updating-to-pkp144"></a><a id="updating-to-pkp143"></a><a id="updating-to-pkp142"></a><a id="updating-to-pkp141"></a>
+## 更新到 PKP1.5
 
-你的存档、设置和已完成的着色器包都会保留。但还是请先用 **JKSV** 备份存档
-（homebrew 菜单 → JKSV → Pokopia → Back Up）。
+你的存档、设置和着色器都会保留。请先备份存档：在 PKP2NX 应用中，进入 **Saves → Back Up Now**。
 
 | 你使用的是 | 这样做 |
 |---|---|
-| **PKP1.4.1, PKP1.4.2, PKP1.4.3** | 在 Switch 上打开 PKP2NX 应用，进入 **App Settings → Updates**。如果更新已关闭，请先选择 **Turn Updates On / Off**，再选择 **Check for Update**。更新后请打开一次应用。在 Mac 和 Linux 上打开桌面应用并接受更新。**在 Windows 上，请从**[发布页面](../../releases)**下载新的桌面应用**，并解压到新的文件夹。从 PKP1.4.4 开始，**Update Now** 按钮可以在 Windows 上使用。 |
+| **PKP1.4.4** | 在 Switch 上打开 PKP2NX 应用，进入 **App Settings → Updates → Check for Update**。如果更新已关闭，请先选择 **Turn Updates On / Off**。更新后打开一次应用。在电脑上打开桌面应用并接受它的更新。 |
+| **PKP1.4.1 至 PKP1.4.3** | 步骤相同。**在 Windows 上，请从[发布页面](../../releases)下载新的桌面应用**，并解压到一个新文件夹。**Update Now** 按钮从 PKP1.4.4 起在 Windows 上可用。 |
 | **PKP1.4** | 在 Switch 上打开 PKP2NX 应用，进入 **This App → Updates**。如果更新已关闭，请先选择 **Turn Updates On / Off**，再选择 **Check for Update**。在 Mac 和 Linux 上打开桌面应用并接受更新。**在 Windows 上，请从**[发布页面](../../releases)**下载新的桌面应用**，并解压到新的文件夹。从 PKP1.4.4 开始，**Update Now** 按钮可以在 Windows 上使用。 |
 | **PKP1.3 到 PKP1.3.2** | 在 Switch 上打开 PKP2NX 应用，进入 **System → Updates**。如果更新已关闭，请先选择 **Turn Updates On / Off**，再选择 **Check for Update**。在 Mac 和 Linux 上打开桌面应用并接受更新。**在 Windows 上，请从**[发布页面](../../releases)**下载新的桌面应用**，并解压到新的文件夹。从 PKP1.4.4 开始，**Update Now** 按钮可以在 Windows 上使用。 |
 | **PKP1.3 到 PKP1.3.2，并且使用 Link Play** | 先完成上一行的步骤。然后在桌面应用中选择 **Prepare Pokopia** 和 **Copy and Install**。在 Switch 上打开 PKP2NX 应用，选择 **Install**。一起游玩的每台主机都要这样做：装有旧标题的主机看不到装有新标题的主机。 |
 | **PKP1.2.3 或更早版本** | <a id="updating-to-pkp13"></a>请先按 [PKP1.3 的步骤](https://pkp2nx.com/install#update-13)操作一次。这些步骤会重新构建标题，让你的存档能超过 64 MiB。 |
 | **游戏版本 2.0.1a** | 更新桌面应用，然后把游戏重新复制到主机。在主机上直接更新需要游戏版本 3.0.0。 |
-| **以上任何版本，更新之后** | **推荐，但不是必需：** [重新构建着色器包](#rebuild-141)，低于 1280x720 时画面更清晰。 |
+| **更新之后，想要更小的包** | 在 Switch 上启动一次游戏。然后在桌面应用中选择 **Copy and Install**。 |
+| **更新之后，想要完整的 Lighter Shaders** | 在桌面应用中选择 **See Every Step → Shader Pack → Build Again**，然后选择 **Copy and Install**。使用 PKP1.4 或更新版本的包只需几分钟，更旧的包需要更长时间。 |
 | **第一次使用 PKP2NX** | 从[快速开始](#quick-start)开始。 |
 
 这个页面在 PKP1.4.1 及之后的应用中叫 **App Settings**，在 PKP1.4 中叫 **This App**，更早的版本中叫 **System**。
@@ -249,16 +282,10 @@ chmod +x PKP2NX-x86_64.AppImage
 **怎样更新 PKP2NX？**
 在 homebrew 菜单中打开 PKP2NX 应用，然后进入 **App Settings → Updates**（PKP1.4 中是 **This App**，
 更早的版本中是 **System**）。它无需电脑就能安装已签名的更新。如果你是从 PKP1.2.3 或更早版本升级，
-需要用一次桌面应用：见[更新到 PKP1.4.4](#updating-to-pkp144)。
+需要用一次桌面应用：见[更新到 PKP1.5](#updating-to-pkp15)。
 
-<a id="rebuild-141"></a>**PKP1.4.4 需要重新构建着色器包吗？**
-不需要，但如果你使用 **Prioritize Performance**（默认）或低于 1280x720 的 **3D Resolution**，我们推荐这样做。
-这会加入 **SGSR 1** 和 **Catmull-Rom**，并让默认的 **Bilinear + Sharpening** 真正锐化画面。
-在桌面应用中打开 **See Every Step → Shader Pack**，选择 **Build Again**（重新构建），然后回到第一页并选择
-**Copy and Install**。如果你的着色器包是用 PKP1.4 构建的，
-只有三个小着色器是新的；更旧的包需要更长时间。使用 **Prioritize Graphics** 时不需要。
-如果你删除了着色器工作文件夹，所有内容都要重新构建，可能需要几个小时。
-如果你已经用 PKP1.4.1 重新构建过，就不需要再构建一次。
+<a id="rebuild-141"></a>**PKP1.5 需要重新构建着色器包吗？**
+不需要。但要获得完整的 **Lighter Shaders**，请添加一次新的着色器：在桌面应用中打开 **See Every Step → Shader Pack**，选择 **Build Again**（重新构建），然后回到首页，选择 **Copy and Install**。如果你的包来自 PKP1.4 或更新版本，只需几分钟。更旧的包需要更长时间。如果你上次构建是在 PKP1.4.1 之前，这还会加入 **SGSR 1** 和 **Catmull-Rom**，并让默认的 **Bilinear + Sharpening** 在低于 1280x720 时真正锐化画面。
 
 **保存失败，提示 "not enough free storage space"。**
 这是 PKP1.3 之前的 64 MiB 限制（[#5](../../issues/5)）。先用 JKSV 备份，然后按
@@ -277,7 +304,7 @@ SD 卡上缺少游戏文件时，Switch 会提示你：在桌面应用中再次�
 把 Mods 菜单 Time 标签页中的 **Time zone** 一行设为你主机的时区（游戏版本 3.0.0）。
 
 **能在底座模式下运行吗？OLED 版呢？**
-底座模式：可以。一位 Discord 成员反馈，长时间在底座模式下游玩没有出现错误；我们自己还没有测试。OLED：芯片和内存与 Switch V2 相同，运行情况应该一样，但我们还没有试过。我们在 Switch V1、V2 和 Lite 的掌机模式下测试。
+底座模式：可以。我们和一位 Discord 成员都试过，没有问题。OLED：芯片和内存与 Switch V2 相同，运行情况应该一样，但我们还没有试过。我们在 Switch V1、V2 和 Lite 的掌机模式下测试。
 
 **原版系统能用吗？**
 不能。游戏以未签名的 NSP 安装，需要带签名补丁的 Atmosphère。

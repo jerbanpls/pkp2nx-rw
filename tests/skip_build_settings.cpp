@@ -245,14 +245,14 @@ int main(int argc, char** argv) {
     assert(!settings::get_bool(Key::Testing) && te.count() == 1 && !std::strcmp(te.label(0), "Testing Features"));
     assert(te.shape(0).use == options_detail::Use::Rows && std::strlen(settings::row(Key::Testing).note) < 160);
     assert(!options_detail::mods_testing_on());
-    // Testing on: 45 rows, 9 a page and a last page for the item editor's add rows; the switch keeps the cursor.
+    // Testing on: 44 rows, 9 a page and a last page for the item editor's add rows; the switch keeps the cursor.
     assert(set_testing(1) == 1 && !std::strcmp(te.label(0), "Page") && te.shape(0).hi == 5 && options_detail::mods_testing_on());
     {
         const char* want[] = {"Testing Features", "Free Crafting", "Free Building", "Gathering Boost",
                               "Bigger Stacks", "Longer Food Power-Ups", "Auto-Stack", "Cheaters Chest",
                               "Bigger Portal Pod", "Auto-Run", "Faster Walking", "Go Home When Stuck",
                               "Undo Last Block", "Weather", "Time of Day", "Longer Days", "Text Speed",
-                              "Skip Movies", "Play as a Resident", "Resident Battle", "Camera Distance",
+                              "Play as a Resident", "Resident Battle", "Camera Distance",
                               "Building Camera", "Free Photo Camera", "Color Presets", "Colorblind Assist",
                               "Hide Screen Info", "Your Own Music", "Minimap", "Look-At Info", "Resident Finder",
                               "Pokedex Teleport", "Legendary Tracker", "Item Finder", "What's Missing",
@@ -267,7 +267,7 @@ int main(int argc, char** argv) {
             assert(pg == 5 ? te.count() == 1 : te.count() > 1);   // the last page is left to the add rows
             for (int r = 1; r < te.count(); ++r) assert(!std::strcmp(te.label(r), want[k++]));
         }
-        assert(k == 45);
+        assert(k == 44);
         te.store();
         te.pick(0, 0);
     }

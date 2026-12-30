@@ -110,8 +110,8 @@ using layout::kCameraManager;
 using layout::kManagerPlayer;
 using layout::kMouseModeOn;
 constexpr uint64_t kFollow = layout::kFollowCamera;
-constexpr uint64_t kActiveTable = V300(0xc98ull, 0xc58ull);        // + signed byte(manager + 0xcc8) * 8: the active camera pointer of slot 0
-constexpr uint64_t kActiveIndex = V300(0xd08ull, 0xcc8ull);
+using layout::kActiveCamera;
+using layout::kCameras;
 constexpr uint64_t kLook = layout::kCameraLook, kEye = layout::kCameraEye;
 constexpr uint64_t kSwingPreviewReturn = M(0x7a6fac), kSwingLiveReturn = M(0x75cb98);  // the row helper's return into the swing shapes
 constexpr uint64_t kStepRows = V300(0x68b4ull, 0x5a84ull), kStepFlag = V300(0x68bcull, 0x5a8cull); // character: step count ahead (int) and its flag; the swing shapes raise by it
@@ -193,9 +193,9 @@ uint64_t follow_camera(uint64_t ch) {
     if (!mgr || ch != rd<uint64_t>(mgr + kManagerPlayer)) return 0;
     if (rd<uint8_t>(ch + kMouseModeOn)) return 0;   // the game's mouse mode aims with its pointer
     const uint64_t cm = rd<uint64_t>(g.base + kCameraManager);
-    if (!cm || !mem::is_mapped(cm, kActiveIndex + 1)) return 0;
-    const int8_t slot = rd<int8_t>(cm + kActiveIndex);
-    if (slot < 0 || rd<uint64_t>(cm + kActiveTable + static_cast<uint64_t>(slot) * 8) != cm + kFollow) return 0;
+    if (!cm || !mem::is_mapped(cm, kActiveCamera + 1)) return 0;
+    const int8_t slot = rd<int8_t>(cm + kActiveCamera);
+    if (slot < 0 || rd<uint64_t>(cm + kCameras + static_cast<uint64_t>(slot) * 8) != cm + kFollow) return 0;
     return cm + kFollow;
 }
 

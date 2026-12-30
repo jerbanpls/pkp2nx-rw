@@ -33,7 +33,7 @@ constexpr uint64_t kStatePermissions = 0xac;   // game state: 0 while no world i
 constexpr uint64_t kSharedStore = 0x1402e40;   // save root: the slots of the boxes that are the same in every town (0x61a9c4)
 constexpr uint32_t kSharedSlots = 0x5e5, kStageSlots = 0x7ae9;   // the bounds 0x31d438 checks
 constexpr uint64_t kCarried = 0x7d28d8 + 0x780 + 0x88;   // save root: the 15 slots of each resident (0x2d1b80), 0x1e0 bytes a resident
-constexpr uint32_t kPerFrame = 2048;
+constexpr uint32_t kPerFrame = 2048, kLoaderQuiet = 30;
 
 // Where the save root has slots.
 struct Place {
@@ -49,12 +49,27 @@ constexpr Place kPlace[kPlaces] = {{layout::kSaveCommon + layout::kBagOffline, 1
 constexpr uint32_t kAllSlots = 2 * layout::kBagWholeSlots + kSharedSlots + kStageSlots + 0x416 * 15;
 
 uint64_t g_base;
-std::atomic<bool> g_high{true};   // the limit is 255; until the first look at a loaded save too
+bool g_vanilla;                   // read once at start, as pkp_mods.cpp
+std::atomic<bool> g_high{true};   // the limit is 255; until the first look at a loaded town too
 uint32_t g_world;                 // the stage, the session, and the switch of the last frame; 0: no world
 uint32_t g_place, g_slot;         // the look's next slot
 uint32_t g_left;                  // stacks above 99 this look found and could not split
 uint32_t g_said;                  // g_left of the last log line
-bool g_none;                      // a whole look found no such stack: none can come before the world or the switch changes
+bool g_none;                      // a look within one frame found no such stack: none can come before the world or the switch changes
+bool g_stuck;                     // no way to tell when a town has loaded: the limit stays 255
+uint32_t g_tick, g_loader_seen, g_loader_state = layout::kLoaderSettled;   // the town loader's last step (kLoaderStep), as pkp_rescue.cpp
+
+int hook_loader(::Ctx* c, uint64_t, void*) {
+    g_loader_seen = g_tick;
+    g_loader_state = rd<uint32_t>(c->x[0] + layout::kStepState);
+    return 0;
+}
+
+// The stage changes before its boxes are read from the save file, so a look before the end of the load sees none of their stacks.
+bool town_loads(uint64_t state) {
+    return rd<uint32_t>(state + layout::kTripRecord) < layout::kStageRecordReady ||
+           (g_loader_state < layout::kLoaderSettled && g_tick - g_loader_seen < kLoaderQuiet);
+}
 
 int hook_limit(::Ctx* c, uint64_t, void*) {
     if (g_high.load(std::memory_order_relaxed) && rd<uint16_t>(c->x[8]) == kNormal) c->x[8] = reinterpret_cast<uint64_t>(&kBig);
@@ -95,8 +110,10 @@ void split(uint64_t slot, Room room) {
     if (count != before) NXLOG_I(kTag, "bigger stacks: item %u, a stack of %u split, %u stay in its slot", word & items::kIdMask, before, count);
 }
 
-// Looks at the next `n` slots; at the end of a whole look the limit follows what is left.
+// Looks at the next `n` slots; at the end of a whole look the limit follows what is left. A stack can move past a look of many frames,
+// so only a look within one frame can say that there is none.
 void look(::Ctx* c, uint64_t root, uint32_t n, bool may_split) {
+    bool at_once = n >= kAllSlots;
     while (n) {
         const Place& p = kPlace[g_place];
         const uint32_t record = g_slot / p.slots, first = g_slot % p.slots, some = std::min(n, p.slots - first);
@@ -115,6 +132,11 @@ void look(::Ctx* c, uint64_t root, uint32_t n, bool may_split) {
         g_slot = 0;
         if (++g_place < kPlaces) continue;
         g_place = 0;
+        if (!g_left && !at_once) {
+            at_once = true;
+            n = kAllSlots;
+            continue;
+        }
         g_none = !g_left;
         g_high = !g_none;
         if (g_left != g_said) NXLOG_I(kTag, "bigger stacks: %u stack(s) above 99 left, the limit is %u", g_left, g_left ? kBig : kNormal);
@@ -124,18 +146,19 @@ void look(::Ctx* c, uint64_t root, uint32_t n, bool may_split) {
 }
 
 void game_frame(::Ctx* c) {
+    ++g_tick;
     const uint64_t state = guest::deref(g_base + layout::kGameState), root = guest::deref(g_base + layout::kSaveRoot);
     uint32_t permissions = 0;
     uint8_t stage = 0, session = 1;
-    if (!root || !state || !guest::read(state + kStatePermissions, permissions) || !permissions ||
-        !guest::read(state + layout::kStateStage, stage) || !guest::read(state + layout::kStateSession, session)) {
+    if (g_stuck || !root || !state || !guest::read(state + kStatePermissions, permissions) || !permissions ||
+        !guest::read(state + layout::kStateStage, stage) || !guest::read(state + layout::kStateSession, session) || town_loads(state)) {
         g_world = 0;
         g_high = true;
         return;
     }
     session &= 1;
     using settings::Key;
-    const bool on = !session && settings::get_bool(Key::Testing) && settings::get_bool(Key::BigStacks) && !settings::get_bool(Key::Vanilla);
+    const bool on = !session && settings::get_bool(Key::Testing) && settings::get_bool(Key::BigStacks) && !g_vanilla;
     const uint32_t world = 1u | session << 1 | uint32_t{on} << 2 | uint32_t{stage} << 8;
     const bool changed = world != g_world;
     g_world = world;
@@ -154,6 +177,11 @@ void game_frame(::Ctx* c) {
 
 void install(const FeatureInstall& in) {
     g_base = in.base;
+    g_vanilla = settings::get_bool(settings::Key::Vanilla);
+    if (!in.hooks.add_entry(in.base + layout::kLoaderStep, &hook_loader)) {
+        NXLOG_W(kTag, "bigger stacks: the loader hook was refused, the limit stays %u", kBig);
+        g_stuck = true;
+    }
     for (const uint64_t at : kReads) in.hooks.add_mid(in.base + at, &hook_limit);
 }
 

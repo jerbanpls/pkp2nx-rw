@@ -112,6 +112,7 @@ struct CopyState
     bool all     = false; // the card has every part as it is here
     bool starts  = false; // the card has what a first start needs, as it is here
     bool title   = false; // the title is one a copy would send
+    bool waits   = false; // the console keeps its own shader pack for now
     int sendable = 0;     // the other parts it would send now
     Strings stale;        // parts to copy again, by name
     Strings lacking;      // parts that are gone from here and that another card does not have

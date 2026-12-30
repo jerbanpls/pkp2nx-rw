@@ -201,7 +201,7 @@ def check_swap_targets(profile):
     missing = sorted(set(lacks) - set(edits))
     if edits:
         print("%d edited shader(s) are not in this shader pack: the settings for them do nothing until "
-              "they are added (Every Step, Shader Pack, Build Again: minutes, not hours). The game runs "
+              "they are added (Every Step, Shader Pack, Build Again: usually minutes). The game runs "
               "as before." % len(edits))
     if missing:
         print("Shaders that are not in %s: %s" % (os.path.dirname(pack), ", ".join(missing)))

@@ -57,12 +57,7 @@ constexpr uint64_t kStateOwnBag = 0x11;          // game state: u8, bit 0 set: t
                                                  // even in a visit (0x2e70e0)
 constexpr uint8_t kSessionOnline = 0x01, kSessionHost = 0x02, kSessionVisitor = 0x04;
 constexpr uint64_t kMovies = M(0x36e3df0);          // the movie manager (0xeb1b8 starts a movie, 0x24c9d0 updates it once a frame):
-constexpr uint64_t kMovieNumber = 0x40;             // u8, the movie of now; 0: none
-constexpr uint64_t kMovieLoadTime = 0x48;           // float, seconds without a first picture; the game gives up past 8
-constexpr uint64_t kMovieNoPicture = 0x4d;          // u8, 1 until the first picture
 constexpr uint64_t kMovieState = 0x58;              // u32: 0 none, 1 called for, 2 loads or plays, 3 over
-constexpr uint64_t kMovieFramesToWait = 0x6c8;      // s32, updates until a player may be made
-constexpr uint32_t kMovieCalled = 1, kMoviePlays = 2;
 constexpr uint64_t kInputMgr = M(0x36e3c58);        // the input manager
 constexpr uint64_t kTables = M(0x36e3e38);          // the data-table manager (the sprite sheet lookups read it too)
 constexpr uint64_t kUiMgr = M(0x3732808);           // the UI manager (UI resource manager: holds the loaded sprite sheets and the layout pools)
@@ -2015,6 +2010,8 @@ constexpr uint64_t kMapFace = M(0x107986c), kMapFaceSize = M(0x107999c), kCreatu
 // The camera manager: *(main + kCameraManager); + kFollowCamera the follow camera of the first player, embedded. In it: kCameraLook the
 // point it looks at, kCameraEye where it is (vec4 each).
 constexpr uint64_t kCameraManager = M(0x36e3e90), kFollowCamera = 0x10, kCameraLook = 0x50, kCameraEye = 0x60;
+// In the manager: the first player's cameras (pointers), and the i8 index of the active one (0x963b0..0x963c4).
+constexpr uint64_t kCameras = V300(0xc98ull, 0xc58ull), kActiveCamera = V300(0xd08ull, 0xcc8ull);
 // ---- Look-At Info (mods/pkp_look_at.cpp), game 3.0.0 only ----
 // The world HUD's Nearby Habitats box (vtable main + 0x34aeac0, frame function 0x107aa94). mid kHomeBoxFilled: x19 the box, w21 the player's
 // number, only while kHudAllows; the search 0xb7239c has just put the home and the room near the player (u32 each, 0 none) at

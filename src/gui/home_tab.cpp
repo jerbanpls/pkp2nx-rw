@@ -240,7 +240,9 @@ Now copyNow(const GameState& g)
             return next("Finish on Your Switch", copiedText(g, key), {}, details(folder));
         return next(name + " Is on Your Switch",
                     "Everything is copied. If you have not installed it since, open PKP2NX in the homebrew menu "
-                    "and press Install. Then start it from the HOME Menu.", {},
+                    "and press Install. Then start it from the HOME Menu." +
+                        std::string(g.copy.waits ? " It keeps the shader pack it has for now, which works the same. The "
+                                                   "smaller one goes with a later copy." : ""), {},
                     details(folder));
     }
     // None changed: they are what a copy that was cut short has not sent yet.

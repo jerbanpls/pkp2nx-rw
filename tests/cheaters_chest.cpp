@@ -30,7 +30,7 @@ template <class T> T& at(uint64_t a) { return *reinterpret_cast<T*>(a); }
 
 std::map<uint64_t, nxrt::SiteHookFn> g_hooks;
 std::map<uint32_t, uint16_t> g_data;
-bool g_on[2], g_online;
+bool g_on[2], g_testing = true, g_online;
 uint64_t g_buttons;
 int g_moves;
 constexpr uint32_t kPart = 40;   // the handle of the one placed part
@@ -78,7 +78,10 @@ uint32_t hook_add_entry(uint64_t a, SiteHookFn fn, void*) { g_hooks[a] = fn; ret
 bool hook_remove(uint32_t) { return true; }
 }  // namespace nxrt
 namespace nxrt::games::pkp {
-bool settings::get_bool(Key k) { assert(k == Key::CheatersChest || k == Key::GoHome); return g_on[k == Key::GoHome]; }
+bool settings::get_bool(Key k) {
+    assert(k == Key::CheatersChest || k == Key::GoHome || k == Key::Testing);
+    return k == Key::Testing ? g_testing : g_on[k == Key::GoHome];
+}
 uint64_t guest::scratch_top() { return 0; }
 }  // namespace nxrt::games::pkp
 extern "C" uint64_t pkp_pad_buttons(void) { return g_buttons; }
@@ -137,6 +140,10 @@ int main() {
 
     // On: the entry is for sale, one in stock once the shop is open; a bought entry stays sold out.
     g_on[0] = true;
+    g_testing = false;
+    frames(pkp::kCheatersChestFeature, 60);
+    assert(!std::memcmp(reinterpret_cast<void*>(row()), unused, 36));
+    g_testing = true;
     frames(pkp::kCheatersChestFeature, 60);
     assert(at<uint16_t>(row() + 8) == 2067 && at<uint16_t>(row() + 12) == 500 && at<uint8_t>(left() + 2) == 0);
     at<uint8_t>(goods()) = 1;
@@ -182,6 +189,9 @@ int main() {
     hold(15 << 6, 200);
     assert(g_moves == 0);
     g_on[1] = true;
+    g_testing = false;
+    hold(15 << 6, 200);
+    g_testing = true;
     hold(15 << 6, 89), hold(7 << 6, 200);
     assert(g_moves == 0);
     hold(15 << 6, 300);

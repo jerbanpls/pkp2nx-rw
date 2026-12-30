@@ -48,7 +48,7 @@ const char* refused(::Ctx* c, uint64_t state) {
 
 void frame(::Ctx* c) {
     ++g.tick;
-    if ((pkp_pad_buttons() & kCombo) != kCombo || !settings::get_bool(settings::Key::GoHome)) {
+    if ((pkp_pad_buttons() & kCombo) != kCombo || !settings::get_bool(settings::Key::GoHome) || !settings::get_bool(settings::Key::Testing)) {
         g.held = 0;
         return;
     }

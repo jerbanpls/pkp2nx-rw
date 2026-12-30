@@ -75,14 +75,17 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
   **Extras**, or in the desktop app under **Settings → Open Setup**.
 - **Shader Packs on Your Android Phone (Beta):** No computer for the long step? The new PKP2NX phone
   app builds the pack from your own dump. It has no internet access and never asks for console keys.
+  You still need a computer once, for the game's title. [How it works](docs/phone-app.md).
 - **Events Through 2027:** Five more events from the game's own calendar are in the **Time** tab. The
   Hide-and-Sneak Contest in January comes first.
 - **Safer Updates on Windows:** The app no longer stops halfway when a virus scanner holds a file.
+- **Smaller Fixes:** USB copies tell you sooner when the Switch takes nothing, copies with game version
+  2.0.1a no longer stop, and Extra Memory is safer on 8 GB consoles.
 
 ### New Mods to Try
 
-All of these are off until you turn them on in the game's **Settings → Testing**. They need game
-version 3.0.0. [What each one does](docs/settings.md).
+All of these are off. In the game, open **Settings → Testing**, turn on **Testing Features**, then turn
+on the ones you want. They need game version 3.0.0. [What each one does](docs/settings.md).
 
 | For | Mods |
 |---|---|
@@ -91,7 +94,7 @@ version 3.0.0. [What each one does](docs/settings.md).
 | **Keeping Track** | Daily Checklist, Achievements, What's Missing, Item Finder, Legendary Tracker |
 | **Storage** | Cheaters Chest, Bigger Portal Pod, Bigger Stacks |
 | **Pictures and Colors** | Free Photo Camera, Hide Screen Info, Camera Distance, Color Presets, Colorblind Assist |
-| **Fun** | Play as a Resident, Resident Battle, Your Own Music, Skip Movies |
+| **Fun** | Play as a Resident, Resident Battle, Your Own Music |
 | **Cheats** | Free Crafting, Gathering Boost, Longer Food Power-Ups |
 
 **Bigger Stacks:** turn it off, and check that no stack is above 99, before Link Play or before you use
@@ -175,9 +178,6 @@ Every change, fix, and known issue is in the [changelog](CHANGELOG.md#pkp15).
 - **Smaller Shader Pack:** If you update on the Switch itself, it can keep the large pack until your next
   update. As long as **PKP2NX Rescue** can bring back a version from before PKP1.5, that version needs it.
 - **New Mods:** They are new, so back up your save first. Please tell us what does not work.
-- **Frame Generation:** It is still experimental. Buttons react a little later while it is on.
-- **USB Mouse:** Tried with a Razer Naga Trinity only. If yours does not work, please tell us which
-  mouse you have.
 - **Game Version 3.0.1:** Not supported yet. Stay on 3.0.0 for now.
 
 ### In Progress
@@ -203,7 +203,7 @@ Your save, settings, and shaders are kept. Back up your save first: in the PKP2N
 | **PKP1.2.3 or older** | <a id="updating-to-pkp13"></a>Follow the [PKP1.3 steps](https://pkp2nx.com/install#update-13) once first. They rebuild the title so that your save can grow past 64 MiB. |
 | **Game version 2.0.1a** | Update the desktop app, then copy the game to the console again. Updates on the console need game version 3.0.0. |
 | **Any of these, for the smaller pack** | Start the game once on your Switch. Then, in the desktop app, select **Copy and Install**. |
-| **Any of these, for all of Lighter Shaders** | In the desktop app, select **See Every Step → Shader Pack → Build Again**, then **Copy and Install**. It takes minutes. |
+| **Any of these, for all of Lighter Shaders** | In the desktop app, select **See Every Step → Shader Pack → Build Again**, then **Copy and Install**. It takes minutes with a pack from PKP1.4 or newer, and longer with an older one. |
 | **New to PKP2NX** | Start with the [Quick Start](#quick-start). |
 
 The app calls this page **App Settings** from PKP1.4.1 on, **This App** in PKP1.4, and **System**
@@ -469,8 +469,7 @@ These pictures come from the apps running on a computer with a test SD card, not
   updates on the console: those need 3.0.0.
 - **Tested on firmware 22.5.0**, on three consoles: a Switch V1 (Erista), a
   Switch V2 and a Switch Lite (both Mariko), all with Atmosphère 1.12.3 on
-  emuMMC. A Discord member reports many hours
-  of docked play without errors; we have not tested docked play ourselves. OLED
+  emuMMC. We and a Discord member have also played docked with no issues. OLED
   and other firmware are untested.
 - **Firmware 19.0.1:** PKP1.3.2 stopped at startup on the one Switch V2 we
   tried, twice out of two. The same console started it after its update to
@@ -505,13 +504,11 @@ PKP1.4, **System** before that). It installs signed updates without a computer. 
 need the desktop app once: see [Updating to PKP1.5](#updating-to-pkp15).
 
 <a id="rebuild-141"></a>**Do I have to rebuild the shader pack for PKP1.5?**
-No, but we recommend it if you use **Prioritize Performance** (the default) or a **3D Resolution**
-below 1280x720. It adds **SGSR 1** and **Catmull-Rom**, and it makes **Bilinear + Sharpening**, the
-default, really sharpen the picture. In the desktop app, open **See Every Step → Shader Pack**,
-select **Build Again**, then go back to the first page and select **Copy and Install**. If your
-pack was built with PKP1.4, only three small shaders are new; an older pack takes longer. With **Prioritize Graphics**, you do not need it. If you deleted the shader
-work folder, everything is built again, which can take hours.
-If you already built it again with PKP1.4.1, you do not need to do it again.
+No. But for all of **Lighter Shaders**, add the new shaders once: in the desktop app, open **See Every
+Step → Shader Pack** and select **Build Again**, then go back to the first page and select **Copy and
+Install**. If your pack is from PKP1.4 or newer, that takes minutes. An older pack takes longer. If you
+last built it before PKP1.4.1, this also adds **SGSR 1** and **Catmull-Rom**, and **Bilinear +
+Sharpening**, the default, then really sharpens the picture below 1280x720.
 
 **My save failed with "not enough free storage space".**
 That is the 64 MiB limit from before PKP1.3 ([#5](../../issues/5)). Back up with JKSV, then follow
@@ -532,8 +529,7 @@ Set the **Time zone** row in the Mods menu's Time tab to your console's time
 zone (game version 3.0.0).
 
 **Does it run docked? On an OLED?**
-**Docked:** Yes, going by a report from a Discord member who plays docked for many
-hours without errors. We have not tested it ourselves. **OLED:** It should run like
+**Docked:** Yes. We and a Discord member have both tried it with no issues. **OLED:** It should run like
 the Switch V2, which has the same chip and memory, but we have not tried one. We
 test handheld on a Switch V1, a Switch V2, and a Switch Lite.
 

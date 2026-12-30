@@ -46,8 +46,8 @@ comparisons, too.
 | Upscaling choices | Switch V2, late test build: five runs in a busy town | Worked |
 | Frame generation | Switch V1 and V2, late test build: camera turns in a busy town | Worked, still experimental |
 | Fan | Switch V2, late test build, handheld: every choice, and 15 minutes of play. Sleep and restart were not tested | Removed in PKP1.4.2 |
-| USB mouse | Tried later with one mouse, a Razer Naga Trinity. The aiming fix in PKP1.4.4 came after that | Other mice are not tested |
-| Docked mode | A Discord member's report: many hours of play, before PKP1.4.1 | No errors reported. Not tested by us |
+| USB mouse | Tried with one mouse. The aiming fix in PKP1.4.4 came after that | A player confirmed that it works. Other mice are not tested |
+| Docked mode | Played docked by us and by a Discord member | No issues |
 | OLED models | Same chip and memory as the Switch V2 | Should run the same. Not tried by us |
 | Link Play in this version | | Not tested |
 
@@ -245,8 +245,6 @@ test also needs the log steps above.
     then save and restart. Turn it off and open the pod: four pages. Turn it on again: every item is back.
   - **Go Home When Stuck** (PKP1.5): hold L + R + ZL + ZR for 3 seconds, also with a
     menu open. You arrive at home in the same town.
-  - **Skip Movies** (PKP1.5): turn it on, then play to a story movie.
-    The game goes on after about a second, with its sound and controls as usual.
   - **Pokedex Teleport** (PKP1.5): open a resident's Pokedex entry, press Minus, and close
     the menus. You stand beside it. Try one that is indoors and one that is not in this
     town: the prompt says why you stay where you are.
@@ -325,7 +323,7 @@ test also needs the log steps above.
 
 ### T14. Everyday Play with the Rewritten Version (PKP1.4)
 
-- **Setup:** save backed up. We have only one report for docked mode, so it helps most.
+- **Setup:** save backed up. Docked mode is tested only a little, so it helps most.
 - **Steps:** play as usual for an hour or more: new areas, a movie from start to end and one you
   skip, sleep and wake, and docked if you can.
 - **Should happen:** it plays as PKP1.3.2 did. Anything that does not is a bug.

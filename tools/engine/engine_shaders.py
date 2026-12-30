@@ -336,7 +336,8 @@ def _add(folder, info, keys, failed, extract_dir):
     run_tool(folder, "build", core.python_argv(
         python, builder, "--profile", profiles.profile_dir(folder), "--keys", listed, "--pack", fix,
         *(["--base", fix] if os.path.isfile(fix) else []),
-        *(option for option in build_options() if option != "--fix-pack"), extract_dir, build_dir))
+        *(option for option in build_options() if option != "--fix-pack"), extract_dir, build_dir),
+        good=(0, PACK_WITHOUT_SOME))
     work.write_job(folder, state="done", step="done", failed=failed, pack=pack, ended=time.time())
     return {"pack": pack, "failed": failed}
 

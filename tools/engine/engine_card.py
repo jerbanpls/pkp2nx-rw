@@ -184,7 +184,7 @@ def changed_pushes(parts):
     status = {p["id"]: p["status"] for p in parts}
     # Each part on its own, so that one that cannot go (no dump connected, no
     # title built yet) does not hold the others back.
-    todo = [push for part, push in _CHANGED_ORDER if status.get(part) in ("never", "changed")]
+    todo = [push for part, push in _CHANGED_ORDER if status.get(part) in ("never", "changed", "waiting")]
     if status.get("movies") == "removed":
         todo.append("unmovies")
     return todo
@@ -259,7 +259,7 @@ class _Push:
 
     def pack_remade(self):
         """Whether the pack is known not to be the one that was copied."""
-        return any(p["id"] == "pack" and p["status"] == "changed" for p in self.state())
+        return any(p["id"] == "pack" and p["status"] in ("changed", "waiting") for p in self.state())
 
     def copy(self, sd, card):
         self.check_card(sd, card)
@@ -285,11 +285,13 @@ class _Push:
             getattr(sd, PUSH[push])(card, words)
             self.pack_waits = card.pack_waits or self.pack_waits
             dump = record.copied_dump(self.info)
-            # A pack that waits stays "changed": the next copy asks again.
+            # The next copy asks again for a pack that waits.
             parts = [part for part in PUSH_RECORDS[push] if part != "pack" or not card.pack_waits]
             record.write_copied(self.folder, now, parts,
                                 {"title": {"icon": icon, "receipt": True}, "pack": {"dump": dump},
                                  "movies": {"dump": dump}})
+            if card.pack_waits:
+                record.pack_waits(self.folder, now["pack"])
         # The settings app goes with every copy (push game sends it itself):
         # an old one would hide the rows of a newer runtime.
         if "game" not in self.todo:

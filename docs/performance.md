@@ -86,6 +86,15 @@ times:
 1224 MHz, GPU 768 MHz, memory 1600 MHz, no FPS limit, one to three starts each. More free graphics
 time does not always mean more frames: where the processor is the limit, the frame rate stays the same.
 
+All seven together, with the setting off and on, five starts each in mixed order:
+
+| Console | Off | On |
+|---|---|---|
+| Switch V2 | 41.8 ms (40.6 to 42.7) | 34.5 ms (33.2 to 35.5) |
+
+**How we measured:** December 30, 2026, one spot outdoors at night, 1280x720, Shadows Off, and the same
+clocks. The scene is not the one of the table above, so do not compare the two.
+
 New players start with this setting on. For everyone else it stays as it was:
 [what it does](settings.md#lighter-shaders).
 
