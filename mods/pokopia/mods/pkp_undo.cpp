@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 // Undo Last Block (Testing tab): takes back the last block the player placed or broke, up to ten, newest first. Static reading of main
-// 3.0.0; not run on a console yet.
+// 3.0.0; plain blocks ran on a Lite (2026-12-30).
 //
 // An undo is what the player could do by hand, through the game's own functions: a placed block is broken and its item goes to the bag,
 // a broken block is placed again with its item from the bag. The item moves first and moves back if the block did not, so an item is
@@ -62,7 +62,9 @@ uint8_t g_stage;
 uint64_t local_player() { return guest::deref(guest::deref(g_base + layout::kPlayerManager) + layout::kManagerPlayer); }
 bool online(::Ctx* c) { return guest::call(c, g_base + layout::kIsOnline, 0) & 1; }
 bool noting(::Ctx* c) { return settings::get_bool(settings::Key::Testing) && !online(c); }
-bool plain(uint16_t word) { return (word & kBlockMask) && (word & kBlockMask) < kFirstPart; }
+// A block that is gone leaves its color in the cell, so only the block id tells whether something is there.
+bool empty(uint16_t word) { return !(word & kBlockMask); }
+bool plain(uint16_t word) { return !empty(word) && (word & kBlockMask) < kFirstPart; }
 
 // The cell's word (as 0x5fb190 reads it); false outside the world.
 bool read_cell(Cell a, uint16_t& word) {
@@ -84,7 +86,7 @@ int hook_place(::Ctx* c, uint64_t, void*) {
     if (!noting(c) || c->x[6] != local_player()) return 0;
     g_placing = {rd<Cell>(c->x[2]), 0, true, rd<uint32_t>(c->x[1] + items::kSlotPayload) & kWordMask};
     uint16_t before;
-    if (read_cell(g_placing.at, before) && !before) g_state = Placing::Asked;
+    if (read_cell(g_placing.at, before) && empty(before)) g_state = Placing::Asked;
     return 0;
 }
 
@@ -180,7 +182,7 @@ const char* take_back_placed(::Ctx* c, uint64_t player, const Step& s) {
     if (read_cell(up, above) && ((above & kBlockMask) >= kFirstPart || part_at(c, up))) return "Something is on it";
     if (!give(c, player, s)) return "Bag is full";
     break_block(c, s);
-    if (read_cell(s.at, now) && !now) return nullptr;
+    if (read_cell(s.at, now) && empty(now)) return nullptr;
     if (!take(c, player, s)) NXLOG_W("undo", "item %u stayed in the bag", s.item & items::kIdMask);
     return "Block did not break";
 }
@@ -190,10 +192,10 @@ const char* put_back_broken(::Ctx* c, uint64_t player, const Step& s) {
     if (!record || rd<uint8_t>(record + layout::kItemUseKind) != layout::kItemKindBlock ||
         rd<uint32_t>(record + layout::kItemBlockId) != (s.block & kBlockMask)) return "Can't put it back";
     uint16_t now;
-    if (!read_cell(s.at, now) || now || part_at(c, s.at)) return "Something is there";
+    if (!read_cell(s.at, now) || !empty(now) || part_at(c, s.at)) return "Something is there";
     if (!take(c, player, s)) return "Item not in bag";
     place_block(c, player, record, s);
-    if (read_cell(s.at, now) && now) return nullptr;
+    if (read_cell(s.at, now) && !empty(now)) return nullptr;
     if (!give(c, player, s)) NXLOG_W("undo", "item %u did not go back into the bag", s.item & items::kIdMask);
     return "No room there";
 }

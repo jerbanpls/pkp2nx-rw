@@ -48,7 +48,10 @@ uint64_t cell(Cell a) {
     return at<uint64_t>(world() + 0x6000018) + chunk * 0x60000 + 3 * (a.y * 1024 + (a.z & 31) * 32 + (a.x & 31));
 }
 uint16_t word(Cell a) { return at<uint16_t>(cell(a)); }
+bool gone(Cell a) { return !(word(a) & 0x7ff); }
 void set(Cell a, uint32_t block, uint32_t color, bool placed) { at<uint16_t>(cell(a)) = block | color << 11, at<uint8_t>(cell(a) + 2) = placed << 4; }
+// A broken block leaves its color in the cell (console run on a Lite, 2026-12-30).
+void clear(Cell a) { set(a, 0, word(a) >> 11, false); }
 
 int hook(uint64_t off, Ctx& c) { return g_hooks.at(base() + off)(&c, base() + off, nullptr); }
 uint64_t slot(uint32_t item) {
@@ -64,7 +67,7 @@ uint32_t place(const Ctx& c, uint64_t sp) {
     assert(at<uint8_t>(c.x[1] + 0xc) == 1 && c.x[7] == 1 && !at<uint8_t>(sp) && !at<uint8_t>(sp + 8));
     const Cell from = at<Cell>(c.x[4]), to = at<Cell>(c.x[4] + 6);
     assert(from.x == a.x && from.y == a.y && from.z == a.z && to.x == a.x + 1 && to.y == a.y + 1 && to.z == a.z + 1);
-    if (g_place_fails || word(a)) return 4;
+    if (g_place_fails || !gone(a)) return 4;
     const uint32_t item = at<uint32_t>(c.x[1] + 8);
     set(a, at<uint32_t>(records() + (item & 0x1fff) * 0x40 + 0xc), item >> 13 & 0x1f, true);
     return 0;
@@ -90,7 +93,7 @@ void by_hand_break(Cell a, uint32_t item, bool area = false, bool by_player = tr
     Ctx c{};
     c.x[0] = word(a) & 0x7ff, c.x[1] = a.x, c.x[2] = a.y, c.x[3] = a.z, c.x[4] = by_player;
     assert(hook(0xa99c70, c) == 0);
-    set(a, 0, 0, false);
+    clear(a);
     if (!item) return;
     Ctx g{};
     g.x[area ? 31 : 1] = slot(item);
@@ -165,7 +168,7 @@ extern "C" void pkp_native_call(Ctx* c, uint64_t fn, uint64_t sp) {
         assert(x[0] == (word(a) & 0x7ffu) && !x[4] && x[5] == 2 && !x[6] && !x[7]);
         assert(at<uint32_t>(sp) == 0x4012 && !at<uint8_t>(sp + 8) && at<uint32_t>(sp + 0x10) == 1 && !at<uint32_t>(sp + 0x18) &&
                !at<uint16_t>(sp + 0x20) && !at<uint8_t>(sp + 0x28) && !at<uint16_t>(sp + 0x30));
-        if (!g_break_fails) set(a, 0, 0, false);
+        if (!g_break_fails) clear(a);
     } else {
         assert(!"a game function the mod should not call");
     }
@@ -214,7 +217,7 @@ int main() {
         assert(g_bag == 49 && was == (kStoneBlock | kRed << 11));
         by_hand_break(kHere, kStoneWord, area);
         assert(undo("Undone") && word(kHere) == was && g_bag == 49 && !g_line.empty());
-        assert(undo("Undone") && !word(kHere) && g_bag == 50);
+        assert(undo("Undone") && gone(kHere) && g_bag == 50);
         undo("Nothing to undo");
     }
 
@@ -253,27 +256,27 @@ int main() {
     fresh();
     by_hand_place(kHere);
     g_room = 0, undo("Bag is full");
-    assert(word(kHere) && g_bag == 49);
+    assert(!gone(kHere) && g_bag == 49);
     g_room = 1, undo("Undone");
-    assert(!word(kHere) && g_bag == 50);
+    assert(gone(kHere) && g_bag == 50);
     g_room = 999;
 
     // The game does not break it, or does not place it: the item goes back.
     by_hand_place(kHere);
     g_break_fails = true, undo("Block did not break"), g_break_fails = false;
-    assert(word(kHere) && g_bag == 49);
+    assert(!gone(kHere) && g_bag == 49);
     by_hand_break(kHere, kStoneWord);
     g_place_fails = true, undo("No room there"), g_place_fails = false;
-    assert(!word(kHere) && g_bag == 50);
+    assert(gone(kHere) && g_bag == 50);
 
     // A broken block: something is there now, or its item is not in the bag.
     set(kHere, kStoneBlock, kRed, false), by_hand_break(kHere, kStoneWord);
     set(kHere, kFlower, 0, false), undo("Something is there");
     set(kHere, kStoneBlock, kRed, false), by_hand_break(kHere, kStoneWord);
     g_bag = 0, undo("Item not in bag");
-    assert(!word(kHere) && g_bag == 0);
+    assert(gone(kHere) && g_bag == 0);
     g_bag = 1, undo("Undone");
-    assert(word(kHere) && g_bag == 0);
+    assert(!gone(kHere) && g_bag == 0);
 
     // A block that gave something else, or an item that makes another block or none.
     for (uint32_t gave : {0u, kGrass, kChair}) {
@@ -281,15 +284,15 @@ int main() {
         set(kHere, kGrassBlock, 0, false), by_hand_break(kHere, gave);
         const uint32_t bag = g_bag;
         undo("Can't put it back");
-        assert(!word(kHere) && g_bag == bag);
+        assert(gone(kHere) && g_bag == bag);
     }
 
     // Ten steps, the newest first.
     fresh();
     for (int16_t i = 0; i < 12; ++i) by_hand_place({static_cast<int16_t>(90 + i), 20, 70});
-    for (int16_t i = 11; i >= 2; --i) assert(undo("Undone") && !word({static_cast<int16_t>(90 + i), 20, 70}));
+    for (int16_t i = 11; i >= 2; --i) assert(undo("Undone") && gone({static_cast<int16_t>(90 + i), 20, 70}));
     undo("Nothing to undo");
-    assert(word({90, 20, 70}) && word({91, 20, 70}) && g_bag == 48);
+    assert(!gone({90, 20, 70}) && !gone({91, 20, 70}) && g_bag == 48);
 
     // Another stage, or Testing off: the steps go.
     by_hand_place(kHere), next_frame();
