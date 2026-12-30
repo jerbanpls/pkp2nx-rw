@@ -105,8 +105,8 @@ edited copies that leave out work you cannot see:
 On our Switch Lite with Shadows Off (CPU 1224 MHz, GPU 845 MHz, 960x540), a
 frame took about 24.3 ms of graphics time instead of 26.6. On a Switch V1 with
 Shadows Low, we measured no gain. Those numbers are for the first three. The four
-new ones took about another 4 ms off a frame on a Switch V2 at 1280x720
-([numbers](performance.md#lighter-shaders)).
+new ones took about another 4 ms off a frame on a Switch V2 at 1280x720. All seven
+together took about 7 ms off there ([numbers](performance.md#lighter-shaders)).
 
 **What you need:** a shader pack that has the edited shaders. A pack built with
 PKP1.5 has all of them, one from PKP1.4 has the first three. What a pack lacks
