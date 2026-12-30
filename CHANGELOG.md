@@ -13,10 +13,10 @@ You must own the game and supply your own dump. No game data is included.
 ### What's New
 
 - **Smaller shader pack:** about a quarter of the size, with every shader still in it. A full pack went
-  from 4.15 GB to 0.97 GB. In the desktop app, go to **See Every Step → Shader Pack** and select
-  **Make Smaller**. It takes minutes, not hours. The app copies it once your Switch can read it, and
-  tells you if it has to wait.
-- **Lighter Shaders does more (off):** four more of the game's shaders have a lighter copy, for lighting
+  from 4.15 GB to 0.97 GB. You do not have to do anything: new packs are made small, and the desktop app
+  makes an older one smaller the next time you copy to your Switch. It takes minutes, not hours. Your
+  Switch gets it once it can read it, and the app tells you if it has to wait.
+- **Lighter Shaders does more, and is on for new players:** four more of the game's shaders have a lighter copy, for lighting
   and the final picture. At one spot outdoors our Switch V2 needed about 4 ms less graphics time per frame
   at 1280x720 with Shadows Off. If you have a shader pack, select **See Every Step → Shader Pack → Build Again** once,
   then **Copy and Install**. Only the new shaders are built, which takes minutes, even if the work files are gone.

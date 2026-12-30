@@ -49,6 +49,21 @@ def edits_from(words, options):
     return out
 
 
+def kept_defaults(before, after, settings):
+    """The edits that keep a player's options as they are when a new game.ini
+    comes with other defaults: those are for new players. before: the card's
+    game.ini, None on a card that has none. settings: its settings.ini, or None.
+    An option the player chose is in there and needs nothing."""
+    def options(data):
+        text = (data or b"").decode("utf-8", "replace")
+        return dict(re.findall(r"(?m)^\s*option\s*=\s*(\S+)\s+(on|off)\b", text))
+
+    old, chosen = options(before), options(settings)
+    return [(r"\s*option\s*=\s*%s\s" % re.escape(name), "option = %s %s" % (name, old[name]))
+            for name, state in options(after).items()
+            if name in old and old[name] != state and name not in chosen]
+
+
 def edited(data, edits):
     """The settings.ini `data` (None: there is none) after the edits. A key
     that stands more than once keeps its first place only."""

@@ -86,8 +86,8 @@ times:
 1224 MHz, GPU 768 MHz, memory 1600 MHz, no FPS limit, one to three starts each. More free graphics
 time does not always mean more frames: where the processor is the limit, the frame rate stays the same.
 
-This setting is optional and off
-by default: [what it does](settings.md#lighter-shaders).
+New players start with this setting on. For everyone else it stays as it was:
+[what it does](settings.md#lighter-shaders).
 
 ## Startup Time
 

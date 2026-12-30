@@ -36,6 +36,17 @@ class ModsFileTest(unittest.TestCase):
         self.assertEqual(after(b"testing = on\nhide_mod_tabs = on\ncheats = off\n", "hide_mod_tabs=off"),
                          b"testing = on\nhide_mod_tabs = off\ncheats = off\n")
 
+    def test_a_new_default_is_for_new_players(self):
+        old = b"option = light off Light\noption = same on Same\noption = shown off Shown\n"
+        new = b"option = light on Light\noption = same on Same\noption = shown on Shown\noption = more on More\n"
+        chosen = b"render = 960x540\noption = shown on\n"
+        kept = sdftp_edit.kept_defaults(old, new, chosen)
+        self.assertEqual(sdftp_edit.edited(chosen, kept), chosen + b"option = light off\n")
+        self.assertEqual(sdftp_edit.edited(None, sdftp_edit.kept_defaults(old, new, None)),
+                         b"option = light off\noption = shown off\n")
+        self.assertEqual(sdftp_edit.kept_defaults(None, new, None), [])   # a new card
+        self.assertEqual(sdftp_edit.kept_defaults(new, new, None), [])    # the next copy
+
     def test_one_name_everywhere(self):
         """The mods read the line that the apps write."""
         for path in ("mods/pokopia/pkp_settings.cpp", "src/settings/game_tab.cpp", "tools/engine/engine_card.py"):

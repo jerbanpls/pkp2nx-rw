@@ -88,7 +88,8 @@ console's normal clocks the size counts for more: 16.2 frames a second at
 
 ### Lighter Shaders
 
-Under **Graphics Settings**, at the end of **Graphics**. Off by default. A shader is a
+Under **Graphics Settings**, at the end of **Graphics**. On for new players from PKP1.5. If you
+played before, updating leaves it as you had it. A shader is a
 small program that tells the graphics chip how to draw something. With this on, seven of the game's own shaders are replaced by
 edited copies that leave out work you cannot see:
 

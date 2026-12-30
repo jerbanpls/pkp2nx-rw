@@ -204,7 +204,12 @@ def push_aoc(card, prof, full):
 
 
 def push_ini(card, profile, prof):
-    card.put_bytes(ini_text(profile)[1], game_folder(card, prof) + "/game.ini")
+    path, choices = (game_folder(card, prof) + name for name in ("/game.ini", "/settings.ini"))
+    new, settings = ini_text(profile)[1], card.read(card.whole(choices))
+    kept = sdftp_edit.kept_defaults(card.read(card.whole(path)), new, settings)
+    if kept:  # first: after a cut in between, the next copy finds nothing left to keep
+        card.put_bytes(sdftp_edit.edited(settings, kept), choices)
+    card.put_bytes(new, path)
 
 
 def push_code(card, profile, prof):
