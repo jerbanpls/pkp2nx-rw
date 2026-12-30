@@ -3,10 +3,26 @@
 package com.pkp2nx.app.shaders
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class PaceTest {
+    @get:Rule val folder = TemporaryFolder()
     private val pace = Pace(cores = 8, changed = 0)
+
+    @Test fun anEarlierRunsNumberIsReplacedAtOnce() {
+        val file = folder.newFile().apply { writeText("0") }
+        pace.look(2, 0)
+        assertTrue(pace.tell(file))
+        assertEquals("3", file.readText())
+        assertFalse(pace.tell(file))
+        pace.look(3, 1000)
+        assertTrue(pace.tell(file))
+        assertEquals("0", file.readText())
+    }
 
     @Test fun oneMoreAtMostThanItBeginsWith() {
         assertEquals(3, pace.allowed)

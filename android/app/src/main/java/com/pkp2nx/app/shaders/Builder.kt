@@ -19,8 +19,6 @@ class Builder(private val context: Context, private val places: Places, private 
     @Volatile private var stopped = false
     /** What the build waits for by itself, as [watch] saw it last. */
     @Volatile private var waits: Wait? = null
-    /** The number in [Places.jobs]; a file from an earlier run counts for nothing. */
-    private var told = -1
     private val pace = Pace(Runtime.getRuntime().availableProcessors(), SystemClock.elapsedRealtime())
     private val engine = Engine(places, pace.most, ::log)
     @Volatile private var showing = Phase.Working(Step.TOOLS)
@@ -50,9 +48,7 @@ class Builder(private val context: Context, private val places: Places, private 
     private fun slowDown(condition: Condition) {
         val before = pace.allowed
         val now = pace.look(condition.heat, SystemClock.elapsedRealtime())
-        if (now == told) return
-        told = now
-        places.jobs.writeText("$now")
+        if (!pace.tell(places.jobs)) return
         log("$condition: $now programs at once")
         if (waits == null && (now == 0 || before == 0)) show(showing.copy(waits = resting(), left = ""))
     }

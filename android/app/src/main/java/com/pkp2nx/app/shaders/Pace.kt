@@ -3,6 +3,7 @@
 package com.pkp2nx.app.shaders
 
 import android.os.PowerManager
+import java.io.File
 
 /**
  * How many of the build's programs may run at once, by the phone's heat, so that it works steadily instead of at full speed
@@ -16,6 +17,7 @@ class Pace(cores: Int, private var changed: Long) {
     var allowed = (cores * 3 / 8).coerceAtLeast(1)
         private set
     private var before = allowed
+    private var told = -1 // what an earlier run left in the file counts for nothing
 
     /** [heat] is Android's thermal status, [now] a clock in milliseconds. */
     fun look(heat: Int, now: Long): Int {
@@ -32,6 +34,14 @@ class Pace(cores: Int, private var changed: Long) {
             changed = now
         }
         return allowed
+    }
+
+    /** Writes the number for the engine. False if it was told already. */
+    fun tell(file: File): Boolean {
+        if (told == allowed) return false
+        file.writeText("$allowed")
+        told = allowed
+        return true
     }
 
     companion object {
