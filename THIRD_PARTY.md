@@ -27,6 +27,10 @@ commit of every library its build recipe holds are in
 `third_party/licenses/FFmpeg-Windows-sources.txt`, and in each Windows
 build's license folder.
 
+The phone app carries an unmodified part of python.org's Python 3.14.10 for
+Android (PSF-2.0) and lz4 for Python 4.4.5 (BSD-3-Clause; the LZ4 library
+BSD-2-Clause). `scripts/build-phone-python.sh` pins both archives by SHA-256.
+
 Public CA root certificates in `src/settings/update_roots.h` (ISRG Root X1
 and X2 from Internet Security Research Group; USERTrust ECC and RSA, and
 Sectigo Public Server Authentication Root E46 and R46, from Sectigo). They are

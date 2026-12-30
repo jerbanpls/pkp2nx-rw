@@ -12,6 +12,7 @@ In short:
   switch it on yourself.
 - The game's own online play (Cloud Islands, Link Play) is the game's code, not PKP2NX's: where it goes is set by the
   island server you choose or by your console's hosts file (`docs/cloud-islands.md`). Link Play over `ldn_mitm` stays on your local Wi-Fi.
+- The phone app cannot go online: it has no permission for it.
 - Every connection shows your IP address to the server at the other end.
 
 Questions about privacy: open an issue on this repository.
@@ -95,6 +96,15 @@ Questions about privacy: open an issue on this repository.
 The desktop app copies files to your console by FTP or USB, to the address you enter (`src/gui/console_tab.cpp`).
 That stays between your PC and your console. Build and release scripts in `scripts/` download tools and post
 release notes; they run only for people who build PKP2NX, not for players.
+
+## The phone app
+The app for Android (`android/`) makes no connection at all: it has no permission to go online, so Android refuses it
+any. It has no accounts, no statistics and no crash reports.
+- It reads only the folder you pick, and writes only to the folder or card you pick.
+- It keeps a copy of your game files, the work files, the pack and a log in its own storage, which other apps cannot read
+  and Android's backup leaves out. **Delete Everything** removes all of it, and so does uninstalling the app.
+- It never asks for your console's keys.
+- Source: `android/app/src/main/AndroidManifest.xml`, `android/app/src/main/java/com/pkp2nx/app/shaders/`
 
 ## Changing this page
 A change that adds or alters a connection updates this page in the same change. A new connection that sends anything

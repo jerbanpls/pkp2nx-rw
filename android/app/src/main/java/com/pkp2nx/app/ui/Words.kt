@@ -38,7 +38,7 @@ object Words {
         working.waits == Wait.HEAT -> context.getString(R.string.waits_heat)
         working.waits == Wait.BATTERY -> context.getString(R.string.waits_battery)
         working.short -> context.getString(R.string.waits_memory)
-        working.total > 0 -> listOf(context.getString(R.string.percent, portion(working) / 10f), working.left.replaceFirstChar(Char::uppercase))
+        working.total > 0 -> listOf(context.getString(R.string.percent, portion(working) / 10f), working.left)
             .filter(String::isNotEmpty).joinToString(", ")
         else -> ""
     }
