@@ -6,23 +6,23 @@ import android.os.PowerManager
 
 /**
  * How many of the build's programs may run at once, by the phone's heat, so that it works steadily instead of at full speed
- * and then not at all: one fewer while it gets hot, none when it is too hot, one more after a while without heat.
- * The engine reads the number from a file (tools/host/o2n_guard.py, O2N_JOBS_FILE).
+ * and then not at all. None while the heat is severe, then one fewer than before; one more after a while without that.
+ * "Moderate" is no reason to slow down: a phone of 8 cores measured there with 2 programs already (41.6 C), and with 3 just
+ * below severe (42.5 C). The engine reads the number from a file (tools/host/o2n_guard.py, O2N_JOBS_FILE).
  */
 class Pace(cores: Int, private var changed: Long) {
-    private val most = (cores / 2).coerceAtLeast(1)
+    private val most = (cores * 3 / 8).coerceAtLeast(1)
     private var before = most
     var allowed = most
         private set
 
     /** [heat] is Android's thermal status, [now] a clock in milliseconds. */
     fun look(heat: Int, now: Long): Int {
-        val gone = now - changed
+        val patience = if (heat >= PowerManager.THERMAL_STATUS_MODERATE) WARM else COOL
         val next = when {
-            allowed == 0 -> if (heat <= PowerManager.THERMAL_STATUS_LIGHT) (before - 1).coerceAtLeast(1) else 0
             heat >= PowerManager.THERMAL_STATUS_SEVERE -> 0
-            heat == PowerManager.THERMAL_STATUS_MODERATE && gone >= SLOWER_AFTER -> (allowed - 1).coerceAtLeast(1)
-            heat == PowerManager.THERMAL_STATUS_NONE && gone >= FASTER_AFTER -> (allowed + 1).coerceAtMost(most)
+            allowed == 0 -> (before - 1).coerceAtLeast(1)
+            now - changed >= patience -> (allowed + 1).coerceAtMost(most)
             else -> allowed
         }
         if (next != allowed) {
@@ -34,7 +34,7 @@ class Pace(cores: Int, private var changed: Long) {
     }
 
     companion object {
-        const val SLOWER_AFTER = 2 * 60_000L
-        const val FASTER_AFTER = 3 * 60_000L
+        const val WARM = 10 * 60_000L
+        const val COOL = 3 * 60_000L
     }
 }
