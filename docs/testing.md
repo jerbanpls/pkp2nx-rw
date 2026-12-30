@@ -259,6 +259,9 @@ test also needs the log steps above.
     what it said and who was there.
   - **Free Building** (PKP1.5): put a kit down with no materials in your bag, bring its
     builder, and start it. Save and restart with the row off: the building still finishes.
+  - **Your Own Music** (PKP1.5): put two WAV files in the `music` folder and walk around in a town.
+    Change the music volume, put the console to sleep and wake it, and start an event or a music
+    player: the game's own music comes back for it. Is yours too loud or too quiet?
   - **Faster walking** (pre2): try 150% and 200%, walk and run along walls and
     ledges, then set Game's own again.
   - **Text speed** (pre2): try Fast, Faster and Instant in a few talks, including

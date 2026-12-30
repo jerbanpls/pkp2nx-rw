@@ -8,6 +8,7 @@
 #include "core/pkp_feature.h"
 #include "core/pkp_layout.h"
 #include "core/pkp_settings.h"
+#include "mods/pkp_own_music.h"
 #include "nxrt/host.h"
 #include "nxrt/log.h"
 #include "ui/pkp_achievements.h"
@@ -54,6 +55,7 @@ PKP_FEATURE(kGatherFeature)   // Gathering Boost (Testing tab)
 PKP_FEATURE(kPowerUpsFeature)   // Longer Food Power-Ups (Testing tab)
 namespace legendary { PKP_FEATURE(kLegendaryFeature) }   // Legendary Tracker (Testing tab)
 namespace resident_finder { PKP_FEATURE(kResidentFinderFeature) }   // Resident Finder (Testing tab)
+PKP_FEATURE(kOwnMusicFeature)   // Your Own Music (Testing tab)
 PKP_FEATURE(kUsbMouseFeature)   // a USB mouse aims where its cursor is, always on
 PKP_FEATURE(kGameFixesFeature)   // bugs of game 3.0.0 itself, always on
 PKP_FEATURE(kVibTraceFeature)   // rumble check: log only, kept for later; out of the list while rumble is on hold
@@ -80,6 +82,7 @@ const Feature* const kFeatures[] = {
     &legendary::kLegendaryFeature, &kFreeBuildFeature, &kPowerUpsFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
     &legendary::kLegendaryFeature, &kFreeBuildFeature, &resident_finder::kResidentFinderFeature,
     &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
+    &legendary::kLegendaryFeature, &kFreeBuildFeature, &kOwnMusicFeature, &kUsbMouseFeature, &kGameFixesFeature, &kOptionsFeature,
 };
 constexpr size_t kCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
 
@@ -133,6 +136,7 @@ extern "C" bool o2n_mods_want_log(const char* game_dir) {
 extern "C" void o2n_mods_background(void) {
     nxrt::games::pkp::options_detail::time_sample();   // time travel: the console's time for the Time tab (game threads cannot read it)
     nxrt::games::pkp::achievements::background();
+    nxrt::games::pkp::own_music::background();
     // Testing features on: this run logs at Normal (testers' reports need the log). Once a run; the runtime never lowers it.
     static bool log_forced;
     if (!log_forced && !g_vanilla && nxrt::g_host && nxrt::g_host->force_log && settings::get_bool(settings::Key::Testing))

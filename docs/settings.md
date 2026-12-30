@@ -185,6 +185,9 @@ For Pokopia 3.0.0. All off by default, and off in Link Play. In the game, open *
   not check.
 - **Achievements:** 20 goals counted from your save. From the game's next start, a tab of its own shows them
   and your play time. Goals wait while a cheat is on, and one that a cheat reaches does not count.
+- **Your Own Music:** plays your own files in place of a town's music, in the order of their names. Put
+  them in `/switch/pkp2nx/games/pokopia/music/` on the SD card as 16-bit WAV files of up to 48,000 Hz (about
+  10 MB a minute). The game's music volume sets theirs too. Events and music players keep the game's music.
 
 ## Saves
 
