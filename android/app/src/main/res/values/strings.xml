@@ -6,7 +6,7 @@
     <string name="intro">Pokopia on your Switch needs a shader pack. This app makes it on your phone, from your own copy of the game.</string>
     <string name="need_title">What You Need</string>
     <string name="need_game">You must own Pokopia and bring your own dump of it: a folder with exefs and romfs. This app has no game files and cannot get them for you.</string>
-    <string name="need_time">Several hours. Keep the phone on its charger. You can use it meanwhile, turn the screen off, or stop and go on later.</string>
+    <string name="need_time">A whole night. Keep the phone on its charger. You can use it meanwhile, turn the screen off, or stop and go on later.</string>
     <string name="need_room">About 22 GB of free space while it works.</string>
     <string name="need_rest">Everything else for your Switch, such as the game\'s title, still comes from the PKP2NX app for computers.</string>
 
