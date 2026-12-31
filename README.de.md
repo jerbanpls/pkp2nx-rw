@@ -1,4 +1,4 @@
-<!-- i18n source: 97828cf75bcc4bf3c3f0f7d306ebcff30349ad106d050b6caf1855daf363e5a9 -->
+<!-- i18n source: 4926f71548599d68cd2e4ced3a2234158ed75f6d11dffab963053f8171b04530 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -21,10 +21,9 @@ keine Spieldaten enthalten.
 PKP2NX ist auf der Grundlage von [Ounce2NX](https://github.com/traumzip/Ounce2NX) von traumzip
 entstanden und wurde seitdem als eigener Code neu geschrieben.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
-  <img alt="Die PKP2NX-App auf der Switch, mit Kacheln für Graphics Settings (Grafikeinstellungen), Saves (Spielstände), Extras, Something Wrong (Probleme) und App Settings (App-Einstellungen)" src="docs/img/switch-home.png">
-</picture>
+<p align="center">
+  <img alt="PKPal2NX-Logo" src="docs/img/logo.png" width="640">
+</p>
 
 **Neueste Version: [PKP1.5](../../releases/latest)** ·
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·
@@ -47,6 +46,11 @@ PKP2NX hat drei Apps. Zum Spielen brauchst du die ersten beiden. Die Handy-App i
 Mods und Cheats findest du im Menü **Settings** des Spiels, nicht in diesen Apps.
 
 Mehr (auf Englisch): [Desktop-App](docs/gui.md) · [Switch-Einstellungen](docs/settings.md) · [Handy-App](docs/phone-app.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
+  <img alt="Die PKP2NX-App auf der Switch, mit Kacheln für Graphics Settings (Grafikeinstellungen), Saves (Spielstände), Extras, Something Wrong (Probleme) und App Settings (App-Einstellungen)" src="docs/img/switch-home.png">
+</picture>
 
 ## Website
 

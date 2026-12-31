@@ -1,4 +1,4 @@
-<!-- i18n source: 97828cf75bcc4bf3c3f0f7d306ebcff30349ad106d050b6caf1855daf363e5a9 -->
+<!-- i18n source: 4926f71548599d68cd2e4ced3a2234158ed75f6d11dffab963053f8171b04530 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -21,10 +21,9 @@ yang disertakan.
 PKP2NX berawal dari [Ounce2NX](https://github.com/traumzip/Ounce2NX) karya traumzip dan sejak itu
 sudah ditulis ulang menjadi kodenya sendiri.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
-  <img alt="Aplikasi PKP2NX di Switch, dengan kotak Graphics Settings (pengaturan grafis), Saves (save), Extras (ekstra), Something Wrong (ada masalah), dan App Settings (pengaturan aplikasi)" src="docs/img/switch-home.png">
-</picture>
+<p align="center">
+  <img alt="Logo PKPal2NX" src="docs/img/logo.png" width="640">
+</p>
 
 **Rilis terbaru: [PKP1.5](../../releases/latest)** ·
 **Situs: [pkp2nx.com](https://pkp2nx.com/)** ·
@@ -47,6 +46,11 @@ PKP2NX punya tiga aplikasi. Untuk bermain, kamu butuh dua yang pertama. Aplikasi
 Mod dan cheat ada di menu **Settings** milik game, bukan di aplikasi-aplikasi ini.
 
 Selengkapnya (bahasa Inggris): [Aplikasi Desktop](docs/gui.md) · [Pengaturan di Switch](docs/settings.md) · [Aplikasi Ponsel](docs/phone-app.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
+  <img alt="Aplikasi PKP2NX di Switch, dengan kotak Graphics Settings (pengaturan grafis), Saves (save), Extras (ekstra), Something Wrong (ada masalah), dan App Settings (pengaturan aplikasi)" src="docs/img/switch-home.png">
+</picture>
 
 ## Situs
 

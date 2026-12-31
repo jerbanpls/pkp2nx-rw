@@ -1,4 +1,4 @@
-<!-- i18n source: 97828cf75bcc4bf3c3f0f7d306ebcff30349ad106d050b6caf1855daf363e5a9 -->
+<!-- i18n source: 4926f71548599d68cd2e4ced3a2234158ed75f6d11dffab963053f8171b04530 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -20,10 +20,9 @@ Cloud Islands, मॉड, सेव बैकअप, एक सेव एडि�
 PKP2NX की शुरुआत traumzip के [Ounce2NX](https://github.com/traumzip/Ounce2NX) से हुई थी, और तब से
 इसे इसके अपने कोड के रूप में फिर से लिखा गया है।
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
-  <img alt="Switch पर PKP2NX ऐप, जिसमें Graphics Settings (ग्राफ़िक्स सेटिंग्स), Saves (सेव), Extras (अतिरिक्त), Something Wrong (कुछ गड़बड़ है) और App Settings (ऐप सेटिंग्स) की टाइलें हैं" src="docs/img/switch-home.png">
-</picture>
+<p align="center">
+  <img alt="PKPal2NX का लोगो" src="docs/img/logo.png" width="640">
+</p>
 
 **नई रिलीज़: [PKP1.5](../../releases/latest)** ·
 **वेबसाइट: [pkp2nx.com](https://pkp2nx.com/)** ·
@@ -46,6 +45,11 @@ PKP2NX के तीन ऐप हैं। खेलने के लिए प
 मॉड और चीट गेम के अपने **Settings** मेन्यू में हैं, इन ऐप्स में नहीं।
 
 और जानकारी (अंग्रेज़ी में): [डेस्कटॉप ऐप](docs/gui.md) · [Switch की सेटिंग्स](docs/settings.md) · [फ़ोन ऐप](docs/phone-app.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
+  <img alt="Switch पर PKP2NX ऐप, जिसमें Graphics Settings (ग्राफ़िक्स सेटिंग्स), Saves (सेव), Extras (अतिरिक्त), Something Wrong (कुछ गड़बड़ है) और App Settings (ऐप सेटिंग्स) की टाइलें हैं" src="docs/img/switch-home.png">
+</picture>
 
 ## वेबसाइट
 

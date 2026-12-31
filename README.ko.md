@@ -1,4 +1,4 @@
-<!-- i18n source: 97828cf75bcc4bf3c3f0f7d306ebcff30349ad106d050b6caf1855daf363e5a9 -->
+<!-- i18n source: 4926f71548599d68cd2e4ced3a2234158ed75f6d11dffab963053f8171b04530 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -21,10 +21,9 @@ Pokopia 전용(게임 버전 3.0.0과 2.0.1a)으로 만들어졌으며, 집 Wi-F
 PKP2NX는 traumzip의 [Ounce2NX](https://github.com/traumzip/Ounce2NX)에서 시작했으며,
 이후 자체 코드로 다시 작성되었습니다.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
-  <img alt="Switch의 PKP2NX 앱. Graphics Settings, Saves, Extras, Something Wrong, App Settings 타일이 있음" src="docs/img/switch-home.png">
-</picture>
+<p align="center">
+  <img alt="PKPal2NX 로고" src="docs/img/logo.png" width="640">
+</p>
 
 **최신 릴리스: [PKP1.5](../../releases/latest)** ·
 **웹사이트: [pkp2nx.com](https://pkp2nx.com/)** ·
@@ -47,6 +46,11 @@ PKP2NX에는 앱이 세 가지 있습니다. 플레이하려면 처음 두 개�
 모드와 치트는 이 앱들이 아니라 게임 안의 **Settings** 메뉴에 있습니다.
 
 더 보기(영어): [데스크톱 앱](docs/gui.md) · [Switch 설정](docs/settings.md) · [휴대전화 앱](docs/phone-app.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
+  <img alt="Switch의 PKP2NX 앱. Graphics Settings, Saves, Extras, Something Wrong, App Settings 타일이 있음" src="docs/img/switch-home.png">
+</picture>
 
 ## 웹사이트
 

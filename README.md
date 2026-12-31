@@ -17,10 +17,9 @@ the game and supply your own dump. No game data is included.
 PKP2NX began on [Ounce2NX](https://github.com/traumzip/Ounce2NX) by traumzip and has since been
 rewritten as its own code.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
-  <img alt="The PKP2NX app on the Switch, with tiles for Graphics Settings, Saves, Extras, Something Wrong, and App Settings" src="docs/img/switch-home.png">
-</picture>
+<p align="center">
+  <img alt="PKPal2NX logo" src="docs/img/logo.png" width="640">
+</p>
 
 **Latest release: [PKP1.5](../../releases/latest)** ·
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·
@@ -45,6 +44,11 @@ More: [Desktop App](docs/gui.md) · [Switch Settings](docs/settings.md) · [Phon
 
 The Switch and desktop pictures come from the apps running on a computer with a test SD card, not from
 a console. The phone app pictures come from a real Android phone.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
+  <img alt="The PKP2NX app on the Switch, with tiles for Graphics Settings, Saves, Extras, Something Wrong, and App Settings" src="docs/img/switch-home.png">
+</picture>
 
 | How the Game Runs | Picture Settings |
 |---|---|

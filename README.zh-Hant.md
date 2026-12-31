@@ -1,4 +1,4 @@
-<!-- i18n source: 97828cf75bcc4bf3c3f0f7d306ebcff30349ad106d050b6caf1855daf363e5a9 -->
+<!-- i18n source: 4926f71548599d68cd2e4ced3a2234158ed75f6d11dffab963053f8171b04530 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -20,10 +20,9 @@ PKP2NX 使用你自己的遊戲 dump，讓 **Pokopia** 在 Switch 1 上原生執
 PKP2NX 以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基礎起步，
 之後已重寫為自己的程式碼。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
-  <img alt="Switch 上的 PKP2NX 應用程式，有 Graphics Settings、Saves、Extras、Something Wrong 和 App Settings 幾個方塊" src="docs/img/switch-home.png">
-</picture>
+<p align="center">
+  <img alt="PKPal2NX 標誌" src="docs/img/logo.png" width="640">
+</p>
 
 **最新版本：[PKP1.5](../../releases/latest)** ·
 **網站：[pkp2nx.com](https://pkp2nx.com/)** ·
@@ -45,6 +44,11 @@ PKP2NX 有三個應用程式。要玩遊戲，你需要前兩個。手機應用�
 模組和作弊功能在遊戲自己的 **Settings** 選單裡，不在這些應用程式裡。
 
 更多（英文）：[桌面應用程式](docs/gui.md) · [Switch 設定](docs/settings.md) · [手機應用程式](docs/phone-app.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
+  <img alt="Switch 上的 PKP2NX 應用程式，有 Graphics Settings、Saves、Extras、Something Wrong 和 App Settings 幾個方塊" src="docs/img/switch-home.png">
+</picture>
 
 ## 網站
 

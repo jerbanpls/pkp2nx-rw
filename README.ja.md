@@ -1,4 +1,4 @@
-<!-- i18n source: 97828cf75bcc4bf3c3f0f7d306ebcff30349ad106d050b6caf1855daf363e5a9 -->
+<!-- i18n source: 4926f71548599d68cd2e4ced3a2234158ed75f6d11dffab963053f8171b04530 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -21,10 +21,9 @@ Link Play、自分で立てる Cloud Islands、Mod、セーブのバックアッ
 PKP2NX は traumzip 氏の [Ounce2NX](https://github.com/traumzip/Ounce2NX) を土台に始まり、
 その後、独自のコードとして書き直されました。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
-  <img alt="Switch の PKP2NX アプリ。Graphics Settings、Saves、Extras、Something Wrong、App Settings のタイルが並んでいる" src="docs/img/switch-home.png">
-</picture>
+<p align="center">
+  <img alt="PKPal2NXのロゴ" src="docs/img/logo.png" width="640">
+</p>
 
 **最新リリース：[PKP1.5](../../releases/latest)** ·
 **ウェブサイト：[pkp2nx.com](https://pkp2nx.com/)** ·
@@ -47,6 +46,11 @@ PKP2NX には 3 つのアプリがあります。遊ぶには最初の 2 つが�
 Mod とチートは、これらのアプリではなく、ゲーム内の **Settings** メニューにあります。
 
 詳しくは（英語）：[デスクトップアプリ](docs/gui.md) · [Switch の設定](docs/settings.md) · [スマホアプリ](docs/phone-app.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/switch-home-dark.png">
+  <img alt="Switch の PKP2NX アプリ。Graphics Settings、Saves、Extras、Something Wrong、App Settings のタイルが並んでいる" src="docs/img/switch-home.png">
+</picture>
 
 ## ウェブサイト
 
