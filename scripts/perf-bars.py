@@ -5,7 +5,7 @@
 
 usage: scripts/perf-bars.py --out docs/img
 
-Each row of a chart has one number per console, in the order of `series`. Writes
+Each row of a chart has one number per console (or for the shader pack), in the order of `series`. Writes
 FILE-light.svg and FILE-dark.svg: still pictures, since GitHub shows no scripts, so the
 pages have a table with the same numbers beside each.
 """
@@ -16,10 +16,10 @@ from pathlib import Path
 
 THEMES = {
     "light": {"bg": "#ffffff", "text": "#191919", "text2": "#666666", "grid": "#e6e6e6",
-              "v1": "#257de0", "lite": "#f47230", "v2": "#1baf7a"},
+              "v1": "#257de0", "lite": "#f47230", "v2": "#1baf7a", "pack": "#257de0"},
     "dark": {"bg": "#191919", "text": "#efefef", "text2": "#9c9c9c", "grid": "#333333",
-             "v1": "#338ced", "lite": "#e76624", "v2": "#199e70"}}
-NAMES = {"v1": "Switch V1", "lite": "Switch Lite", "v2": "Switch V2"}
+             "v1": "#338ced", "lite": "#e76624", "v2": "#199e70", "pack": "#338ced"}}
+NAMES = {"v1": "Switch V1", "lite": "Switch Lite", "v2": "Switch V2", "pack": "Shader Pack"}
 WIDTH, LEFT, RIGHT = 720, 190, 64
 BAR, GAP, BETWEEN = 16, 2, 14
 

@@ -8,8 +8,7 @@ not know, the system calls and services that are new, and all of the graphics.
 
 ### How many games does it run?
 
-One: Pokopia, with its profile in [`games/`](../games/). For any other game, look
-at [Ounce2NX](https://github.com/traumzip/Ounce2NX), which PKP2NX began on.
+One: Pokopia, with its profile in [`games/`](../games/).
 
 ### Can I use it without custom firmware?
 
@@ -192,9 +191,9 @@ for updates. You start a game from the home screen, like every other title.
 
 ### Is there a desktop app for Windows?
 
-Yes: download `PKP2NX-windows-x86_64.zip` (see the [README](../README.md#getting-started)).
+Yes: download `PKP2NX-windows-x86_64.zip` (see the [Windows notes](computer-notes.md#windows-notes)).
 If it gives you trouble, the Linux app in WSL2 is the fallback
-([README](../README.md#getting-started)).
+([WSL2 notes](computer-notes.md#windows-through-wsl2-fallback)).
 
 ### How do I set up Link Play?
 
@@ -235,6 +234,11 @@ The full list is in the [changelog](../CHANGELOG.md#pkp15). Plans can change bef
 
 PKP1.4.2 removed it, and your console controls its own fan again. If you had chosen a fan speed, open the
 PKP2NX app once after the update.
+
+### The game's clock or an event starts hours off.
+
+Set the **Time zone** row in the Mods menu's Time tab to your console's time
+zone (game version 3.0.0).
 
 ### Which consoles is PKP2NX tested on?
 

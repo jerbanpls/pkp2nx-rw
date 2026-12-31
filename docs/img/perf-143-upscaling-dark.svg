@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 276" width="720" height="276" font-family="system-ui,-apple-system,Segoe UI,sans-serif" role="img" aria-label="Average Frame Rate: Full Resolution or 960x540 With Upscaling. Standing Still: 1280x720 23.5 fps, 960x540, Bilinear + Sharpening (Default) 31.0 fps; Turning the Camera: 1280x720 23.1 fps, 960x540, Bilinear + Sharpening (Default) 28.2 fps; Second Place: 1280x720 21.4 fps, 960x540, Bilinear + Sharpening (Default) 28.7 fps">
+<rect width="720" height="276" fill="#191919"/>
+<text x="16.0" y="24.0" font-size="15" fill="#efefef" font-weight="600">Average Frame Rate: Full Resolution or 960x540 With Upscaling</text>
+<text x="16.0" y="43.0" font-size="12" fill="#9c9c9c">Switch V2, PKP1.4.3, no FPS limit, handheld. Five starts for each bar. Higher is better.</text>
+<rect x="190" y="55" width="11" height="11" rx="2" fill="#7d7d7d"/>
+<text x="207.0" y="65.0" font-size="12" fill="#efefef">1280x720</text>
+<rect x="310" y="55" width="11" height="11" rx="2" fill="#199e70"/>
+<text x="327.0" y="65.0" font-size="12" fill="#efefef">960x540, Bilinear + Sharpening (Default)</text>
+<line x1="190.0" x2="190.0" y1="76" y2="228" stroke="#333333"/>
+<text x="190.0" y="243.0" font-size="11" fill="#9c9c9c" text-anchor="middle">0</text>
+<line x1="256.6" x2="256.6" y1="76" y2="228" stroke="#333333"/>
+<text x="256.6" y="243.0" font-size="11" fill="#9c9c9c" text-anchor="middle">5</text>
+<line x1="323.1" x2="323.1" y1="76" y2="228" stroke="#333333"/>
+<text x="323.1" y="243.0" font-size="11" fill="#9c9c9c" text-anchor="middle">10</text>
+<line x1="389.7" x2="389.7" y1="76" y2="228" stroke="#333333"/>
+<text x="389.7" y="243.0" font-size="11" fill="#9c9c9c" text-anchor="middle">15</text>
+<line x1="456.3" x2="456.3" y1="76" y2="228" stroke="#333333"/>
+<text x="456.3" y="243.0" font-size="11" fill="#9c9c9c" text-anchor="middle">20</text>
+<line x1="522.9" x2="522.9" y1="76" y2="228" stroke="#333333"/>
+<text x="522.9" y="243.0" font-size="11" fill="#9c9c9c" text-anchor="middle">25</text>
+<line x1="589.4" x2="589.4" y1="76" y2="228" stroke="#333333"/>
+<text x="589.4" y="243.0" font-size="11" fill="#9c9c9c" text-anchor="middle">30</text>
+<line x1="656.0" x2="656.0" y1="76" y2="228" stroke="#333333"/>
+<text x="656.0" y="243.0" font-size="11" fill="#9c9c9c" text-anchor="middle">35</text>
+<text x="180.0" y="105.0" font-size="12" fill="#efefef" text-anchor="end">Standing Still</text>
+<path d="M190 84.0h308.9a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-308.9z" fill="#7d7d7d"/>
+<path d="M500.2 88.0v8M500.2 92.0h8.0M508.2 88.0v8" fill="none" stroke="#191919" stroke-width="4"/>
+<path d="M500.2 88.0v8M500.2 92.0h8.0M508.2 88.0v8" fill="none" stroke="#efefef" stroke-width="1.5"/>
+<text x="515.2" y="96.0" font-size="12" fill="#efefef">23.5 fps</text>
+<path d="M190 102.0h408.7a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-408.7z" fill="#199e70"/>
+<path d="M600.1 106.0v8M600.1 110.0h6.7M606.7 106.0v8" fill="none" stroke="#191919" stroke-width="4"/>
+<path d="M600.1 106.0v8M600.1 110.0h6.7M606.7 106.0v8" fill="none" stroke="#efefef" stroke-width="1.5"/>
+<text x="613.7" y="114.0" font-size="12" fill="#efefef">31.0 fps</text>
+<text x="180.0" y="153.0" font-size="12" fill="#efefef" text-anchor="end">Turning the Camera</text>
+<path d="M190 132.0h303.6a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-303.6z" fill="#7d7d7d"/>
+<path d="M492.2 136.0v8M492.2 140.0h9.3M501.6 136.0v8" fill="none" stroke="#191919" stroke-width="4"/>
+<path d="M492.2 136.0v8M492.2 140.0h9.3M501.6 136.0v8" fill="none" stroke="#efefef" stroke-width="1.5"/>
+<text x="508.6" y="144.0" font-size="12" fill="#efefef">23.1 fps</text>
+<path d="M190 150.0h371.5a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-371.5z" fill="#199e70"/>
+<path d="M562.8 154.0v8M562.8 158.0h5.3M568.1 154.0v8" fill="none" stroke="#191919" stroke-width="4"/>
+<path d="M562.8 154.0v8M562.8 158.0h5.3M568.1 154.0v8" fill="none" stroke="#efefef" stroke-width="1.5"/>
+<text x="575.1" y="162.0" font-size="12" fill="#efefef">28.2 fps</text>
+<text x="180.0" y="201.0" font-size="12" fill="#efefef" text-anchor="end">Second Place</text>
+<path d="M190 180.0h280.9a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-280.9z" fill="#7d7d7d"/>
+<path d="M461.6 184.0v8M461.6 188.0h35.9M497.6 184.0v8" fill="none" stroke="#191919" stroke-width="4"/>
+<path d="M461.6 184.0v8M461.6 188.0h35.9M497.6 184.0v8" fill="none" stroke="#efefef" stroke-width="1.5"/>
+<text x="504.6" y="192.0" font-size="12" fill="#efefef">21.4 fps</text>
+<path d="M190 198.0h378.1a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-378.1z" fill="#199e70"/>
+<path d="M561.5 202.0v8M561.5 206.0h26.6M588.1 202.0v8" fill="none" stroke="#191919" stroke-width="4"/>
+<path d="M561.5 202.0v8M561.5 206.0h26.6M588.1 202.0v8" fill="none" stroke="#efefef" stroke-width="1.5"/>
+<text x="595.1" y="210.0" font-size="12" fill="#efefef">28.7 fps</text>
+<text x="16.0" y="264.0" font-size="11" fill="#9c9c9c">Thin lines: slowest to fastest start. CPU 1224, GPU 768, memory 1600 MHz.</text>
+</svg>

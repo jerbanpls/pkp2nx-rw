@@ -22,7 +22,7 @@ Three things are good to have: `ffmpeg` for movies, `gio` with gvfs-mtp for
 copies over USB, and zenity or kdialog to choose files in a window. Without
 the last, you type paths; in WSL2 that can be a path of Windows.
 
-What WSL2 needs is in the [README](../README.md#getting-started).
+What WSL2 needs is in the [computer notes](computer-notes.md#windows-through-wsl2-fallback).
 
 From source, the app is `build/gui/pkp2nx-gui`, made by `make app` and then
 `make gui` ([building.md](building.md)).

@@ -5,8 +5,10 @@ with your settings, your clock speeds, and where you play. All of them are from 
 Pokopia 3.0.0 and firmware 22.5.0. OLED models have not been measured.
 
 **On this page:** [Clock Speeds](#clock-speeds) · [4th CPU Core Sharing](#4th-cpu-core-sharing) ·
-[Graphics Settings](#graphics-settings) · [Lighter Shaders](#lighter-shaders) ·
-[Startup Time](#startup-time) · [Shader Builds](#shader-builds) · [Older Data](#older-data)
+[Graphics Settings](#graphics-settings) ·
+[3D Resolution and Upscaling](#3d-resolution-and-upscaling) ·
+[Frame Generation](#frame-generation-experimental) · [Lighter Shaders](#lighter-shaders) ·
+[Startup Time](#startup-time) · [Shader Pack Size](#shader-pack-size) · [Shader Builds](#shader-builds) · [Older Data](#older-data)
 
 ## Clock Speeds
 
@@ -65,6 +67,43 @@ slowest 1% for each setting are in the [settings guide](settings.md#what-they-co
 **How we measured:** Switch Lite, one start for each setting, the same busy town, CPU 1020 MHz, GPU
 460.8 MHz, memory 1600 MHz, 960x540, no FPS limit.
 
+## 3D Resolution and Upscaling
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/perf-143-upscaling-dark.svg">
+  <img alt="Average frame rate on a Switch V2 at 1280x720 and at 960x540 with the default upscaling. Standing still: 23.5 and 31.0 fps. Turning the camera: 23.1 and 28.2. Second place: 21.4 and 28.7" src="img/perf-143-upscaling-light.svg">
+</picture>
+
+| 3D Resolution and Upscaling | Standing Still | Turning the Camera | Second Place | Graphics Time, Standing Still |
+|---|---|---|---|---|
+| 1280x720 | 23.5 fps | 23.1 fps | 21.4 fps | 42.1 ms |
+| 960x540, FSR 1 (the Game's Own Way) | 30.8 fps | 28.2 fps | 30.8 fps | 29.0 ms |
+| 960x540, Catmull | 31.1 fps | 28.2 fps | 29.8 fps | 29.7 ms |
+| 960x540, Bilinear + Sharpening (Default) | 31.0 fps | 28.2 fps | 28.7 fps | 30.5 ms |
+| 960x540, SGSR 1 | 31.2 fps | 28.4 fps | 29.4 fps | 30.6 ms |
+
+The four upscaling choices were too close to rank, so pick one by its look.
+
+**How we measured:** Switch V2 with PKP1.4.3, December 28, 2026, five starts for each choice in mixed
+order, two places in one town, CPU 1224 MHz, GPU 768 MHz, memory 1600 MHz, no FPS limit, Dynamic
+Resolution and frame generation off.
+
+## Frame Generation (Experimental)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/perf-143-framegen-dark.svg">
+  <img alt="The game's own frame rate with frame generation off and on. Switch V1 standing still: 30.0 and 30.0 fps. Turning the camera: 30.0 and 30.0. Second place: 30.0 and 28.8. Switch V2 standing still: 30.0 and 28.8. Turning the camera: 27.9 and 27.3. Second place: 28.2 and 25.2" src="img/perf-143-framegen-light.svg">
+</picture>
+
+These numbers count only the pictures the game draws itself. Frame generation adds one computed picture
+between two of them, so movement looks smoother, but the game does not get faster and buttons react a
+little later. It works best when the game already holds 30 fps.
+
+**How we measured:** PKP1.4.3, December 28, 2026, five starts with it off and five with it on for each
+console, in mixed order, 30 fps limit, 960x540, Dynamic Resolution off. Switch V1: CPU 1326 MHz, GPU
+922 MHz, memory 1833 MHz. Switch V2: CPU 1224 MHz, GPU 768 MHz, memory 1600 MHz. The clocks differ, so
+do not compare the two consoles. All numbers: [website](https://pkp2nx.com/performance#framegen).
+
 ## Lighter Shaders
 
 | Console | Shadows | Off | On |
@@ -87,6 +126,11 @@ times:
 time does not always mean more frames: where the processor is the limit, the frame rate stays the same.
 
 All seven together, with the setting off and on, five starts each in mixed order:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/perf-15-lighter-dark.svg">
+  <img alt="Graphics time per frame on a Switch V2 with Lighter Shaders: 41.8 ms with the setting off, and 34.5 ms with it on" src="img/perf-15-lighter-light.svg">
+</picture>
 
 | Console | Off | On |
 |---|---|---|
@@ -113,6 +157,20 @@ New players start with this setting on. For everyone else it stays as it was:
 
 **How we measured:** December 22, 2026, seconds until the loading screen goes away, one start each.
 The first start records which files the game reads. Later starts read them ahead of time.
+
+## Shader Pack Size
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/perf-15-pack-dark.svg">
+  <img alt="Size of a full shader pack: 4.15 GB before PKP1.5, and 0.97 GB in PKP1.5" src="img/perf-15-pack-light.svg">
+</picture>
+
+| | Size of a Full Pack |
+|---|---|
+| Before PKP1.5 | 4.15 GB |
+| PKP1.5 | 0.97 GB |
+
+Every shader is still in it. [How to make an older pack smaller](faq.md#can-the-shader-pack-be-smaller).
 
 ## Shader Builds
 

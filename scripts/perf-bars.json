@@ -21,5 +21,15 @@
    "rows": [["No Change (27 to 29 ms)", 28], ["3D Resolution 704x396", 22], ["Upscaling FSR 1", 27], ["Upscaling Bilinear", 27],
             ["Texture Detail Full", 27], ["Ambient Occlusion On", 28], ["Texture Detail 512", 29], ["Shadows Low", 30],
             ["Shadows High", 32], ["3D Resolution 1280x720", 39]],
-   "note": "CPU 1020, GPU 460.8, memory 1600 MHz, 960x540 unless named. Gaps of 1 to 2 ms mean nothing."}
+   "note": "CPU 1020, GPU 460.8, memory 1600 MHz, 960x540 unless named. Gaps of 1 to 2 ms mean nothing."},
+  {"file": "perf-15-pack", "title": "Size of a Full Shader Pack", "unit": " GB", "max": 5, "step": 1,
+   "sub": "The same pack with every shader in it. Lower is better.",
+   "series": ["pack"],
+   "rows": [["Before PKP1.5", 4.15], ["PKP1.5", 0.97]],
+   "note": "Your pack can differ a little in size."},
+  {"file": "perf-15-lighter", "title": "Lighter Shaders in PKP1.5: Graphics Time per Frame", "unit": " ms", "max": 50, "step": 10,
+   "sub": "Switch V2, one spot at night, 1280x720, Shadows Off, December 30, 2026. Lower is better.",
+   "series": ["v2"],
+   "rows": [["Off", 41.8], ["On", 34.5]],
+   "note": "Averages of five starts each, in mixed order. CPU 1224, GPU 768, memory 1600 MHz."}
 ]

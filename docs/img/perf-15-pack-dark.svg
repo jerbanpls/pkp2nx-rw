@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 172" width="720" height="172" font-family="system-ui,-apple-system,Segoe UI,sans-serif" role="img" aria-label="Size of a Full Shader Pack. Before PKP1.5: Shader Pack 4.15 GB; PKP1.5: Shader Pack 0.97 GB">
+<rect width="720" height="172" fill="#191919"/>
+<text x="16.0" y="24.0" font-size="15" fill="#efefef" font-weight="600">Size of a Full Shader Pack</text>
+<text x="16.0" y="43.0" font-size="12" fill="#9c9c9c">The same pack with every shader in it. Lower is better.</text>
+<line x1="190.0" x2="190.0" y1="56" y2="124" stroke="#333333"/>
+<text x="190.0" y="139.0" font-size="11" fill="#9c9c9c" text-anchor="middle">0</text>
+<line x1="283.2" x2="283.2" y1="56" y2="124" stroke="#333333"/>
+<text x="283.2" y="139.0" font-size="11" fill="#9c9c9c" text-anchor="middle">1</text>
+<line x1="376.4" x2="376.4" y1="56" y2="124" stroke="#333333"/>
+<text x="376.4" y="139.0" font-size="11" fill="#9c9c9c" text-anchor="middle">2</text>
+<line x1="469.6" x2="469.6" y1="56" y2="124" stroke="#333333"/>
+<text x="469.6" y="139.0" font-size="11" fill="#9c9c9c" text-anchor="middle">3</text>
+<line x1="562.8" x2="562.8" y1="56" y2="124" stroke="#333333"/>
+<text x="562.8" y="139.0" font-size="11" fill="#9c9c9c" text-anchor="middle">4</text>
+<line x1="656.0" x2="656.0" y1="56" y2="124" stroke="#333333"/>
+<text x="656.0" y="139.0" font-size="11" fill="#9c9c9c" text-anchor="middle">5</text>
+<text x="180.0" y="76.0" font-size="12" fill="#efefef" text-anchor="end">Before PKP1.5</text>
+<path d="M190 64.0h382.8a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-382.8z" fill="#338ced"/>
+<text x="582.8" y="76.0" font-size="12" fill="#efefef">4.15 GB</text>
+<text x="180.0" y="106.0" font-size="12" fill="#efefef" text-anchor="end">PKP1.5</text>
+<path d="M190 94.0h86.4a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-86.4z" fill="#338ced"/>
+<text x="286.4" y="106.0" font-size="12" fill="#efefef">0.97 GB</text>
+<text x="16.0" y="160.0" font-size="11" fill="#9c9c9c">Your pack can differ a little in size.</text>
+</svg>
