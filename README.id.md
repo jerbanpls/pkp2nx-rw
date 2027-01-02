@@ -1,7 +1,7 @@
-<!-- i18n source: 9b908ec72a59f3e3f018e104741e7f3a60df1daceaf71be4bfad4001a416bbf8 -->
+<!-- i18n source: f6899ace70f65ee94db935d28c67dba46f5e5c7f872a9b0d2dfc8295c9345c7e -->
 # PKP2NX (`pkp2nx-rw`)
 
-[![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?display_name=release&label=release&color=2ea44f)](../../releases/latest)
 [![Total downloads](https://img.shields.io/github/downloads/jerbanpls/pkp2nx-rw/total?label=total%20downloads&color=blue)](../../releases)
 [![Star this project](https://img.shields.io/github/stars/jerbanpls/pkp2nx-rw?label=%E2%98%86%20stars&color=gold&style=flat)](../../stargazers)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.pkp2nx.com)
